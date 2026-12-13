@@ -198,27 +198,23 @@ class Plan:
         if residue:
             raise ValueError(residue)
 
-    def startup(self):
-        """Find recipes still blocked after every available first craft.
-
-        Quantities are missing ingredients for a single execution of each
-        recipe. Summing these alternatives need not give a minimal seed.
-        """
-        pending = {r: self.rules.recipes[r] for r in self.runs}
-        available = set(self.inputs)
-        while pending:
-            ready = [r for r in pending if self.ingredients(r).keys() <= available]
-            if not ready:
-                break
+    def available(self, supplies):
+        """First-craft reachability uses gross ingredients, including catalysts and burner fuel."""
+        pending = set(self.runs)
+        have = set(supplies)
+        while ready := {r for r in pending if self.ingredients(r).keys() <= have}:
             for r in ready:
-                available.update(pending.pop(r)["outputs"])
+                have.update(self.rules.recipes[r]["outputs"])
+            pending -= ready
+        return have
+
+    def startup(self, supplies=None):
+        """Missing inputs for one execution of each blocked recipe may share a seed."""
+        have = self.available(self.inputs if supplies is None else supplies)
         return {
-            r: {
-                k: float(q) if q % 1 else int(q)
-                for k, q in self.ingredients(r).items()
-                if k not in available
-            }
-            for r in pending
+            r: {k: float(q) if q % 1 else int(q) for k, q in self.ingredients(r).items() if k not in have}
+            for r in self.runs
+            if not self.ingredients(r).keys() <= have
         }
 
     def belt_needs(self):

@@ -40,6 +40,41 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(p.summary()["operations"], s["production"]["operations"])
             self.assertFalse(s["layout_limitations"])
 
+    def test_automatic_freight_matches_the_known_payload_optimum(self):
+        data = example("network")
+        any_cargo = solve(data)
+        self.assertFalse(any_cargo["startup_blocked"])
+        self.assertTrue(all(row["eligible_items"] > 200 for row in any_cargo["routes"]))
+        for route in data["routes"]:
+            route["items"] = ["tungsten-plate" if route["from"] == "vulcanus" else "superconductor"]
+        constrained = solve(data)
+        self.assertEqual(any_cargo["shipments"], constrained["shipments"])
+        self.assertEqual(any_cargo["sites"], constrained["sites"])
+        self.assertTrue(all(row["eligible_items"] == 1 for row in constrained["routes"]))
+
+    def test_automatic_routes_exclude_overweight_and_expired_candidates(self):
+        data = example("network")
+        for route in data["routes"]:
+            route.update(items="auto", travel_s=3600)
+        slow = solve(data)
+        fast = solve(example("network"))
+        self.assertEqual(slow["launches_per_min"], fast["launches_per_min"])
+        self.assertLess(slow["routes"][0]["eligible_items"], fast["routes"][0]["eligible_items"])
+        data["routes"][0]["items"] = ["rocket-silo"]
+        with self.assertRaisesRegex(ValueError, "payload"):
+            solve(data)
+
+    def test_first_shipments_cannot_prime_each_other(self):
+        data = example("network")
+        data["routes"].append({"from": "aquilo", "to": "fulgora", "items": ["barrel"]})
+        plan = solve(data)
+        self.assertLess(plan["launches_per_min"], 6)
+        self.assertTrue(all(not s["production"]["startup_blocked"] for s in plan["sites"].values()))
+        blocked = plan["startup_blocked"]
+        self.assertEqual(blocked["fulgora"]["light-oil-barrel"], {"barrel": 1})
+        self.assertEqual(blocked["aquilo"]["empty-light-oil-barrel"], {"light-oil-barrel": 1})
+        self.assertTrue(any("startup inventory" in s for s in contracts(plan)[1]))
+
     def test_unit_conversion_preserves_shipping_and_input_limits(self):
         data = example("limited-route")
         data["sites"]["fulgora"]["input_prices"] = {"iron-ore": 1}
@@ -105,6 +140,8 @@ class NetworkTests(unittest.TestCase):
         for change in (
             {"items": ["iron-plate", "iron-plate"]},
             {"items": ["water"]},
+            {"items": []},
+            {"items": "unknown"},
             {"to": "unknown"},
             {"from": "aquilo"},
             {"launches_per_min": -1},

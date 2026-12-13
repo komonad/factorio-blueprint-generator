@@ -15,7 +15,10 @@ from fbg.validation.simulation import replay, test
 def contracts(network):
     """A direct contract connects a net export to a net import without a local split."""
     requests = []
-    issues = []
+    issues = [
+        f"startup inventory needed on {site}: {blocked}"
+        for site, blocked in network.get("startup_blocked", {}).items()
+    ]
     for r in network["shipments"]:
         a, b, k = r["origin"], r["destination"], r["item"]
         src, dst = network["sites"][a], network["sites"][b]

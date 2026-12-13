@@ -49,14 +49,17 @@ def _number(value, field):
     return result
 
 
+def _capacity(data, item):
+    row, rocket = data["cargo"][item], data["rocket"]
+    return min(rocket["weight"] // row["weight"], rocket["slots"] * row["stack"])
+
+
 def payload(item):
     """One rocket of one item, subject to both payload mass and inventory slots."""
     data = catalog().data
-    row = data["cargo"].get(item)
-    if not row:
+    if item not in data["cargo"]:
         raise ValueError(f"expected a shippable solid item, got {item}")
-    rocket = data["rocket"]
-    n = min(rocket["weight"] // row["weight"], rocket["slots"] * row["stack"])
+    n = _capacity(data, item)
     if n < 1:
         raise ValueError(f"{item} exceeds the payload of a rocket")
     return n
@@ -113,9 +116,13 @@ def _routes(data, plans):
             raise ValueError("route needs two different surfaces from sites")
         if (a, b) in limits:
             raise ValueError(f"duplicate route {a} to {b}")
-        items = row.get("items")
-        if not isinstance(items, list) or not items or any(not isinstance(k, str) for k in items):
-            raise ValueError("each route needs an items list")
+        rules = plans[a].rules
+        items = row.get("items", "auto")
+        automatic = items == "auto"
+        if automatic:
+            items = rules.data["cargo"].keys() & (rules.materials - rules.fluids)
+        elif not isinstance(items, list) or not items or any(not isinstance(k, str) for k in items):
+            raise ValueError("route items must be auto or a nonempty list")
         duration = _number(row.get("travel_s", 0), "travel_s")
         limit = None
         if "launches_per_min" in row:
@@ -125,14 +132,18 @@ def _routes(data, plans):
         limits[a, b] = limit
         times[a, b] = duration
         for k in sorted(items):
-            if k not in plans[a].rules.materials or k in plans[a].rules.fluids:
+            if k not in rules.materials or k in rules.fluids:
                 raise ValueError(f"expected a shippable solid item, got {k}")
             arc = Shipment(a, b, k)
             if arc in cargo:
                 raise ValueError(f"duplicate cargo {k} from {a} to {b}")
-            life = plans[a].rules.data["spoil_ticks"].get(k)
+            life = rules.data["spoil_ticks"].get(k)
             if life and ceil(duration * 60) >= life:
+                if automatic:
+                    continue
                 raise ValueError(f"{k} spoils before arrival on {b} even at full freshness")
+            if automatic and a != "space-platform" and _capacity(rules.data, k) == 0:
+                continue
             cargo[arc] = None if a == "space-platform" else payload(k)
     return cargo, limits, times
 
@@ -301,6 +312,23 @@ def _site_job(plan):
     return job.goals(), []
 
 
+def _startup(plans, purchased, shipments):
+    """Only cargo reachable at its source can enable the first craft at the receiving site."""
+    available = {s: p.available(purchased[s]) for s, p in plans.items()}
+    while True:
+        added = set()
+        for shipment in shipments:
+            a, b, item = shipment["origin"], shipment["destination"], shipment["item"]
+            if item in available[a] and item not in available[b]:
+                available[b].add(item)
+                added.add(b)
+        if not added:
+            break
+        for site in added:
+            available[site] = plans[site].available(available[site])
+    return {s: blocked for s, p in plans.items() if (blocked := p.startup(available[s]))}
+
+
 def _report(jobs, plans, objective, routes, columns, rates):
     incoming = defaultdict(lambda: defaultdict(F))
     outgoing = defaultdict(lambda: defaultdict(F))
@@ -375,10 +403,12 @@ def _report(jobs, plans, objective, routes, columns, rates):
         variants=len(columns.operations),
         launches_per_min=float(60 * sum(launches.values())),
         shipments=loads,
+        startup_blocked=_startup(plans, local, loads),
         routes=[
             dict(
                 origin=a,
                 destination=b,
+                eligible_items=sum((arc.origin, arc.destination) == (a, b) for arc in routes.cargo),
                 launches_per_min=float(60 * launches[a, b]),
                 limit_per_min=float(60 * v) if v is not None else None,
             )

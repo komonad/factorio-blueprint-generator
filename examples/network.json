@@ -27,17 +27,11 @@
     {
       "from": "vulcanus",
       "to": "aquilo",
-      "items": [
-        "tungsten-plate"
-      ],
       "travel_s": 10
     },
     {
       "from": "fulgora",
       "to": "aquilo",
-      "items": [
-        "superconductor"
-      ],
       "travel_s": 20
     }
   ]
