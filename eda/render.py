@@ -62,6 +62,13 @@ def marks(text):
     return r-x,b-y,data,links
 
 
+def body_size(entities):
+    from .metrics import INTERFACES
+    bounds=[(x-w/2,y-h/2,x+w/2,y+h/2) for x,y,w,h,_,name,*_ in entities if name not in INTERFACES]
+    left,top,right,bottom=zip(*bounds)
+    return int(max(right)-min(left)),int(max(bottom)-min(top)),len(bounds)
+
+
 def draw(directory, scale=9):
     from PIL import Image,ImageDraw,ImageFont
     from functools import lru_cache
@@ -88,7 +95,8 @@ def draw(directory, scale=9):
     def label(x,y,t,n,fill="#e7f0f6",anchor="lm",bold=False):
         d.text((x,y),t,font=font(n,bold),anchor=anchor,fill=fill)
     label(left,47,"装配图   /   "+("六色科技包" if {o["name"] for o in case["outputs"]}==set(PACKS) else "自动化生产线"),37,bold=True)
-    label(left,97,f"{width} × {height} 格     ·     {width*height:,} 格²     ·     {len(entities):,} 实体     ·     {case['arms']} 机械臂     ·     {case['direct']} 直插",23,"#adbfce")
+    w,h,n=body_size(entities)
+    label(left,97,f"本体 {w} × {h}  ·  {w*h:,} 格  ·  {n:,} 实体  ·  {case['arms']} 机械臂  ·  {case['direct']} 直插  ·  含接口 {width} × {height}",22,"#adbfce")
     label(right,53,f"Factorio  {report['version']['base']}",24,"#adbfce","rm")
     label(right,96,f"稳态测量   {report['seconds']:,} 秒",22,"#8fdfbc","rm")
     d.rectangle((left,top,right,floor),fill="#12212f",outline="#4b6879",width=2)
@@ -170,9 +178,18 @@ def catalog(dest,folders,report):
     from .data import PACKS
     dest=Path(dest)
     dest.parent.mkdir(parents=True,exist_ok=True)
-    routes={p.name:quote(Path(relpath(p,dest.parent)).as_posix()) for p in map(Path,folders)}
+    published={c["name"] for c in report["candidates"]}
+    routes={p.name:quote(Path(relpath(p,dest.parent)).as_posix()) for p in map(Path,folders) if p.name in published}
+    from .config import Job
+    from .engine import write_json
+    for folder in map(Path,folders):
+        if folder.name in published and not (folder/"goals.json").exists():
+            source=folder/("request.json" if (folder/"request.json").exists() else "replay.json")
+            if source.exists():
+                write_json(folder/"goals.json",Job.read(source).goals())
     titles=dict(zip(PACKS,("自动化","物流","军事","化工","生产","效能")))
-    titles.update({"stone":"石头","coal":"煤","molten-iron":"熔融铁","molten-copper":"熔融铜",
+    titles.update({"processing-unit":"蓝板","low-density-structure":"轻质框架","plastic-bar":"塑料","steel-plate":"钢材",
+                   "stone":"石头","coal":"煤","molten-iron":"熔融铁","molten-copper":"熔融铜",
                    "crude-oil":"原油","water":"水"})
     payload=dict(report=report,paths=routes,labels=titles)
     text=json.dumps(payload,ensure_ascii=False,separators=(",",":")).replace("<","\\u003c")
@@ -229,6 +246,18 @@ def viewer(directory):
                    "copper-plate":"铜板","steel-plate":"钢材","iron-gear-wheel":"齿轮",
                    "beacon":"插件塔","roboport":"机器人平台","substation":"变电站","medium-electric-pole":"中型电线杆","small-electric-pole":"小型电线杆","big-electric-pole":"大型电线杆","stack-inserter":"堆叠爪",
                    "bulk-inserter":"集装爪","ee-infinity-loader":"永续带","ee-infinity-pipe":"永续管"})
+    summary["passed"]=bool(case["passed"])
+    perf=p/"performance.json"
+    if perf.is_file():
+        from .arraybench import display_result
+        measurement=json.loads(perf.read_text(encoding="utf8"))
+        summary["performance"]=display_result(measurement,case["blueprint_sha256"],report)
+    elif report.get("replicas"):
+        from .replicas import measured
+        summary["performance"]=measured(report["replicas"],case["blueprint_sha256"])
+    from .metrics import INTERFACES
+    summary["used"]=int(sum(e[2]*e[3] for e in entities if e[5] not in INTERFACES))
+    summary["body"]=body_size(entities)
     summary["direct"]=case.get("direct",0)
     banks=[]
     for inlet in case["inputs"]:

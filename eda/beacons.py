@@ -17,6 +17,22 @@ class Demand:
     fixed: tuple = ()
     coupled: tuple = ()
     recipes: tuple = ()
+    weights: tuple = ()
+    pools: tuple = ()
+
+    def stages(self):
+        for producer,consumers,scale in self.coupled:
+            yield (((producer,),scale),(consumers,1.0))
+        yield from self.pools
+
+    def total(self,work):
+        if not (self.coupled or self.pools):
+            return sum(work)
+        return sum(min(sum(work[i] for i in ids)*scale for ids,scale in group)
+                   for group in self.stages())
+
+    def share(self,j):
+        return self.weights[j] if self.weights else 1.
 
     def existing(self,j):
         return self.fixed[j] if self.fixed else 0
@@ -32,9 +48,35 @@ def demands(g,b):
             counts=tuple(sum(max(abs(x-e['position']['x']),abs(y-e['position']['y']))<=
                              MACH[e['name']]['size']/2+4 for x,y in fixed) for e in machines)
             result.append(Demand(recipe,float(q),machines,c.index,counts))
-            for rate,ids in c.details.get("subsets",()):
-                result.append(Demand(recipe,rate,[machines[i] for i in ids],c.index,tuple(counts[i] for i in ids)))
-        if c.details.get("bridge"):
+            for k,(rate,ids) in enumerate(c.details.get("subsets",())):
+                weights=tuple(c.details["shares"][k]) if "shares" in c.details else ()
+                result.append(Demand(recipe,rate,[machines[i] for i in ids],c.index,tuple(counts[i] for i in ids),
+                                     weights=weights))
+        if c.details.get("flow_groups") and getattr(g.cfg,"pool_capacity",False):
+            members=result[start:]
+            del result[start:]
+            units=[]
+            fixed_counts=[]
+            recipes=[]
+            pools=[]
+            total=0.
+            # A directly fed machine can only consume the output of its own suppliers.
+            # Independent production groups can trade capacity on the shared outlet.
+            for group in c.details["flow_groups"]:
+                target=members[group[0]].rate
+                total+=target
+                stages=[]
+                for idx in group:
+                    d=members[idx]
+                    offset=len(units)
+                    units.extend(d.machines)
+                    fixed_counts.extend(d.fixed)
+                    recipes.extend([d.recipe]*len(d.machines))
+                    stages.append((tuple(range(offset,len(units))),target/d.rate))
+                pools.append(tuple(stages))
+            result.append(Demand(c.details["recipe"],total,units,c.index,tuple(fixed_counts),
+                                 recipes=tuple(recipes),pools=tuple(pools)))
+        elif c.details.get("bridge"):
             blocks=result[start:]
             del result[start:]
             units=[]
@@ -117,6 +159,60 @@ def headroom(groups,coverage):
     return capacities(groups,capped,capped)
 
 
+def mandatory_tiles(groups,coverage,anchors):
+    """Tiles whose loss violates a capacity bound even with independent tower packing.
+
+    Only tiles in the incumbent's pads need testing. Non-overlap between
+    different recipients is deliberately relaxed, so a successful bound
+    still requires joint allocation.
+    """
+    from .model import RULES
+    options=defaultdict(list)
+    tested=defaultdict(set)
+    for center,links in coverage.items():
+        for pair in links:
+            options[pair].append(center)
+    for center in anchors:
+        for i,j in coverage[center]:
+            tested[i].update(zone(*center))
+    result=set()
+    for i,points in tested.items():
+        d=groups[i]
+        base=[]
+        losses=defaultdict(list)
+        for j,e in enumerate(d.machines):
+            spots=options[i,j]
+            def output(n):
+                name=d.recipes[j] if d.recipes else d.recipe
+                return d.share(j)*float(crafts(name,n+d.existing(j),e["name"]))
+            upper=min(len(RULES["beacon"]["profile"])-d.existing(j),independent_limit(spots))
+            base.append(output(upper))
+            by_mask=defaultdict(set)
+            for x,y in spots:
+                by_mask[x,y]=set(zone(x,y))&points
+            impacted=defaultdict(list)
+            for p,tiles in by_mask.items():
+                for t in tiles:
+                    impacted[t].append(p)
+            cache={}
+            for t,mask in impacted.items():
+                key=tuple(mask)
+                if key not in cache:
+                    available=[p for p in spots if p not in mask]
+                    cache[key]=min(upper,independent_limit(available))
+                if cache[key]<upper:
+                    losses[t].append((j,output(cache[key])))
+        if d.total(base)<d.rate*.99999:
+            continue
+        for t,edits in losses.items():
+            values=base.copy()
+            for j,amount in edits:
+                values[j]=amount
+            if d.total(values)<d.rate*.99999:
+                result.add(t)
+    return result
+
+
 def preferences(groups,coverage,share):
     """Reward sites reaching the working faces of machines on both sides."""
     if not share:
@@ -140,9 +236,9 @@ def capacities(groups, coverage, positions, margin=0):
     result=[]
     for i,d in enumerate(groups):
         towers=[count[i,j]+d.existing(j) for j in range(len(d.machines))]
-        work=[float(crafts(d.recipes[j] if d.recipes else d.recipe,t,e["name"]))
+        work=[d.share(j)*float(crafts(d.recipes[j] if d.recipes else d.recipe,t,e["name"]))
               for j,(t,e) in enumerate(zip(towers,d.machines))]
-        rate=sum(min(work[p]*scale,sum(work[k] for k in cs)) for p,cs,scale in d.coupled) if d.coupled else sum(work)
+        rate=d.total(work)
         result.append(dict(cell=d.cell,recipe=d.recipe,target=d.rate,capacity=rate,
                            ratio=rate/d.rate,beacons=towers,slack=rate-d.rate*(1+margin)))
     return result
@@ -159,17 +255,16 @@ def vulnerable(groups,coverage,positions,margin):
             for k,j in coverage[p]:
                 if k==i:
                     towers[j]-=1
-            work=[float(crafts(d.recipes[j] if d.recipes else d.recipe,t,e["name"]))
+            work=[d.share(j)*float(crafts(d.recipes[j] if d.recipes else d.recipe,t,e["name"]))
                   for j,(t,e) in enumerate(zip(towers,d.machines))]
-            rate=sum(min(work[k]*scale,sum(work[j] for j in cs))
-                     for k,cs,scale in d.coupled) if d.coupled else sum(work)
+            rate=d.total(work)
             if rate<d.rate*(1+margin):
                 vital.add(p)
                 break
     return vital
 
 
-def solve(groups, coverage, margin=0, *, seconds=3, costs=None, gap=.025, single=False,nodes=0,cuts=(),power=(),grid=DEFAULT,service=False):
+def solve(groups, coverage, margin=0, *, seconds=3, costs=None, gap=.025, single=False,nodes=0,cuts=(),power=(),grid=DEFAULT,service=False,approaches=()):
     """Select disjoint squares. Speed increments are the concave envelope at integer counts."""
     from scipy.optimize import milp,Bounds,LinearConstraint
     from scipy.sparse import coo_matrix
@@ -210,6 +305,15 @@ def solve(groups, coverage, margin=0, *, seconds=3, costs=None, gap=.025, single
                 le(terms,-1)
             else:
                 le([*terms,(demand,1)],0)
+    # A turning inlet may consume any one of its legal predecessors. Competing
+    # inlets, beacon pads and station pads all spend the same tile capacity.
+    for options in approaches:
+        choices=[]
+        for p in options:
+            key=var(0,1)
+            tiles[p].append(key)
+            choices.append((key,-1))
+        le(choices,-1)
     for clique in sorted({tuple(v) for v in tiles.values() if len(v)>1}):
         le([(k,1) for k in clique],1)
     for cut in cuts:
@@ -234,38 +338,38 @@ def solve(groups, coverage, margin=0, *, seconds=3, costs=None, gap=.025, single
             name=m["name"]
             incident=incidents[i,j]
             if len(d.machines)==1:
-                minimum=max(0,next((t for t in range(20) if float(crafts(d.recipe,t,name))>=target),20)-d.existing(j))
+                minimum=max(0,next((t for t in range(20) if d.share(j)*float(crafts(d.recipe,t,name))>=target),20)-d.existing(j))
                 if minimum:
                     le([(k,-1) for k in incident]+[(short,-minimum)],-minimum)
                     if service:
-                        required=max(0,next((t for t in range(21) if float(crafts(d.recipe,t,name))>=d.rate),21)-d.existing(j))
+                        required=max(0,next((t for t in range(21) if d.share(j)*float(crafts(d.recipe,t,name))>=d.rate),21)-d.existing(j))
                         if required:
                             le([(k,-1) for k in incident]+[(deficit,-required)],-required)
                 break
             first=d.existing(j)
             recipe=d.recipes[j] if d.recipes else d.recipe
-            previous=float(crafts(recipe,first,name))
+            previous=d.share(j)*float(crafts(recipe,first,name))
             constant=previous
             pieces=[]
             upgrades=[]
             for t in range(first+1,min(20,first+len(incident))+1):
-                speed=float(crafts(recipe,t,name))
+                speed=d.share(j)*float(crafts(recipe,t,name))
                 step=var(0)
                 pieces.append((step,previous-speed))
                 upgrades.append((step,1))
                 previous=speed
             le(upgrades+[(k,-1) for k in incident],0)
             limits.append((constant,pieces))
-            if not d.coupled:
+            if not (d.coupled or d.pools):
                 base+=constant
                 terms.extend(pieces)
         else:
             # Direct insertion couples each shared producer to its own consumers.
             # Excess capacity can move between blocks only as finished product.
-            for producer,consumers,scale in d.coupled:
+            for group in d.stages():
                 output=var(0,upper=target)
                 terms.append((output,-1))
-                for ids,mult in (((producer,),scale),(consumers,1)):
+                for ids,mult in group:
                     effects=[term for j in ids for term in limits[j][1]]
                     le([(output,1/mult)]+effects,sum(limits[j][0] for j in ids))
             le(terms,base-target)

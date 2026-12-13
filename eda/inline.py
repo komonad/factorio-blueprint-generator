@@ -77,7 +77,7 @@ def build(plan,cfg,item,rate,recipe,demand,part,z,work,main,feed,n,upper,lower):
         else:
             windows.append((x-1,x+1,0,hands[1]))
             bottom.append((x-1,x+1,0,hands[2]))
-    top=input_tracks(c,inputs,main|feed,0,right,-2,0,windows)
+    top=input_tracks(c,inputs,main|feed,0,right,-2,0,windows,cfg.feed_mode)
     initial=(DORMANT,0)
     # A straight tail provides the same removable discharge spur as a regular row.
     bottom[-2]=(right-6,right-5,0,hands[2])

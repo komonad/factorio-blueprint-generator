@@ -5,7 +5,7 @@ from fractions import Fraction as F
 from math import ceil
 from .board import BULK, STACK, E, W, N, S
 from .synthesis import Cell, Pin, FLUIDS, Infeasible, Track, _mix
-from .model import MACH, REC, FOUNDRY, FURNACE, crafts
+from .model import MACH, REC, FOUNDRY, FURNACE, crafts, RULES
 from .beacons import allocate, Demand
 
 
@@ -56,7 +56,7 @@ def fan_shape(p,item):
     return r,bridge,z,raw[0],tuple(sorted(leaves,key=load)),next(iter(liquid))
 
 
-def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STACK,pick='turn',tails=(),split_feeds=False):
+def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STACK,pick='turn',tails=(),split_feeds=False,serial_feeds=False,open_core=False,recessed=False):
     shape=fan_shape(p,item)
     if not shape or not 0<qty<=240 or not 12<=pitch<=20:
         raise Infeasible("incompatible fan")
@@ -79,6 +79,19 @@ def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STAC
                    chain=[bridge,*leaves])
     b=c.board
     xs=[i*pitch for i in range(groups)]
+    batch_limit=max(1,min(3,int(215*2*groups/raw_total)))
+    reach=RULES["belts"]["turbo"]["reach"]
+    serial=serial_feeds and pick=="turn" and pitch-1<=reach+2 and batch_limit>=2
+    if serial:
+        batch_limit=2
+        c.details["serial_pairs"]=2*(groups//2)
+    # A single mouth per batch can act as its port. A batch with a splitter
+    # needs the two rows beyond the longest tunnel.
+    recessed=recessed and split_feeds and (serial or batch_limit==1)
+    entry=15 if recessed else 16
+    if recessed:
+        b.tags["side_ports"]=True
+        c.details["recessed_feeds"]=True
     start,end=-9,xs[-1]+9
     req=[]
     def need(recipe,throughput,units):
@@ -91,7 +104,7 @@ def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STAC
         _mix(c,Track(tuple(flows),"express"),flows,-7,line)
         b.path((collect[-1]+1,line),(end,line),(end,0))
         consumers=[]
-        for x in xs:
+        for station,x in enumerate(xs):
             m=b.machine(x,5*sign,z,building=p.building(z))
             need(z,work/(2*groups),[m])
             pair=[]
@@ -113,7 +126,17 @@ def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STAC
                 b.arm(x+dx,3*sign,out,leaf_arm)
             need(r,crafts_total/(2*groups),pair)
             b.arm(x-2,4*sign,E,raw_arm)
-            b.tunnel((x-5,16*sign),(x-5,6*sign))
+            if serial and station%batch_limit:
+                # An underground entry is a pickup tile. Keeping the entire
+                # link on that line leaves the adjacent beacon band available.
+                start_x=xs[station-1]-3
+                exit_x=min(x-4,start_x+reach)
+                b.tunnel((start_x,4*sign),(exit_x,4*sign))
+                for px in range(exit_x+1,x-3):
+                    b.belt(px,4*sign)
+                b.belt(x-3,4*sign,out)
+                continue
+            b.tunnel((x-5,entry*sign),(x-5,6*sign))
             if pick=="pair":
                 b.path((x-5,5*sign),(x-3,5*sign),(x-3,3*sign))
                 b.arm(x-2,5*sign,E,raw_arm)
@@ -121,15 +144,20 @@ def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STAC
                 b.path((x-5,5*sign),(x-3,5*sign),(x-3,3*sign))
             else:
                 b.path((x-5,5*sign),(x-5,4*sign),(x-3,4*sign))
-                b.belt(x-3,4*sign,{"turn":out,"in":inward,"straight":E}[pick])
-        batch_limit=max(1,min(3,int(215*2*groups/raw_total)))
+                if not serial or station+1==len(xs):
+                    b.belt(x-3,4*sign,{"turn":out,"in":inward,"straight":E}[pick])
         for first in range(0,groups,batch_limit):
             batch=xs[first:first+batch_limit]
             belt_y=sign*(17 if split_feeds else 18+first//batch_limit)
             request=raw_total*len(batch)/(2*groups)
+            if recessed:
+                c.inlet(raw,request,Pin(batch[0]-5,entry*sign,inward),request>110)
+                continue
             pos=batch[0]-7 if split_feeds else start
             direction=inward if split_feeds and first else E
             c.inlet(raw,request,Pin(pos,belt_y,direction),request>110)
+            if serial:
+                batch=batch[:1]
             for x in batch[:-1]:
                 b.path((pos,belt_y),(x-6,belt_y))
                 b.add("turbo-splitter",x-6,belt_y+(sign<0),E)
@@ -152,6 +180,9 @@ def fan(p,item,qty,*,groups=None,pitch=14,margin=.02,raw_arm=STACK,leaf_arm=STAC
     c.outlet(item,qty,Pin(end+1,0))
     from .board import move
     blocked=[move(p.pin.at(),p.pin.d,-1) for p in c.inputs]+[(-6,-3),(end+2,0)]
+    if open_core:
+        c.needs=[(q.recipe,q.rate,q.machines) for q in req]
+        return c
     stats=allocate(b,req,(start,-15,end,16),margin,blocked,seconds=1.5,gap=.001)
     c.details.update(allocation=stats["groups"],beacons=stats["count"])
     return c
@@ -180,7 +211,7 @@ def star_shape(p,item):
         return r,brick,leaf,extra
 
 
-def star(p,item,qty,*,groups=2,pitch=10,margin=.04,rim=0):
+def star(p,item,qty,*,groups=2,pitch=10,margin=.04,rim=0,paired_pickups=False,open_core=False):
     shape=star_shape(p,item)
     if not shape or not 0<qty<=115 or not 8<=pitch<=11:
         raise Infeasible("incompatible smelting cluster")
@@ -206,7 +237,9 @@ def star(p,item,qty,*,groups=2,pitch=10,margin=.04,rim=0):
         amount=work*REC[r]["inputs"][extra]/groups
         if amount>62:
             raise Infeasible("secondary feed")
+    subgroups=[]
     for i,x in enumerate(xs):
+        first=len(req)
         m=b.machine(x,0,r,building=p.building(r))
         req.append(Demand(r,float(work/groups),[m]))
         units=[]
@@ -230,6 +263,7 @@ def star(p,item,qty,*,groups=2,pitch=10,margin=.04,rim=0):
                     b.arm(x+dx,side*2,toward,BULK)
                     (upper if side<0 else lower).append(cx)
         req.append(Demand(furnace,float(smelt/groups),units))
+        subgroups.append(tuple(range(first,len(req))))
         if extra:
             b.arm(x,-2,S,BULK)
             entry=(-13,-10,-8)[rim]
@@ -241,11 +275,17 @@ def star(p,item,qty,*,groups=2,pitch=10,margin=.04,rim=0):
             b.tunnel((xs[i-1]+4,1),(x+3,1))
         else:
             b.belt(x+3,1)
+    if len(subgroups)>1:
+        c.details["flow_groups"]=subgroups
     for sign,points in ((-1,upper),(1,lower)):
         y=sign*7
         amount=raw_total*len(points)/(n*groups)
         if leaf and sign<0:
-            if groups>1:
+            if paired_pickups and len(points)==2 and amount<=120 and points[1]-points[0]<=RULES["belts"]["turbo"]["reach"]:
+                b.tunnel((points[0],y),(points[1],y))
+                c.inlet(raw,amount,Pin(points[0],y))
+                b.reserved.add((points[1]+1,y))
+            elif groups>1:
                 # Each short feed terminates before the next cast.
                 for x in points:
                     b.belt(x,y,E)
@@ -262,6 +302,9 @@ def star(p,item,qty,*,groups=2,pitch=10,margin=.04,rim=0):
     blocked=[move(t.pin.at(),t.pin.d,-1) for t in c.inputs]+[(xs[-1]+4,1)]
     for ps in c.fluids.values():
         blocked.extend((x,y-1) for x,y in ps)
+    if open_core:
+        c.needs=[(q.recipe,q.rate,q.machines) for q in req]
+        return c
     stats=allocate(b,req,(-6,-11 if leaf else -10,xs[-1]+7,11),margin,blocked,seconds=1,gap=.001)
     if rim==2:
         # Only internal towers are part of the core. The top and bottom sides

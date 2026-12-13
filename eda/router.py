@@ -87,7 +87,50 @@ def pipe_access(b):
     return access
 
 
-def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, seed=0, costs=None,turns=False,polish=0,express=0,lock=False,branch=False,legalize=False,pipe_passes=0):
+def flexible(b,pin,turns):
+    end=b.occ[pin.at()]
+    return bool(turns and end["name"].endswith("transport-belt") and end.get("direction",0)==pin.d)
+
+
+def approaches(b,links,width,height,*,turns):
+    """Reserve forced steps and enumerate legal predecessor tiles for each remaining inlet."""
+    fixed=set()
+    choices=[]
+    for link in links:
+        a,z=link.a,link.b
+        step=move(a.at(),a.d)
+        if step==z.at():
+            continue
+        fixed.add(step)
+        if flexible(b,z,turns):
+            choices.append((link,step))
+        else:
+            fixed.add(move(z.at(),z.d,-1))
+    options=[]
+    movable={p for anchors,_ in hand_pools(b) for p in anchors}
+    for link,step in choices:
+        z=link.b
+        incoming=[]
+        for offset in (0,4,12):
+            point=move(z.at(),(z.d+offset)%16,-1)
+            x,y=point
+            if point==step:
+                incoming=[]
+                break
+            if (0<=x<width and 0<=y<height and (point not in b.occ or point in movable)
+                  and point not in b.reserved and point not in fixed):
+                incoming.append(point)
+        else:
+            if not incoming:
+                raise RoutingError(f"no available approach {link}",sites=[z.at()],links=[link])
+            if len(incoming)==1:
+                fixed.add(incoming[0])
+            else:
+                options.append(tuple(incoming))
+    return fixed,tuple(options)
+
+
+def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, seed=0, costs=None,turns=False,polish=0,express=0,lock=False,branch=False,legalize=False,pipe_passes=0,fixed_hands=False,bend_price=0,preview=False,relax=False,early_bend=0,archive=0):
     cells=width*height
     def index(p):
         x,y=p
@@ -96,7 +139,7 @@ def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, se
         return y*width+x
     def point(k):
         return k%width,k//width
-    pools=list(hand_pools(b))
+    pools=[] if fixed_hands else list(hand_pools(b))
     mobile={p for anchors,slots in pools for p in anchors}
     blocked={index(p) for p in (set(b.occ)-mobile)|b.reserved}
     for x,y,axis,tier in b.jumps:
@@ -112,8 +155,7 @@ def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, se
         parts.append([1,len(terminals),*map(index,terminals)])
     for link in links:
         a,z=link.a,link.b
-        end=b.occ[z.at()]
-        flex=bool(turns and end["name"].endswith("transport-belt") and end.get("direction",0)==z.d)
+        flex=flexible(b,z,turns)
         if move(a.at(),a.d)!=z.at():
             for p in ((move(a.at(),a.d),) if flex else (move(a.at(),a.d),move(z.at(),z.d,-1))):
                 if index(p) in blocked:
@@ -129,7 +171,7 @@ def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, se
     masks=[(index((x,y)),wet.get(k,len(wet)+1)) for (x,y),k in pipe_access(b).items()
            if 0<=x<width and 0<=y<height]
     data.append([len(masks),*(v for mask in masks for v in mask)])
-    data.append([polish,int(lock),int(branch),int(legalize),pipe_passes])
+    data.append([polish,int(lock),int(branch),int(legalize),pipe_passes,bend_price,int(preview),int(relax),early_bend,archive])
     s="\n".join(" ".join(map(str,line)) for line in data)+"\n"
     try:
         r=subprocess.run([str(executable())],input=s.encode(),capture_output=True,timeout=45)
@@ -144,6 +186,10 @@ def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, se
         if isinstance(target,Link):
             raise RoutingError(f"no path {target} round {rest}",links=[target],sites=[target.a.at(),target.b.at()])
         raise RoutingError(f"no path {target} round {rest}",sites=fluids[target])
+    if code=="PROBE":
+        import json
+        used,hot=json.loads(rest)
+        return set(map(point,used)),set(map(point,hot))
     if code!="OK":
         import json
         nets,offenders=json.loads(rest)
@@ -152,6 +198,7 @@ def route(b: Board, width, height, links, fluids, *, rounds=60, compact=True, se
         raise RoutingError(f"conflicts {steps} at {positions} {bad}",sites=[p for p,layer in positions],
                            links=[name for name in bad if isinstance(name,Link)],conflicts=int(steps))
     b.tags["_routes"]=(width,height,[(i,parts[i],line) for i,line in enumerate(lines[1:]) if parts[i][0]==0])
+    b.tags["_fluid_routes"]=[(i,parts[i],line) for i,line in enumerate(lines[1:]) if parts[i][0]==1]
     movable={pt:b.occ.pop(pt) for pt in mobile}
     summary=[]
     for name,line in zip(names,lines[1:],strict=True):

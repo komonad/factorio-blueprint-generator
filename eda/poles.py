@@ -12,12 +12,17 @@ class Grid:
     pole: str="substation"
     quality: str="normal"
     aligned: bool=False
+    adaptive: bool=False
 
     def __post_init__(self):
         if self.pole not in POLES or self.quality not in POLES[self.pole]:
             raise ValueError(f"unknown power equipment {self.pole} @ {self.quality}")
         if type(self.aligned) is not bool:
             raise ValueError("power.aligned must be true or false")
+        if type(self.adaptive) is not bool:
+            raise ValueError("power.adaptive must be true or false")
+        if self.adaptive:
+            object.__setattr__(self,"aligned",True)
         data=POLES[self.pole][self.quality]
         for key,value in data.items():
             object.__setattr__(self,key,value)
@@ -27,8 +32,14 @@ class Grid:
 
     @classmethod
     def parse(cls,options):
-        if not isinstance(options,dict) or set(options)-{"pole","quality","aligned"}:
-            raise ValueError("power accepts pole, quality and aligned")
+        if not isinstance(options,dict) or set(options)-{"pole","quality","aligned","alignment"}:
+            raise ValueError("power accepts pole, quality and alignment")
+        options=dict(options)
+        if "alignment" in options:
+            mode=options.pop("alignment")
+            if mode not in ("free","adaptive","strict") or "aligned" in options:
+                raise ValueError("use one power alignment mode: free, adaptive or strict")
+            options.update(aligned=mode=="strict",adaptive=mode=="adaptive")
         return cls(**options)
 
     @classmethod
@@ -51,7 +62,8 @@ class Grid:
 
     def summary(self):
         return dict(pole=self.pole,quality=self.quality,aligned=self.aligned,
-                    supply=int(2*self.supply),reach=self.reach,size=self.size)
+                    supply=int(2*self.supply),reach=self.reach,size=self.size,
+                    alignment="adaptive" if self.adaptive else "strict" if self.aligned else "free")
 
 
 DEFAULT=Grid()

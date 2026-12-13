@@ -14,13 +14,14 @@
     "steel-plate": 6
   },
   "power": {"pole": "substation", "quality": "normal"},
-  "constraints": {"minimum_input_belts": true},
+  "constraints": {"minimum_input_belts": true, "construction": "connected"},
   "optimize": [
-    {"area": 0.04}, {"interface_width": 0.04},
-    {"belt_entities": 0.025}, "underground_ends", "arms", "direct", "pipe_entities", "cost"
+    {"area": 0.02}, {"interface_width": 0.02},
+    {"belt_entities": 0.025}, "largest_void", "splitters", "underground_ends", "arms", "direct", "pipe_entities", "cost"
   ],
   "attempts": 24,
   "keep": 3,
   "warmup": 665,
+  "sample": 35,
   "seconds": 120
 }

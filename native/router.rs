@@ -7,10 +7,10 @@ use std::io::{self,Read};
 use std::fmt::Write;
 const INF: i32 = 100_000_000;
 
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 struct Edge { from: usize, to: usize, kind: usize }
-#[derive(Default)]
-struct Route { edges: Vec<Edge>, resources: Vec<usize> }
+#[derive(Default,Clone)]
+struct Route { edges: Vec<Edge>, resources: Vec<usize>, bends:usize }
 enum Net { Belt(usize,usize,usize,usize), Pipe(Vec<usize>) }
 
 #[derive(Default,Clone,Copy)]
@@ -20,8 +20,106 @@ struct Grid {
     w:usize, n:usize, slots:Vec<Slot>, weight:i32, fixed:Vec<usize>, wet:Vec<usize>,
     tree:Vec<bool>, local:Vec<bool>, dist:Vec<i32>, back:Vec<(usize,usize)>,
     queue:BinaryHeap<Reverse<(i32,i32,usize)>>, touched:Vec<usize>,
-    compact:bool, polish:i32, hardware:i32,
+    compact:bool, polish:i32, hardware:i32, bend:i32,
     guards:Vec<usize>, driver:usize, branch:bool, bounds:Vec<i32>, fringe:Vec<usize>
+}
+
+impl Route {
+    fn count_bends(&mut self, start:usize,finish:usize) {
+        let mut heading=start;
+        self.bends=0;
+        for edge in &self.edges {
+            let next=if edge.kind<4 {edge.kind} else {(edge.kind-4)%9};
+            self.bends+=usize::from(next!=heading);
+            heading=next;
+        }
+        self.bends+=usize::from(heading!=finish%4);
+    }
+    fn simple(&self)->bool {
+        let mut used=HashSet::with_capacity(self.resources.len());
+        self.resources.iter().all(|p|used.insert(*p))
+    }
+}
+
+/// Search previously negotiated paths for a compatible set. A physical resource
+/// occupied by two routes forces at least one of its owners to change paths.
+struct Archive {
+    paths: Vec<Vec<Route>>,
+    limit: usize,
+}
+
+impl Archive {
+    fn remember(&mut self, routes: &[Route]) {
+        for (pool, route) in self.paths.iter_mut().zip(routes) {
+            if pool.iter().rev().any(|path|path.edges == route.edges) || !route.simple() {
+                continue;
+            }
+            if pool.len() == self.limit {
+                pool.remove(0);
+            }
+            pool.push(route.clone());
+        }
+    }
+
+    fn combine(&self, grid: &mut Grid, routes: &mut [Route], hands: &[usize], budget: usize) -> bool {
+        let mut fixed = vec![false; grid.slots.len()];
+        for &p in hands {
+            fixed[p] = true;
+        }
+        let mut conflicts: Vec<usize> = grid.slots.iter().enumerate()
+            .filter_map(|(p,s)| (s.usage>1).then_some(p)).collect();
+        let mut remaining=budget;
+        let mut bound=vec![false;routes.len()];
+        self.branch(&mut grid.slots, routes, &mut conflicts, &mut fixed, &mut bound, &mut remaining, 0)
+    }
+
+    fn branch(&self, slots: &mut [Slot], routes: &mut [Route], dirty: &mut Vec<usize>,
+              fixed: &mut [bool], bound: &mut [bool], remaining: &mut usize, depth: usize) -> bool {
+        let Some(key) = dirty.iter().rev().copied().find(|&p|slots[p].usage>1) else {
+            return true;
+        };
+        if *remaining==0 || depth>=48 { return false; }
+        *remaining-=1;
+        let mut options=Vec::new();
+        for (i,path) in routes.iter().enumerate() {
+            if bound[i] || !path.resources.contains(&key) { continue; }
+            for &p in &path.resources { slots[p].usage-=1; }
+            for (j,candidate) in self.paths[i].iter().enumerate().rev() {
+                let mut cost=0;
+                for &p in &candidate.resources {
+                    if p==key || fixed[p] { cost=usize::MAX; break; }
+                    cost+=usize::from(slots[p].usage>0);
+                }
+                if cost<usize::MAX {
+                    options.push((cost,candidate.edges.len(),i,j));
+                }
+            }
+            for &p in &path.resources { slots[p].usage+=1; }
+        }
+        options.sort_unstable();
+        let mark=dirty.len();
+        for (_,_,i,j) in options {
+            if *remaining==0 { break; }
+            let old=std::mem::replace(&mut routes[i],self.paths[i][j].clone());
+            for &p in &old.resources { slots[p].usage-=1; }
+            bound[i]=true;
+            for &p in &routes[i].resources {
+                fixed[p]=true;
+                slots[p].usage+=1;
+                if slots[p].usage>1 { dirty.push(p); }
+            }
+            if self.branch(slots,routes,dirty,fixed,bound,remaining,depth+1) { return true; }
+            dirty.truncate(mark);
+            for &p in &routes[i].resources {
+                slots[p].usage-=1;
+                fixed[p]=false;
+            }
+            bound[i]=false;
+            for &p in &old.resources { slots[p].usage+=1; }
+            routes[i]=old;
+        }
+        false
+    }
 }
 
 impl Grid {
@@ -29,7 +127,7 @@ impl Grid {
         let n=w*h;
         Self{w,n,slots:vec![Slot::default();n*9],weight:0,fixed:vec![0;n],wet:vec![0;n],
             tree:vec![false;n],local:vec![false;n*5],dist:vec![INF;4*n],
-            back:vec![(0,0);4*n],queue:BinaryHeap::new(),touched:vec![],compact,polish:0,hardware:0,
+            back:vec![(0,0);4*n],queue:BinaryHeap::new(),touched:vec![],compact,polish:0,hardware:0,bend:0,
             guards:vec![0;n],driver:0,branch:false,bounds:vec![INF;n],fringe:vec![]}
     }
 
@@ -92,6 +190,7 @@ impl Grid {
                     cur=prev;
                 }
                 route.edges.reverse();
+                route.count_bends(d,end_d);
                 for e in &route.edges{ self.resources(*e,&mut route.resources); }
                 return Some(route);
             }
@@ -102,24 +201,33 @@ impl Grid {
             for turn in [0,1,3] {
                 let nd=(dir+turn)%4;
                 if q==goal && nd!=end_d {continue;}
-                let cost=if self.hardware>0 {11+i32::from(turn!=0)} else if turn==0 {10} else {16};
-                self.push(q*4+nd,i,nd,v+price+cost,h);
+                let cost=if self.hardware>0 {11+(1+self.bend)*i32::from(turn!=0)} else if turn==0 {10} else {16+self.bend};
+                let exit=if flex && self.step(q,nd)==Some(finish) && nd!=end_d {self.bend} else {0};
+                self.push(q*4+nd,i,nd,v+price+cost+exit,h);
             }
             if q==goal {continue;}
             for blue in 0..=usize::from(express){
             let layer=(1+dir%2+6*blue)*self.n;
             let mut penalty=self.price(layer+q);
             let mut r=q;
+            let mut occupied=false;
             for len in 1..=if blue==0{11}else{9} {
+                // A tunnel in the fixed-layout pass needs a surface obstruction
+                // strictly between its mouths. Movable crossings are audited again
+                // after all simultaneous path exchanges.
+                if len>1 && (self.slots[r].blocked || self.slots[r].usage>0) {
+                    occupied=true;
+                }
                 let Some(s)=self.step(r,dir) else {break};
                 r=s;
                 let usage=self.price(layer+r);
                 if usage>=INF || penalty>=INF {break;}
                 penalty+=usage;
-                if len<2 || self.price(r)>=INF || (r==goal && dir!=end_d) {continue;}
+                if len<2 || (self.hardware>0 && !occupied) || self.price(r)>=INF || (r==goal && dir!=end_d) {continue;}
                 let edge=if self.hardware>0 {self.hardware+len+1} else if self.polish>0 {self.polish+10*(len+1)} else if self.compact {32+5*len} else {69+6*len};
-                let extra=if self.hardware>0 {0} else {12*blue as i32};
-                self.push(r*4+dir,i,4+dir+9*blue,v+price+edge+penalty+self.price(r)+extra,self.distance(r,goal)*step_cost);
+                let extra=if self.hardware>0 {self.bend*(5-len).max(0)/4} else {12*blue as i32};
+                let exit=if flex && self.step(r,dir)==Some(finish) && dir!=end_d {self.bend} else {0};
+                self.push(r*4+dir,i,4+dir+9*blue,v+price+edge+penalty+self.price(r)+extra+exit,self.distance(r,goal)*step_cost);
             }
             }
         }
@@ -163,6 +271,7 @@ impl Grid {
         for slot in &mut self.slots {slot.history=0;}
         for &p in protected {self.slots[p].history=INF;}
         let width=self.w;
+        let bend=self.bend as usize;
         let score=|r:&Route| {
             let mut units=0;
             let mut length=0;
@@ -173,7 +282,7 @@ impl Grid {
                 pairs+=underground;
                 length+=1+(e.from%width).abs_diff(e.to%width)+(e.from/width).abs_diff(e.to/width);
             }
-            (length+4*units+3*pairs,units,length)
+            (length+4*units+3*pairs+bend*r.bends/3,units,length)
         };
         let mut order:Vec<usize>=nets.iter().enumerate().filter_map(|(k,v)|
             if matches!(v,Net::Pipe(_)){Some(k)}else{None}).collect();
@@ -207,9 +316,10 @@ impl Grid {
     // Each frontier is sampled with all other nets temporarily fixed. The multiple-choice
     // knapsack shares one tunnel budget between the nets. Exclusion cuts keep replacements
     // from claiming the same new resource, even when the contested tile is below ground.
-    fn minimize_hardware(&mut self, nets:&[Net], routes:&mut [Route], tax:i32, rounds:usize, cap:usize) {
+    fn minimize_hardware(&mut self, nets:&[Net], routes:&mut [Route], tax:i32, rounds:usize, cap:usize,exchanges:usize) {
         self.weight=INF;
         let w=self.w;
+        let bend=self.bend;
         let score=|r:&Route| {
             let mut pairs=0;
             let mut length=0;
@@ -217,8 +327,15 @@ impl Grid {
                 length+=(1+(e.from%w).abs_diff(e.to%w)+(e.from/w).abs_diff(e.to/w)) as i32;
                 pairs+=usize::from(e.kind>=4);
             }
-            (10*(r.edges.len()-pairs) as i32 + tax*pairs as i32 + length, pairs)
+            let turns=r.bends;
+            let short=r.edges.iter().filter(|e|e.kind>=4)
+                .map(|e|5_i32.saturating_sub(((e.from%w).abs_diff(e.to%w)+(e.from/w).abs_diff(e.to/w)) as i32).max(0))
+                .sum::<i32>();
+            (10*(r.edges.len()-pairs) as i32 + tax*pairs as i32 + length+bend*turns as i32+bend*short/4, pairs)
         };
+        for (r,n) in routes.iter_mut().zip(nets) {
+            if let Net::Belt(_,d,_,end)=*n {r.count_bends(d,end);}
+        }
         let limit=routes.iter().map(|r|score(r).1).sum::<usize>()+cap;
         for round in 0..rounds {
             let mut menus=Vec::new();
@@ -307,6 +424,71 @@ impl Grid {
             debug_assert!(routes.iter().map(|r|score(r).0).sum::<i32>()<=before);
             if !changed {break;}
         }
+        // A candidate shortcut may displace a few complete routes. Commit only
+        // if all displaced endpoints reconnect within the shared tunnel budget.
+        if exchanges==0 {return;}
+        self.hardware=tax;
+        let mut owner=vec![usize::MAX;self.slots.len()];
+        let mut pairs=routes.iter().map(|r|score(r).1).sum::<usize>();
+        for (i,r) in routes.iter().enumerate() {
+            for &p in &r.resources {owner[p]=i;}
+        }
+        for pass in 0..exchanges {
+            let mut order:Vec<_>=(0..nets.len()).collect();
+            order.sort_by_key(|&i|Reverse((routes[i].bends,score(&routes[i]).0)));
+            for i in order {
+                let Net::Belt(a,b,c,d)=nets[i] else{continue;};
+                let old=&routes[i];
+                if old.edges.len()<3 {continue;}
+                self.weight=[12,5,22,3][pass%4];
+                for &p in &old.resources {self.slots[p].usage-=1;}
+                let path=self.belt(a,b,c,d);
+                self.weight=INF;
+                for &p in &old.resources {self.slots[p].usage+=1;}
+                let Some(path)=path else {continue;};
+                if !path.simple() || score(&path).0>=score(old).0 {continue;}
+                let mut hit:Vec<usize>=path.resources.iter().map(|&p|owner[p])
+                    .filter(|&j|j!=i && j!=usize::MAX).collect();
+                hit.sort_unstable(); hit.dedup();
+                if hit.len()>3 {continue;}
+                hit.sort_by_key(|&j|Reverse(score(&routes[j]).0));
+                if pass%2==1 {hit.reverse();}
+                let mut active=vec![i];
+                active.extend(hit);
+                let mut new=vec![path];
+                let mut previous=0;
+                let mut balance=pairs;
+                for &j in &active {
+                    let (v,n)=score(&routes[j]);
+                    previous+=v;
+                    balance-=n;
+                    for &p in &routes[j].resources {self.slots[p].usage-=1;}
+                }
+                for &p in &new[0].resources {self.slots[p].usage+=1;}
+                for &j in &active[1..] {
+                    let Net::Belt(a,b,c,d)=nets[j] else{break;};
+                    let Some(replacement)=self.belt(a,b,c,d) else{break;};
+                    if !replacement.simple() {break;}
+                    for &p in &replacement.resources {self.slots[p].usage+=1;}
+                    new.push(replacement);
+                }
+                let after=new.iter().map(|r|score(r).0).sum::<i32>();
+                balance+=new.iter().map(|r|score(r).1).sum::<usize>();
+                if new.len()==active.len() && after<previous && balance<=limit {
+                    pairs=balance;
+                    for &j in &active {
+                        for &p in &routes[j].resources {owner[p]=usize::MAX;}
+                    }
+                    for (j,route) in active.into_iter().zip(new) {
+                        for &p in &route.resources {owner[p]=j;}
+                        routes[j]=route;
+                    }
+                } else {
+                    for route in new {for p in route.resources {self.slots[p].usage-=1;}}
+                    for j in active {for &p in &routes[j].resources {self.slots[p].usage+=1;}}
+                }
+            }
+        }
     }
     // A normal pipe owns the four tile seams. A ground fitting connects only axially.
     #[inline]
@@ -352,30 +534,193 @@ impl Grid {
     fn heuristic(&self,p:usize,goal:usize)->i32{
         if self.tree[p]{0}else if self.branch {self.bounds[p]*7} else {self.distance(p,goal)*8}
     }
-    fn pipe_path(&mut self,start:usize,goal:usize,net:usize)->Option<Vec<Edge>>{
+    // Preserve unopposed branches when the last few bottlenecks are in a
+    // fluid tree. A jump needs a live surface socket at each open end.
+    fn reconnect(&mut self, terms:&[usize], net:usize, prior:&Route, radius:i32) -> Option<Route> {
+        let mut marks=HashSet::new();
+        let mut hot=Vec::new();
+        for &p in &prior.resources {
+            if self.slots[p].usage>0 || !marks.insert(p) {
+                hot.push(p%self.n);
+            }
+        }
+        if hot.is_empty() { return None; }
+        let mut normal=vec![false;self.n];
+        for &p in terms { normal[p]=true; }
+        let mut edges=Vec::new();
+        let mut cells=Vec::new();
+        for &e in &prior.edges {
+            if e.kind!=8 {continue;}
+            cells.clear();
+            self.resources(e,&mut cells);
+            if !normal[e.from] && cells.iter().all(|&p|self.slots[p].usage==0)
+                && hot.iter().all(|&q|self.distance(e.from,q)>radius) {
+                normal[e.from]=true;
+                edges.push(e);
+            }
+        }
+        marks.clear();
+        for &e in &prior.edges {
+            if e.kind<9 {continue;}
+            let d=e.kind-9;
+            let a=self.step(e.from,d^2)?;
+            let z=self.step(e.to,d)?;
+            if !normal[a] || !normal[z] || normal[e.from] || normal[e.to] {continue;}
+            cells.clear();
+            self.resources(e,&mut cells);
+            if cells.iter().any(|&p| self.slots[p].usage>0 || marks.contains(&p))
+                || hot.iter().any(|&q| self.distance(e.from,q).min(self.distance(e.to,q))<=radius) {continue;}
+            marks.extend(cells.iter().copied());
+            edges.push(e);
+        }
+        let mut last=0;
+        // Connecting any outside terminal component to the root consumes
+        // at least one component, bounding the number of shortest path runs.
+        for _ in 0..=terms.len() {
+            let mut graph=vec![0usize;self.n];
+            let mut portals=std::collections::HashMap::<usize,Vec<usize>>::new();
+            let mut resources=Vec::new();
+            for &e in &edges {
+                self.resources(e,&mut resources);
+                if e.kind==8 {
+                    normal[e.from]=true;
+                } else {
+                    let a=self.step(e.from,(e.kind-9)^2)?;
+                    let z=self.step(e.to,e.kind-9)?;
+                    portals.entry(a).or_default().push(z);
+                    portals.entry(z).or_default().push(a);
+                }
+            }
+            let mut tree=Vec::new();
+            let mut others=Vec::new();
+            let mut count=0;
+            for &p in terms {
+                if graph[p]!=0 {continue;}
+                count+=1;
+                let queue=if count==1 {&mut tree}else{&mut others};
+                let mut idx=queue.len();
+                queue.push(p);
+                graph[p]=count;
+                while idx<queue.len() {
+                    let q=queue[idx];
+                    idx+=1;
+                    let near=(0..4).filter_map(|d|self.step(q,d));
+                    for v in near.chain(portals.get(&q).into_iter().flatten().copied()) {
+                        if normal[v] && graph[v]==0 {
+                            graph[v]=count;
+                            queue.push(v);
+                        }
+                    }
+                }
+            }
+            if count==1 {
+                edges.retain(|e| {
+                    let socket=if e.kind==8 {e.from} else {self.step(e.from,(e.kind-9)^2).unwrap()};
+                    graph[socket]==1
+                });
+                resources.clear();
+                for &e in &edges {self.resources(e,&mut resources);}
+                resources.sort_unstable();
+                let cut=resources.partition_point(|&k|k<5*self.n);
+                let mut seams=resources.split_off(cut);
+                seams.dedup();
+                resources.extend(seams);
+                let answer=Route{edges,resources,bends:prior.bends};
+                return answer.simple().then_some(answer);
+            }
+            if last!=0 && count>=last {return None;}
+            last=count;
+            for &p in &tree {self.tree[p]=true;}
+            for &p in &resources {if p<5*self.n {self.local[p]=true;}}
+            let link=self.pipe_search(&others,None,net);
+            for &p in &tree {self.tree[p]=false;}
+            for &p in &resources {if p<5*self.n {self.local[p]=false;}}
+            let (path,_)=link?;
+            edges.extend(path);
+        }
+        None
+    }
+
+    // A path with a surface pipe on one of its tunnel mouths has two
+    // incompatible edges. Every feasible path omits at least one of them.
+    fn pipe_collision(&self, path:&[Edge]) -> Option<[(usize,usize);2]> {
+        let mut owner=std::collections::HashMap::new();
+        let mut cells=Vec::new();
+        for &edge in path {
+            let id=(edge.from.min(edge.to),edge.from.max(edge.to));
+            cells.clear();
+            self.resources(edge,&mut cells);
+            for &p in &cells {
+                if p>=5*self.n {continue;}
+                if let Some(other)=owner.insert(p,id) {
+                    return Some(if id.0==id.1 {[other,id]}else{[id,other]});
+                }
+            }
+        }
+        None
+    }
+
+    fn pipe_search(&mut self, starts:&[usize], goal:Option<usize>, net:usize)->Option<(Vec<Edge>,usize)>{
+        let initial=self.pipe_path(starts,goal,net,&[])?;
+        if self.weight!=INF {return Some(initial);}
+        let Some(pair)=self.pipe_collision(&initial.0) else {return Some(initial);};
+        let mut pending=std::collections::VecDeque::from(pair.map(|edge|vec![edge]));
+        for _ in 0..12 {
+            let Some(bans)=pending.pop_front() else {break};
+            let Some(trial)=self.pipe_path(starts,goal,net,&bans) else {continue};
+            let Some(conflict)=self.pipe_collision(&trial.0) else {return Some(trial);};
+            for edge in conflict {
+                let mut more=bans.clone();
+                more.push(edge);
+                pending.push_back(more);
+            }
+        }
+        None
+    }
+
+    fn pipe_path(&mut self, starts:&[usize], goal:Option<usize>, net:usize,
+                 bans:&[(usize,usize)])->Option<(Vec<Edge>,usize)>{
+        // Use heading states during finishing. Congestion negotiation can use
+        // one state per tile because its fluid cost is direction independent.
+        let stride=if self.bend>0 {4}else{1};
         self.reset();
-        self.push(start,start,0,0,0);
-        while let Some(Reverse((_,neg,i)))=self.queue.pop(){
+        for &start in starts {
+            let origin=start*stride;
+            self.push(origin,origin,0,0,0);
+        }
+        while let Some(Reverse((_,neg,key)))=self.queue.pop(){
             let v=-neg;
-            if self.dist[i]!=v {continue;}
+            if self.dist[key]!=v {continue;}
+            let i=key/stride;
             if self.tree[i] {
-                let mut cur=i;
+                let mut cur=key;
                 let mut path=Vec::new();
-                while cur!=start {
+                let mut bends=0;
+                let mut axis=None;
+                while self.back[cur].0!=cur {
                     let (prev,kind)=self.back[cur];
-                    if !self.tree[cur] && self.fixed[cur]==0 {path.push(Edge{from:cur,to:cur,kind:8});}
+                    let here=cur/stride;
+                    let there=prev/stride;
+                    let horizontal=here/self.w==there/self.w;
+                    bends+=usize::from(axis.is_some_and(|a|a!=horizontal));
+                    axis=Some(horizontal);
+                    if !self.tree[here] && self.fixed[here]==0 {path.push(Edge{from:here,to:here,kind:8});}
                     if kind>=9 {
                         let d=kind-9;
-                        path.push(Edge{from:self.step(prev,d).unwrap(),to:self.step(cur,d^2).unwrap(),kind});
+                        path.push(Edge{from:self.step(there,d).unwrap(),to:self.step(here,d^2).unwrap(),kind});
                     }
                     cur=prev;
                 }
-                return Some(path);
+                return Some((path,bends));
             }
             for d in 0..4{
                 let Some(a)=self.step(i,d) else{continue};
-                let h=self.heuristic(a,goal);
-                self.push(a,i,8,v+10+self.wet_price(a,net),h);
+                let h=goal.map_or(0,|q|self.heuristic(a,q));
+                let heading=d%stride;
+                let turn=self.bend*i32::from(self.back[key].0!=key && key%stride!=heading);
+                if !bans.contains(&(a,a)) {
+                    self.push(a*stride+heading,key,8,v+10+turn+self.wet_price(a,net),h);
+                }
                 if self.price(a)>=INF {continue;}
                 let layer=(3+d%2)*self.n;
                 let mut cost=self.price(layer+a);
@@ -388,10 +733,12 @@ impl Grid {
                     cost+=price;
                     if len<2 || self.price(r)>=INF {continue;}
                     let Some(s)=self.step(r,d) else{break};
+                    if bans.contains(&(s,s)) || bans.contains(&(a.min(r),a.max(r))) {continue;}
                     let price=self.wet_price(s,net);
                     if price>=INF {continue;}
-                    let h=self.heuristic(s,goal);
-                    self.push(s,i,9+d,v+31+5*len+price+cost+self.price(a)+self.price(r),h);
+                    let h=goal.map_or(0,|q|self.heuristic(s,q));
+                    let short=(5-len).max(0)*self.bend/4;
+                    self.push(s*stride+heading,key,9+d,v+31+5*len+turn+short+price+cost+self.price(a)+self.price(r),h);
                 }
             }
         }
@@ -425,7 +772,8 @@ impl Grid {
             }
             let start=pending.swap_remove(best.1);
             if self.tree[start]{continue;}
-            let Some(path)=self.pipe_path(start,best.2,net) else {ok=false;break};
+            let Some((path,bends))=self.pipe_search(&[start],Some(best.2),net) else {ok=false;break};
+            route.bends+=bends;
             self.tree[start]=true;
             tree.push(start);
             for edge in path {
@@ -537,19 +885,36 @@ fn main(){
                 g.slots[k].usage=1;
             }
         }
-        g.minimize_hardware(&nets,&mut routes,price as i32,passes,allowance);
+        g.bend=it.next().map_or(0,|v|v.parse::<i32>().unwrap());
+        let exchanges=it.next().map_or(0,|v|v.parse::<usize>().unwrap());
+        g.minimize_hardware(&nets,&mut routes,price as i32,passes,allowance,exchanges);
         for path in routes {
             for e in path.edges {print!("{} {} {} ",e.kind,e.from,e.to);}
             println!();
         }
         return;
     }
+    let bend=it.next().map_or(0,|v|v.parse::<i32>().unwrap());
+    let preview=it.next().is_some_and(|s|s=="1");
+    let relax=it.next().is_some_and(|s|s=="1");
+    let early_bend=it.next().map_or(0,|v|v.parse::<i32>().unwrap());
+    let limit=it.next().map_or(0,|v|v.parse::<usize>().unwrap().min(64));
+    let mut archive=Archive{paths:vec![Vec::new();nets.len()],limit};
+    let mut best_nets=Vec::new();
+    let adjustments:Vec<_>=protected.iter().map(|&p|(p,g.slots[p].history)).collect();
     let mut order:Vec<usize>=(0..nets.len()).collect();
     let mut best=usize::MAX;
     let mut conflicts=Vec::new();
     let mut random=seed as u64+1664525;
     let mut misses=HashSet::new();
     for round in 0..rounds{
+        // Initial site prices guide the first paths. Release part of that
+        // preference as the negotiation stalls, retaining congestion history.
+        if relax && round>0 && (round==rounds/3 || round==rounds*2/3) {
+            for &(p,initial) in &adjustments {
+                g.slots[p].history-=initial/3;
+            }
+        }
         g.weight=if round==0 {0} else {20+round.min(20) as i32*6};
         if round>0 {
             for j in 1..order.len(){
@@ -561,8 +926,8 @@ fn main(){
             if round>0 && !misses.contains(&i) && round%12!=0 {continue;}
             for &p in &routes[i].resources {g.slots[p].usage-=1;}
             let path=match &nets[i] {
-                Net::Belt(a,b,c,d)=>g.belt(*a,*b,*c,*d),
-                Net::Pipe(ps)=>g.pipes(ps,i+1)
+                Net::Belt(a,b,c,d)=>{g.bend=early_bend;g.belt(*a,*b,*c,*d)},
+                Net::Pipe(ps)=>{g.bend=0;g.pipes(ps,i+1)}
             };
             let Some(path)=path else{
                 // A different tree root can make a previously connected fluid tree
@@ -592,8 +957,14 @@ fn main(){
                 if !routes[i].resources.iter().any(|&p|g.slots[p].usage>1){continue;}
                 for &p in &routes[i].resources {g.slots[p].usage-=1;}
                 let path=match &nets[i]{
-                    Net::Belt(a,b,c,d)=>g.belt(*a,*b,*c,*d),
-                    Net::Pipe(ps)=>g.pipes(ps,i+1)
+                    Net::Belt(a,b,c,d)=>{g.bend=early_bend;g.belt(*a,*b,*c,*d)},
+                    Net::Pipe(ps)=>{
+                        g.bend=0;
+                        let attempt=g.pipes(ps,i+1);
+                        if limit>0 && attempt.as_ref().is_none_or(|q|!q.simple()) {
+                            g.reconnect(ps,i+1,&routes[i],((round/6)%4) as i32)
+                        } else {attempt}
+                    }
                 };
                 if let Some(candidate)=path{
                     if candidate.resources.iter().all(|&p|g.slots[p].usage==0) &&
@@ -612,7 +983,26 @@ fn main(){
                 s.history+=(s.usage-1)*(12+(round/4).min(20) as i32);
             }
         }
+        if limit>0 && count>0 && !preview {
+            archive.remember(&routes);
+            if count<=20 && (round%12==11 || round+1==rounds) {
+                let budget=if round+1==rounds {6000} else {160};
+                if archive.combine(&mut g,&mut routes,&held,budget) {
+                    assert!(g.slots.iter().all(|slot|slot.usage<=1));
+                    count=0;
+                }
+            }
+        }
+        if preview && (count==0 || round+1==rounds) {
+            let used:Vec<_>=g.slots[..g.n].iter().enumerate()
+                .filter_map(|(p,s)|(s.usage>0).then_some(p)).collect();
+            let hot:Vec<_>=g.slots.iter().enumerate()
+                .filter_map(|(p,s)|(s.usage>1).then_some(p%g.n)).collect();
+            println!("PROBE {} [{:?},{:?}]",round+1,used,hot);
+            return;
+        }
         if count==0 {
+            g.bend=bend;
             if tax>0 {g.tidy(&nets,&mut routes,&protected,tax);}
             if polish_pipes>0 {g.polish_pipes(&nets,&mut routes,&protected,polish_pipes);}
             let mut buf=String::new();
@@ -624,6 +1014,8 @@ fn main(){
             print!("{}",buf);return;
         }
         if count<best {
+            best_nets=routes.iter().enumerate().filter_map(|(i,r)|
+                r.resources.iter().any(|&p|g.slots[p].usage>1).then_some(i)).collect();
             best=count;
             conflicts=g.slots.iter().enumerate().filter_map(|(i,s)|if s.usage>1 {Some(i)} else {None}).collect();
         }
@@ -631,7 +1023,42 @@ fn main(){
             if r.resources.iter().any(|&p|g.slots[p].usage>1) {misses.insert(i);}
         }
     }
-    let mut bad:Vec<_>=misses.into_iter().collect();
-    bad.sort();
-    println!("CONFLICT {} [{:?},{:?}]",best,bad,conflicts);
+    println!("CONFLICT {} [{:?},{:?}]",best,best_nets,conflicts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_path_can_detour_around_its_own_mouth() {
+        let mut g=Grid::new(6,6,true);
+        g.weight=INF;
+        let field=["~#~.#A","#...~.","#....#",".#.~~.","#.B.#.","~###~#"];
+        for (p,cell) in field.concat().bytes().enumerate() {
+            g.slots[p].blocked=matches!(cell,b'#'|b'A'|b'B');
+            if cell==b'~' {g.wet[p]=2;}
+            if matches!(cell,b'A'|b'B') {g.fixed[p]=1;}
+        }
+        g.tree[26]=true;
+        let initial=g.pipe_path(&[5],Some(26),1,&[]).unwrap().0;
+        assert!(g.pipe_collision(&initial).is_some());
+        let fixed=g.pipe_search(&[5],Some(26),1).unwrap().0;
+        assert!(g.pipe_collision(&fixed).is_none());
+        assert!(fixed.iter().any(|e|e.kind>=9));
+        g.slots[13].blocked=true;
+        assert!(g.pipe_search(&[5],Some(26),1).is_none());
+    }
+
+    #[test]
+    fn fluid_seams_are_shared_but_parallel_tunnels_conflict() {
+        let g=Grid::new(8,6,true);
+        let pipe=|p|Edge{from:p,to:p,kind:8};
+        assert!(g.pipe_collision(&[pipe(9),pipe(10)]).is_none());
+        let horizontal=Edge{from:9,to:13,kind:10};
+        let vertical=Edge{from:3,to:27,kind:11};
+        assert!(g.pipe_collision(&[horizontal,vertical]).is_none());
+        let overlap=Edge{from:14,to:10,kind:12};
+        assert!(g.pipe_collision(&[horizontal,overlap]).is_some());
+    }
 }

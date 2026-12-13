@@ -1229,6 +1229,14 @@
     "express": {
       "speed": 0.09375,
       "reach": 9
+    },
+    "fast": {
+      "speed": 0.0625,
+      "reach": 7
+    },
+    "basic": {
+      "speed": 0.03125,
+      "reach": 5
     }
   }
 }

@@ -23,6 +23,35 @@ struct Floor {
     exchange:f64,
     pins:Vec<Pin>,
     movable:Vec<Vec<usize>>,
+    spines:f64,
+    banks:Vec<Vec<usize>>,
+}
+
+// A bounding box gives the same value for a concentrated bus and scattered taps.
+// Prim's tree approximates branches and rewards consecutive collinear terminals.
+fn tree_cost(terminals:&[(usize,i32,i32)], pos:&[(i32,i32)], raw:bool)->i32 {
+    let n=terminals.len();
+    let mut pending=Vec::with_capacity(n);
+    let mut left=i32::MAX;
+    for &(i,dx,dy) in terminals {
+        let (x,y)=(pos[i].0+dx,pos[i].1+dy);
+        pending.push((x,y,i32::MAX));
+        left=left.min(x);
+    }
+    let mut cost=if raw {left}else{0};
+    let mut current=0;
+    while pending.len()>1 {
+        let (x,y,_)=pending.swap_remove(current);
+        let mut minimum=i32::MAX;
+        for (j,(u,v,dist)) in pending.iter_mut().enumerate(){
+            let dx=(x-*u).abs();
+            let dy=(y-*v).abs();
+            *dist=(*dist).min(dx+dy+3*i32::from(dx>0 && dy>0));
+            if *dist<minimum{minimum=*dist;current=j;}
+        }
+        cost+=minimum;
+    }
+    cost
 }
 
 impl Floor {
@@ -103,6 +132,26 @@ impl Floor {
                     else {(r-l+v-u) as f64*1.7};
             }
         }
+        if self.spines>0. {
+            for (j,pins) in self.fluids.iter().enumerate(){
+                wire+=self.spines*tree_cost(pins,&self.pos,self.raw[j]) as f64;
+            }
+            let mut rows=Vec::new();
+            for bank in &self.banks {
+                if bank.len()<2 {continue;}
+                rows.clear();
+                for &i in bank{
+                    rows.push(self.pos[self.nets[i].to].1+self.pins[i].y);
+                }
+                rows.sort_unstable();
+                let mut cost=0;
+                for j in 0..rows.len()/2{
+                    let k=rows.len()-1-j;
+                    cost+=(rows[k]-rows[j]-(k-j) as i32).max(0);
+                }
+                wire+=self.spines*cost as f64;
+            }
+        }
         (wire,overflow)
     }
 }
@@ -171,7 +220,10 @@ fn main() {
             pins.push(Pin{x:read(),y:read(),start:read() as usize,end:read() as usize});
         }
     }
-    let mut floor=Floor{cells,bands,nets,fluids,pos,gap,outputs,locality,raw,exchange,pins,movable};
+    let spines=sequence.next().map_or(0.,|s|s.parse::<f64>().unwrap()/100.);
+    let mut take=||sequence.next().map_or(0,|s|s.parse::<usize>().unwrap());
+    let banks=(0..take()).map(|_|(0..take()).map(|_|take()).collect()).collect();
+    let mut floor=Floor{cells,bands,nets,fluids,pos,gap,outputs,locality,raw,exchange,pins,movable,spines,banks};
     let (mut cur,mut out)=floor.score(&groups);
     let mut best=cur;
     let mut answer=groups.clone();

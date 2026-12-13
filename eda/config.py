@@ -45,6 +45,7 @@ class Job:
     attempts: int = 12
     keep: int = 1
     warmup: int = 340
+    copies: int = 1
     sample: int = 48
     seconds: int = 105
     stall: tuple = ()
@@ -72,14 +73,16 @@ class Job:
         from .goals import priorities,validate
         Grid.parse(self.power)
         validate(self.constraints)
-        list(priorities(self.optimize))
+        ranking=dict(priorities(self.optimize))
         self.levels=LEVELS|self.levels
         for k,n in self.levels.items():
             if k not in MAXIMUM or type(n) is not int or not 0<=n<=MAXIMUM[k]:
                 raise ValueError(f"invalid research {k}={n}")
-        for k in ("attempts","keep","warmup","sample","seconds"):
+        for k in ("attempts","keep","warmup","sample","seconds","copies"):
             if type(getattr(self,k)) is not int or getattr(self,k)<1:
                 raise ValueError(f"{k} must be a positive integer")
+        if "tick_us" in ranking and self.copies<2:
+            raise ValueError("tick_us optimization requires measurements with copies >= 2")
         for key in ("max_interface","max_depth","max_arms","max_entities","max_cost"):
             value=getattr(self,key)
             if value is not None and (not isfinite(value) or value<=0):
@@ -125,11 +128,30 @@ class Job:
                 raise ValueError(f"{k} exceeds operating input limit {bound}/s")
         return p,proof
 
+    def goals(self):
+        """Serialize the production problem separately from a frozen placement."""
+        from dataclasses import asdict
+        self.check()
+        defaults=Job()
+        requested=asdict(self)
+        fields_={k:v for k,v in requested.items() if k not in
+                 ("design","floor","allocation","job","seed","per_min") and v!=getattr(defaults,k)}
+        if set(self.per_min)==set(PACKS) and len(set(self.per_min.values()))==1:
+            target={"spm":next(iter(self.per_min.values()))}
+        else:
+            target={"per_min":self.per_min}
+        return target|fields_
+
     @classmethod
     def read(cls,path):
         fields_=json.loads(Path(path).read_text(encoding="utf-8-sig"))
         if not isinstance(fields_,dict):
             raise ValueError("design constraints must be a JSON object")
+        if "spm" in fields_:
+            n=fields_.pop("spm")
+            if "per_min" in fields_ or type(n) not in (int,float) or not isfinite(n) or n<=0:
+                raise ValueError("spm is a positive common target and excludes per_min")
+            fields_["per_min"]=dict.fromkeys(PACKS,n)
         fields_.pop("hand_fraction",None)
         fields_.get("allocation",{}).pop("economy",None)
         for k in ("stall","raw"):

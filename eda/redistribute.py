@@ -45,7 +45,7 @@ def reassign(g,allowance):
     for i,(src,dst) in enumerate(g.edges):
         c=g.cells[src.owner]
         successors[src.owner].append(i)
-        if c.kind=="row" and c.details.get("branches") and not c.details.get("switch"):
+        if c.kind=="row" and c.details.get("branches") and not c.details.get("switch") and "|" not in src.item:
             sources[src.item].append(i)
     def terminals(index):
         dst=g.edges[index][1]

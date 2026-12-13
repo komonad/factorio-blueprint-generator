@@ -50,6 +50,15 @@ class Floor:
     supply_order: bool = False
     through: bool | str = False
     regional: bool = False
+    inlet_reserve: float | None = None
+    balance_ports: bool = False
+    residual: str = "off"
+    collect: bool = False
+    spines: float = 0
+    grid_freedom: int = 2
+    grid_variant: int = 0
+    interlock: bool = False
+    repair: tuple = ()
 
 
 def append(board,c,x,y):
@@ -147,7 +156,7 @@ def assign_sinks(g,goals,height):
     return best[1]
 
 
-def place(g, f, *, exclusions=(), banks=None):
+def place(g, f, *, exclusions=(), banks=None,power=None):
     from .matching import reset,assign
     reset(g)
     rnd=Random(f.seed)
@@ -208,6 +217,15 @@ def place(g, f, *, exclusions=(), banks=None):
             points=[(c,x-west,y-north,cx-west,cy-north) for c,x,y,cx,cy in points]
             from .packing import fit_frame
             points=fit_frame(points,width,height,f.compact_sinks)
+        if f.repair:
+            from .relax import shifts
+            points=shifts(points,g,width,height,f.repair)
+        if power and power.adaptive:
+            from .lattice import register
+            from .grid import install
+            points,stations=register(g,points,width,height,f,power)
+            install(b,stations,power)
+            b.tags["grid"]=stations
         coords={}
         for c,x,y,cx,cy in points:
             append(b,c,x,y)
@@ -281,11 +299,17 @@ def place(g, f, *, exclusions=(), banks=None):
             raise ValueError("paired trunks require directional junctions")
         from .matching import bundle
         nodes.extend(bundle(g,f.bundle))
+    balanced={k for k,n in f.inlets.items() if f.balance_ports and (1+g.cfg.reserve)*g.p.inputs.get(k,0)>240*n}
+    if f.residual!="off":
+        if not f.pivot or f.residual not in ("tight","all"):
+            raise ValueError("residual feeds require directional junctions and a known mode")
+        from .residual import apply
+        b.tags["residual"]=apply(g,b,nodes,width,height,f.inlets,saturated_only=f.residual=="tight",collect=f.collect)
     if f.source_capacity:
         if not f.pivot or not 0<f.source_capacity<=240:
             raise ValueError("paired inputs need directional junctions and 0 < capacity <= 240")
         from .matching import pair_sources
-        nodes.extend(pair_sources(g,f.source_capacity,f.source_saving))
+        nodes.extend(pair_sources(g,f.source_capacity,f.source_saving,balanced=balanced))
         if f.through=="full":
             b.tags["cascades"]+=cascade(g,b,nodes,width,height,sources=True)
     for c in goals:
@@ -357,7 +381,14 @@ def place(g, f, *, exclusions=(), banks=None):
     for item,targets in banks_by_item.items():
         count=f.inlets.get(item,len(targets))
         if count<len(targets):
-            targets,plans=ordered(targets,count)
+            if item in balanced:
+                # Feed any partial-width group from the nearest outer row.
+                # A full-width middle input then supplies two splitter sides.
+                light=[i for i,t in enumerate(targets) if t.rate<=120]
+                if len(light)==1:
+                    i=light[0]
+                    targets.insert(0 if i*2<len(targets) else len(targets),targets.pop(i))
+            targets,plans=ordered(targets,count,reserve=None if item in balanced else f.inlet_reserve)
             banks_by_item[item]=targets
             options[item]=plans
             for y in range(height-len(targets)+1):

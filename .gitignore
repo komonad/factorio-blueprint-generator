@@ -6,3 +6,8 @@ __pycache__/
 output/
 dist/
 results/
+*.log
+*.egg-info/
+build/
+.coverage
+.pytest_cache/

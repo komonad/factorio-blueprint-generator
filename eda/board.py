@@ -33,6 +33,19 @@ def decode(text):
     return json.loads(zlib.decompress(base64.b64decode(text[1:], validate=True)))
 
 
+def belt_tier(name):
+    for kind in ("transport-belt","underground-belt","splitter"):
+        if name==kind:
+            return "basic"
+        if name.endswith("-"+kind):
+            return name.removesuffix("-"+kind)
+    return None
+
+
+def belt_name(tier,kind):
+    return kind if tier=="basic" else tier+"-"+kind
+
+
 def dimensions(name, d):
     if name.endswith("splitter"):
         return (1, 2) if d in (E, W) else (2, 1)
@@ -157,7 +170,7 @@ class Board:
             raise ValueError("cannot remove wired entity")
         for e in entities:
             worker=e["name"] in MACH or e["name"].endswith("inserter")
-            if e["name"] not in ("beacon", BELT) and not (production and worker) and not (support and e["name"] in POLES):
+            if e["name"] not in ("beacon", BELT) and not (production and worker) and not (support and (e["name"] in POLES or e["name"]=="roboport")):
                 raise ValueError("cannot remove net terminal")
         for e in entities:
             for p in tiles(e):
@@ -190,7 +203,7 @@ class Board:
         return self.add(kind,x,y,opposite(travel),quality=quality,**settings)
 
     def belt(self, x, y, d=E, tier="turbo"):
-        return self.add(tier+"-transport-belt",x,y,d)
+        return self.add(belt_name(tier,"transport-belt"),x,y,d)
 
     def path(self, *pts, tier="turbo"):
         """Route from the first tile up to, and excluding, the last tile."""
@@ -216,7 +229,7 @@ class Board:
             self.add("pipe-to-ground",*a,opposite(d))
             self.add("pipe-to-ground",*b,d)
         else:
-            name=tier+"-underground-belt"
+            name=belt_name(tier,"underground-belt")
             self.add(name,*a,d,type="input")
             self.add(name,*b,d,type="output")
         return move(b,d)

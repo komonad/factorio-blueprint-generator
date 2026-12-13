@@ -23,6 +23,7 @@ def options(parser):
     parser.add_argument("--oil",choices=("crude","water"))
     parser.add_argument("--raw",help="comma-separated list of allowed external inputs")
     parser.add_argument("--discharge",choices=("straight","adaptive"))
+    parser.add_argument("--copies",type=int,help="qualify replicated layouts during commissioning")
     for key in ("attempts","keep","warmup","seconds","sample","seed"):
         parser.add_argument("--"+key,type=int)
     for option in ("max-interface","max-depth","max-arms","max-entities"):
@@ -36,12 +37,15 @@ def options(parser):
 
 def read(args):
     job=Job.read(args.config) if args.config else Job()
-    for k in ("objective","planner","oil","discharge","attempts","keep","warmup","seconds","sample","seed","job","strict"):
+    for k in ("objective","planner","oil","discharge","attempts","keep","warmup","seconds","sample","seed","job","strict","copies"):
         if getattr(args,k) is not None:
             setattr(job,k,getattr(args,k))
     for k in ("max_interface","max_depth","max_arms","max_entities","max_cost"):
         if getattr(args,k) is not None:
             setattr(job,k,getattr(args,k))
+    if args.objective=="area":
+        job.optimize=["area"]+[v for v in job.optimize if (v if isinstance(v,str) else next(iter(v)))!="area"]
+        job.area_slack=0
     if args.seed is not None:
         job.floor.pop("seed",None)
     if args.raw:
@@ -67,8 +71,13 @@ def main(argv=None):
     options(make)
     make.add_argument("--layout-only",action="store_true",help="skip game tests and mark proposals unverified")
     options(commands.add_parser("plan",help="solve exact material balance"))
+    normalize=commands.add_parser("regularize",help="align equivalent beacons on a verified layout and retest")
+    normalize.add_argument("folder",type=Path)
+    normalize.add_argument("-o","--out",type=Path,required=True)
+    normalize.add_argument("--job",default="refine")
     replay=commands.add_parser("verify",help="rerun headless checks from a published candidate")
     replay.add_argument("folder",type=Path)
+    replay.add_argument("--copies",type=int)
     replay.add_argument("--warmup",type=int)
     replay.add_argument("--seconds",type=int)
     replay.add_argument("--stall",type=int,nargs=2,metavar=("START","END"),
@@ -89,7 +98,9 @@ def main(argv=None):
     ranker.add_argument("folders",nargs="+",type=Path)
     ranker.add_argument("--objective",choices=(*OBJECTIVES,"time"),default="balanced")
     ranker.add_argument("--area-slack",type=float,default=.05)
+    ranker.add_argument("--policy",type=Path,help="constraints and ordered objectives for selection")
     ranker.add_argument("--timing",type=Path,help="matched output of compare")
+    ranker.add_argument("--repetitions",type=Path,help="controlled timing trials from repeat")
     ranker.add_argument("--reference",type=Path,help="aggregate machine and beacon geometry")
     ranker.add_argument("--catalog",type=Path,help="standalone local comparison page")
     ranker.add_argument("-o","--out",type=Path)
@@ -100,6 +111,23 @@ def main(argv=None):
     bench.add_argument("--warmup",type=int,default=345)
     bench.add_argument("--job",default="timing")
     bench.add_argument("-o","--out",type=Path,required=True)
+    array=commands.add_parser("array",help="benchmark many copies per surface with periodic production checks")
+    array.add_argument("folders",nargs="+",type=Path)
+    for option,default in dict(cols=4,rows=8,dx=384,dy=224,warmup=665,rounds=8,seconds=15,
+                               check=5,repeats=1,seed=21,validation=166).items():
+        array.add_argument("--"+option,type=int,default=default)
+    array.add_argument("--job",default="array")
+    array.add_argument("--profile",action="store_true")
+    array.add_argument("--baseline",action=argparse.BooleanOptionalAction,default=True)
+    array.add_argument("-o","--out",type=Path,required=True)
+    repeat=commands.add_parser("repeat",help="counterbalanced timing runs from identical warmed saves")
+    repeat.add_argument("folders",nargs="+",type=Path)
+    repeat.add_argument("--control",action="append",dest="controls",help="repeat the same save under a second label")
+    repeat.add_argument("--job",default="ready")
+    for option,default in dict(warmup=665,validation=166,seconds=30,discard=6,repeats=24,profiles=3,seed=3167).items():
+        repeat.add_argument("--"+option,type=int,default=default)
+    repeat.add_argument("--resume",action="store_true")
+    repeat.add_argument("-o","--out",type=Path,required=True)
     commands.add_parser("phase",help="single-arm discharge comparisons")
     commands.add_parser("perf",help="equal-output transfer benchmarks")
     commands.add_parser("probe",help="measure inserter throughputs")
@@ -108,6 +136,9 @@ def main(argv=None):
         from .render import viewer,draw
         viewer(args.folder)
         draw(args.folder)
+    elif args.cmd=="regularize":
+        from .refine import refine
+        print(json.dumps(refine(args.folder,args.out,args.job),ensure_ascii=False,indent=2))
     elif args.cmd=="book":
         from .book import package
         report=package(args.folders,args.out,args.label,not args.offline,args.job)
@@ -116,10 +147,15 @@ def main(argv=None):
         from .audit import rank
         timing=json.loads(args.timing.read_text(encoding="utf-8")) if args.timing else None
         ref=json.loads(args.reference.read_text(encoding="utf-8")) if args.reference else None
-        table=rank(args.folders,args.objective,args.area_slack,timing,ref)
+        trials=json.loads(args.repetitions.read_bytes()) if args.repetitions else None
+        table=rank(args.folders,args.objective,args.area_slack,timing,ref,repetitions=trials,
+                   policy=Job.read(args.policy) if args.policy else None)
         if args.catalog:
             from .render import catalog
             catalog(args.catalog,args.folders,table)
+            if timing and 'array' in timing:
+                from .arraybench import annotate
+                annotate(args.folders,timing,repetitions=trials)
         if args.out:
             write_json(args.out,table)
         print("candidate             X    Y   area  arms  direct  beacons  pairs    cost     tick us")
@@ -131,6 +167,22 @@ def main(argv=None):
                   f"{m['arms']:5} {m['direct']:7} {m['beacons']:8} {m['underground_pairs']:6} "
                   f"{m['cost_index']:9.0f} {timing:>9}")
         print("selected",table["selected"],"frontier",", ".join(table["frontier"]))
+    elif args.cmd=="repeat":
+        from .repeat import compare
+        options_={k:v for k,v in vars(args).items() if k not in ("cmd","folders","out")}
+        report=compare(args.folders,args.out,**options_)
+        summary=report["summary"]
+        print("control p90",round(summary["noise_pct"],2),"%")
+        for n,m in summary["summary"].items():
+            print(n,round(m["tick_us"],1),"us/tick",summary["rounds"],"trials")
+    elif args.cmd=="array":
+        from .arraybench import annotate,compare
+        options_={k:v for k,v in vars(args).items() if k not in ("cmd","folders","out")}
+        report=compare(args.folders,args.out,**options_)
+        annotate(args.folders,report)
+        for name,m in report["summary"].items():
+            print(name,round(m["tick_us"],2),"us/tick",m["failures"],"deficits in",m["samples"],"samples")
+        print("qualified",*report["ranked"])
     elif args.cmd=="compare":
         from .perf import compare
         report=compare(args.folders,args.out,repeats=args.repeats,seconds=args.seconds,
@@ -176,6 +228,13 @@ def main(argv=None):
                     job=args.job,levels=prev["levels"],strict=prev.get("strict",False),**flags)
         from .interface import check_banks
         report["cases"][0]["input_banks"]=check_banks(report["cases"][0]["inputs"])
+        copies=args.copies if args.copies is not None else prev.get("replicas",{}).get("validation",{}).get("copies",1)
+        if copies<1:
+            raise ValueError("copies must be positive")
+        if copies>1:
+            from .replicas import retest
+            retest(Job(job=args.job,copies=copies,warmup=warmup,levels=prev["levels"],
+                       strict=prev.get("strict",False)),md,report)
         if args.out:
             write_json(args.out,report)
         if not report["cases"][0]["passed"]:
@@ -183,7 +242,10 @@ def main(argv=None):
     elif args.cmd=="plan":
         job=read(args)
         plan,details=job.plan()
-        result=dict(summary=plan.summary(),solver=details)
+        from .area import capacity_bound
+        from .poles import Grid
+        result=dict(summary=plan.summary(),solver=details,
+                    lower_bound=capacity_bound(plan,Grid.parse(job.power),job.constraints.get("construction")=="connected"))
         if args.out:
             write_json(args.out,result)
         else:

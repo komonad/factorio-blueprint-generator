@@ -24,7 +24,7 @@ def create(folders,label):
         title=f"{p.name} · {m['depth']}×{m['interface_width']} · {m['arms']} arms"
         blueprint["label"]=title
         entries.append(dict(index=index,blueprint=blueprint))
-        specs.append(dict(source=p.name,label=title,sha256=candidate["sha256"],counts=m["counts"]))
+        specs.append(dict(source=p.name,label=title,sha256=candidate["sha256"],counts=m["frame"]["counts"]))
     book=dict(item="blueprint-book",label=label,active_index=0,version=VERSION,
               icons=entries[0]["blueprint"].get("icons",[]),blueprints=entries)
     return encode({"blueprint_book":book}),specs

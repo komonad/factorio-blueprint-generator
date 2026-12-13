@@ -95,6 +95,38 @@ def distribute(g,c,taps,allow_extra=False):
         c.needs=[(recipe,rate,[machines[i] for i in ids]) for rate,ids in needs]
     else:
         c.details["subsets"]=needs
+        # Each output hand competes for the same stack buffer. At simultaneous
+        # demand, reserve a fraction of the producer's time for every outlet.
+        c.details["shares"]=[[sum(owners[x]==i for x in side)/sum(v==i for v in owners.values())
+                              for i in ids] for side,(_,ids) in zip(sides,needs,strict=True)]
     c.details["opposed"]=[float(q) for q in demand]
     c.details["extra_hand"]=extra is not None
     return groups
+
+
+def independent(g,c,taps):
+    """Split independent output loads at the producer if all input joins disappear.
+
+    A downstream row competing for one ingredient with another output can be
+    starved during transit inventory filling. Separate the two inlets when each
+    half can use its own lanes at no increase in machine count.
+    """
+    if len(taps)<2 or not any(t.full and t.item not in g.p.raw for t in c.inputs):
+        return
+    if c.kind!="row" or len(c.outputs)!=1 or len(c.needs)!=1 or c.board.wires:
+        return
+    item=c.outputs[0].item
+    if item in g.p.targets:
+        return
+    cells=[g._row(item,t.rate) for t in taps]
+    if not all(cells) or any(t.full for r in cells for t in r.inputs):
+        return
+    old=c.board.metrics()
+    sizes=[r.board.metrics() for r in cells]
+    if sum(m["machines"]for m in sizes)>old["machines"] or sum(m["arms"]for m in sizes)>old["arms"]:
+        return
+    if sum(len({t.pin.at() for t in r.inputs}) for r in cells)>len(c.inputs)+len(taps)-1:
+        return
+    for r in cells:
+        r.details["independent_feeds"]=len(taps)
+    return cells

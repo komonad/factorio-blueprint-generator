@@ -53,20 +53,23 @@ def sample(lab,method,high,profile,*,side=24,start=720,ticks=1800):
     return dict(method=method,high=high,profile=profile,throughput=r,
                 timing=statistics(log,start,ticks,profile),ticks=ticks)
 
-def run(*,repeats=4,side=24,ticks=1800):
+def run(*,repeats=4,side=24,ticks=1800,profiles=1):
+    if min(repeats,profiles,ticks,side)<1:
+        raise ValueError("positive repetition counts, durations and fixture sizes required")
     lab=Lab("ups")
     path=ROOT/"results/perf.json"
     out=dict(control_sha256=digest(Path(__file__).with_suffix(".lua")),side=side,
              repeats=repeats,ticks=ticks,fixtures=FIXTURES,samples=[],summary=[])
     rng=Random(19)
     order=[(name,high) for name in FIXTURES for high in (False,True)]
-    for i in range(repeats+1):
+    out.update(repeats=repeats,profiles=profiles,dependencies=lab.mods)
+    for i in range(repeats+profiles):
         if i%2==0:
             rng.shuffle(order)
         else:
             order.reverse()
         for method,high in order:
-            a=sample(lab,method,high,i==repeats,side=side,ticks=ticks)
+            a=sample(lab,method,high,i>=repeats,side=side,ticks=ticks)
             print(i,method,high,round(a["throughput"]["mean"],3),
                   round(a["timing"]["wholeUpdate"]["mean_us"],2),flush=True)
             out["samples"].append(a)
@@ -78,13 +81,13 @@ def run(*,repeats=4,side=24,ticks=1800):
         loaded=median(rates)/group[0]["throughput"]["capacity"]
         out["summary"].append(dict(method=method,high=high,rate=median(rates),
            utilization=loaded,equal_output=loaded>.997,tick_us=median(whole),low=min(whole),high_us=max(whole),
-           inserter_us=group[-1]["timing"]["Inserter"]["mean_us"],
-           transport_us=group[-1]["timing"]["transportLinesUpdate"]["mean_us"]))
+           inserter_us=median(a["timing"]["Inserter"]["mean_us"]for a in group if a["profile"]),
+           transport_us=median(a["timing"]["transportLinesUpdate"]["mean_us"]for a in group if not a["profile"])))
     write_json(path,out)
     return out
 
 
-def compare(folders,dest,*,repeats=4,seconds=65,warmup=345,job="timing"):
+def compare(folders,dest,*,repeats=4,seconds=65,warmup=345,job="timing",profiles=1):
     """Measure each exchange string on its own empty map without per-tick observers."""
     from .validate import CONTROL,spec
     from .model import REC
@@ -113,6 +116,7 @@ def compare(folders,dest,*,repeats=4,seconds=65,warmup=345,job="timing"):
         elif levels!=prev["levels"] or demands!=sorted(targets):
             raise ValueError("research and targets must match")
         cases[p.name]=spec(p.name,text,targets)
+        cases[p.name]["clean_edges"]=True
         refs[p.name]=c["blueprint_sha256"]
     save=lab.root/"empty.zip"
     samples=[]
@@ -122,14 +126,15 @@ def compare(folders,dest,*,repeats=4,seconds=65,warmup=345,job="timing"):
     out=dict(warmup=warmup,seconds=seconds,blueprints=refs,control_sha256=digest(CONTROL),
              levels=levels,demands=demands,samples=samples,summary={})
     materials=sorted({item for rec in REC.values() for k in ("inputs","outputs") for item in rec[k]})
-    if repeats<1 or min(seconds,warmup)<1:
+    if min(repeats,profiles,seconds,warmup)<1:
         raise ValueError("positive repetition count and timing windows required")
-    for i in range(repeats+1):
+    out.update(repeats=repeats,profiles=profiles,dependencies=lab.mods)
+    for i in range(repeats+profiles):
         if i%2:
             order.reverse()
         else:
             rng.shuffle(order)
-        profile=i==repeats
+        profile=i>=repeats
         for name in order:
             cfg=dict(cases=[cases[name]],warmup=warmup,seconds=seconds,timing=True,
                      materials=materials,levels=levels)
@@ -141,19 +146,24 @@ def compare(folders,dest,*,repeats=4,seconds=65,warmup=345,job="timing"):
             which="all" if profile else "wholeUpdate,entityUpdate,transportLinesUpdate"
             log=lab.command("factory","--benchmark",save,"--benchmark-ticks",start+ticks+2,
                              "--benchmark-verbose",which)
-            timing=statistics(log,start,ticks,profile)
+            timing=statistics(log,start+1,ticks,profile)
             stats=json.loads(counters.read_text(encoding="utf-8"))
+            if any(stats.get("errors",[])):
+                raise ValueError(f"benchmark assembly failed for {name}: {stats['errors']}")
             out["version"]=stats["version"]
-            samples.append(dict(name=name,profile=profile,rates=stats["rates"][0],timing=timing))
+            samples.append(dict(name=name,block=i,profile=profile,rates=stats["rates"][0],timing=timing))
             print(i,name,round(timing["wholeUpdate"]["mean_us"],2),flush=True)
             write_json(lab.root/"partial.json",out)
     for name in cases:
         group=[s for s in samples if s["name"]==name]
         whole=[s["timing"]["wholeUpdate"]["mean_us"] for s in group if not s["profile"]]
-        profile=group[-1]["timing"]
+        def center(key,profile=False,field="mean_us"):
+            return median(s["timing"][key][field]for s in group if s["profile"]==profile)
         out["summary"][name]=dict(tick_us=median(whole),min_us=min(whole),max_us=max(whole),
-                inserter_us=profile["Inserter"]["mean_us"],machine_us=profile["AssemblingMachine"]["mean_us"],
-                transport_us=profile["transportLinesUpdate"]["mean_us"])
+                p95_us=center("wholeUpdate",field="p95_us"),entity_us=center("entityUpdate"),
+                inserter_us=center("Inserter",True),machine_us=center("AssemblingMachine",True),
+                transport_us=center("transportLinesUpdate"),
+                produced_s={k:median(s["rates"][k]for s in group)for k in group[0]["rates"]})
     write_json(dest,out)
     return out
 

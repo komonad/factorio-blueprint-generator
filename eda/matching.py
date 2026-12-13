@@ -32,7 +32,7 @@ def assign(g):
     pads=defaultdict(list)
     for i,(src,dst) in enumerate(g.edges):
         sinks[src.owner].append(dst)
-        if g.cells[src.owner].kind in ("join","fork"):
+        if g.cells[src.owner].kind in ("join","fork") or "|" in src.item:
             continue
         sources[src.item,src.rate].append(i)
         if g.cells[src.owner].details.get("branches"):
@@ -130,7 +130,7 @@ def combine_lanes(g,threshold):
     return inserted
 
 
-def pair_sources(g,capacity,threshold):
+def pair_sources(g,capacity,threshold,*,balanced=()):
     """Feed two terminals from one full external belt when their demand and locations allow."""
     from itertools import combinations
     from statistics import median
@@ -154,11 +154,17 @@ def pair_sources(g,capacity,threshold):
         a,b=g.external[i],g.external[j]
         if a.item!=b.item or a.rate+b.rate>capacity:
             continue
+        # On nearly saturated banks, combining two partial lanes leaves the
+        # full-width draws independent of a shared splitter's priority.
+        if a.item in balanced and max(a.rate,b.rate)>120:
+            continue
         x,y=points[i]
         u,v=points[j]
         # The near endpoint fixes the horizontal savings. Splitting costs two
         # belt squares plus the additional separation of the demand rows.
         saving=min(x,u)-abs(y-v)*.6-2
+        if a.item in balanced:
+            saving+=max(0,threshold-saving)+1
         if saving>=threshold:
             choices.append((i,j,saving))
     if not choices:

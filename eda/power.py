@@ -31,9 +31,11 @@ def tree(nodes,grid=DEFAULT):
             x=parent[x]
         return x
     wires=[]
-    for dd,a,c in sorted((distance2(a,c),a,c) for a,c in combinations(nodes,2)):
-        if dd>grid.reach**2:
-            break
+    edges=[(distance2(a,c),a,c) for a,c in combinations(nodes,2) if distance2(a,c)<=grid.reach**2]
+    def priority(edge):
+        dd,a,c=edge
+        return (grid.adaptive and a[0]!=c[0] and a[1]!=c[1],dd,a,c)
+    for dd,a,c in sorted(edges,key=priority):
         x,y=find(a),find(c)
         if x!=y and max(degree[a],degree[c])<5:
             parent[x]=y
@@ -168,11 +170,6 @@ def electrify(b: Board, *, margin=0,grid=DEFAULT):
     left,top,right,bottom=b.bounds()
     left,top,right,bottom=left+grid.size-1-margin,top+grid.size-1-margin,right+margin,bottom+margin
     spots = [(x,y) for y in range(top,bottom) for x in range(left,right) if free(b,x,y,grid)]
-    if not any(e["name"]==POWER for e in b.entities):
-        supply=[(x,y)for x,y in spots if x>left+1-grid.size and y>top+1-grid.size and free(b,x,y)]
-        if not supply:
-            raise ValueError("no accumulator site")
-        b.add(POWER,*min(supply, key=lambda p:(p[0]-left+min(p[1]-top,bottom-p[1]),p)))
     loads=[list(tiles(e)) for e in b.entities if electrical(e)]
     mask_x = dict.fromkeys(range(left,right),0)
     mask_y = dict.fromkeys(range(top,bottom),0)
@@ -219,6 +216,16 @@ def electrify(b: Board, *, margin=0,grid=DEFAULT):
     for _ in range(200):
         links,component=tree(nodes,grid)
         if len(links)==len(nodes)-1:
+            if not any(e["name"]==POWER for e in b.entities):
+                def powered(q):
+                    return any(grid.covers(p,t) for p in nodes for t in DEFAULT.pads(q))
+                left_edge=left-grid.size+1
+                upper_edge=top-grid.size+1
+                site=next((p for p in sorted(spots) if p[0]>left_edge and p[1]>upper_edge
+                           and free(b,*p) and powered(p)),None)
+                if not site:
+                    raise ValueError("no powered accumulator site")
+                b.add(POWER,*site)
             for p,q in links:
                 b.wire(nodes[p],nodes[q],5)
             return

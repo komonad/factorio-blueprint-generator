@@ -55,9 +55,9 @@ def extract(path: Path):
                            profile=[round(x, 6) for x in b["profile"][:24]], slots=b["module_slots"])
     rules["levels"] = {k: r["level"] for k, r in raw["quality"].items() if k != "quality-unknown"}
     rules["modules"] = {k: raw["module"][k]["effect"] for k in ("productivity-module-3", "speed-module-3")}
-    rules["belts"] = {k: dict(speed=raw["transport-belt"][k+"-transport-belt"]["speed"],
-                              reach=raw["underground-belt"][k+"-underground-belt"]["max_distance"])
-                      for k in ("turbo", "express")}
+    rules["belts"] = {name or "basic":dict(speed=raw["transport-belt"][prefix+"transport-belt"]["speed"],
+                            reach=raw["underground-belt"][prefix+"underground-belt"]["max_distance"])
+                      for name in ("turbo","express","fast","") for prefix in (name+"-" if name else "",)}
     return rules
 
 

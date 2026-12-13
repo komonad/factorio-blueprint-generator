@@ -1,5 +1,5 @@
 """Locate one observation tile on each routed, point-to-point belt."""
-from .board import move
+from .board import belt_tier,move
 from .layout import real
 
 
@@ -18,7 +18,7 @@ def meters(b,g):
             nd=e.get("direction",0)
             name=e["name"]
             if name.endswith("underground-belt") and e.get("type")=="input":
-                key=(*p,nd%8,name.split("-")[0])
+                key=(*p,nd%8,belt_tier(name))
                 p=b.jumps[key][1]
             elif name.endswith("transport-belt"):
                 if d==nd:

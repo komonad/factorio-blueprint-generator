@@ -1,12 +1,12 @@
 """Local edits to routed belts with fixed machine faces and fixed merge sites."""
 
 from collections import Counter, defaultdict
-from .board import V,MACH,move,tiles,opposite,segment
+from .board import belt_tier,V,MACH,move,tiles,opposite,segment
 from .model import RULES
 
 
 def ground(e):
-    return e is not None and e["name"].endswith("-transport-belt")
+    return e is not None and e["name"].endswith("transport-belt")
 
 
 def conveyor(e):
@@ -106,13 +106,13 @@ def trim(b,skip,move_hands,removed):
 
 
 def straight_runs(b,skip):
-    """A run has one tier and direction. Turn and hand tiles split the interval."""
+    """A run has one tier and direction, with all turning and merging mouths fixed."""
     parts={}
     follows=set()
     for p,e in b.occ.items():
         if not (ground(e) or e["name"].endswith("underground-belt") and e["type"]=="input"):
             continue
-        tier=e["name"].split("-")[0]
+        tier=belt_tier(e["name"])
         d=ahead(e)
         if tier not in RULES["belts"]:
             continue
@@ -136,9 +136,13 @@ def straight_runs(b,skip):
             yield tier,d,run
 
 
-def best_path(free,reach):
-    """Lexicographic minimum of number of pairs and number of surface entities."""
+def best_path(free,reach,required=(),pair_price=None):
+    """A required contact may sit on either end of a tunnel but never under it."""
     n=len(free)
+    fixed=set(required)
+    cost=n+1 if pair_price is None else pair_price
+    def score(v):
+        return (v[0]*cost+v[1],v[0],v[1],v[2])
     dp={n:(0,0,())}
     for i in range(n-1,-1,-1):
         if not free[i]:
@@ -146,18 +150,20 @@ def best_path(free,reach):
         best=None
         for length in (0,*range(2,min(reach,n-i-1)+1)):
             j=i+length
+            if length and j-1 in fixed:
+                break
             if not free[j] or j+1 not in dp:
                 continue
             pairs,tiles,path=dp[j+1]
             value=(pairs+int(bool(length)),tiles+(2 if length else 1),((i,j),)+path)
-            if best is None or value<best:
+            if best is None or score(value)<score(best):
                 best=value
         if best is not None:
             dp[i]=best
     return dp.get(0)
 
 
-def repack(b,skip,removed):
+def repack(b,skip,removed,*,pickup=()):
     moved=pairs=saved=0
     for tier,d,run in list(straight_runs(b,skip)):
         first,last=run[0][0],run[-1][1]
@@ -165,7 +171,8 @@ def repack(b,skip,removed):
         occupied={p for step in run for p in step}
         free=[p in occupied or (p not in b.occ and p not in b.reserved and p not in skip
               and not sidefeed(b,p,d)) for p in pts]
-        plan=best_path(free,RULES["belts"][tier]["reach"])
+        required=[i for i,p in enumerate(pts) if p in occupied and p in pickup]
+        plan=best_path(free,RULES["belts"][tier]["reach"],required)
         if not plan:
             continue
         total,n,path=plan
@@ -280,7 +287,9 @@ def simplify(b,g,level=3):
     n,m=trim(b,skip,level>=2,removed)
     result=dict(trimmed=n,hands_moved=m,capped=capped)
     if level>=3:
-        result.update(repack(b,skip|set(contacts(b)),removed))
+        hands=contacts(b)
+        locked={p for p,arms in hands.items() if level<4 or any(sign!=1 for _,_,sign in arms)}
+        result.update(repack(b,skip|locked,removed,pickup=hands))
     b.entities=[e for e in b.entities if e["entity_number"] not in removed]
     remap={e["entity_number"]:i for i,e in enumerate(b.entities,1)}
     b.wires=[[remap[a],u,remap[z],v] for a,u,z,v in b.wires]

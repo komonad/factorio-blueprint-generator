@@ -46,24 +46,42 @@ def rectangular(masks,values,w,h,power=DEFAULT):
                 return False
             x=end
         return True
-    def walk(ys,available,count):
-        if not reachable(available):
-            return
-        if not count:
-            yield ys,available
-            return
-        lo=max(ys[-1]+power.size if ys else power.size-1,h-power.hi-(count-1)*step)
-        hi=min(h-1,ys[-1]+step if ys else power.lo)
-        for y in range(lo,hi+1):
-            yield from walk(ys+(y,),available&masks[y],count-1)
+    # A feasible first/last row and overlapping supply intervals can require
+    # additional rows when interior machines block the minimum-cardinality grid.
+    eligible=[y for y,mask in sorted(masks.items()) if reachable(mask)]
+    states={}
+    options=[]
+    floor_rows=max(1,1+ceil((h-power.hi-power.lo)/step))
+    for y in eligible:
+        paths={}
+        if y<=power.lo:
+            paths[masks[y]]=(0.,(y,))
+        for last,old in states.items():
+            if not power.size<=y-last<=step:
+                continue
+            for cols,(cost,ys) in old.items():
+                new=cols&masks[y]
+                if not reachable(new):
+                    continue
+                path=ys+(y,)
+                score=cost+1+.001*(step-y+last)**2
+                if new not in paths or (score,path)<paths[new]:
+                    paths[new]=(score,path)
+        # Keep diverse common-column sets. An identical set with fewer rows
+        # has the same future reachability and leaves more room for towers.
+        states[y]=dict(sorted(paths.items(),key=lambda kv:(len(kv[1][1]),-kv[0].bit_count(),kv[1]))[:192])
+        if y>=h-power.hi:
+            options.extend((len(ys),cost,-mask.bit_count(),ys,mask)
+                           for mask,(cost,ys) in states[y].items())
     best=None
-    rows=max(1,1+ceil((h-power.hi-power.lo)/step))
-    for ys,mask in walk((),(1<<w)-1,rows):
+    for n,penalty,_,ys,mask in sorted(options)[:256]:
+        if best is not None and n*ceil(w/step)>best[0]:
+            break
         xs=list(bits(mask))
         prices={x:sum(1+values.get((x,y),0) for y in ys) for x in xs}
         solution=span(xs,prices,w,power)
         if solution:
-            option=(*solution,ys)
+            option=(solution[0]+penalty-(floor_rows-1),solution[1],ys)
             if best is None or option<best:
                 best=option
     if best is None:
@@ -85,6 +103,10 @@ def grid(b,w,h,exclude,towers,*,scale=5,regular=True,power=DEFAULT):
                 mask|=1<<x
                 if planned.intersection(footprint):
                     values[x,y]=scale
+                # A station flush with the top or bottom leaves a full strip
+                # immediately inside the perimeter for the outer beacon row.
+                if y in (power.size-1,h-1):
+                    values[x,y]=values.get((x,y),0)-.08
         masks[y]=mask
     return rectangular(masks,values,w,h,power)
 
@@ -111,4 +133,54 @@ def finish(b,w,h,positions,power=DEFAULT):
     for e in b.entities:
         if electrical(e) and not any(power.covers(p,t) for t in tiles(e) for p in positions):
             raise ValueError("unpowered load on aligned grid")
+
+
+def verify(b,power=DEFAULT):
+    """Validate the complete Cartesian product and its orthogonal copper wiring."""
+    return verify_power(b,power,rectangular=True)
+
+
+def verify_power(b,power=DEFAULT,*,rectangular=False):
+    """Validate copper connectivity, degree, range and every individual load."""
+    stations={e["entity_number"]:tuple(e["position"][k] for k in ("x","y"))
+              for e in b.entities if e["name"]==power.pole}
+    if not stations:
+        raise ValueError("no electrical poles")
+    points=set(stations.values())
+    xs,ys=map(set,zip(*points))
+    if rectangular and len(points)!=len(xs)*len(ys):
+        raise ValueError("missing intersection on aligned grid")
+    adjacent=defaultdict(set)
+    for a,i,z,j in b.wires:
+        if i!=5 and j!=5:
+            continue
+        if i!=j or a not in stations or z not in stations:
+            raise ValueError("invalid copper connection")
+        x,y=stations[a]
+        u,v=stations[z]
+        if a==z or z in adjacent[a]:
+            raise ValueError("invalid or duplicate copper wire")
+        if (x-u)**2+(y-v)**2>power.reach**2:
+            raise ValueError("overlong grid wire")
+        if rectangular and x!=u and y!=v:
+            raise ValueError("non-orthogonal grid wire")
+        adjacent[a].add(z)
+        adjacent[z].add(a)
+    seen=set()
+    todo={next(iter(stations))}
+    while todo:
+        i=todo.pop()
+        seen.add(i)
+        todo.update(adjacent[i]-seen)
+    if len(seen)!=len(stations):
+        raise ValueError("disconnected grid")
+    if any(len(ids)>5 for ids in adjacent.values()):
+        raise ValueError("too many copper wires on a pole")
+    from math import floor
+    covered={(a,c) for x,y in points for a in range(floor(x)-power.lo,floor(x)+power.hi)
+             for c in range(floor(y)-power.lo,floor(y)+power.hi)}
+    for e in b.entities:
+        if electrical(e) and covered.isdisjoint(tiles(e)):
+            raise ValueError(f"no power for {e['name']} at {e['position']}")
+    return sorted(xs),sorted(ys)
 

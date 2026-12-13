@@ -6,7 +6,7 @@ import json
 from math import isclose,log
 from pathlib import Path
 
-from .board import Board, E, FLUID, LOAD, N, RULES, decode, move, opposite, segment, tiles
+from .board import belt_tier,Board, E, FLUID, LOAD, N, RULES, decode, move, opposite, segment, tiles
 from .config import Job
 from .interface import check_banks, check_edge
 from .load import reconcile
@@ -35,7 +35,7 @@ def restore(text):
         p=terminals.pop()
         e=b.occ[p]
         pipe=e["name"]=="pipe-to-ground"
-        tier="pipe" if pipe else e["name"].split("-")[0]
+        tier="pipe" if pipe else belt_tier(e["name"])
         d=e.get("direction",N)
         reach=10 if pipe else RULES["belts"][tier]["reach"]
         back=pipe or e["type"]=="output"
@@ -105,6 +105,11 @@ def audited(folder):
         demand[out["name"]]+=out["target"]
     if demand.keys()!=plan.targets.keys() or any(not isclose(v,float(plan.targets[k])) for k,v in demand.items()):
         raise ValueError("plan and simulated targets differ")
+    if job.copies>1:
+        from .replicas import verify
+        from .validate import spec
+        specimen=spec(p.name,text,[(t["name"],t["target"]) for t in case["outputs"]])
+        verify(job,report.get("replicas"),specimen,checksum)
     b=restore(text)
     from .board import check_quality
     from .poles import Grid
@@ -129,19 +134,25 @@ def audited(folder):
     if switches and not guards:
         raise ValueError("unguarded recipe switching")
     metrics=physical(b,plan,job.build_prices,job.input_prices)
+    if metrics["empty_underground"]:
+        raise ValueError("unobstructed underground belt in final geometry")
+    from .grid import verify_power
+    power=Grid.parse(job.power)
+    verify_power(b,power,rectangular=power.aligned)
     if {k:v["count"]for k,v in banks.items()}!=metrics["inlets"]:
         raise ValueError("loader counts differ from measurement")
     from .goals import enforce
     enforce(job.constraints,metrics,plan)
-    if (case["revived"]!=metrics["entities"] or case["arms"]!=metrics["arms"] or
+    frame=metrics["frame"]
+    if (case["revived"]!=frame["entities"] or case["arms"]!=metrics["arms"] or
         case["direct"]!=metrics["direct"] or case["underground_pairs"]!=metrics["underground_pairs"] or
-        len(case["machines"])!=metrics["machines"] or case["counts"]!=metrics["counts"]):
+        len(case["machines"])!=metrics["machines"] or case["counts"]!=frame["counts"]):
         raise ValueError("entity inventory differs from simulation")
     if report.get("arm_activity") and (len(case["hands"])!=case["arms"] or
          any(h["moved"]!=sum(h["items"].values()) or not isclose(h["rate"],h["moved"]/seconds) for h in case["hands"])):
         raise ValueError("arm counter mismatch")
     if metrics["roboports"]:
-        expected=dict(ports=metrics["roboports"],tiles=metrics["area"],missing=0)
+        expected=dict(ports=metrics["roboports"],tiles=frame["area"],missing=0)
         if case.get("construction")!=expected:
             raise ValueError("unverified construction coverage")
     observed_metrics=observed(case,seconds,plan,job.input_prices)
@@ -152,9 +163,18 @@ def audited(folder):
     detail=read("manifest.json")
     metrics["buffered_hands"]=sum(len(c["buffers"]) for c in detail["cells"])
     record=detail["candidate"]
+    if job.copies>1 and "benchmark" in report["replicas"]:
+        from .replicas import measured
+        timing=measured(report["replicas"],checksum)
+        for key in ("tick_us","gross_per_copy_us"):
+            if not isclose(timing[key],record["metrics"].get(key,-1)):
+                raise ValueError(f"incorrect reported {key}")
     if record["status"]!="verified" or not record["metrics"]["passed"]:
         raise ValueError("missing verification")
-    for k,v in metrics.items():
+    recorded=metrics
+    if "frame" not in record["metrics"]:
+        recorded=metrics | physical(b,plan,job.build_prices,job.input_prices,include_interfaces=True)
+    for k,v in recorded.items():
         if k in record["metrics"] and isinstance(v,(float,int)) and not isclose(v,record["metrics"][k]):
             raise ValueError(f"incorrect reported {k}: {record['metrics'][k]} vs {v}")
     metrics.update(switches=switches,contacts=sum(m["beacons"] for m in case["machines"]),
@@ -197,12 +217,36 @@ def beacon_delta(before,after):
     return effects
 
 
-def rank(folders,objective="balanced",slack=.05,timing=None,reference=None):
+def outlet_minima(runs):
+    """The lowest single outlet-second in any copy or repetition."""
+    values={}
+    for r in runs:
+        for key,rate in r["validation"]["minimum"].items():
+            values[key]=min(values.get(key,rate),rate)
+    return values
+
+
+def rank(folders,objective="balanced",slack=.05,timing=None,reference=None,*,policy=None,repetitions=None):
     if not 0<=slack<=1:
         raise ValueError("area slack must lie in [0,1]")
     if not folders:
         raise ValueError("at least one candidate required")
     environment=None
+    if reference and reference.get("bill"):
+        from .metrics import construction_cost
+        reference=dict(reference,metrics=dict(reference["metrics"]))
+    measurements=None
+    if timing and "array" in timing:
+        from .arraybench import summarize
+        measurements=summarize(timing)
+        if measurements!=timing["summary"]:
+            raise ValueError("array summary differs from the timing windows")
+    trials=None
+    if repetitions:
+        if not measurements:
+            raise ValueError("repetitions require matched array measurements")
+        from .repeat import matched,one
+        trials=matched(repetitions,timing)
     candidates=[]
     seen=set()
     for path in folders:
@@ -221,28 +265,127 @@ def rank(folders,objective="balanced",slack=.05,timing=None,reference=None):
             name=row["name"]
             if timing["blueprints"].get(name)!=row["sha256"] or timing["levels"]!=context["levels"]:
                 raise ValueError(f"missing matched timings for {name}")
-            row["metrics"]["tick_us"]=timing["summary"][name]["tick_us"]
+            if measurements:
+                runs=[r for r in timing["runs"] if r["name"]==name]
+                targets=Counter()
+                for k,rate in timing["targets"]:
+                    targets[k]+=rate
+                if (dict(targets)!=context["targets_s"] or context["dependencies"]!=timing["dependencies"]
+                        or any(r["version"]!=context["version"] for r in runs)):
+                    raise ValueError(f"array environment differs for {name}")
+                result=measurements[name]
+                row["array"]=dict(result,minimum=outlet_minima(runs),windows=[w["wholeUpdate"]["mean_us"]for r in runs for w in r["windows"]],
+                                  deficits=[v for r in runs for v in r["validation"]["defects"]])
+                if result["passed"]:
+                    row["metrics"].update({k:v for k,v in result.items() if k.endswith("_us")})
+                    if trials:
+                        trial=one(trials,name,timing["array"]["cols"]*timing["array"]["rows"])
+                        row["trial"]=trial
+                        row["metrics"].update({k:v for k,v in trial.items() if k.endswith("_us") and k!="means_us"})
+                        row["metrics"].pop("net_per_copy_us",None)
+            else:
+                row["metrics"]["tick_us"]=timing["summary"][name]["tick_us"]
         if reference:
+            if reference.get("bill"):
+                reference["metrics"].update(construction_cost(reference["bill"],context["build_prices"]))
             row["beacon_delta"]=beacon_delta(reference["metrics"],row["metrics"])
         candidates.append(row)
     def vector(row):
         m=row["metrics"]
-        return axes(m)+((m["tick_us"],) if timing else ())
-    frontier=pareto(candidates,vector)
-    if objective=="time":
+        return axes(m)
+    eligible=[r for r in candidates if r.get("array",{}).get("passed",True)]
+    if not eligible:
+        raise ValueError("no candidate qualified for ranking")
+    candidates=eligible
+    if reference and reference.get("timing") and measurements:
+        from .arraybench import summarize
+        run=reference["timing"]
+        scope=reference["test_boundary"]
+        for key in ("array","targets","levels","warmup","dependencies","profile"):
+            if run[key]!=timing[key]:
+                raise ValueError(f"incompatible reference measurement {key}")
+        if run["blueprints"].get("reference")!=scope["sha256"] or any(
+                r["version"]!=environment["version"] for r in run["runs"]):
+            raise ValueError("reference measurement identity mismatch")
+        data=summarize(run)
+        if data!=run["summary"]:
+            raise ValueError("reference summary differs from its timing windows")
+        result=dict(data["reference"])
+        windows=[w["wholeUpdate"]["mean_us"] for r in run["runs"]for w in r["windows"]]
+        defects=[v for r in run["runs"]for v in r["validation"]["defects"]]
+        result.update(windows=windows,deficits=defects,minimum=outlet_minima(run["runs"]))
+        if "empty" in measurements:
+            count=timing["array"]["rows"]*timing["array"]["cols"]
+            result["net_per_copy_us"]=(result["tick_us"]-measurements["empty"]["tick_us"])/count
+        if reference.get("continuous"):
+            from .continuous import verify_window
+            proof=reference["continuous"]
+            if proof["blueprint_sha256"]!=scope["sha256"] or proof["version"]!=environment["version"]:
+                raise ValueError("reference continuous identity mismatch")
+            for window in proof["windows"].values():
+                verify_window(window,timing["array"],timing["targets"],window["start"],window["stop"]-window["start"])
+            quality=max(proof["windows"].values(),key=lambda q:q["samples"])
+            result.update(continuous=quality,passed=result["passed"] and all(q["passed"]for q in proof["windows"].values()))
+        reference=dict(reference,array=result)
+        reference["metrics"].update({k:v for k,v in result.items() if k.endswith("_us")})
+    elif reference and not measurements:
+        reference={k:v for k,v in reference.items() if k!="array"}
+    frontier=pareto(eligible,vector)
+    selection=None
+    if policy:
+        from . import goals
+        plan,_=policy.plan()
+        if (policy.levels!=environment["levels"] or dict(plan.targets)!=environment["targets_s"] or
+                policy.build_prices!=environment["build_prices"] or policy.input_prices!=environment["input_prices"]):
+            raise ValueError("selection plan and measured conditions differ")
+        if "tick_us" in dict(goals.priorities(policy.optimize)):
+            if not measurements or timing["array"]["cols"]*timing["array"]["rows"]!=policy.copies:
+                raise ValueError("selection requires a matching array size")
+        allowed=[]
+        constraints=policy.constraints.copy()
+        for key,value in (("max_interface_width",policy.max_interface),("max_depth",policy.max_depth),
+                          ("max_entities",policy.max_entities),("max_arms",policy.max_arms),("max_cost",policy.max_cost)):
+            if value is not None:
+                constraints[key]=min(constraints.get(key,value),value)
+        for row in eligible:
+            try:
+                goals.enforce(constraints,row["metrics"],plan)
+            except ValueError:
+                continue
+            allowed.append(row)
+        if not allowed:
+            raise ValueError("no candidate meets the selection constraints")
+        if policy.optimize:
+            winner,trace=goals.choose(allowed,policy.optimize,evidence=trials)
+        else:
+            winner,trace=select(allowed,policy.objective,policy.area_slack),[]
+        objective,slack=policy.objective,policy.area_slack
+        selection=dict(constraints=constraints,eligible=[r["name"]for r in allowed],steps=trace)
+    elif objective=="time":
         if not timing:
             raise ValueError("time ranking requires --timing")
-        winner=min(frontier,key=lambda t:t["metrics"]["tick_us"])
+        from . import goals
+        winner,trace=goals.choose(eligible,["tick_us","area","interface_width"],evidence=trials)
+        selection=dict(constraints={},eligible=[r["name"]for r in eligible],steps=trace)
     else:
         winner=select(frontier,objective,slack)
-    summary=("depth","interface_width","area","used_fraction","entities","machines","arms","direct",
+    summary=("frame","depth","interface_width","area","used_fraction","entities","machines","arms","direct",
              "beacons","contacts","coverage_per_beacon","towers_per_machine","shared","across_rows",
              "roboports","construction_missing","perimeter_missing","robot_networks","logistics_missing",
              "surface_belts","underground_ends","splitters","belt_entities","pipe_entities","surface_pipes","pipe_ends","largest_void","vacant",
              "parallel_columns","underground_pairs","hand_tunnels","belt_tiles","pipe_tiles","routing_tiles",
-             "cost_index","input_index","ports","inlets","input_belts","poles","buffered_hands","switches","lane_usage","surface_usage","hand_activity","tick_us",
+             "cost_index","cost_breakdown","input_index","ports","inlets","input_belts","poles","buffered_hands","switches","lane_usage","surface_usage","hand_activity","tick_us",
+             "aspect_ratio","beacon_joins","beacon_touching","beacon_stagger",
+             "turns","belt_turns","pipe_turns","short_belts","short_pipes","empty_underground",
+             "open_area","inlet_open_area","inlet_fill","inlet_core","switches_in_network","switch_distances",
+             "pole_axes","pole_columns","pole_rows","aligned_grid","diagonal_wires","straight_wires","straight_fraction",
+             "minimum_us","maximum_us","net_per_copy_us","gross_per_copy_us","p95_us","entity_us","transport_us",
              "observed_inputs_s","machine_usage","tower_usage")
     for row in candidates:
         row["metrics"]={k:row["metrics"][k] for k in summary if k in row["metrics"]}
-    return dict(objective=objective,area_slack=slack,selected=winner["name"],environment=environment,reference=reference,
+    array=None
+    if measurements:
+        array=dict(timing["array"],warmup=timing["warmup"],baseline_us=measurements.get("empty",{}).get("tick_us"),
+                   profile=timing["profile"],repeats=len({r["block"] for r in timing["runs"]}))
+    return dict(objective=objective,area_slack=slack,selection=selection,selected=winner["name"],environment=environment,reference=reference,array=array,repetitions=trials,
                 frontier=[r["name"] for r in frontier],candidates=candidates)

@@ -127,7 +127,7 @@ class Graph:
 
     def _row(self,item,rate):
         from copy import deepcopy
-        key=item,rate
+        key=item,rate,self.cfg
         if key not in self._memo:
             try:
                 self._memo[key]=select_row(self.p,item,rate,self.cfg)
@@ -156,10 +156,10 @@ class Graph:
             if count<1 or count>2:
                 return False
             try:
-                group=star(self.p,t.item,t.rate,groups=count,pitch=self.cfg.star_pitch,margin=.09,rim=self.cfg.rim)
+                group=star(self.p,t.item,t.rate,groups=count,pitch=self.cfg.star_pitch,margin=.09,rim=self.cfg.rim,paired_pickups=self.cfg.paired_pickups,open_core=self.cfg.open_cores)
             except Infeasible:
                 return False
-            if min(q["ratio"] for q in group.details["allocation"])<1.025:
+            if not self.cfg.open_cores and min(q["ratio"] for q in group.details["allocation"])<1.025:
                 return False
             self._memo[key]=group
         cell=self.add(deepcopy(self._memo[key]))
@@ -211,7 +211,8 @@ class Graph:
                     from .clusters import fan,fan_shape
                     if fan_shape(p,item):
                         block=fan(p,item,rate,margin=.03,tails=cfg.fan_tails,
-                                  pitch=cfg.fan_pitch,split_feeds=cfg.split_feeds)
+                                  pitch=local.fan_pitch,split_feeds=local.split_feeds,serial_feeds=local.serial_feeds,
+                                  open_core=local.open_cores,recessed=local.recessed_feeds)
                         self.add(block)
                         goal=self.add(merge(item,[rate],True),False)
                         self.connect(block.outputs[0],goal.inputs[0])
@@ -233,6 +234,9 @@ class Graph:
         global_settings=cfg
         for item in self._topology():
             self.cfg=cfg=policy(global_settings,item)
+            if cfg.pair_bus and cfg.side_ports:
+                from .taps import pair_bus
+                pair_bus(self,item)
             ports=[]
             for t in self.pending.pop(item,[]):
                 if not self.cluster(t):
@@ -251,7 +255,13 @@ class Graph:
                 row=self._row(item,q)
                 if not row:
                     raise Infeasible(f"unsatisfied {item} at {q}")
-                from .branches import distribute
+                from .branches import distribute,independent
+                sections=independent(self,row,targets) if cfg.independent_feeds else None
+                if sections:
+                    for group,target in zip(sections,targets,strict=True):
+                        self.add(group)
+                        self.connect(group.outputs[0],target)
+                    continue
                 groups=distribute(self,row,targets,cfg.opposed>1) if cfg.opposed else None
                 self.add(row)
                 for out,group in zip(row.outputs,groups or (targets,),strict=True):

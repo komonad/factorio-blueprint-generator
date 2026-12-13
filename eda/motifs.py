@@ -5,7 +5,10 @@ from .model import REC
 
 # A replay records only decisions that differ from the graph-wide policy.
 OPTIONS={
+    "recessed_feeds":(False,True),
+    "feed_mode":("forward","compact","counter"),
     "islands":(False,True),"star":(False,True),"fold":(False,True),
+    "independent_feeds":(False,True),"pair_bus":(False,True),
     "opposed":(0,1,2),"individual":(False,True),"switches":(False,True),"pair":(False,True),"direct":(False,True),"casters":(0,1,2,3),
     "outlets":(2,3,4,5,6),"bulk_outlets":(2,3,4,5,6),
     "bridge":(0,8),"towers":tuple(range(2,13)),"max_taps":(1,2,3,4),
@@ -55,13 +58,21 @@ def alternatives(g,c):
     base=g.cfg
     cfg=policy(base,item)
     op=kind(c)
+    if c.kind=="row" and len(c.details.get("tracks",()))>=2:
+        for mode in OPTIONS["feed_mode"]:
+            if mode!=cfg.feed_mode:
+                yield alter(base,item,feed_mode=mode)
     if op=="opposed":
+        if any(t.full for t in c.inputs):
+            yield alter(base,item,independent_feeds=True)
         yield alter(base,item,opposed=0)
     elif op=="switch":
         yield alter(base,item,switches=False)
     elif op=="island":
         yield alter(base,item,islands=False)
     elif op=="fan":
+        if cfg.serial_feeds:
+            yield alter(base,item,recessed_feeds=not cfg.recessed_feeds)
         yield alter(base,item,fold=False)
     elif op=="star":
         yield alter(base,item,star=False)

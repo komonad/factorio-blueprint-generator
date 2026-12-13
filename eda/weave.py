@@ -3,7 +3,7 @@
 from functools import lru_cache
 from itertools import product
 from .model import RULES
-from .board import E
+from .board import E, W
 
 TIERS=("turbo","express")
 LIMITS=tuple(RULES["belts"][t]["reach"] for t in TIERS)
@@ -68,7 +68,7 @@ def schedule(left,right,windows,initial=(0,3),through=None):
     return best[2] if best else None
 
 
-def materialize(b,left,y,path,initial=(0,3)):
+def materialize(b,left,y,path,initial=(0,3),directions=(E,E)):
     starts=[left-v if v>0 else None for v in initial]
     exposed=[set(),set()]
     for x,entry in enumerate(path,left):
@@ -79,10 +79,13 @@ def materialize(b,left,y,path,initial=(0,3)):
             if action==IN:
                 starts[i]=x
             elif action==OUT:
-                b.tunnel((starts[i],y),(x,y),TIERS[i])
+                a,z=(starts[i],y),(x,y)
+                if directions[i]==W:
+                    a,z=z,a
+                b.tunnel(a,z,TIERS[i])
                 starts[i]=None
             else:
-                b.belt(x,y,E,TIERS[i])
+                b.belt(x,y,directions[i],TIERS[i])
     if any(v is not None for v in starts):
         raise ValueError("unterminated weave")
     return exposed

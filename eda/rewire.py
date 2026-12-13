@@ -10,7 +10,7 @@ def parse(line):
     return list(zip(values,values,values,strict=True))
 
 
-def optimize(b,paths,tax,passes=3,allowance=0):
+def optimize(b,paths,tax,passes=3,allowance=0,bend_price=0,exchanges=0):
     width,height,records=b.tags["_routes"]
     size=width*height
     def index(pt):
@@ -32,6 +32,7 @@ def optimize(b,paths,tax,passes=3,allowance=0):
     data.extend(spec for _,spec,_ in records)
     data.extend([[0,0,0,0,0,0,0],[tax,passes,allowance]])
     data.extend([len(line.split())//3,*line.split()]for _,_,line in records)
+    data.append([bend_price,exchanges])
     payload="\n".join(" ".join(map(str,row))for row in data)+"\n"
     out=subprocess.run([str(executable())],input=payload.encode(),capture_output=True,timeout=60)
     lines=out.stdout.decode().splitlines()

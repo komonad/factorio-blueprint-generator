@@ -56,9 +56,107 @@ def report(rect,points):
                 construction_area=area)
 
 
+def switches(b):
+    return [(e["position"]["x"],e["position"]["y"]) for e in b.entities
+            if e.get("control_behavior",{}).get("set_recipe")]
+
+
+def distance(p,q):
+    return max(abs(p[0]-q[0]),abs(p[1]-q[1]))
+
+
+def service(points,targets):
+    return [min((distance(p,q) for p in points),default=float("inf")) for q in targets]
+
+
 def inspect(b):
     pts=[(int(e["position"]["x"]),int(e["position"]["y"])) for e in b.entities if e["name"]=="roboport"]
-    return report(b.bounds(),pts)
+    distances=service(pts,switches(b))
+    return dict(report(b.bounds(),pts),switch_count=len(distances),
+                switches_in_network=sum(d<=LOGISTICS for d in distances),
+                switch_distances=distances if pts else [])
+
+
+def replacement_window(rect,others):
+    """A single new construction square must contain both projections of every uncovered tile."""
+    xs,ys=axes(rect,others)
+    bounds=[]
+    for low,high,axis,cross in zip(rect[:2],rect[2:],(xs,ys),(ys,xs)):
+        masks=set(cross)
+        exposed={bits for bits in set(axis) if any(not bits&v for v in masks)}
+        vacant=[low+i for i,mask in enumerate(axis) if mask in exposed]
+        bounds.append((vacant[-1]+1-RANGE,vacant[0]+RANGE) if vacant else (low,high))
+    return bounds
+
+
+def improve(rect,points,choices,targets):
+    """Exchange sites under exact construction and network cuts, then serve isolated controls."""
+    points=list(points)
+    if not points or not targets:
+        return points
+    options=sorted(set(choices)|set(points))
+    def score(trial):
+        distances=service(trial,targets)
+        # Count uncovered control centers first. A tile of shorter flight has the
+        # value of a one-tile strip along a logistics square.
+        effort=missing(rect,trial,LOGISTICS)+2*LOGISTICS*sum(distances)
+        return sum(d>LOGISTICS for d in distances),effort
+    def legal(others,window):
+        (x0,x1),(y0,y1)=window
+        groups=list(components(others))
+        for p in options:
+            if not (x0<=p[0]<=x1 and y0<=p[1]<=y1):
+                continue
+            ds=[distance(p,q) for q in others]
+            if any(d<SIZE for d in ds):
+                continue
+            if all(any(ds[i]<=2*LOGISTICS for i in group) for group in groups):
+                yield p
+    for _ in range(3):
+        changed=False
+        best=score(points)
+        for i in range(len(points)):
+            remaining=points[:i]+points[i+1:]
+            window=replacement_window(rect,remaining)
+            for p in legal(remaining,window):
+                key=score(remaining+[p])
+                if key<best:
+                    points[i]=p
+                    best=key
+                    changed=True
+        if not changed:
+            break
+    window=[(rect[i],rect[i+2]) for i in (0,1)]
+    while True:
+        gaps=[t for t,d in zip(targets,service(points,targets)) if d>LOGISTICS]
+        if not gaps:
+            break
+        nearby=(p for p in legal(points,window) if any(distance(p,t)<=LOGISTICS for t in gaps))
+        site=min(nearby,key=lambda p:score(points+[p]),default=None)
+        if site is None:
+            break
+        points.append(site)
+    return points
+
+
+def service_ports(b,grid):
+    """Use free powered footprints, keeping the boundary columns clear."""
+    from copy import copy
+    existing=[e for e in b.entities if e["name"]=="roboport"]
+    points=[(int(e["position"]["x"]),int(e["position"]["y"])) for e in existing]
+    targets=switches(b)
+    if not targets or not points:
+        return points
+    free=copy(b)
+    free.occ={p:e for p,e in b.occ.items() if e["name"]!="roboport"}
+    revised=improve(b.bounds(),points,sites(free,grid,True),targets)
+    if revised!=points:
+        if missing(b.bounds(),revised) or len(list(components(revised)))!=1:
+            raise ValueError("incomplete roboport exchange")
+        b.remove(existing,support=True)
+        for p in revised:
+            b.add("roboport",*p)
+    return revised
 
 
 def sites(b,grid,powered):
@@ -105,6 +203,122 @@ def demands(rect,points,connected):
     return minimal
 
 
+def chain(rect,points,cost):
+    """Find a minimum cost path of full-span squares along a narrow rectangle."""
+    axis=int(rect[3]-rect[1]>rect[2]-rect[0])
+    cross=1-axis
+    if rect[cross+2]-rect[cross]>2*RANGE:
+        return
+    ids=sorted((i for i,p in enumerate(points)
+                if rect[cross+2]-RANGE<=p[cross]<=rect[cross]+RANGE),
+               key=lambda i:points[i][axis])
+    paths={}
+    for i in ids:
+        p=points[i]
+        choices=[]
+        if p[axis]<=rect[axis]+RANGE:
+            choices.append((0,()))
+        for j,v in paths.items():
+            q=points[j]
+            if SIZE<=p[axis]-q[axis]<=2*LOGISTICS and abs(p[cross]-q[cross])<=2*LOGISTICS:
+                choices.append(v)
+        if choices:
+            value,path=min(choices)
+            paths[i]=(value+cost[i],path+(i,))
+    end=min((v for i,v in paths.items() if points[i][axis]>=rect[axis+2]-RANGE),default=None)
+    if end:
+        return [points[i] for i in end[1]]
+
+
+def connected_cover(points,required,cost):
+    """Grow a connected set cover by shortest paths to unmet coverage constraints."""
+    n=len(points)
+    all_sites=(1<<n)-1
+    reach=[]
+    overlap=[]
+    # Range intersections factor into independent masks for x and y.
+    for radius in (2*LOGISTICS,SIZE-1):
+        axes_masks=[]
+        for values in zip(*points):
+            at=defaultdict(int)
+            for i,x in enumerate(values):
+                at[x]|=1<<i
+            axes_masks.append({x:sum(v for u,v in at.items() if abs(x-u)<=radius) for x in at})
+        xs,ys=axes_masks
+        values=[xs[x]&ys[y] for x,y in points]
+        (reach if radius==2*LOGISTICS else overlap).extend(values)
+    adj=[a&~b for a,b in zip(reach,overlap)]
+    covered=[0]*n
+    for k,mask in enumerate(required):
+        for i in bits(mask):
+            covered[i]|=1<<k
+    all_need=(1<<len(required))-1
+    def advance(mask):
+        nxt=0
+        for j in bits(mask):
+            nxt|=adj[j]
+        return nxt
+    def valid(ids):
+        covered_mask=0
+        seen=0
+        for i in ids:
+            covered_mask|=covered[i]
+            if overlap[i]&seen:
+                return False
+            seen|=1<<i
+        if covered_mask!=all_need or not seen:
+            return False
+        pending=seen&-seen
+        while pending:
+            seen&=~pending
+            pending=advance(pending)&seen
+        return not seen
+    def grow(first):
+        chosen=[first]
+        connected=adj[first]
+        allowed=all_sites&~overlap[first]
+        need=all_need&~covered[first]
+        while need:
+            best=None
+            front=connected&allowed
+            visited=0
+            layers=[]
+            while front:
+                layers.append(front)
+                for i in bits(front):
+                    gain=(covered[i]&need).bit_count()
+                    if not gain:
+                        continue
+                    key=(gain/(len(layers)+cost[i]-1),-cost[i],-i)
+                    if best is None or key>best[0]:
+                        best=(key,i,len(layers))
+                visited|=front
+                front=advance(front)&allowed&~visited
+            if not best:
+                return
+            _,i,depth=best
+            for step in reversed(range(depth)):
+                chosen.append(i)
+                connected|=adj[i]
+                allowed&=~overlap[i]
+                need&=~covered[i]
+                if step:
+                    options=adj[i]&layers[step-1]&allowed
+                    if not options:
+                        return
+                    i=min(bits(options),key=lambda j:(-(need&covered[j]).bit_count(),cost[j],j))
+        for i in sorted(chosen,key=lambda j:-cost[j]):
+            smaller=[j for j in chosen if j!=i]
+            if valid(smaller):
+                chosen=smaller
+        if valid(chosen):
+            return sum(cost[i] for i in chosen),chosen
+    starts={min(bits(mask),key=lambda i:(cost[i]/max(1,covered[i].bit_count()),i)) for mask in required[:12]}
+    best=min((v for i in sorted(starts) if (v:=grow(i))),default=None)
+    if best:
+        return [points[i]for i in best[1]]
+
+
 def select(rect,points,connected=True,cost=None):
     """Set cover with lazily separated components and overlapping-footprint cliques."""
     import numpy as np
@@ -112,8 +326,23 @@ def select(rect,points,connected=True,cost=None):
     from scipy.sparse import csc_matrix
     if not points:
         raise ValueError("no suitable roboport footprints")
-    required=demands(rect,points,connected)
     n=len(points)
+    if cost is None:
+        cost=[1.]*n
+    fallback=chain(rect,points,cost) if connected else None
+    if fallback:
+        span=max(rect[2]-rect[0],rect[3]-rect[1])
+        minimum=1+max(0,(span-2*RANGE+2*LOGISTICS-1)//(2*LOGISTICS))
+        if len(fallback)==minimum and max(cost)==min(cost):
+            return fallback
+    required=demands(rect,points,connected)
+    if connected and not fallback:
+        fallback=connected_cover(points,required,cost)
+    if fallback:
+        span=max(rect[2]-rect[0],rect[3]-rect[1])
+        minimum=1+max(0,(span-2*RANGE+2*LOGISTICS-1)//(2*LOGISTICS))
+        if len(fallback)==minimum and max(cost)==min(cost):
+            return fallback
     targets=defaultdict(int)
     for i,p in enumerate(points):
         for tile in pads(p):
@@ -130,13 +359,13 @@ def select(rect,points,connected=True,cost=None):
     for mask in sorted(set(targets.values())):
         if mask.bit_count()>1:
             put(((i,1) for i in bits(mask)),1)
-    if cost is None:
-        cost=[1.]*n
-    for _ in range(24):
+    for _ in range(5 if fallback else 24):
         a=csc_matrix((coeff,(rows,cols)),shape=(len(upper),n))
         result=milp(cost,integrality=1,bounds=Bounds(0,1),
                     constraints=LinearConstraint(a,-np.inf,upper),options={"time_limit":2.0})
         if result.x is None:
+            if fallback:
+                return fallback
             raise ValueError("infeasible roboport network")
         ids=[i for i,v in enumerate(result.x) if v>.5]
         chosen=[points[i] for i in ids]
@@ -160,6 +389,8 @@ def select(rect,points,connected=True,cost=None):
                 else:
                     for j in sorted(set(ids)-selected):
                         put([*lhs,(j,1)],1)
+    if fallback:
+        return fallback
     raise ValueError("roboport connectivity cuts did not converge")
 
 

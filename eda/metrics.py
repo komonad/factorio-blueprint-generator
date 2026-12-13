@@ -19,6 +19,7 @@ UNIT_PRICE={
     "oil-refinery":28, "beacon":28, "speed-module-3":33, "productivity-module-3":38,
     "stack-inserter":9, "bulk-inserter":4, "fast-inserter":2, "inserter":1,
     "long-handed-inserter":1.5,"steel-chest":1.8,"decider-combinator":1.5,
+    "storage-tank":1, "constant-combinator":1, "infinity-chest":0, "infinity-pipe":0,
     LOAD:0, FLUID:0, POWER:0
 }
 QUALITY_PRICE={"normal":1,"uncommon":2,"rare":4,"epic":8,"legendary":15}
@@ -28,6 +29,26 @@ def price(item,overrides=None):
     name,quality=item.split("@")
     table=overrides or {}
     return table.get(item,table.get(name,UNIT_PRICE.get(name,1))*QUALITY_PRICE[quality])
+
+
+def construction_cost(bill,prices=None):
+    """Use the same item and quality multipliers for a layout and a reference inventory."""
+    totals=Counter()
+    for key,amount in bill.items():
+        name=key.split("@")[0]
+        if name in (LOAD,FLUID,POWER,"infinity-chest","infinity-pipe"):
+            group="interfaces"
+        elif "-module-" in name:
+            group="modules"
+        elif name in MACH or name=="beacon":
+            group="production"
+        elif name.endswith("inserter"):
+            group="arms"
+        else:
+            group="infrastructure"
+        totals[group]+=price(key,prices)*amount
+    return dict(cost_index=round(sum(totals.values()),4),
+                cost_breakdown={k:round(v,4)for k,v in totals.items()})
 
 
 def input_index(inputs,weights=None):
@@ -92,12 +113,42 @@ def vacant_rectangle(b):
     return dict(area=area,x=x,y=y,width=w,height=h)
 
 
+def free_space(b,side=4,*,inset=1):
+    """Count the union of vacant square pads, omitting the exclusive interface columns."""
+    l,t,r,v=b.bounds()
+    left,right=l+inset,r-inset
+    width=max(0,right-left)
+    inlet_end=left+(width+2)//3
+    used=core=0
+    columns=[0]*width
+    pads=[0]*(v-t)
+    full=(1<<side)-1
+    for j,y in enumerate(range(t,v)):
+        run=0
+        for i,x in enumerate(range(left,right)):
+            e=b.occ.get((x,y))
+            if e and x<inlet_end:
+                used+=1
+                core+=int(e["name"] in MACH or e["name"]=="beacon" or e["name"].endswith("inserter"))
+            columns[i]=0 if e else columns[i]+1
+            run=run+1 if columns[i]>=side else 0
+            if run>=side:
+                mask=full<<(i+1-side)
+                for k in range(j+1-side,j+1):
+                    pads[k]|=mask
+    inlet=(1<<max(0,inlet_end-left))-1
+    area=max(1,(inlet_end-left)*(v-t))
+    return dict(open_area=sum(q.bit_count() for q in pads),
+                inlet_open_area=sum((q&inlet).bit_count() for q in pads),
+                inlet_fill=used/area,inlet_core=core/area)
+
+
 def hardware(counts):
     def total(suffix):
         return sum(n for k,n in counts.items() if k.endswith(suffix))
-    surface=total("-transport-belt")
-    ends=total("-underground-belt")
-    splitters=total("-splitter")
+    surface=total("transport-belt")
+    ends=total("underground-belt")
+    splitters=total("splitter")
     pipes=counts.get("pipe",0)
     fittings=counts.get("pipe-to-ground",0)
     return dict(surface_belts=surface,underground_ends=ends,splitters=splitters,
@@ -105,25 +156,97 @@ def hardware(counts):
                 surface_pipes=pipes,pipe_ends=fittings)
 
 
-def physical(b,p,prices=None,weights=None):
-    m=b.metrics()
+def routing_shape(b):
+    """Count ordinary belt curves, pipe elbows and short pairs in the final geometry."""
+    from .board import V,opposite,RULES
+    from .peephole import fed,ahead
+    belts=pipes=short=short_pipe=0
+    for p,e in b.occ.items():
+        name=e["name"]
+        if name.endswith("transport-belt"):
+            d=ahead(e)
+            if not fed(b,p,d) and fed(b,p,(d+4)%16)!=fed(b,p,(d-4)%16):
+                belts+=1
+        elif name=="pipe":
+            links=[]
+            for d in V:
+                other=b.occ.get(move(p,d))
+                if not other:
+                    continue
+                k=other["name"]
+                if k in ("pipe",FLUID) or (k=="pipe-to-ground" and ahead(other)==opposite(d)):
+                    links.append(d)
+            pipes+=int(len(links)==2 and links[0]%8!=links[1]%8)
+    for (x,y,_,tier),(a,z) in b.jumps.items():
+        if (x,y)!=a:
+            continue
+        length=abs(x-z[0])+abs(y-z[1])
+        if tier=="pipe":
+            short_pipe+=int(2*length<10)
+        else:
+            short+=int(2*length<RULES["belts"][tier]["reach"])
+    poles={(int(e["position"]["x"]),int(e["position"]["y"]))for e in b.entities if e["name"] in POLES}
+    nx=len({x for x,y in poles})
+    ny=len({y for x,y in poles})
+    return dict(belt_turns=belts,pipe_turns=pipes,turns=belts+pipes,short_belts=short,
+                short_pipes=short_pipe,pole_columns=nx,pole_rows=ny,aligned_grid=bool(poles and nx*ny==len(poles)))
+
+
+INTERFACES=frozenset((LOAD,FLUID,POWER,"infinity-chest","infinity-pipe"))
+
+
+def body(b):
+    """View of the production hardware. Preserve entity numbers and external wire references."""
+    from copy import copy
+    boundary=INTERFACES
+    view=copy(b)
+    view.entities=[e for e in b.entities if e["name"] not in boundary]
+    view.occ={p:e for p,e in b.occ.items() if e["name"] not in boundary}
+    if not view.occ:
+        raise ValueError("empty factory body")
+    return view
+
+
+def footprint_metrics(b,prices=None,*,include_interfaces=False):
+    """Measure the body and keep the full imported inventory for simulation checks."""
+    frame=b.metrics()
+    site=b if include_interfaces else body(b)
+    m=frame.copy() if include_interfaces else site.metrics()
+    m["frame"]={k:frame[k] for k in ("width","height","area","used","entities","counts")}
+    m.update(depth=m["width"],interface_width=m["height"],used_fraction=m["used"]/m["area"],
+             aspect_ratio=max(m["width"],m["height"])/min(m["width"],m["height"]))
+    m.update(hardware(m["counts"]))
+    m.update(free_space(site,inset=int(include_interfaces)))
+    m["vacant"]=vacant_rectangle(site)
+    m["largest_void"]=m["vacant"]["area"]
+    m.update(construction_cost(m["bill"],prices))
+    return m
+
+
+def physical(b,p,prices=None,weights=None,*,include_interfaces=False):
+    m=footprint_metrics(b,prices,include_interfaces=include_interfaces)
     from .analytics import analysis
     geom=analysis(b)
-    m.update(interface_width=m["height"],depth=m["width"],parallel_beacons=len(geom["parallel"]),
+    m.update(parallel_beacons=len(geom["parallel"]),
              parallel_columns=geom["parallel_columns"],hand_tunnels=len(geom["hand_tunnels"]),
              across_rows=geom["across_rows"],across_columns=geom["across_columns"])
     from .construction import inspect
     m.update(inspect(b))
-    m.update(hardware(m["counts"]))
-    m["vacant"]=vacant_rectangle(b)
-    m["largest_void"]=m["vacant"]["area"]
-    m["used_fraction"]=m["used"]/m["area"]
+    from .surface import empty_spans
+    m["empty_underground"]=sum(1 for _ in empty_spans(b))
+    m.update(routing_shape(b))
+    from .regularity import centers,regularity
+    m.update(regularity(centers(b)))
+    from .alignment import layout
+    from .poles import Grid
+    wiring=layout(b,Grid.detect(b.entities))
+    m.update(diagonal_wires=wiring["diagonal"],straight_wires=wiring["straight"],
+             straight_fraction=wiring["straight_fraction"],pole_axes=wiring["columns"]+wiring["rows"])
     m["belt_tiles"],m["pipe_tiles"]=transport_length(b)
     m["routing_tiles"]=m["belt_tiles"]+m["pipe_tiles"]
     m["direct"]=direct_count(b)
     m["coverage_per_beacon"]=geom["coverage"]
     m["towers_per_machine"]=geom["coverage"]*m["counts"].get("beacon",0)/max(1,m["machines"])
-    m["cost_index"]=round(sum(n*price(k,prices) for k,n in m["bill"].items()),4)
     m["input_index"]=input_index(p.inputs,weights)
     m["underground_pairs"]=sum(n for k,n in m["counts"].items() if k.endswith("underground-belt"))//2
     m["beacons"]=m["counts"].get("beacon",0)
@@ -131,7 +254,7 @@ def physical(b,p,prices=None,weights=None):
     m["inlets"]=dict(Counter(e["filters"][0]["name"] for e in b.entities
                            if e["name"]==LOAD and e.get("type")=="output"))
     m["input_belts"]=sum(m["inlets"].values())
-    m["ports"]=m["input_belts"]+m["counts"].get(FLUID,0)
+    m["ports"]=m["input_belts"]+m["frame"]["counts"].get(FLUID,0)
     return m
 
 
@@ -181,8 +304,8 @@ def select(frontier,objective,slack):
     """Compare widths against one area baseline, never a chain of near-equalities."""
     best=min(frontier,key=lambda t:key(t["metrics"],objective))
     optimum=key(best["metrics"],objective)[0]
-    limit=optimum*(1+slack if objective=="balanced" else 1)
-    pool=[t for t in frontier if objective=="area" or key(t["metrics"],objective)[0]<=limit]
+    limit=optimum*(1+slack if objective in ("area","balanced") else 1)
+    pool=[t for t in frontier if key(t["metrics"],objective)[0]<=limit]
     minimum=min(t["metrics"]["area"] for t in pool)
     near=[t for t in pool if t["metrics"]["area"]<=minimum*(1+slack)]
     return min(near,key=lambda t:(t["metrics"]["interface_width"],t["metrics"]["parallel_columns"],

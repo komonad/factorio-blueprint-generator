@@ -76,6 +76,7 @@ def settings(job,i,plan=None):
     design=Settings(**cfg)
     if not (0<design.hand_use<=1 and 0<design.lane<=120 and design.reserve>=0 and 12<=design.fan_pitch<=20 and
             0<=design.towers<=12 and design.max_taps>=1 and
+            design.feed_mode in ("forward","counter","compact") and type(design.recessed_feeds) is bool and
             design.objective in ("cost","balanced","area","arms","inputs")):
         raise ValueError("invalid equipment budget or local objective")
     floor.update(job.floor)
@@ -83,6 +84,10 @@ def settings(job,i,plan=None):
         floor["inlets"]=plan.belt_needs()
     if "seed" in job.floor:
         floor["seed"]+=i
+    if "repair" in floor:
+        floor["repair"]=tuple(floor["repair"])
+        if any(type(v) is not int or v<0 for v in floor["repair"]):
+            raise ValueError("invalid cell index for placement repair")
     if "crop" in floor:
         floor["crop"]=tuple(floor["crop"])
         if len(floor["crop"])!=4 or any(type(v) is not int or v<0 for v in floor["crop"]):
@@ -92,6 +97,8 @@ def settings(job,i,plan=None):
             f.aisle,f.rounds,f.aspect,f.border,f.restarts)<=0:
         raise ValueError("invalid floor parameters")
     strategy=Allocation(**(allocation|job.allocation))
+    if type(strategy.archive) is not int or not 0<=strategy.archive<=64:
+        raise ValueError("route archive must hold between 0 and 64 paths per net")
     if min(strategy.relocate,strategy.repairs,strategy.nodes,strategy.pipe_passes,strategy.thin,strategy.price,strategy.simplify,strategy.shorten,strategy.margin,
            strategy.lattice)<0 or min(strategy.pre_seconds,strategy.post_seconds)<=0:
         raise ValueError("invalid allocation parameters")
@@ -151,14 +158,35 @@ def observe(job,md,p,seconds):
     return report
 
 
+def finish_geometry(b,power):
+    """Resolve equivalent tower assignments before classifying empty spans."""
+    from .regularity import regularize
+    from .surface import open_spans
+    b.tags["regularity"]=regularize(b,power)
+    b.tags["surface"]=open_spans(b)
+
+
 def commission(job,name,b,g):
     """Begin with straight outputs, then modify only lanes that actually miss their target."""
     editable=alternatives(g) if job.discharge=="adaptive" else {}
     keep=set()
     comparisons=[]
     window=min(job.sample,job.seconds)
-    for _ in range(len(editable)+3):
-        trial=drop_straight(b,g,set(editable)-keep)
+    from .balance import apply,repairs
+    from .diagnose import trace
+    grid=Grid.parse(job.power)
+    changes=None
+    anchor=b
+    prior=[]
+    current=None
+    repeated=False
+    for _ in range(len(editable)+18):
+        source=apply(anchor,current) if current else anchor
+        trial=drop_straight(source,g,set(editable)-keep)
+        if trial is anchor:
+            from copy import deepcopy
+            trial=deepcopy(b)
+        finish_geometry(trial,grid)
         md=specimen(name,trial,g)
         report=observe(job,md,g.p,window)
         r=report["cases"][0]
@@ -167,17 +195,50 @@ def commission(job,name,b,g):
                     lanes=[dict(item=o["name"],misses=o["lane_short"],rate=o["rate"]) for o in r["outputs"]])
         record["shortages"]=[dict(consumer=row["consumer"],ticks=row["shortage_ticks"])
                              for row in r.get("buffer_checks",()) if row["shortage_ticks"]]
+        record["ingredient_waits"]=sorted(
+            (dict(recipe=m.get("recipe"),position=m["position"],item=k,ticks=t)
+             for m in r.get("machines",()) for k,t in (m.get("lacking") or {}).items()
+             if t>=window),key=lambda a:-a["ticks"])[:48]
+        if not r["passed"]:
+            record["diagnosis"]=trace(g,r,window)
+        if current:
+            record["repair"]=current
+        if prior:
+            record["prior_repairs"]=prior.copy()
         comparisons.append(record)
         if r["passed"] and window<job.seconds:
             window=job.seconds
             continue
+        if r["passed"] and job.copies>1:
+            from .replicas import qualify
+            check,problem,snapshot=qualify(job,g,md,r)
+            report["replicas"]=check
+            record["replicas"]=check["validation"]
+            if problem is not None:
+                record.update(passed=False,single_passed=True,diagnosis=problem)
+                record["replica_evidence"]=check["evidence"]
+                r.update(passed=False,single_passed=True)
+                if not repeated:
+                    if current:
+                        prior.append(current)
+                    anchor=source
+                    changes=iter(repairs(anchor,g,snapshot,problem,grid))
+                    repeated=True
         if not r["passed"] and not r["errors"]:
             extra=misses(r,editable)-keep
             if extra:
                 keep.update(extra)
+                window=job.seconds
+                continue
+            if changes is None:
+                changes=iter(repairs(b,g,r,record["diagnosis"],grid))
+            patch=next(changes,None)
+            if patch is not None:
+                current=patch
+                window=job.seconds
                 continue
         return trial,md,report,comparisons,keep
-    raise RuntimeError("output lane convergence")
+    raise RuntimeError("commissioning did not converge")
 
 
 def cells(g,retained):
@@ -215,18 +276,25 @@ def deliver(folder,md,summary,report=None):
 
 def run(job:Job,out,*,layout_only=False):
     job.check()
+    if layout_only and "tick_us" in dict(goals.priorities(job.optimize)):
+        raise ValueError("tick_us requires in-game timing")
     out=Path(out)
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"output directory must be new or empty: {out}")
     plan,proof=job.plan()
     write_json(out/"request.json",asdict(job))
-    write_json(out/"plan.json",dict(operations=plan.summary(),solver=proof))
+    write_json(out/"goals.json",job.goals())
+    from .area import capacity_bound
+    lower=capacity_bound(plan,Grid.parse(job.power),job.constraints.get("construction")=="connected")
+    write_json(out/"plan.json",dict(operations=plan.summary(),solver=proof,lower_bound=lower))
     accepted=[]
     history=[]
     from .explore import Explorer
     memo={}
     explore=Explorer(job,plan,memo,out/"exploration.json")
+    from time import perf_counter
     for i in range(job.attempts):
+        started=perf_counter()
         proposal=explore.next(i)
         cfg,f,allocation=proposal.design,proposal.floor,proposal.strategy
         name=f"v{i+1:03d}"
@@ -234,32 +302,50 @@ def run(job:Job,out,*,layout_only=False):
         if proposal.estimate:
             attempt.update(proposal=proposal.id,origin=proposal.origin,estimate=proposal.estimate)
         history.append(attempt)
+        times=attempt["timing_s"]={}
+        times["screen"]=round(perf_counter()-started,3)
+        built=perf_counter()
         try:
             g=explore.graph(cfg)
-            b,paths=allocate(g,f,allocation,power=Grid.parse(job.power))
-            if job.constraints.get("construction")=="connected":
-                from .construction import install
-                paths["roboports"]=install(b,Grid.parse(job.power))
-            size=b.metrics()
+            b,paths=allocate(g,f,allocation,power=Grid.parse(job.power),
+                             construction=job.constraints.get("construction")=="connected")
+            from .grid import verify_power
+            grid=Grid.parse(job.power)
+            verify_power(b,grid,rectangular=grid.aligned)
+            from .flow import check as supply_check
+            supply=paths["supply"]=supply_check(b,g)
+            attempt["supply"]=supply
+            short=[k for k,r in supply.items() if r["feasible"] is False]
+            if short:
+                raise ValueError("insufficient lane capacity for "+", ".join(short))
+            times["physical"]=round(perf_counter()-built,3)
+            from .metrics import body
+            size=body(b).metrics()
             for key,limit in (("height",job.max_interface),("width",job.max_depth),("arms",job.max_arms)):
                 if limit is not None and size[key]>limit:
                     raise ValueError(f"{key} {size[key]} exceeds {limit}")
             if job.constraints:
-                early={k:v for k,v in job.constraints.items()if k not in ("max_cost","max_entities","max_belts","max_wiring")}
+                early={k:v for k,v in job.constraints.items()if k not in ("max_beacon_stagger","min_beacon_joins","max_open_area","max_inlet_open_area","max_largest_void","max_cost","max_entities","max_belts","max_wiring","max_underground_pairs","max_underground_ends","max_belt_entities","max_surface_belts")}
                 goals.enforce(early,physical(b,plan,job.build_prices,job.input_prices),plan)
             report=None
             if layout_only:
                 retained=set()
                 b=drop_straight(b,g,set(alternatives(g)))
+                finish_geometry(b,Grid.parse(job.power))
                 md=specimen(name,b,g)
             else:
                 b,md,report,audit,retained=commission(job,name,b,g)
                 attempt["tests"]=audit
                 if not report["cases"][0]["passed"]:
                     attempt["status"]="below target"
+                    for issue in audit[-1]["diagnosis"]["shortages"][:3]:
+                        path=" <- ".join([p["product"] for p in issue["path"]]+[issue["item"]])
+                        print(name,path,round(issue["consumed_s"],3),"/",round(issue["required_s"],3),flush=True)
                     print(name,"rejected",audit[-1]["errors"][:2],
                           [round(s["rate"],3) for s in audit[-1]["lanes"]],flush=True)
                     continue
+            paths["surface"]=b.tags.get("surface",{})
+            paths["regularity"]=b.tags.get("regularity",{})
             metrics=physical(b,plan,job.build_prices,job.input_prices)
             goals.enforce(job.constraints,metrics,plan)
             if job.max_entities and metrics["entities"]>job.max_entities:
@@ -271,6 +357,11 @@ def run(job:Job,out,*,layout_only=False):
                 if metrics["direct"]!=case["direct"] or metrics["underground_pairs"]!=case["underground_pairs"]:
                     raise ValueError("physical counts inconsistent with game")
                 metrics.update(observed(case,job.seconds,plan,job.input_prices))
+                if job.copies>1:
+                    from .replicas import measured
+                    speed=measured(report["replicas"],case["blueprint_sha256"])
+                    metrics["tick_us"]=speed["tick_us"]
+                    metrics["gross_per_copy_us"]=speed["gross_per_copy_us"]
             registry=cells(g,retained)
             metrics["buffered_hands"]=sum(len(c["buffers"]) for c in registry)
             attempt.update(status="verified" if report else "unverified",metrics=metrics)
@@ -281,6 +372,7 @@ def run(job:Job,out,*,layout_only=False):
             deliver(folder,md,detail,report)
             frozen=replace(job,attempts=1,keep=1,design=asdict(cfg),floor=asdict(f),allocation=asdict(allocation))
             write_json(folder/"replay.json",asdict(frozen))
+            write_json(folder/"goals.json",job.goals())
             print(name,attempt["status"],metrics["area"],"tiles",metrics["arms"],"arms",
                   metrics["underground_pairs"],"pairs",metrics["cost_index"],"cost",flush=True)
             if len(accepted)>=job.keep:
@@ -291,13 +383,20 @@ def run(job:Job,out,*,layout_only=False):
                 attempt["conflict_sites"]=ex.sites
             print(name,"infeasible",str(ex)[:150],flush=True)
         finally:
+            times["total"]=round(perf_counter()-started,3)
             write_json(out/"trials.json",history)
             explore.feedback(attempt)
     if not accepted:
         raise RuntimeError(f"No qualifying layout after {len(history)} attempts. See {out/'trials.json'}")
-    frontier=pareto(accepted,lambda x:axes(x["metrics"]))
+    order=list(goals.priorities(job.optimize))
+    def objective(row):
+        metrics=row["metrics"]
+        if not order:
+            return axes(metrics)
+        return tuple(metrics[goals.COLUMNS[k]]*(-1 if k in goals.MAXIMIZE else 1) for k,_ in order if k!="tick_us")
+    frontier=pareto(accepted,objective)
     if job.optimize:
-        winner,trace=goals.choose(frontier,job.optimize)
+        winner,trace=goals.choose(accepted,job.optimize)
     else:
         winner,trace=select(frontier,job.objective,job.area_slack),[]
     write_json(out/"frontier.json",dict(selected=winner["name"],objective=job.optimize or job.objective,selection=trace,

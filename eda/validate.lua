@@ -24,23 +24,38 @@ local function placed(surface,name,pos)
   return surface.find_entities_filtered{name=name,position=pos,limit=1}[1]
 end
 
-local function commission(i,spec)
-  local c={spec=spec,errors={},seen={},sinks={},sources={},machines={},power={},arms={},
-           solved=0,modules=0,revived=0,direct=0,underground=0,samples={},totals={},counts={},meaning={}}
+local array_surface
+local function prepare_surface(i,size)
   local surface=game.create_surface("factory-"..i,{
     default_enable_all_autoplace_controls=false,
     autoplace_settings={entity={treat_missing_as_default=false}}})
-  c.surface=surface
-  surface.request_to_generate_chunks({0,0},math.ceil(math.max(spec.width,spec.height)/64)+1)
+  surface.request_to_generate_chunks({0,0},math.ceil(size/64)+1)
   surface.force_generate_chunk_requests()
+  return surface
+end
+
+local function commission(i,spec)
+  local c={spec=spec,errors={},seen={},sinks={},sources={},machines={},power={},arms={},
+           solved=0,modules=0,revived=0,direct=0,underground=0,samples={},totals={},counts={},meaning={}}
+  local surface=array_surface or prepare_surface(i,math.max(spec.width,spec.height))
+  c.surface=surface
+  local position={0,0}
+  local area=nil
+  if cfg.array then
+    local a=cfg.array
+    local x=((i-1)%a.cols-a.cols/2)*a.dx
+    local y=(math.floor((i-1)/a.cols)-a.rows/2)*a.dy
+    area={{x,y},{x+a.dx,y+a.dy}}
+    position={x+a.dx/2,y+a.dy/2}
+  end
   local inv=game.create_inventory(1)
   local bp=inv[1]
   bp.set_stack({name="blueprint"})
   assert(bp.import_stack(spec.text)==0,"exchange import failed")
   local entries=bp.get_blueprint_entities()
   if #entries~=spec.entities then fail(c,"lost blueprint entries") end
-  bp.build_blueprint{surface=surface,force=force,position={0,0},build_mode=defines.build_mode.forced}
-  for _,g in pairs(surface.find_entities_filtered{type="entity-ghost"}) do
+  bp.build_blueprint{surface=surface,force=force,position=position,build_mode=defines.build_mode.forced}
+  for _,g in pairs(surface.find_entities_filtered{type="entity-ghost",area=area}) do
     if g.valid then
       local label=g.ghost_name.." "..g.position.x..","..g.position.y
       local _,e=g.revive{raise_revive=true}
@@ -48,7 +63,7 @@ local function commission(i,spec)
     end
   end
   if c.revived~=spec.entities then fail(c,"revived "..c.revived.."/"..spec.entities) end
-  for _,proxy in pairs(surface.find_entities_filtered{type="item-request-proxy"}) do
+  for _,proxy in pairs(surface.find_entities_filtered{type="item-request-proxy",area=area}) do
     if proxy.valid then
       local target=assert(proxy.proxy_target)
       for _,req in pairs(proxy.insert_plan) do
@@ -63,7 +78,7 @@ local function commission(i,spec)
     end
   end
   if c.modules~=spec.modules then fail(c,"module requests "..c.modules.."/"..spec.modules) end
-  local entities=surface.find_entities_filtered{force=force}
+  local entities=surface.find_entities_filtered{force=force,area=area}
   local left,top,right=1e6,1e6,-1e6
   for _,e in pairs(entities) do
     if e.name~="ee-infinity-loader-chest" then
@@ -251,6 +266,17 @@ local function inspect(c,at_start)
       ref.set_recipe=e.type=="assembling-machine" and e.get_control_behavior() and
         e.get_control_behavior().circuit_set_recipe or false
       ref.automatic=e.type=="furnace"
+      ref.lacking={}
+      ref.quantities={}
+      ref.input=e.get_inventory(defines.inventory.crafter_input)
+      local fixed=e.get_recipe()
+      if not ref.set_recipe and fixed and ref.input then
+        for _,ingredient in pairs(fixed.ingredients) do
+          if ingredient.type=="item" then
+            ref.quantities[ingredient.name]=ingredient.amount
+          end
+        end
+      end
       if ref.set_recipe or ref.automatic then
         local recipe=e.get_recipe()
         ref.prev=recipe and recipe.name
@@ -277,7 +303,7 @@ local function inspect(c,at_start)
       machines[#machines+1]={name=e.name,recipe=recipe_name,position=coord(c,e),
         status=statuses[e.status],beacons=#towers,towers=towers,speed=e.crafting_speed,prod=e.productivity_bonus,
         crafts=e.products_finished-(ref.start or 0),lifetime=e.products_finished,fluids=e.get_fluid_contents(),
-        states=ref.states,run_ticks=ref.run_ticks,completions=ref.completions,
+        states=ref.states,lacking=ref.lacking,run_ticks=ref.run_ticks,completions=ref.completions,
         set_recipe=ref.set_recipe,changes=ref.changes,
         inputs=bins and bins.get_contents(),segments=seg}
     end
@@ -358,10 +384,17 @@ end
 
 local function track(c)
   -- Recipe transitions are required for exact per-item counts even in a short commissioning pass.
-  for _,ref in ipairs(cfg.activity and c.machines or c.switches) do
+  for _,ref in ipairs(c.machines) do
     local code=ref.e.status
     local state=statuses[code] or "unclassified"
     ref.states[state]=(ref.states[state] or 0)+1
+    if code==defines.entity_status.item_ingredient_shortage then
+      for name,amount in pairs(ref.quantities) do
+        if ref.input.get_item_count(name)<amount then
+          ref.lacking[name]=(ref.lacking[name] or 0)+1
+        end
+      end
+    end
     if ref.set_recipe or ref.automatic then
       local recipe=ref.e.get_recipe()
       local done=ref.e.products_finished
@@ -548,6 +581,59 @@ local function finish(c)
     no_target=idle,machines=machines,underground_pairs=c.underground,flows=flows}
 end
 
+local function array_tick(tick)
+  local a=cfg.array
+  local elapsed=tick-60*cfg.warmup
+  if elapsed<0 then return end
+  local period=a.check+a.timed+1
+  local offset=elapsed%period
+  if offset>a.check then return end
+  if offset==0 then
+    for _,c in ipairs(contexts) do
+      -- Prime stack identities without retaining a partial sample.
+      measure(c,0)
+      for _,sink in ipairs(c.sinks) do sink.series[#sink.series]=nil end
+    end
+    if elapsed==0 and contexts[1] then
+      contexts[1].baseline=counters(contexts[1])
+      if a.diagnose then
+        for _,c in ipairs(contexts) do inspect(c,true) end
+      end
+    end
+  else
+    for _,c in ipairs(contexts) do
+      measure(c,offset)
+      if a.diagnose then track(c) end
+    end
+  end
+  if elapsed==a.rounds*period+a.check then
+    local out={version=script.active_mods,plots={},flows={},elapsed=elapsed}
+    for i,c in ipairs(contexts) do
+      local plot={errors=c.errors,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
+      for _,sink in ipairs(c.sinks) do
+        plot.outputs[#plot.outputs+1]={item=sink.name,target=sink.target,samples=sink.series}
+      end
+      if a.diagnose then
+        plot.machines={}
+        for _,m in ipairs(c.machines) do
+          local recipe=m.e.get_recipe()
+          plot.machines[#plot.machines+1]={recipe=recipe and recipe.name or m.prev,
+             position=coord(c,m.e),lacking=m.lacking,states=m.states,crafts=m.e.products_finished-m.start}
+        end
+      end
+      out.plots[i]=plot
+    end
+    if contexts[1] then
+      local c=contexts[1]
+      local flow=counters(c)
+      for _,s in ipairs(c.sinks) do
+        out.flows[s.name]=(flow[s.name].produced-c.baseline[s.name].produced)*60/elapsed
+      end
+    end
+    helpers.write_file("array.json",helpers.table_to_json(out),false)
+  end
+end
+
 script.on_event(defines.events.on_tick,function(event)
   if event.tick==1 then
     force=game.forces.player
@@ -558,22 +644,32 @@ script.on_event(defines.events.on_tick,function(event)
       assert(math.abs(force.recipes[item].productivity_bonus-level*.1)<.00001)
     end
     assert(force.belt_stack_size_bonus==3 and force.bulk_inserter_capacity_bonus==11)
-    for i,spec in ipairs(cfg.cases) do contexts[i]=commission(i,spec) end
+    if cfg.array then
+      local a=cfg.array
+      array_surface=prepare_surface(1,math.max(a.cols*a.dx,a.rows*a.dy))
+      if cfg.cases[1] then
+        for i=1,a.cols*a.rows do contexts[i]=commission(i,cfg.cases[1]) end
+      end
+    else
+      for i,spec in ipairs(cfg.cases) do contexts[i]=commission(i,spec) end
+    end
   end
+  if cfg.array then array_tick(event.tick) return end
   if cfg.timing then
     -- Keep probes out of the timed ticks. Both counter snapshots bracket the window.
     if event.tick==60*cfg.warmup then
       for _,c in ipairs(contexts) do c.baseline=counters(c) end
     elseif event.tick==60*(cfg.warmup+cfg.seconds)+1 then
-      local rates={}
+      local rates,errors={},{}
       for index,c in ipairs(contexts) do
+        errors[index]=c.errors
         local flow=counters(c)
         rates[index]={}
         for _,t in ipairs(c.sinks) do
           rates[index][t.name]=(flow[t.name].produced-c.baseline[t.name].produced)*60/(60*cfg.seconds+1)
         end
       end
-      helpers.write_file("timing.json",helpers.table_to_json({rates=rates,version=script.active_mods}),false)
+      helpers.write_file("timing.json",helpers.table_to_json({rates=rates,errors=errors,version=script.active_mods}),false)
     end
     return
   end

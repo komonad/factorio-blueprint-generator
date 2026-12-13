@@ -7,7 +7,7 @@ from .board import move
 from .layout import Floor,place
 from .power import electrify
 from .poles import DEFAULT
-from .router import route,RoutingError
+from .router import approaches,route,RoutingError
 
 
 @dataclass(frozen=True)
@@ -35,9 +35,17 @@ class Allocation:
     relocate: int = 0
     reserve_power: int = 0
     belt_price: int = 0
+    bend_price: int = 0
     extra_pairs: int = 0
     negotiate: bool = False
     service: bool = False
+    previews: int = 0
+    axis_price: float = 0
+    early_bend: int = 0
+    archive: int = 0
+    guard_capacity: bool = False
+    joint_power: bool = False
+    exchanges: int = 0
 
 
 def check_extent(b):
@@ -51,16 +59,19 @@ def check_extent(b):
                 raise RoutingError(f"pipeline exceeds 320 tiles: {k}")
 
 
-def pivot(g,error,blocked,banks,starts):
+def pivot(g,error,blocked,banks,starts,outlets=None):
     """Cut one junction anchor or increase the price of moving an inlet bank through a conflict."""
     if not error.sites:
         return None
     def distance(point):
         return min(abs(x-point[0])+abs(y-point[1]) for x,y in error.sites)
-    if min(p[0] for p in error.sites)<=2 and starts:
-        x,y=min(error.sites)
-        exposed=[v.item for v in error.links if v.a.x==0 and v.item in starts]
-        item=min(exposed or starts,key=lambda k:abs(starts[k]-y))
+    outlets=outlets or {}
+    nearby=[(distance(p),item) for p,item in outlets.items() if distance(p)<=3]
+    if nearby or (min(p[0] for p in error.sites)<=2 and starts):
+        _,y=min(error.sites)
+        exposed={v.item for v in error.links if v.a.at() in outlets}
+        item=(min(nearby,key=lambda t:(t[1] not in exposed,t))[1] if nearby else
+              min(exposed or starts,key=lambda k:abs(starts[k]-y)))
         key=item,starts[item]
         banks[key]=banks.get(key,0)+100
         return dict(bank=item,old_y=key[1])
@@ -84,87 +95,147 @@ def pivot(g,error,blocked,banks,starts):
     return dict(node=node,old_position=[x,y])
 
 
-def allocate(g,f=Floor(),strategy=Allocation(),*,power=DEFAULT):
+def allocate(g,f=Floor(),strategy=Allocation(),*,power=DEFAULT,construction=False):
     cuts=set()
     banks={}
     changes=[]
     starts={}
+    outlets={}
     for step in range(strategy.relocate+1):
         try:
-            b,paths=_allocate(g,f,strategy,cuts,banks,starts,power)
+            b,paths=_allocate(g,f,strategy,cuts,banks,starts,outlets,power,construction)
             if changes:
                 paths["relocations"]=changes
             return b,paths
         except RoutingError as error:
             if step>=strategy.relocate or not f.pivot:
                 raise
-            change=pivot(g,error,cuts,banks,starts)
+            change=pivot(g,error,cuts,banks,starts,outlets)
             if change is None:
                 raise
             changes.append(dict(change,sites=error.sites,reason=str(error).split(" ",1)[0]))
     raise ValueError("invalid relocation limit")
 
 
-def _allocate(g,f,strategy,cuts,banks,starts,power):
+def _allocate(g,f,strategy,cuts,banks,starts,outlets,power,construction):
     """Only the final, physically placeable towers count toward a candidate's capacity."""
-    b,w,h,links,fluids=place(g,f,exclusions=cuts,banks=banks)
+    b,w,h,links,fluids=place(g,f,exclusions=cuts,banks=banks,power=power)
     starts.update(b.tags["bank_positions"])
+    outlets.clear()
+    outlets.update((v.a.at(),v.item) for v in links[len(g.edges):])
     req=demands(g,b) if g.cfg.shared else []
-    constraints={p for e in links for p in (move(e.a.at(),e.a.d),move(e.b.at(),e.b.d,-1))}
+    doors=()
+    if strategy.joint_power:
+        constraints,doors=approaches(b,links,w,h,turns=strategy.turns)
+    else:
+        constraints={p for e in links for p in (move(e.a.at(),e.a.d),move(e.b.at(),e.b.d,-1))}
+    from .grid import grid,install
+    stations=b.tags.get("grid",[])
+    if not stations and power.aligned and not strategy.lattice:
+        stations=grid(b,w,h,constraints,[],power=power)
+        install(b,stations,power)
+        if strategy.joint_power:
+            constraints,doors=approaches(b,links,w,h,turns=strategy.turns)
     initial=candidates(req,b,(0,0,w,h),constraints)
     margin=strategy.margin
     if not 0<=strategy.share<1:
         raise ValueError("shared beacon discount must be in [0,1)")
     cost=preferences(req,initial,strategy.share)
-    planned,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes)
-    stations=[]
+    planned,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes,approaches=doors)
     protected=[]
     if strategy.reserve_power and not (strategy.lattice or strategy.regular or power.aligned):
-        from .power import protect
-        protected=protect(b,w,h,constraints,planned,strategy.reserve_power,power)
+        if strategy.joint_power:
+            from .power import required
+            reserved=b.reserved
+            scarce=set()
+            if strategy.guard_capacity:
+                from .beacons import mandatory_tiles
+                scarce=mandatory_tiles(req,initial,planned)
+            b.reserved=reserved | constraints | scarce
+            try:
+                guards=tuple(required(b,w,h,initial,planned,strategy.reserve_power,power))
+            finally:
+                b.reserved=reserved
+            if guards:
+                planned,proof=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,
+                                    service=strategy.service,nodes=strategy.nodes,power=guards,grid=power,approaches=doors)
+                protected=proof["station_sites"]
+        else:
+            from .power import protect
+            protected=protect(b,w,h,constraints,planned,strategy.reserve_power,power)
         for p in protected:
             power.add(b,p)
-        if any(t in b.occ for p in planned for t in zone(*p)):
+        overlap=any(t in b.occ for p in planned for t in zone(*p))
+        if protected:
+            if strategy.joint_power:
+                constraints,doors=approaches(b,links,w,h,turns=strategy.turns)
             initial=candidates(req,b,(0,0,w,h),constraints)
-            planned,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes)
-    if strategy.lattice or strategy.regular or power.aligned:
-        from .grid import grid,install
+        if overlap or (not strategy.joint_power and (strategy.previews or strategy.guard_capacity)):
+            planned,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes,approaches=doors)
+    if not stations and (strategy.lattice or strategy.regular or power.aligned):
         stations=grid(b,w,h,constraints,planned,scale=strategy.lattice,regular=strategy.regular or power.aligned,power=power)
         install(b,stations,power)
-        if any(t in b.occ for p in planned for t in zone(*p)):
+        if strategy.joint_power:
+            constraints,doors=approaches(b,links,w,h,turns=strategy.turns)
+        if strategy.joint_power or any(t in b.occ for p in planned for t in zone(*p)):
             initial=candidates(req,b,(0,0,w,h),constraints)
-            planned,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes)
+            planned,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes,approaches=doors)
+    if strategy.joint_power:
+        from .beacons import headroom
+        for group,cap in zip(req,headroom(req,initial),strict=True):
+            if cap["ratio"]<.99999:
+                sites=[(int(e["position"]["x"]),int(e["position"]["y"])) for e in group.machines]
+                raise RoutingError(f"coverage bound {group.recipe} {cap['ratio']:.4f}",sites=sites)
     from .beacons import vulnerable
     critical=vulnerable(req,initial,planned,0) if strategy.negotiate else set()
+    preview_log=[]
+    if strategy.previews:
+        planned,critical,preview_log=negotiate(b,w,h,links,fluids,g,f,req,initial,cost,planned,strategy,doors)
+    mandatory=set()
+    if strategy.guard_capacity:
+        from .beacons import mandatory_tiles
+        mandatory=mandatory_tiles(req,initial,planned)
+    weak_groups=set()
     penalties={}
     chosen=None
     best=None
     for iteration in range(strategy.repairs+1):
         if iteration:
             try:
-                b,w,h,links,fluids=place(g,f,exclusions=cuts,banks=banks)
+                b,w,h,links,fluids=place(g,f,exclusions=cuts,banks=banks,power=power)
                 for p in protected:
                     power.add(b,p)
-                if stations:
+                if stations and "grid" not in b.tags:
                     install(b,stations,power)
             except ValueError:
                 break
-        costs={t:round(strategy.price*(1-cost.get(p,0))*(2.5 if p in critical else 1))+penalties.get(p,0)
+        costs={t:round(strategy.price*(1-min(0,cost.get(p,0)))*(2.5 if p in critical else 1))+penalties.get(p,0)
                for p in planned for t in zone(*p)}
         if strategy.negotiate and not stations:
             from copy import copy
             before_route=copy(b)
             before_route.occ=b.occ.copy()
             before_route.reserved=b.reserved.copy()
+        keep=mandatory.copy()
+        if weak_groups and strategy.guard_capacity:
+            for p in critical:
+                if any(i in weak_groups for i,j in initial[p]):
+                    keep.update(zone(*p))
+        reserved=b.reserved
+        b.reserved=reserved | keep
         try:
             paths=route(b,w,h,links,fluids,rounds=f.rounds,compact=g.cfg.compact,
                         seed=f.seed+iteration,costs=costs,turns=strategy.turns,polish=strategy.polish,express=strategy.express,
-                        lock=strategy.lock,branch=strategy.branch,legalize=strategy.legalize,pipe_passes=strategy.pipe_passes)
+                        lock=strategy.lock,branch=strategy.branch,legalize=strategy.legalize,pipe_passes=strategy.pipe_passes,bend_price=strategy.bend_price,relax=bool(strategy.previews),early_bend=strategy.early_bend,
+                        archive=strategy.archive)
+            paths["protected_tiles"]=dict(mandatory=len(mandatory),repair=len(keep-mandatory))
             check_extent(b)
         except RoutingError:
             if best is not None:
                 break
             raise
+        finally:
+            b.reserved=reserved
         allowed=candidates(req,b,(0,0,w,h),())
         options=dict(seconds=strategy.post_seconds,costs=cost,service=strategy.service,nodes=strategy.nodes,grid=power)
         from .power import required,Unserved,relief
@@ -213,6 +284,7 @@ def _allocate(g,f,strategy,cuts,banks,starts,power):
             chosen=b,paths,anchors
         if not bad or not lost or (strategy.negotiate and worst>=1.00001):
             break
+        weak_groups.update(i for i,x in enumerate(loads) if x["ratio"]<.99999)
         # Raise local prices only at sites lost from under-supplied groups.
         for p in lost:
             if any(i in bad for i,j in initial[p]):
@@ -228,13 +300,25 @@ def _allocate(g,f,strategy,cuts,banks,starts,power):
                 resistance=sum(3 if pt in b.net else 1 for pt in pads if pt in b.occ)
                 price[site]=cost.get(site,0)+.35*resistance+.9*(site in lost)
             proposal,_=solve(req,initial,margin,seconds=strategy.pre_seconds,costs=price,
-                             service=True,nodes=strategy.nodes)
+                             service=True,nodes=strategy.nodes,approaches=doors)
             if min((v["ratio"] for v in capacities(req,initial,proposal)),default=1.)>=.99999:
                 planned=proposal
                 critical=vulnerable(req,initial,planned,0)
     if chosen is None:
         raise RoutingError("no measurable allocation after routing repairs")
     b,paths,anchors=chosen
+    allocation=paths["allocation"]
+    if strategy.negotiate and allocation["minimum"]<.99999:
+        from .clearance import reclaim
+        # The best complete routing can predate an infeasible, more restrictive pass.
+        solution=reclaim(b,paths,req,anchors,margin,cost,power,strategy,stations)
+        if solution:
+            b,anchors,proof,loads=solution
+            allocation.update(count=len(anchors),groups=loads,minimum=min(v["ratio"] for v in loads),**proof)
+    if preview_log:
+        paths["previews"]=preview_log
+    if b.tags.get("residual"):
+        paths["residual"]=b.tags["residual"]
     if "inlet_networks" in b.tags:
         paths["inlet_networks"]=b.tags["inlet_networks"]
     if paths["allocation"]["minimum"]<.99999:
@@ -256,14 +340,71 @@ def _allocate(g,f,strategy,cuts,banks,starts,power):
     paths['power']=power.summary()
     if strategy.belt_price:
         from .rewire import optimize
-        paths["rerouted"]=optimize(b,paths,strategy.belt_price,allowance=strategy.extra_pairs)
+        paths["rerouted"]=optimize(b,paths,strategy.belt_price,allowance=strategy.extra_pairs,bend_price=strategy.bend_price,exchanges=strategy.exchanges)
+    from .peephole import simplify
+    if construction:
+        from copy import deepcopy
+        from .construction import install as cover
+        before=b
+        b=deepcopy(before)
     if strategy.simplify:
-        from .peephole import simplify
         paths["simplification"]=simplify(b,g,strategy.simplify)
+    if construction:
+        try:
+            paths["roboports"]=cover(b,power)
+        except ValueError:
+            from .clearance import bridges
+            b=bridges(before,paths,power)
+            if strategy.simplify:
+                paths["simplification"]=simplify(b,g,strategy.simplify)
+        from .construction import service_ports
+        paths["roboports"]=service_ports(b,power)
     if strategy.shorten and not f.compact_sinks:
         from .peephole import shorten_outputs
         paths["output_columns_saved"]=shorten_outputs(b,g,strategy.shorten)
     if strategy.thin:
         from .peephole import thin_rows
         paths["removed_workers"]=thin_rows(b,g,strategy.thin,paths["allocation"])
+    if power.aligned:
+        from .alignment import layout
+        from .grid import verify
+        xx,yy=verify(b,power)
+        paths["alignment"]=dict(columns=xx,rows=yy,after=layout(b,power))
     return b,paths
+
+
+def negotiate(b,w,h,links,fluids,g,f,groups,initial,prices,planned,strategy,doors=()):
+    """Negotiate scarce beacon sites against coarse routes before detailed legalization."""
+    from .beacons import vulnerable
+    taxed={}
+    rounds=[]
+    best=None
+    chosen=planned
+    margin=strategy.margin
+    for attempt in range(strategy.previews+1):
+        vital=vulnerable(groups,initial,planned,0)
+        fees={t:round(strategy.price*(1-min(0,prices.get(p,0)))*(1.3 if p in vital else .45))
+              for p in planned for t in zone(*p)}
+        occupied,hot=route(b,w,h,links,fluids,rounds=7,compact=g.cfg.compact,
+                          seed=f.seed,costs=fees,turns=strategy.turns,express=strategy.express,
+                          lock=strategy.lock,branch=strategy.branch,legalize=True,preview=True,early_bend=strategy.early_bend)
+        missing={p for p in planned if not occupied.isdisjoint(zone(*p))}
+        rates=capacities(groups,initial,planned)
+        weak=min((v["ratio"]for v in rates),default=1.)
+        rounds.append(dict(lost=len(missing),critical=len(vital&missing),conflicts=len(hot),capacity=weak))
+        value=(max(1-weak,0)*550+len(vital&missing)*3+len(missing)+len(hot)*.06,len(planned))
+        if best is None or value<best:
+            best=value
+            chosen=planned
+        if attempt==strategy.previews or (not missing and weak>=.99999 and len(hot)<10):
+            break
+        for p in initial:
+            pts=zone(*p)
+            hit=sum(t in occupied for t in pts)
+            jam=sum(t in hot for t in pts)
+            if hit or jam:
+                taxed[p]=taxed.get(p,0)+hit*.5+jam+3*(p in missing)
+        adjusted={p:prices.get(p,0)+taxed.get(p,0) for p in initial}
+        planned,_=solve(groups,initial,margin,seconds=strategy.pre_seconds,costs=adjusted,
+                        service=True,nodes=strategy.nodes,approaches=doors)
+    return chosen,vulnerable(groups,initial,chosen,0),rounds

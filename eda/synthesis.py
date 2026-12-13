@@ -32,6 +32,10 @@ class Settings:
     fan_tails: tuple[int,...] = ()
     fan_pitch: int = 14
     split_feeds: bool = False
+    serial_feeds: bool = False
+    recessed_feeds: bool = False
+    paired_pickups: bool = False
+    open_cores: bool = False
     star: bool = True
     star_pitch: int = 10
     bridge: int = 0
@@ -50,6 +54,10 @@ class Settings:
     choices: tuple = ()
     individual: bool = False
     opposed: int = 0
+    pool_capacity: bool = False
+    pair_bus: bool = False
+    independent_feeds: bool = False
+    feed_mode: str = "forward"
 
 
 @dataclass(frozen=True)
@@ -163,12 +171,12 @@ def tracks(flows, raw, limit=104):
         sum(flows[k] for k in t.items) for t in p),str(p)))
 
 
-def _mix(c, track, flows, x, y):
+def _mix(c, track, flows, x, y, direction=E):
     """End a one- or two-stream inlet on the straight tile (x, y)."""
     b=c.board
     if len(track.items)==1:
         k=track.items[0]
-        c.inlet(k,flows[k],Pin(x,y),track.full)
+        c.inlet(k,flows[k],Pin(x,y,direction),track.full)
     else:
         for k,dy in zip(track.items,(-1,1)):
             if b.tags.get("side_ports"):
@@ -177,10 +185,10 @@ def _mix(c, track, flows, x, y):
                 c.inlet(k,flows[k],Pin(x-1,y+dy))
                 b.belt(x-1,y+dy,E,track.tier)
                 b.belt(x,y+dy,S if dy<0 else N,track.tier)
-    b.belt(x,y,E,track.tier)
+    b.belt(x,y,direction,track.tier)
 
 
-def input_tracks(c, groups, flows, left, right, y, phase,windows=()):
+def input_tracks(c, groups, flows, left, right, y, phase,windows=(),mode="forward"):
     if not groups:
         return []
     b=c.board
@@ -193,6 +201,39 @@ def input_tracks(c, groups, flows, left, right, y, phase,windows=()):
     from .weave import schedule,materialize
     a,btrack=groups
     x=left-phase-(0 if c.details.get("shared") else 6)
+    if c.details.get("shared") and b.tags.get("side_ports") and mode!="forward":
+        from .weave import DORMANT
+        opposite_feed=mode=="counter"
+        initial=(0,DORMANT) if opposite_feed else (0,2)
+        pattern=schedule(x,right,tuple(windows),initial,through=1 if opposite_feed else None)
+        if pattern is not None:
+            def inlet(track,contact,join,direction):
+                if len(track.items)>1:
+                    _mix(c,track,flows,join,y,direction)
+                else:
+                    k=track.items[0]
+                    c.inlet(k,flows[k],Pin(contact,y,direction),track.full)
+            if opposite_feed:
+                inlet(a,x,x-1,E)
+                inlet(btrack,right,right+1,W)
+                exposed=materialize(b,x,y,pattern,initial,(E,W))
+                ends=(max(exposed[0])+1,min(exposed[1])-1)
+            else:
+                # A single stream can enter a tunnel directly. A lane join needs a
+                # straight tile before the mouth so both side loads remain exposed.
+                inlet(btrack,x-2,x-3,E)
+                if len(a.items)==1:
+                    c.inlet(a.items[0],flows[a.items[0]],Pin(x-1,y,N),a.full)
+                    b.belt(x-1,y,E,a.tier)
+                else:
+                    _mix(c,a,flows,x-1,y)
+                exposed=materialize(b,x,y,pattern,initial)
+                ends=tuple(max(run)+1 for run in exposed)
+            for u in ends:
+                if (u,y) not in b.occ:
+                    b.reserved.add((u,y))
+            c.details["feed_mode"]=mode
+            return exposed
     pattern=schedule(x,right,tuple(windows))
     if pattern is None:
         raise Infeasible("no nonoverlapping belt contacts")
@@ -255,10 +296,11 @@ def _towers(b, left, right, rows, phase, step=3):
 
 def buffer_tail(c):
     """Move a single discharge to a spur. The through belt crosses beneath its hand."""
-    if c.kind!="row" or c.details.get("buffer") or len(c.outputs)!=1 or c.details["count"]<2:
+    discharge=[t for t in c.outputs if "|" not in t.item]
+    if c.kind!="row" or c.details.get("buffer") or len(discharge)!=1 or c.details["count"]<2:
         raise Infeasible("row has no eligible tail")
     b=c.board
-    t=c.outputs[0]
+    t=discharge[0]
     x,y=c.details["centers"][-1],t.pin.y
     if any((i,y-1) in b.occ for i in (x-2,x-1,x+1,x+2)):
         raise Infeasible("multiple discharge arms at tail")
@@ -349,7 +391,7 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     hand_rates=[sum(flows[k] for k in t.items)/n for t in groups]
     counts=[hand_candidates("feed",q,size,cfg,mixed=len(t.items)>1)[-1] for q,t in zip(hand_rates,groups)]
     windows=[(i*pitch,i*pitch+size-1,*counts) for i in range(n)]
-    exposed=input_tracks(c,groups,flows,0 if narrow else left,edge if cfg.shared else right,iy,phase,windows)
+    exposed=input_tracks(c,groups,flows,0 if narrow else left,edge if cfg.shared else right,iy,phase,windows,cfg.feed_mode)
     for i,cx in enumerate(centers):
         xs=range(i*pitch,i*pitch+size)
         for t,available,q in zip(groups,exposed,hand_rates):

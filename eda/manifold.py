@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from math import ceil
+from functools import lru_cache
 
 from .board import E
 from .synthesis import Pin
@@ -140,7 +141,7 @@ def networks(demand,count,*,reverse=False):
     return sorted(plans,key=score)
 
 
-def ordered(targets,count):
+def ordered(targets,count,*,reserve=None):
     """Choose a feasible order with few inversions relative to destination y.
 
     Rows outside the contiguous intake interval receive everything through
@@ -150,6 +151,10 @@ def ordered(targets,count):
     n=len(targets)
     rates=[t.rate for t in targets]
     plans=networks(rates,count)
+    if reserve is not None and n>count:
+        indices,chosen=compact(tuple(rates),count,reserve)
+        if chosen:
+            return [targets[i] for i in indices],chosen
     if plans:
         return targets,plans
     missing=n-count
@@ -188,6 +193,55 @@ def ordered(targets,count):
     return targets,[]
 
 
+@lru_cache(maxsize=1024)
+def compact(rates,count,reserve):
+    """Minimize active seams within a peak feeder budget.
+
+    The lower bound on peak supply is total demand divided by the available
+    sources. A bounded neighbourhood preserves the destination ordering.
+    """
+    if not 0<=reserve<1:
+        raise ValueError("invalid inlet reserve")
+    n=len(rates)
+    cap=max(float(sum(rates)/count),float(CAPACITY)*(1-reserve))+1e-7
+    ids=tuple(range(n))
+    def score(plan,seq):
+        flux=(0,*plan.transfers,0)
+        peak=max(float(q+flux[i+1]-flux[i]) for i,q in enumerate(seq))
+        return (round(max(0.,peak-cap),4),sum(v>0 for v in plan.columns),
+                max(plan.columns,default=0),sum(plan.terminals()),peak)
+    best=None
+    seen=set()
+    def candidates():
+        yield ids,0
+        for distance in range(1,n):
+            for i in range(n-distance):
+                j=i+distance
+                if rates[i]==rates[j]:
+                    continue
+                order=list(ids)
+                order[i],order[j]=order[j],order[i]
+                yield tuple(order),2*distance-1
+    for order,crossings in candidates():
+        seq=tuple(rates[i] for i in order)
+        if seq in seen:
+            continue
+        seen.add(seq)
+        if len(seen)>min(48,3*n+4):
+            break
+        plans=networks(seq,count)
+        if not plans:
+            continue
+        plans.sort(key=lambda p:score(p,seq))
+        excess,joints,depth,length,peak=score(plans[0],seq)
+        key=(excess,12*joints+depth+length*.2+crossings,peak,order)
+        if best is None or key<best[0]:
+            best=key,order,tuple(plans)
+        if excess==0 and joints==n-count:
+            break
+    return best[1:] if best else (ids,())
+
+
 def fits(board,start,plan):
     return all((x,start+i) not in board.occ and (x,start+i) not in board.reserved
                for i,stop in enumerate(plan.terminals()) for x in range(1,stop+2))
@@ -216,7 +270,7 @@ def place(board,item,start,demand,count,*,reverse=False,options=None):
                 if (x,y) not in board.occ:
                     board.belt(x,y,E)
         board.tags.setdefault("inlet_networks",{})[item]=dict(
-            first_y=plan.first+start,count=plan.count,columns=plan.columns,
+            first_y=plan.first+start,origin_y=start,count=plan.count,columns=plan.columns,
             demand_s=list(map(float,demand)),net_transfers_s=list(map(float,plan.transfers)))
         return [Pin(x,start+i) for i,x in enumerate(rows)]
     raise RoutingError(f"no inlet network for {item}: {count} sources to {len(demand)} rows")

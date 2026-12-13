@@ -1,6 +1,7 @@
 """Pack machine cores in strips. The gaps between the strips admit shared beacons."""
 
 from collections import defaultdict
+from functools import lru_cache
 from math import ceil,floor,sqrt
 from random import Random
 from .model import MACH
@@ -243,8 +244,62 @@ def split_bands(bands,weights,ends,longest,inset):
     return answer[1:] if answer else (0,0,{})
 
 
+def separations(order,dims):
+    """Vertical cuts retain a shared tower band only between working faces.
+
+    Cell-local towers and remote terminal stubs occupy their actual columns.
+    A long feeder can pass through the recess of an adjacent cell.
+    """
+    from .board import move
+    outlines=[]
+    cores=[]
+    for c,x,_,_,_ in order:
+        left,t,w,h=dims[c.index]
+        local=set(c.board.occ)|c.board.reserved
+        for ports,sign in ((c.inputs,-1),(c.outputs,1)):
+            local.update(move(p.pin.at(),p.pin.d,sign)for p in ports)
+        hard=defaultdict(list)
+        for u,v in local:
+            hard[x+u].append(v-t)
+        outlines.append({u:(min(v),max(v))for u,v in hard.items()})
+        faces=[]
+        for e in c.board.entities:
+            if e["name"] in MACH:
+                center=e["position"]["y"]-t
+                half=MACH[e["name"]]["size"]*.5
+                faces.extend((int(center-half)-2,int(center+half)+1))
+        if faces:
+            lo,hi=max(0,min(faces)),min(h-1,max(faces))
+        else:
+            lo,hi=0,h-1
+        cores.append((x+left,x+left+w,lo,hi))
+    arcs={}
+    for i,(a,b,lower,_) in enumerate(cores):
+        for j,(l,r,_,upper) in enumerate(cores[:i]):
+            shared=outlines[i].keys()&outlines[j].keys()
+            clearance=max((outlines[j][k][1]+1-outlines[i][k][0] for k in shared),default=0)
+            if l<=b and a<=r:
+                clearance=max(clearance,upper+4-lower)
+            if clearance>0:
+                arcs[j,i]=clearance
+    return arcs
+
+
+def interlock(coords,dims,f,channels,goals):
+    order=sorted(coords,key=lambda p:p[2]+dims[p[0].index][1])
+    arcs=separations(order,dims)
+    top=[f.border]*len(order)
+    for (j,i),span in arcs.items():
+        top[i]=max(top[i],top[j]+span)
+    height=max(y+dims[c.index][3]for y,(c,*_)in zip(top,order))
+    return [(c,x,y-dims[c.index][1],cx,y+dims[c.index][3]//2)
+            for y,(c,x,_,cx,_) in zip(top,order)],max(height+f.border,channels,4*goals+4)
+
+
 def compact(coords,dims,f,channels,goals):
     """The longest path of vertical separations defines a feasible lower contour."""
+    if f.interlock:
+        return interlock(coords,dims,f,channels,goals)
     bottom=defaultdict(lambda:f.border)
     points=[]
     for c,x,y,cx,cy in sorted(coords,key=lambda p:p[2]+dims[p[0].index][1]):
@@ -279,6 +334,8 @@ def stitch(coords,dims,f,height):
         for j,(u,v,_,other) in enumerate(bounds[:i]):
             if u<=x+left+w and x+left<=v:
                 arcs[j,i]=other+3
+    if f.interlock:
+        arcs=separations(coords,dims)
     if n<2:
         return coords
     # Earliest and latest feasible starts give a tight relaxation for each indicator.
@@ -325,9 +382,17 @@ def stitch(coords,dims,f,height):
     return [(c,x,y+s,cx,cy+s) for (c,x,y,cx,cy),s in zip(coords,shifts)]
 
 
-def anneal(g,f,dims,bands,boxes,placed,goals,width,height):
+@lru_cache(maxsize=128)
+def order_for(program,payload):
+    """Share an immutable annealing result between screening, cropping and rerouting."""
     import json
     import subprocess
+    result=subprocess.run([str(program)],input=payload.encode(),capture_output=True,
+                          check=True,timeout=30)
+    return float(result.stderr),tuple(tuple(v) for v in json.loads(result.stdout))
+
+
+def anneal(g,f,dims,bands,boxes,placed,goals,width,height):
     from .router import executable
     pos={c.index:(x,y) for c,x,y,_,_ in placed}
     pos.update({c.index:(width-5,int((j+.5)*height/len(goals))) for j,c in enumerate(goals)})
@@ -340,6 +405,7 @@ def anneal(g,f,dims,bands,boxes,placed,goals,width,height):
     values=transport_weights(g.p) if f.inventory else {}
     nets=[]
     interchangeable=defaultdict(list)
+    banks=defaultdict(list)
     pins=[]
     def paths(a,z,weight,exchangeable=True):
         if g.cells[z.owner].kind in ("fork","join"):
@@ -352,13 +418,15 @@ def anneal(g,f,dims,bands,boxes,placed,goals,width,height):
                 row=(a.owner,z.owner,z.pin.x-a.pin.x,z.pin.y-a.pin.y)
             if a and exchangeable and g.cells[z.owner].kind!="goal":
                 interchangeable[a.item,a.rate].append(len(nets))
-            pins.append((a.pin.x,a.pin.y,a.pin.d//4,z.pin.d//4) if a else (0,0,1,z.pin.d//4))
+            pins.append((a.pin.x,a.pin.y,a.pin.d//4,z.pin.d//4) if a else (0,z.pin.y,1,z.pin.d//4))
             nets.append((*row,round(100*weight)))
     for a,z in g.edges:
         if g.cells[a.owner].kind not in ("fork","join"):
             paths(a,z,values.get(a.item,1.))
     for t in g.external:
+        first=len(nets)
         paths(None,t,.75+f.locality*.5+f.intake*(.65+float(t.rate)/240))
+        banks[t.item].extend(range(first,len(nets)))
     fluids=defaultdict(list)
     for c in g.cells:
         for name,points in c.fluids.items():
@@ -383,15 +451,20 @@ def anneal(g,f,dims,bands,boxes,placed,goals,width,height):
         data.append([round(f.exchange*100),len(groups)])
         data.extend([len(v),*v]for v in groups)
         data.extend(pins)
+    else:
+        data.append([0])
+    if f.spines:
+        if not f.exchange:
+            raise ValueError("terminal offsets required for routing-aware annealing")
+        data.append([round(100*f.spines),len(banks)])
+        data.extend([len(v),*v] for v in banks.values())
     best=None
     for run in range(f.restarts):
         data[0][0]=f.seed+9277*run
         payload="\n".join(" ".join(map(str,v)) for v in data)
-        result=subprocess.run([str(executable("anneal"))],input=payload.encode(),capture_output=True,
-                              check=True,timeout=30)
-        score=float(result.stderr)
+        score,order=order_for(executable("anneal"),payload)
         if best is None or score<best[0]:
-            best=score,json.loads(result.stdout)
+            best=score,order
     return [[g.cells[i] for i in group] for group in best[1]]
 
 

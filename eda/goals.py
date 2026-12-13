@@ -10,11 +10,15 @@ MINIMIZE={
     "belts":"belt_tiles","pipes":"pipe_tiles","poles":"poles",
     "surface_belts":"surface_belts","underground_ends":"underground_ends","splitters":"splitters",
     "belt_entities":"belt_entities","pipe_entities":"pipe_entities","largest_void":"largest_void",
+    "open_area":"open_area","inlet_open_area":"inlet_open_area","logistics_missing":"logistics_missing",
     "roboports":"roboports","construction_missing":"construction_missing",
-    "parallel_columns":"parallel_columns",
+    "parallel_columns":"parallel_columns","beacon_stagger":"beacon_stagger","aspect_ratio":"aspect_ratio",
+    "turns":"turns","belt_turns":"belt_turns","pipe_turns":"pipe_turns",
+    "diagonal_wires":"diagonal_wires","pole_axes":"pole_axes",
+    "short_belts":"short_belts","short_pipes":"short_pipes",
 }
-MAXIMIZE={"direct":"direct","shared_rows":"across_rows"}
-COLUMNS=MINIMIZE|MAXIMIZE
+MAXIMIZE={"beacon_joins":"beacon_joins","direct":"direct","shared_rows":"across_rows"}
+COLUMNS=MINIMIZE|MAXIMIZE|{"tick_us":"tick_us"}
 BOUNDS={"max_"+k:v for k,v in MINIMIZE.items()}|{"min_"+k:v for k,v in MAXIMIZE.items()}
 
 
@@ -46,6 +50,8 @@ def validate(limits):
         if key in ("minimum_input_belts","switches"):
             if type(value) is not bool:
                 raise ValueError(f"{key} must be true or false")
+        elif key=="max_aspect_ratio" and (not valid_number(value) or value<1):
+            raise ValueError("max_aspect_ratio must be at least one")
         elif key=="construction":
             if value not in ("connected","perimeter"):
                 raise ValueError("construction must be connected or perimeter")
@@ -71,7 +77,7 @@ def enforce(limits,metrics,plan):
             raise ValueError(f"{key}={value}, got {cost}")
 
 
-def choose(rows,order):
+def choose(rows,order,*,evidence=None):
     """Each tolerance is relative to the best value among the remaining candidates."""
     pool=list(rows)
     if not pool:
@@ -79,6 +85,27 @@ def choose(rows,order):
     trace=[]
     prefs=list(priorities(order))
     for key,tol in prefs:
+        if key=="tick_us":
+            # Retain a tie unless a paired difference clears both tolerance and control noise.
+            pair=(evidence or {}).get("comparisons",{})
+            names=[v["name"] for v in pool]
+            covered=all(b in pair.get(a,{}) for a in names for b in names if a!=b)
+            slower=set()
+            if covered:
+                for a in names:
+                    for b in names:
+                        if a==b:
+                            continue
+                        q=pair[a][b]
+                        if q["verdict"]=="slower" and q["interval"]["low_pct"]>100*tol:
+                            slower.add(a)
+            if len(slower)==len(pool):
+                slower.clear()
+            pool=[v for v in pool if v["name"] not in slower]
+            trace.append(dict(metric=key,tolerance=tol,remaining=[r["name"]for r in pool],
+                         status="single" if len(names)==1 else "unmeasured" if not covered else
+                                "separated" if slower else "inconclusive"))
+            continue
         maximize=key in MAXIMIZE
         field=COLUMNS[key]
         best=(max if maximize else min)(row["metrics"][field] for row in pool)
@@ -88,5 +115,5 @@ def choose(rows,order):
         trace.append(dict(metric=key,tolerance=tol,best=best,cutoff=cutoff,remaining=[v["name"]for v in pool]))
     def tie(row):
         m=row["metrics"]
-        return tuple(m[COLUMNS[k]]*(-1 if k in MAXIMIZE else 1)for k,t in prefs)+(row["name"],)
+        return tuple(m[COLUMNS[k]]*(-1 if k in MAXIMIZE else 1)for k,t in prefs if k!="tick_us")+(row["name"],)
     return min(pool,key=tie),trace

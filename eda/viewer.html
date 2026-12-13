@@ -38,11 +38,18 @@ footer{min-height:52px}
 @media(max-height:580px){#outputs,.hint{display:none}footer,header,nav{padding:4px 8px}#legend{min-height:26px}}
 
 @media(max-width:850px){header,nav,footer{padding:8px 10px;gap:8px}.hint{display:none}header strong{font-size:16px}button,select,a{padding:5px 9px}.group{gap:7px}body{font-size:12px}}
+#performance{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 22px;padding:7px 20px;background:#0c1923;border-bottom:1px solid #2b3c4a;color:#9eb8c9;font-size:13px;font-variant-numeric:tabular-nums}
+#performance span{white-space:nowrap}#performance b{color:#d6e7f2;font-weight:500}
+#performance .time,#performance .good{color:#80e2c2}#performance .time{font-size:16px;font-weight:650}
+#performance .bad{color:#ffc178}#performance .extra{color:#abc4d4}
+@media(max-width:940px){#performance{padding:5px 10px;gap:3px 14px}#performance span:has(.extra){display:none}}
+@media(max-height:580px){#performance{padding:2px 8px}}
 </style>
 </head>
 <body>
 <header><strong>Science EDA &nbsp; / &nbsp; 装配图</strong><span id="stats"></span><span class="flex"></span>
 <div class="group" id="outputs"></div><button id="copy">复制蓝图</button></header>
+<div id="performance" aria-label="实测性能与面积"></div>
 <nav>
  <div class="group"><button id="fit">全图</button><button id="minus" aria-label="缩小">−</button>
  <span id="zoom"></span><button id="plus" aria-label="放大">＋</button></div>
@@ -153,7 +160,7 @@ function legend(){
   else text("选择消费机定位缓存与控制器")
  }else{
   text("左侧输入");for(const [k,n] of totals)text(display(k)+(n>1?" × "+n:""),"#b7daf5");
-  text(summary.direct+" 直插 · "+entities.filter(e=>e[5]==="beacon").length+" 塔")
+  text(summary.arms+" 爪 · "+summary.direct+" 直插 · "+entities.filter(e=>e[5]==="beacon").length+" 塔")
  }
 }
 function switchTo(i){
@@ -165,7 +172,34 @@ id("mode").onchange=()=>{
 };
 legend();
 for(const [name,n] of [...counts].sort())id("recipes").add(new Option(display(name)+" · "+n,name));
-id("stats").textContent=width+" × "+height+"  ·  "+entities.length.toLocaleString()+" 实体  ·  "+summary.arms+" 爪";
+const [bodyX,bodyY,bodyCount]=summary.body;
+id("stats").textContent="本体 "+bodyX+" × "+bodyY+"  ·  "+(bodyX*bodyY).toLocaleString()+" 格  ·  "+bodyCount.toLocaleString()+" 实体";
+id("stats").title="含测试接口 "+width+" × "+height+"  ·  "+entities.length.toLocaleString()+" 实体";
+const original=summary.performance, strip=id("performance");
+const perf=original?.trial?{...original,...original.trial,net_per_copy_us:null}:original;
+function reading(label,value,style=""){
+ const item=document.createElement("span"),strong=document.createElement("b");
+ item.textContent=label+" ";strong.textContent=value;strong.className=style;
+ item.append(strong);strip.append(item)
+}
+const count=v=>v.toLocaleString("zh-CN");
+if(perf){
+ const ms=v=>(v/1000).toFixed(3);
+ if(perf.tick_us!=null){
+  reading(perf.copies+" 份"+(perf.trial?" × "+perf.rounds+" 轮":" · 单轮"),ms(perf.tick_us)+" ms/tick","time");
+  reading("每份均摊",perf.gross_per_copy_us.toFixed(1)+" µs/tick");
+  if(perf.net_per_copy_us!=null)reading("扣空图后",perf.net_per_copy_us.toFixed(1)+" µs/份","extra");
+  reading(perf.trial?"各轮均值范围":"窗口均值范围",ms(perf.minimum_us)+"–"+ms(perf.maximum_us)+" ms","extra");
+  strip.title="预热 "+perf.warmup+" 秒，"+(perf.trial?perf.rounds+" 轮，每轮 "+perf.seconds+" 秒，取中位数。同图波动 90 分位 "+perf.noise_pct.toFixed(2)+"%。":perf.windows_us.length+" 个 "+perf.window_s+" 秒计时窗口。")+"计时期间停止产量探测。均摊为阵列总耗时除以份数。\n实体更新 "+ms(perf.entity_us)+" ms/tick，传送线更新 "+ms(perf.transport_us)+" ms/tick。"
+ }else reading(perf.copies+" 份计时","待测");
+ const q=perf.continuous||perf;
+ reading(q.passed?(perf.continuous?"连续 "+(q.stop-q.start)+" 秒":"抽检"):"不合格出口秒",q.passed?count(q.samples)+" / "+count(q.samples):count(q.failures)+" / "+count(q.samples),q.passed?"good":"bad");
+}else{
+ reading("单份产量",summary.passed?"达标":"未达标",summary.passed?"good":"bad");
+ reading("多份性能","待测");
+}
+reading("本体占地率",(100*summary.used/(bodyX*bodyY)).toFixed(1)+"%");
+reading("空地",count(bodyX*bodyY-summary.used)+" 格");
 id("test").textContent=summary.test;
 for(const [r,c,q] of results){
  const btn=document.createElement("button");btn.textContent=display(r)+" "+q+"/s";btn.style.color=c;
