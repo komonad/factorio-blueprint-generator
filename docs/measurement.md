@@ -30,16 +30,16 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 
 | 地表与配置 | 产品 | 本体 | 单份均值，件/秒 | 32 份最低至最高，件/秒 |
 | --- | --- | ---: | ---: | ---: |
-| [祝融星](../examples/vulcanus.json) | 冶金科技包 | 16 × 13 | 23.10 | 20–24 |
+| [祝融星](../examples/vulcanus.json) | 冶金科技包 | 13 × 13 | 23.10 | 20–24 |
 | [雷神星](../examples/fulgora.json) | 电磁科技包 | 16 × 14 | 21.40 | 20–24 |
-| [句芒星](../examples/gleba.json) | 农业科技包 | 17 × 11 | 28.88 | 28–32 |
-| [玄冥星](../examples/aquilo.json) | 低温科技包 | 33 × 15 | 21.47 | 20–28 |
-| [太空平台](../examples/platform.json) | 太空科技包 | 17 × 11 | 23.38 | 20–28 |
+| [句芒星](../examples/gleba.json) | 农业科技包 | 14 × 11 | 28.87 | 28–32 |
+| [玄冥星](../examples/aquilo.json) | 低温科技包 | 30 × 16 | 21.48 | 20–28 |
+| [太空平台](../examples/platform.json) | 太空科技包 | 16 × 11 | 23.37 | 20–28 |
 
-生成时先预热 90 秒、观测 60 秒，再检查 4 个位置。表中复测使用相同的蓝图串，单份与 32 份均预热 210 秒后连续观测 240 秒。每张图有 7,680 个读数，合计 38,400 个，最低都是目标值或更高。以玄冥星为例，复测命令如下。
+五份任务都用 `--surface auto` 根据整条配方链选址。生成时先预热 90 秒、观测 60 秒，再检查 4 个位置。表中复测使用相同的蓝图串，单份与 32 份均预热 210 秒后连续观测 240 秒。每张图有 7,680 个读数，合计 38,400 个，最低都是目标值或更高。以玄冥星为例，复测命令如下。
 
 ```shell
-fbg generate examples/aquilo.json -o output/ice
+fbg generate examples/aquilo.json --surface auto -o output/ice
 fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out output/ice-check.json
 ```
 
