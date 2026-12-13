@@ -25,10 +25,15 @@ local function placed(surface,name,pos)
 end
 
 local array_surface
-local function prepare_surface(i,size)
+local function prepare_surface(i,size,spec)
   local surface=game.create_surface("factory-"..i,{
     default_enable_all_autoplace_controls=false,
     autoplace_settings={entity={treat_missing_as_default=false}}})
+  if spec then
+    for name,value in pairs(spec.properties or {}) do
+      surface.set_property(name,value)
+    end
+  end
   surface.request_to_generate_chunks({0,0},math.ceil(size/64)+1)
   surface.force_generate_chunk_requests()
   return surface
@@ -37,8 +42,10 @@ end
 local function commission(i,spec)
   local c={spec=spec,errors={},seen={},sinks={},sources={},machines={},power={},arms={},
            solved=0,modules=0,revived=0,direct=0,underground=0,samples={},totals={},counts={},meaning={}}
-  local surface=array_surface or prepare_surface(i,math.max(spec.width,spec.height))
+  local surface=array_surface or prepare_surface(i,math.max(spec.width,spec.height),spec)
   c.surface=surface
+  c.properties={}
+  for name in pairs(spec.properties or {}) do c.properties[name]=surface.get_property(name) end
   local position={0,0}
   local area=nil
   if cfg.array then
@@ -574,7 +581,7 @@ local function finish(c)
     for _,ref in ipairs(c.hands) do hands[#hands+1]=ref.row end
   end
   local reach=construction(c)
-  return {id=c.spec.id,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
+  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
     buffer_checks=buffer_checks,counts=c.counts,inputs=c.sources,outputs=results,arms=#c.arms,direct=c.direct,fluid_segments=networks,
     equipment=c.equipment,module_qualities=module_grades,
     lanes=cfg.activity and c.spec.meters or nil,surface_lanes=c.surface_lanes,snapshots=c.snapshots,
@@ -646,7 +653,7 @@ script.on_event(defines.events.on_tick,function(event)
     assert(force.belt_stack_size_bonus==3 and force.bulk_inserter_capacity_bonus==11)
     if cfg.array then
       local a=cfg.array
-      array_surface=prepare_surface(1,math.max(a.cols*a.dx,a.rows*a.dy))
+      array_surface=prepare_surface(1,math.max(a.cols*a.dx,a.rows*a.dy),cfg.cases[1])
       if cfg.cases[1] then
         for i=1,a.cols*a.rows do contexts[i]=commission(i,cfg.cases[1]) end
       end

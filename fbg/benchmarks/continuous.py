@@ -125,7 +125,7 @@ def read_chunks(path, specimen, settings, start, stop, *, partial=False):
 
 def window(streams, origin, start, stop, *, strict=False):
     """Each second t represents ticks 60(t-1)+1 through 60t inclusive."""
-    from fbg.benchmarks.array import failures
+    from fbg.validation.throughput import failures
 
     if start < origin or start >= stop or not streams:
         raise ValueError("empty capture window")

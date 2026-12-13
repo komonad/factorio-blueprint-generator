@@ -114,6 +114,7 @@ def stage(folder, settings, *, warmup=665, prefix="stage", control=CONTROL):
     identity = dict(
         blueprint_sha256=signature,
         array=settings,
+        surface=specimen["surface"],
         levels=levels,
         warmup=warmup,
         dependencies=lab.mods,

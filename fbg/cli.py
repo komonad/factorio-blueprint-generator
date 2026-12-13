@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fbg.config import OBJECTIVES, Job
-from fbg.planning.recipes import PACKS
+from fbg.planning.recipes import DATASETS, PACKS
 from fbg.runtime import ROOT, write_json
 from fbg.search import run
 from fbg.validation.simulation import spec
@@ -17,6 +17,8 @@ from fbg.validation.simulation import spec
 
 def options(parser):
     parser.add_argument("config", type=Path, nargs="?", help="JSON design constraints")
+    parser.add_argument("--game", choices=DATASETS, help="official prototype set")
+    parser.add_argument("--surface", help="planet or space-platform")
     demand = parser.add_mutually_exclusive_group()
     demand.add_argument("--spm", type=float, help="items/min for each of six packs")
     demand.add_argument("--target", action="append", metavar="ITEM=PER_MIN", help="repeatable item demand")
@@ -38,7 +40,16 @@ def options(parser):
 
 
 def read(args):
-    job = Job.read(args.config) if args.config else Job()
+    config = json.loads(args.config.read_text(encoding="utf-8-sig")) if args.config else {}
+    if not isinstance(config, dict):
+        raise ValueError("configuration must be a JSON object")
+    if args.game:
+        config["game"] = args.game
+    if args.surface:
+        config["surface"] = args.surface
+    if args.raw:
+        config["raw"] = [item.strip() for item in args.raw.split(",")]
+    job = Job.from_dict(config)
     for k in (
         "objective",
         "planner",
@@ -66,8 +77,6 @@ def read(args):
         job.area_slack = 0
     if args.seed is not None:
         job.floor.pop("seed", None)
-    if args.raw:
-        job.raw = tuple(args.raw.split(","))
     if args.switches is not None:
         job.constraints["switches"] = args.switches
     if args.spm is not None:
@@ -85,6 +94,16 @@ def read(args):
 def main(argv=None):
     cli = argparse.ArgumentParser(prog="fbg")
     commands = cli.add_subparsers(dest="cmd", required=True)
+    doctor = commands.add_parser("doctor", help="check tool, game and mod paths")
+    doctor.add_argument("--json", action="store_true")
+    query = commands.add_parser("recipes", help="query official recipe and surface data")
+    query.add_argument("query", nargs="?", help="recipe name or substring")
+    query.add_argument("--produces", help="filter by output material")
+    query.add_argument("--uses", help="filter by ingredient")
+    query.add_argument("--game", choices=DATASETS, default="space-age")
+    query.add_argument("--surface", default="nauvis")
+    query.add_argument("--all", action="store_true", help="include hidden, random and unsupported entries")
+    query.add_argument("--json", action="store_true", help="print all numeric fields")
     make = commands.add_parser("generate", help="plan, route, measure and rank candidates")
     options(make)
     make.add_argument(
@@ -176,6 +195,15 @@ def main(argv=None):
     commands.add_parser("perf", help="equal-output transfer benchmarks")
     commands.add_parser("probe", help="measure inserter throughputs")
     args = cli.parse_args(argv)
+    if args.cmd == "doctor":
+        from fbg.inspect import doctor
+
+        return doctor(args.json)
+    if args.cmd == "recipes":
+        from fbg.inspect import recipes
+
+        recipes(args)
+        return 0
     if args.cmd == "render":
         from fbg.reports.render import draw, viewer
 
@@ -295,7 +323,12 @@ def main(argv=None):
         from fbg.routing.interface import check_edge
 
         check_edge(decode(bp)["blueprint"]["entities"])
-        md = spec("recheck", bp, [(v["name"], v["target"]) for v in case["outputs"]])
+        md = spec(
+            "recheck",
+            bp,
+            [(v["name"], v["target"]) for v in case["outputs"]],
+            surface=case.get("surface", "nauvis"),
+        )
         from fbg.validation.simulation import test
 
         if case.get("pipe_assignments"):
@@ -355,11 +388,16 @@ def main(argv=None):
         plan, details = job.plan()
         from fbg.placement.poles import Grid
         from fbg.planning.area import capacity_bound
+        from fbg.synthesis.eligibility import limitations
 
+        issues = list(limitations(plan, construction=job.constraints.get("construction") == "connected"))
         result = dict(
             summary=plan.summary(),
+            layout_limitations=issues,
             solver=details,
-            lower_bound=capacity_bound(
+            lower_bound=None
+            if issues
+            else capacity_bound(
                 plan, Grid.parse(job.power), job.constraints.get("construction") == "connected"
             ),
         )

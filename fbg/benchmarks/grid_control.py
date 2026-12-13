@@ -140,7 +140,12 @@ def control(source, dest, *, job="offset-control", radius=3):
     result, delta = perturb(text, radius)
     if delta["source"] != old["blueprint_sha256"] or not old["passed"]:
         raise ValueError("unverified electrical control source")
-    test = spec("offset", result, [(o["name"], o["target"]) for o in old["outputs"]])
+    test = spec(
+        "offset",
+        result,
+        [(o["name"], o["target"]) for o in old["outputs"]],
+        surface=old.get("surface", "nauvis"),
+    )
     test.update(
         clean_edges=True,
         pipes=old.get("pipe_assignments", []),

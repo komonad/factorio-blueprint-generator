@@ -9,9 +9,10 @@ from math import isfinite
 from pathlib import Path
 
 from fbg.placement.floorplan import Floor
-from fbg.planning.model import FLUIDS, LEVELS, MAXIMUM, Plan
+from fbg.planning.catalog import catalog
+from fbg.planning.model import LEVELS, Plan
 from fbg.planning.optimizer import choose
-from fbg.planning.recipes import PACKS, RAW
+from fbg.planning.recipes import BASE_RAW, PACKS, RAW
 from fbg.solver.allocation import Allocation
 from fbg.synthesis.cells import Settings
 
@@ -21,8 +22,10 @@ OBJECTIVES = ("balanced", "area", "arms", "cost", "inputs", "underground", "wiri
 @dataclass
 class Job:
     per_min: dict = field(default_factory=lambda: dict.fromkeys(PACKS, 14400))
-    raw: tuple = RAW
-    levels: dict = field(default_factory=lambda: LEVELS.copy())
+    game: str = "space-age"
+    surface: str = "nauvis"
+    raw: tuple | None = None
+    levels: dict = field(default_factory=dict)
     recipes: dict = field(default_factory=dict)
     buildings: dict = field(default_factory=dict)
     power: dict = field(default_factory=dict)
@@ -58,13 +61,49 @@ class Job:
     seed: int = 104
     job: str = "verify"
 
+    def __post_init__(self):
+        if self.raw is None:
+            self.raw = BASE_RAW if self.game == "base" else RAW
+
     @property
     def rates(self):
-        return {k: F(str(n)) / 60 for k, n in self.per_min.items()}
+        try:
+            return {k: F(str(n)) / 60 for k, n in self.per_min.items()}
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ValueError("per_min requires finite numbers or fractions") from exc
 
     def check(self):
-        if not self.per_min or any(q <= 0 or k in FLUIDS or k in self.raw for k, q in self.rates.items()):
-            raise ValueError("each requested output must be a positive, internally produced item")
+        if not isinstance(self.game, str) or not isinstance(self.surface, str):
+            raise ValueError("game and surface must be names")
+        rules = catalog(self.game, self.surface)
+        for key in (
+            "per_min",
+            "levels",
+            "recipes",
+            "buildings",
+            "design",
+            "floor",
+            "allocation",
+            "input_limits_s",
+            "input_prices",
+            "build_prices",
+            "power",
+            "constraints",
+        ):
+            obj = getattr(self, key)
+            if not isinstance(obj, dict) or any(not isinstance(k, str) or not k for k in obj):
+                raise ValueError(f"{key} must be an object with nonempty keys")
+        if not isinstance(self.raw, (list, tuple)) or any(not isinstance(k, str) for k in self.raw):
+            raise ValueError("raw must be a list of material names")
+        if len(set(self.raw)) != len(self.raw):
+            raise ValueError("duplicate external material")
+        if unknown := set(self.raw) - rules.materials:
+            raise ValueError(f"unknown external materials in {self.game}: {', '.join(sorted(unknown))}")
+        for key in ("recipes", "buildings"):
+            if any(not isinstance(v, str) or not v for v in getattr(self, key).values()):
+                raise ValueError(f"{key} must map names to names")
+        if not self.per_min or any(q <= 0 or k in self.raw for k, q in self.rates.items()):
+            raise ValueError("each requested output must be a positive, internally produced material")
         if self.objective not in OBJECTIVES or self.oil not in ("crude", "water"):
             raise ValueError("unknown objective or oil route")
         if self.discharge not in ("adaptive", "straight"):
@@ -77,33 +116,47 @@ class Job:
         Grid.parse(self.power)
         validate(self.constraints)
         ranking = dict(priorities(self.optimize))
-        self.levels = LEVELS | self.levels
+        if self.game == "space-age":
+            self.levels = LEVELS | self.levels
+        bonuses = {k: value for k, value in rules.data["bonus"].values()}
         for k, n in self.levels.items():
-            if k not in MAXIMUM or type(n) is not int or not 0 <= n <= MAXIMUM[k]:
+            if k not in bonuses or type(n) is not int or n < 0 or n * bonuses[k] > 3:
                 raise ValueError(f"invalid research {k}={n}")
         for k in ("attempts", "keep", "warmup", "sample", "seconds", "copies"):
             if type(getattr(self, k)) is not int or getattr(self, k) < 1:
                 raise ValueError(f"{k} must be a positive integer")
+        for k in ("strict", "activity", "arm_activity", "surface_activity"):
+            if type(getattr(self, k)) is not bool:
+                raise ValueError(f"{k} must be a boolean")
+        if not isinstance(self.job, str) or not self.job.replace("-", "").replace("_", "").isalnum():
+            raise ValueError("job must be a nonempty lab name")
         if "tick_us" in ranking and self.copies < 2:
             raise ValueError("tick_us optimization requires measurements with copies >= 2")
         for key in ("max_interface", "max_depth", "max_arms", "max_entities", "max_cost"):
             value = getattr(self, key)
-            if value is not None and (not isfinite(value) or value <= 0):
+            if value is not None and (
+                type(value) not in (float, int)
+                or not isfinite(value)
+                or value <= 0
+                or (key != "max_cost" and type(value) is not int)
+            ):
                 raise ValueError(f"{key} must be positive and finite")
-        if not 0 <= self.area_slack <= 1:
+        if type(self.area_slack) not in (float, int) or not 0 <= self.area_slack <= 1:
             raise ValueError("invalid interface selection")
         inlets = self.floor.get("inlets", {})
         if (
             not isinstance(inlets, dict)
-            or set(inlets) - (set(self.raw) - set(FLUIDS))
+            or set(inlets) - (set(self.raw) - rules.fluids)
             or any(type(n) is not int or n < 1 for n in inlets.values())
         ):
             raise ValueError("inlets require positive integer limits on external items")
-        if self.seed < 0 or set(self.input_limits_s) - set(self.raw):
+        if type(self.seed) is not int or self.seed < 0 or set(self.input_limits_s) - set(self.raw):
             raise ValueError("invalid seed or external limits")
         for values in (self.input_prices, self.build_prices, self.input_limits_s):
-            if any(not isfinite(v) or v < 0 for v in values.values()):
+            if any(type(v) not in (int, float) or not isfinite(v) or v < 0 for v in values.values()):
                 raise ValueError("nonnegative, finite prices and limits required")
+        if not isinstance(self.stall, (list, tuple)) or any(type(n) is not int for n in self.stall):
+            raise ValueError("stall must be an array of seconds")
         if self.stall and (len(self.stall) != 2 or not 0 < self.stall[0] < self.stall[1] < self.warmup):
             raise ValueError("stall must be within warmup")
         for obj, opts in [(Settings, self.design), (Floor, self.floor), (Allocation, self.allocation)]:
@@ -118,6 +171,8 @@ class Job:
             result = choose(
                 self.rates,
                 levels=self.levels,
+                game=self.game,
+                surface=self.surface,
                 raw=self.raw,
                 prices=self.input_prices,
                 forced=self.recipes,
@@ -131,8 +186,10 @@ class Job:
             p = result.plan
             proof = dict(engine=result.engine, value=result.value, bound=result.bound, counts=result.counts)
         else:
-            p = Plan(self.levels, self.recipes, self.buildings, tuple(self.raw)).solve(self.rates, self.oil)
-            proof = dict(engine="fractions")
+            p = Plan(
+                self.levels, self.recipes, self.buildings, tuple(self.raw), self.game, self.surface
+            ).solve(self.rates, self.oil)
+            proof = dict(engine=p.engine)
         minimum = p.belt_needs()
         for k, n in self.floor.get("inlets", {}).items():
             if n < minimum.get(k, 0):
@@ -150,6 +207,7 @@ class Job:
 
         self.check()
         defaults = Job()
+        defaults.levels = LEVELS
         requested = asdict(self)
         fields_ = {
             k: v
@@ -165,7 +223,13 @@ class Job:
 
     @classmethod
     def read(cls, path):
-        fields_ = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8-sig")))
+
+    @classmethod
+    def from_dict(cls, data):
+        from copy import deepcopy
+
+        fields_ = deepcopy(data)
         if not isinstance(fields_, dict):
             raise ValueError("design constraints must be a JSON object")
         if "spm" in fields_:
@@ -174,11 +238,14 @@ class Job:
                 raise ValueError("spm is a positive common target and excludes per_min")
             fields_["per_min"] = dict.fromkeys(PACKS, n)
         fields_.pop("hand_fraction", None)
-        fields_.get("allocation", {}).pop("economy", None)
+        if isinstance(fields_.get("allocation"), dict):
+            fields_["allocation"].pop("economy", None)
         for k in ("stall", "raw"):
             if k in fields_:
+                if not isinstance(fields_[k], (list, tuple)):
+                    raise ValueError(f"{k} must be an array")
                 fields_[k] = tuple(fields_[k])
         known = {f.name for f in fields(cls)}
-        if not isinstance(fields_, dict) or set(fields_) - known:
-            raise ValueError(f"unknown job fields in {path}")
+        if extra := set(fields_) - known:
+            raise ValueError(f"unknown job fields: {sorted(extra)}")
         return cls(**fields_).check()

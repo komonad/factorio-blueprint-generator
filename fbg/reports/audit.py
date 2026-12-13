@@ -74,10 +74,10 @@ def check_output(out, warmup, seconds, strict):
         raise ValueError("inconsistent output counters")
     if not isclose(total / seconds, out["rate"]) or total < target * seconds - 1e-8:
         raise ValueError("output below target")
-    if not out["passed"] or (strict or target >= 240) and min(series) < target:
+    from fbg.validation.throughput import passed
+
+    if not out["passed"] or not passed(series, out["lanes"], target, strict):
         raise ValueError("output failed its sampling criterion")
-    if target == 240 and (out["lanes"] != [120 * seconds] * 2 or max(series) != 240):
-        raise ValueError("incomplete or overcounted full belt")
 
 
 def audited(folder):
@@ -97,6 +97,11 @@ def audited(folder):
     if not case["passed"] or case["errors"] or case["counter_residual"]:
         raise ValueError("failed simulation")
     seconds = report["seconds"]
+    if (
+        case.get("surface", "nauvis") != job.surface
+        or case.get("properties", plan.rules.properties) != plan.rules.properties
+    ):
+        raise ValueError("validated surface differs from request")
     if job.levels != report["levels"] or job.strict != report.get("strict", False):
         raise ValueError("research or sampling policy mismatch")
     if seconds <= 0 or not report["warmup"] or reconcile(case, job.levels, seconds):
@@ -113,7 +118,9 @@ def audited(folder):
         from fbg.validation.replicas import verify
         from fbg.validation.simulation import spec
 
-        specimen = spec(p.name, text, [(t["name"], t["target"]) for t in case["outputs"]])
+        specimen = spec(
+            p.name, text, [(t["name"], t["target"]) for t in case["outputs"]], surface=job.surface
+        )
         verify(job, report.get("replicas"), specimen, checksum)
     b = restore(text)
     from fbg.board import check_quality
@@ -204,6 +211,8 @@ def audited(folder):
         shared=sum(n for k, n in metrics.get("tower_usage", {}).items() if int(k) >= 2),
     )
     environment = dict(
+        game=job.game,
+        surface=job.surface,
         levels=job.levels,
         targets_s=dict(demand),
         external=sorted(job.raw),
@@ -314,6 +323,8 @@ def rank(
         environment = context
         if timing:
             name = row["name"]
+            if timing.get("surface", "nauvis") != context["surface"]:
+                raise ValueError(f"timing surface differs for {name}")
             if timing["blueprints"].get(name) != row["sha256"] or timing["levels"] != context["levels"]:
                 raise ValueError(f"missing matched timings for {name}")
             if measurements:
@@ -411,7 +422,9 @@ def rank(
 
         plan, _ = policy.plan()
         if (
-            policy.levels != environment["levels"]
+            policy.game != environment["game"]
+            or policy.surface != environment["surface"]
+            or policy.levels != environment["levels"]
             or dict(plan.targets) != environment["targets_s"]
             or policy.build_prices != environment["build_prices"]
             or policy.input_prices != environment["input_prices"]

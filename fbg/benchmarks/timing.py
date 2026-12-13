@@ -161,7 +161,10 @@ def compare(folders, dest, *, repeats=4, seconds=65, warmup=345, job="timing", p
             demands = sorted(targets)
         elif levels != prev["levels"] or demands != sorted(targets):
             raise ValueError("research and targets must match")
-        cases[p.name] = spec(p.name, text, targets)
+        surface = c.get("surface", "nauvis")
+        if cases and next(iter(cases.values()))["surface"] != surface:
+            raise ValueError("all layouts must use the same surface")
+        cases[p.name] = spec(p.name, text, targets, surface=surface)
         cases[p.name]["clean_edges"] = True
         refs[p.name] = c["blueprint_sha256"]
     save = lab.root / "empty.zip"
@@ -174,6 +177,7 @@ def compare(folders, dest, *, repeats=4, seconds=65, warmup=345, job="timing", p
         seconds=seconds,
         blueprints=refs,
         control_sha256=digest(CONTROL),
+        surface=surface,
         levels=levels,
         demands=demands,
         samples=samples,

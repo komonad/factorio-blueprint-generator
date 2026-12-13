@@ -207,7 +207,7 @@ def settings(job, i, plan=None):
 
 def label(plan):
     if set(plan.targets) == set(PACKS) and len(set(plan.targets.values())) == 1:
-        return f"Nauvis · 6 × {float(next(iter(plan.targets.values())) * 60):g}/min"
+        return f"{plan.surface.title()} · 6 × {float(next(iter(plan.targets.values())) * 60):g}/min"
     return " + ".join(f"{k} {float(v * 60):g}/min" for k, v in plan.targets.items())
 
 
@@ -223,7 +223,7 @@ def specimen(name, b, g):
         (b.sinks[t], p.targets[b.sinks[t]] / ceil(p.targets[b.sinks[t]] / 240))
         for t in sorted(b.sinks, key=lambda pt: pt[1])
     ]
-    md = spec(name, encode(doc), targets)
+    md = spec(name, encode(doc), targets, surface=p.surface)
     md["clean_edges"] = True
     md["pipes"] = [[x, y, k] for (x, y), k in sorted(b.net.items())]
     guards = []
@@ -435,6 +435,9 @@ def run(job: Job, out, *, layout_only=False):
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"output directory must be new or empty: {out}")
     plan, proof = job.plan()
+    from fbg.synthesis.eligibility import require_layout
+
+    require_layout(plan, construction=job.constraints.get("construction") == "connected")
     write_json(out / "request.json", asdict(job))
     write_json(out / "goals.json", job.goals())
     from fbg.planning.area import capacity_bound

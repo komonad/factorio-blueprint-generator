@@ -1,4 +1,4 @@
-"""Lower a recipe DAG to bounded-rate physical cells, junctions and material nets."""
+"""Connect production cells, junctions and material ports for a balanced plan."""
 
 from __future__ import annotations
 
@@ -117,7 +117,8 @@ class Graph:
         for out, ts in zip(c.outputs, parts):
             self._split_to(out, ts)
 
-    def _topology(self):
+    def _item_order(self):
+        """Collect solid pickup demands before partitioning their suppliers."""
         visited = set()
         order = []
 
@@ -222,7 +223,10 @@ class Graph:
         return bins
 
     def lower(self):
+        from fbg.synthesis.eligibility import require_layout
+
         p, cfg = self.p, self.cfg
+        require_layout(p)
         for item, qty in p.targets.items():
             if item in FLUIDS:
                 raise ValueError("final output requires an item")
@@ -265,7 +269,7 @@ class Graph:
                 for _ in range(n):
                     self.add(chemistry(p, recipe, rate / n, cfg))
         global_settings = cfg
-        for item in self._topology():
+        for item in self._item_order():
             self.cfg = cfg = policy(global_settings, item)
             if cfg.pair_bus and cfg.side_ports:
                 from fbg.routing.taps import pair_bus

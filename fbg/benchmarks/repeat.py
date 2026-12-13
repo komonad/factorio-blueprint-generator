@@ -122,6 +122,8 @@ def summarize(report):
     for n in names:
         v = dumps[n]
         i = v["identity"]
+        if i.get("surface", "nauvis") != c.get("surface", "nauvis"):
+            raise ValueError("inconsistent snapshot surface")
         for k in ("warmup", "levels", "array", "dependencies", "engine_sha256", "control_sha256"):
             if i[k] != c[k]:
                 raise ValueError(f"mismatched timing setup {k} for {n}")
@@ -220,7 +222,9 @@ def prepare(
         if name in cases or name.endswith("-control"):
             raise ValueError("duplicate or reserved benchmark label")
         if not cases:
-            tech, goals = levels, targets
+            tech, goals, surface = levels, targets, spec["surface"]
+        if spec["surface"] != surface:
+            raise ValueError("repeated trials require a common surface")
         if levels != tech or targets != goals:
             raise ValueError("research or throughput targets differ")
         cases[name] = Path(folder)
@@ -363,7 +367,12 @@ def compare(
 def matched(report, timing):
     """Validate associations against the independent array test before publishing timings."""
     c = report["design"]
-    for key in ("array", "levels", "warmup", "dependencies"):
+    if c.get("surface", "nauvis") != timing.get("surface", "nauvis"):
+        raise ValueError("incompatible timing surface")
+    for key in ("cols", "rows", "dx", "dy"):
+        if c["array"][key] != timing["array"][key]:
+            raise ValueError("incompatible timing comparison array")
+    for key in ("levels", "warmup", "dependencies"):
         if c[key] != timing[key]:
             raise ValueError(f"incompatible timing comparison {key}")
     if sorted(map(tuple, c["targets"])) != sorted(map(tuple, timing["targets"])):

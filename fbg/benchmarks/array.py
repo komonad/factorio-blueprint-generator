@@ -14,6 +14,7 @@ from fbg.board import decode
 from fbg.routing.interface import check_edge
 from fbg.runtime import Lab, digest, write_json
 from fbg.validation.simulation import CONTROL, spec
+from fbg.validation.throughput import failures
 
 
 def load(folder):
@@ -26,17 +27,9 @@ def load(folder):
     if not c["passed"] or c["errors"] or signature != c["blueprint_sha256"]:
         raise ValueError(f"unverified blueprint {folder}")
     targets = [(o["name"], o["target"]) for o in c["outputs"]]
-    data = spec(p.name, text, targets)
+    data = spec(p.name, text, targets, surface=c.get("surface", "nauvis"))
     data["clean_edges"] = True
     return data, signature, verified["levels"], sorted(targets)
-
-
-def failures(data, target, strict=False):
-    if target == 240:
-        return sum(v != target for v in data)
-    if strict:
-        return sum(v < target for v in data)
-    return int(sum(data) + 1e-8 < target * len(data))
 
 
 def observation_s(cfg):
@@ -188,6 +181,8 @@ def compare(
         design, signature, levels, targets = load(folder)
         if research is None:
             research, goals = levels, targets
+        if cases and next(iter(cases.values()))["surface"] != design["surface"]:
+            raise ValueError("array test requires a common surface")
         if levels != research or targets != goals:
             raise ValueError("research or throughput targets differ")
         if design["width"] + 112 > dx or design["height"] + 112 > dy:
@@ -204,6 +199,7 @@ def compare(
     report = dict(
         array=settings,
         levels=research,
+        surface=design["surface"],
         targets=goals,
         blueprints=signatures,
         warmup=warmup,

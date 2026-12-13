@@ -35,7 +35,7 @@ def refine(source, dest, job_name="refine"):
     bp["blueprint"].update(entities=board.entities, wires=board.wires)
     (old,) = read("validation.json")["cases"]
     targets = [(o["name"], o["target"]) for o in old["outputs"]]
-    request = spec("refine", encode(bp), targets)
+    request = spec("refine", encode(bp), targets, surface=plan.surface)
     request.update(
         clean_edges=True,
         pipes=old["pipe_assignments"],

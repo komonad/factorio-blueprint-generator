@@ -4,13 +4,19 @@ import hashlib
 from pathlib import Path
 
 from fbg.board import Board, check_quality, decode, encode, footprint, tiles
-from fbg.planning.model import LEVELS, REC
+from fbg.planning.model import LEVELS, REC, RULES
 from fbg.runtime import Lab, digest, write_json
+from fbg.validation.throughput import passed
 
 CONTROL = Path(__file__).with_suffix(".lua")
 
 
-def spec(name, text, sinks):
+def spec(name, text, sinks, *, surface="nauvis"):
+    from fbg.planning.catalog import catalog
+
+    env = catalog(surface=surface)
+    if surface in env.data["heating"]:
+        raise ValueError(f"{surface} requires a heat network")
     entities = decode(text)["blueprint"]["entities"]
     occupied = {}
     from fbg.placement.poles import Grid
@@ -18,6 +24,8 @@ def spec(name, text, sinks):
     grid = Grid.detect(entities)
     mods = check_quality(entities, grid=grid)
     for e in entities:
+        if not env.allows(e["name"]):
+            raise ValueError(f"{e['name']} cannot be placed on {surface}")
         for cell in tiles(e):
             if cell in occupied:
                 raise ValueError(f"overlap at {cell}")
@@ -26,6 +34,8 @@ def spec(name, text, sinks):
     x, y, u, v = footprint(occupied)
     return dict(
         id=name,
+        surface=surface,
+        properties=RULES["surfaces"][surface],
         text=text,
         width=u - x,
         height=v - y,
@@ -76,6 +86,10 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
     report["stall"] = options.get("stall", ())
     for case, r in zip(cases, report["cases"], strict=True):
         assert case["id"] == r["id"]
+        if r.get("surface") != case.get("surface", "nauvis") or r.get("properties") != case.get(
+            "properties", {}
+        ):
+            raise ValueError("surface properties differ from the planned environment")
         r["errors"] = list(r["errors"])
         r["inputs"] = list(r["inputs"])
         try:
@@ -126,7 +140,7 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
                 raise ValueError("inconsistent measurement counters")
             exact = strict or out["target"] >= 240
             out["criterion"] = "per-second" if exact else "mean"
-            out["passed"] = out["misses"] == 0 if exact else out["rate"] >= out["target"]
+            out["passed"] = passed(data, out["lanes"], out["target"], strict)
             out["minimum"], out["maximum"] = min(data), max(data)
             out["full_after_s"] = max(
                 (i + 1 for i, v in enumerate(out["series"]) if v < out["target"]), default=0

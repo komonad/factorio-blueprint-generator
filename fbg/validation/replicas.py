@@ -32,6 +32,7 @@ def analyze(g, specimen, case, report, cfg):
         raise ValueError("replica check requires an identical single layout")
     proof = dict(
         blueprint_sha256=signature,
+        surface=specimen.get("surface", "nauvis"),
         settings=cfg,
         validation=result,
         elapsed=report["elapsed"],
@@ -120,6 +121,8 @@ def verify(job, proof, specimen, signature):
     cfg = settings(job.copies, specimen, job.strict)
     if "consecutive_s" in proof["settings"]:
         cfg["consecutive_s"] = max(job.seconds, 166)
+    if proof.get("surface", "nauvis") != specimen.get("surface", "nauvis"):
+        raise ValueError("replica surface differs from the specimen")
     if proof["settings"] != cfg:
         raise ValueError("replication settings do not match request")
     samples = evaluate(proof, cfg, specimen)
