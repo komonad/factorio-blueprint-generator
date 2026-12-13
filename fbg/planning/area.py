@@ -26,7 +26,9 @@ def capacity_bound(plan, grid, connected):
         if size < 3:
             raise ValueError("range relaxation requires production pads of size at least three")
         maximum = min(len(rules.data["beacon"]["profile"]), 4 + 4 * ceil((size + 2) / 3))
-        ends = sum(bool(set(rules.recipes[name][k]) - rules.fluids) for k in ("inputs", "outputs"))
+        ends = sum(
+            bool(set(v) - rules.fluids) for v in (plan.ingredients(name), rules.recipes[name]["outputs"])
+        )
         choices = []
         for towers in range(maximum + 1):
             work = plan.capacity(name, towers)

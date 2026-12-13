@@ -95,14 +95,14 @@ def consumers(b, g, item, seen, hands):
         }
         for e in c.board.entities:
             recipe = e.get("recipe") or inferred.get((e["position"]["x"], e["position"]["y"]))
-            if recipe not in REC or item not in REC[recipe]["inputs"]:
+            if recipe not in REC or item not in g.p.ingredients(recipe):
                 continue
             x, y = e["position"]["x"], e["position"]["y"]
             pt = c.x + floor(x), c.y + floor(y)
             unit = b.occ.get(pt)
             if unit and unit["name"] in MACH:
                 cap = float(
-                    installed_rate(recipe, beacon_count(b, unit), unit) * REC[recipe]["inputs"][item]
+                    installed_rate(recipe, beacon_count(b, unit), unit) * g.p.ingredients(recipe)[item]
                 )
                 machines[unit["entity_number"]] = Load(recipe, c.index, pt, 0.0, cap, [])
     for p, side in sorted(seen):
@@ -122,14 +122,14 @@ def consumers(b, g, item, seen, hands):
     groups = defaultdict(list)
     for c in g.cells:
         for recipe, q, units in c.needs:
-            if item not in REC[recipe]["inputs"]:
+            if item not in g.p.ingredients(recipe):
                 continue
             coords = {(floor(e["position"]["x"]) + c.x, floor(e["position"]["y"]) + c.y) for e in units}
             affected = [t for t in machines.values() if t.at in coords and t.recipe == recipe]
             if not affected:
                 continue
             weight = sum(t.ceiling for t in affected)
-            need = float(q * REC[recipe]["inputs"][item])
+            need = float(q * g.p.ingredients(recipe)[item])
             for t in affected:
                 t.nominal = need * t.ceiling / weight
             covered[recipe] += need
@@ -137,7 +137,7 @@ def consumers(b, g, item, seen, hands):
         if not t.nominal:
             groups[t.recipe].append(t)
     for recipe, group in groups.items():
-        total = float(g.p.runs[recipe] * REC[recipe]["inputs"][item]) - covered[recipe]
+        total = float(g.p.runs[recipe] * g.p.ingredients(recipe)[item]) - covered[recipe]
         weight = sum(t.ceiling for t in group)
         for t in group:
             t.nominal = total * t.ceiling / weight
@@ -217,9 +217,9 @@ def check(b, g, *, stress=True):
         edges, seen = network(b, starts, item)
         loads = consumers(b, g, item, seen, hands)
         needs = {
-            r: float(rate * REC[r]["inputs"][item])
+            r: float(rate * g.p.ingredients(r)[item])
             for r, rate in g.p.runs.items()
-            if item in REC[r]["inputs"]
+            if item in g.p.ingredients(r)
         }
         rate = sum(needs.values())
         represented = {t.recipe for t in loads}

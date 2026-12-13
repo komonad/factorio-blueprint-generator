@@ -391,6 +391,72 @@
       "beacons": true,
       "fluid_ports": []
     },
+    "biochamber": {
+      "burner": {
+        "item": "nutrients",
+        "joules": 2000000,
+        "watts": 500000,
+        "effectivity": 1
+      },
+      "size": 3,
+      "slots": 4,
+      "speed": 2,
+      "categories": [
+        "organic"
+      ],
+      "prod": 0.5,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": [
+        [
+          "input",
+          0,
+          -1,
+          -1
+        ],
+        [
+          "input",
+          0,
+          1,
+          -1
+        ],
+        [
+          "output",
+          8,
+          1,
+          1
+        ],
+        [
+          "output",
+          8,
+          -1,
+          1
+        ]
+      ]
+    },
+    "crusher": {
+      "planning_only": true,
+      "footprint": [
+        2,
+        3
+      ],
+      "size": 2,
+      "slots": 2,
+      "speed": 1,
+      "categories": [
+        "crushing"
+      ],
+      "prod": 0,
+      "surface_conditions": [
+        {
+          "property": "gravity",
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "beacons": true,
+      "fluid_ports": []
+    },
     "foundry": {
       "size": 5,
       "slots": 4,
@@ -427,6 +493,35 @@
           -2
         ]
       ]
+    },
+    "captive-biter-spawner": {
+      "burner": {
+        "item": "bioflux",
+        "joules": 6000000,
+        "watts": 100000,
+        "effectivity": 1
+      },
+      "planning_only": true,
+      "footprint": [
+        5,
+        5
+      ],
+      "size": 5,
+      "slots": 0,
+      "speed": 1,
+      "categories": [
+        "captive-spawner-process"
+      ],
+      "prod": 0,
+      "surface_conditions": [
+        {
+          "property": "pressure",
+          "min": 1000,
+          "max": 1000
+        }
+      ],
+      "beacons": false,
+      "fluid_ports": []
     },
     "electromagnetic-plant": {
       "size": 4,
@@ -520,6 +615,23 @@
       "speed": 2,
       "categories": [
         "smelting"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": []
+    },
+    "recycler": {
+      "planning_only": true,
+      "footprint": [
+        2,
+        4
+      ],
+      "size": 2,
+      "slots": 4,
+      "speed": 0.5,
+      "categories": [
+        "recycling"
       ],
       "prod": 0,
       "surface_conditions": [],
@@ -739,7 +851,7 @@
     "bioflux-recycling": {"time": 0.09375, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"bioflux": 1}, "input_ignored_by_stats": {"bioflux": 1}, "outputs": {"bioflux": 1}, "independent_probability": {"bioflux": 0.25}, "ignored_by_stats": {"bioflux": 1}},
     "biolab": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"lab": 1, "biter-egg": 10, "refined-concrete": 25, "capture-robot-rocket": 2, "uranium-235": 3}, "outputs": {"biolab": 1}},
     "biolab-recycling": {"time": 0.625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"biolab": 1}, "input_ignored_by_stats": {"biolab": 1}, "outputs": {"biolab": 1}, "independent_probability": {"biolab": 0.25}, "ignored_by_stats": {"biolab": 1}},
-    "biolubricant": {"time": 3, "prod": true, "limit": 3, "categories": ["organic"], "inputs": {"jelly": 60}, "outputs": {"lubricant": 20}},
+    "biolubricant": {"time": 3, "prod": true, "limit": 3, "categories": ["organic"], "inputs": {"jelly": 60}, "outputs": {"lubricant": 20}, "shared_sockets": {"biochamber": {"output": [[0, 1]]}}},
     "bioplastic": {"time": 2, "prod": true, "limit": 3, "categories": ["organic"], "inputs": {"bioflux": 1, "yumako-mash": 4}, "outputs": {"plastic-bar": 3}},
     "biosulfur": {"time": 2, "prod": true, "limit": 3, "categories": ["organic"], "inputs": {"spoilage": 5, "bioflux": 1}, "outputs": {"sulfur": 2}},
     "biter-egg": {"time": 10, "prod": false, "limit": 3, "categories": ["captive-spawner-process"], "inputs": {}, "outputs": {"biter-egg": 5}},
@@ -911,7 +1023,7 @@
     "fast-underground-belt-recycling": {"time": 0.0625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"fast-underground-belt": 1}, "outputs": {"iron-gear-wheel": 5, "underground-belt": 0}, "extra_count_fraction": {"iron-gear-wheel": 0, "underground-belt": 0.25}},
     "firearm-magazine": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 4}, "outputs": {"firearm-magazine": 1}},
     "firearm-magazine-recycling": {"time": 0.0625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"firearm-magazine": 1}, "outputs": {"iron-plate": 1}, "extra_count_fraction": {"iron-plate": 0}},
-    "fish-breeding": {"time": 6, "prod": false, "limit": 3, "categories": ["organic", "chemistry"], "surface_conditions": [{"property": "pressure", "min": 1000, "max": 1000}], "inputs": {"raw-fish": 2, "nutrients": 100, "water": 100}, "input_ignored_by_stats": {"raw-fish": 2}, "outputs": {"raw-fish": 3}, "ignored_by_stats": {"raw-fish": 2}, "ignored_by_productivity": {"raw-fish": 2}, "reset_freshness_on_craft": {"raw-fish": true}, "shared_sockets": {"chemical-plant": {"input": [[0, 1]]}}},
+    "fish-breeding": {"time": 6, "prod": false, "limit": 3, "categories": ["organic", "chemistry"], "surface_conditions": [{"property": "pressure", "min": 1000, "max": 1000}], "inputs": {"raw-fish": 2, "nutrients": 100, "water": 100}, "input_ignored_by_stats": {"raw-fish": 2}, "outputs": {"raw-fish": 3}, "ignored_by_stats": {"raw-fish": 2}, "ignored_by_productivity": {"raw-fish": 2}, "reset_freshness_on_craft": {"raw-fish": true}, "shared_sockets": {"chemical-plant": {"input": [[0, 1]]}, "biochamber": {"input": [[0, 1]]}}},
     "fission-reactor-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 200, "low-density-structure": 50, "uranium-fuel-cell": 4}, "outputs": {"fission-reactor-equipment": 1}},
     "fission-reactor-equipment-recycling": {"time": 0.625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"fission-reactor-equipment": 1}, "outputs": {"processing-unit": 50, "low-density-structure": 12, "uranium-fuel-cell": 1}, "extra_count_fraction": {"processing-unit": 0, "low-density-structure": 0.5, "uranium-fuel-cell": 0}},
     "flamethrower": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 5, "iron-gear-wheel": 10}, "outputs": {"flamethrower": 1}},
@@ -962,7 +1074,7 @@
     "heavy-armor-recycling": {"time": 0.5, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"heavy-armor": 1}, "outputs": {"copper-plate": 25, "steel-plate": 12}, "extra_count_fraction": {"copper-plate": 0, "steel-plate": 0.5}},
     "heavy-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"heavy-oil": 50, "barrel": 1}, "input_ignored_by_stats": {"heavy-oil": 50, "barrel": 1}, "outputs": {"heavy-oil-barrel": 1}, "ignored_by_stats": {"heavy-oil-barrel": 1}},
     "heavy-oil-barrel-recycling": {"time": 0.0125, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"heavy-oil-barrel": 1}, "outputs": {"barrel": 0}, "extra_count_fraction": {"barrel": 0.25}},
-    "heavy-oil-cracking": {"time": 2, "prod": true, "limit": 3, "categories": ["chemistry", "organic"], "main_product": "", "inputs": {"water": 30, "heavy-oil": 40}, "outputs": {"light-oil": 30}, "shared_sockets": {"chemical-plant": {"output": [[0, 1]]}}},
+    "heavy-oil-cracking": {"time": 2, "prod": true, "limit": 3, "categories": ["chemistry", "organic"], "main_product": "", "inputs": {"water": 30, "heavy-oil": 40}, "outputs": {"light-oil": 30}, "shared_sockets": {"chemical-plant": {"output": [[0, 1]]}, "biochamber": {"output": [[0, 1]]}}},
     "holmium-ore-recycling": {"time": 0.03125, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"holmium-ore": 1}, "input_ignored_by_stats": {"holmium-ore": 1}, "outputs": {"holmium-ore": 1}, "independent_probability": {"holmium-ore": 0.25}, "ignored_by_stats": {"holmium-ore": 1}},
     "holmium-plate": {"time": 1, "prod": true, "limit": 3, "categories": ["crafting-with-fluid", "metallurgy"], "inputs": {"holmium-solution": 20}, "input_fluidbox_multiplier": {"holmium-solution": 10}, "outputs": {"holmium-plate": 1}, "shared_sockets": {"foundry": {"input": [[0, 1]]}}},
     "holmium-plate-recycling": {"time": 0.0625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"holmium-plate": 1}, "input_ignored_by_stats": {"holmium-plate": 1}, "outputs": {"holmium-plate": 1}, "independent_probability": {"holmium-plate": 0.25}, "ignored_by_stats": {"holmium-plate": 1}},
@@ -1012,7 +1124,7 @@
     "light-armor-recycling": {"time": 0.1875, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"light-armor": 1}, "outputs": {"iron-plate": 10}, "extra_count_fraction": {"iron-plate": 0}},
     "light-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"light-oil": 50, "barrel": 1}, "input_ignored_by_stats": {"light-oil": 50, "barrel": 1}, "outputs": {"light-oil-barrel": 1}, "ignored_by_stats": {"light-oil-barrel": 1}},
     "light-oil-barrel-recycling": {"time": 0.0125, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"light-oil-barrel": 1}, "outputs": {"barrel": 0}, "extra_count_fraction": {"barrel": 0.25}},
-    "light-oil-cracking": {"time": 2, "prod": true, "limit": 3, "categories": ["chemistry", "organic"], "main_product": "", "inputs": {"water": 30, "light-oil": 30}, "outputs": {"petroleum-gas": 20}, "shared_sockets": {"chemical-plant": {"output": [[0, 1]]}}},
+    "light-oil-cracking": {"time": 2, "prod": true, "limit": 3, "categories": ["chemistry", "organic"], "main_product": "", "inputs": {"water": 30, "light-oil": 30}, "outputs": {"petroleum-gas": 20}, "shared_sockets": {"chemical-plant": {"output": [[0, 1]]}, "biochamber": {"output": [[0, 1]]}}},
     "lightning-collector": {"time": 5, "prod": false, "limit": 3, "categories": ["electromagnetics"], "surface_conditions": [{"property": "magnetic-field", "min": 99, "max": 99}], "inputs": {"lightning-rod": 1, "supercapacitor": 8, "accumulator": 1, "electrolyte": 80}, "outputs": {"lightning-collector": 1}, "shared_sockets": {"electromagnetic-plant": {"input": [[0, 1]]}}},
     "lightning-collector-recycling": {"time": 0.3125, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"lightning-collector": 1}, "outputs": {"lightning-rod": 0, "supercapacitor": 2, "accumulator": 0}, "extra_count_fraction": {"lightning-rod": 0.25, "supercapacitor": 0, "accumulator": 0.25}},
     "lightning-rod": {"time": 5, "prod": false, "limit": 3, "categories": ["electromagnetics", "crafting"], "surface_conditions": [{"property": "magnetic-field", "min": 99, "max": 99}], "inputs": {"copper-cable": 12, "steel-plate": 8, "stone-brick": 4}, "outputs": {"lightning-rod": 1}},
@@ -1091,7 +1203,7 @@
     "parameter-9": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
     "passive-provider-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-chest": 1, "electronic-circuit": 3, "advanced-circuit": 1}, "outputs": {"passive-provider-chest": 1}},
     "passive-provider-chest-recycling": {"time": 0.03125, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"passive-provider-chest": 1}, "outputs": {"steel-chest": 0, "electronic-circuit": 0, "advanced-circuit": 0}, "extra_count_fraction": {"steel-chest": 0.25, "electronic-circuit": 0.75, "advanced-circuit": 0.25}},
-    "pentapod-egg": {"time": 15, "prod": true, "limit": 3, "categories": ["organic"], "surface_conditions": [{"property": "pressure", "min": 2000, "max": 2000}], "inputs": {"pentapod-egg": 1, "nutrients": 30, "water": 60}, "input_ignored_by_stats": {"pentapod-egg": 1}, "outputs": {"pentapod-egg": 2}, "ignored_by_stats": {"pentapod-egg": 1}, "ignored_by_productivity": {"pentapod-egg": 1}, "reset_freshness_on_craft": {"pentapod-egg": true}},
+    "pentapod-egg": {"time": 15, "prod": true, "limit": 3, "categories": ["organic"], "surface_conditions": [{"property": "pressure", "min": 2000, "max": 2000}], "inputs": {"pentapod-egg": 1, "nutrients": 30, "water": 60}, "input_ignored_by_stats": {"pentapod-egg": 1}, "outputs": {"pentapod-egg": 2}, "ignored_by_stats": {"pentapod-egg": 1}, "ignored_by_productivity": {"pentapod-egg": 1}, "reset_freshness_on_craft": {"pentapod-egg": true}, "shared_sockets": {"biochamber": {"input": [[0, 1]]}}},
     "pentapod-egg-recycling": {"time": 0.46875, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"pentapod-egg": 1}, "input_ignored_by_stats": {"pentapod-egg": 1}, "outputs": {"pentapod-egg": 1}, "independent_probability": {"pentapod-egg": 0.25}, "ignored_by_stats": {"pentapod-egg": 1}},
     "personal-laser-defense-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 20, "low-density-structure": 5, "laser-turret": 5}, "outputs": {"personal-laser-defense-equipment": 1}},
     "personal-laser-defense-equipment-recycling": {"time": 0.625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"personal-laser-defense-equipment": 1}, "outputs": {"processing-unit": 5, "low-density-structure": 1, "laser-turret": 1}, "extra_count_fraction": {"processing-unit": 0, "low-density-structure": 0.25, "laser-turret": 0.25}},
@@ -1182,8 +1294,8 @@
     "roboport": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 45, "iron-gear-wheel": 45, "advanced-circuit": 45}, "outputs": {"roboport": 1}},
     "roboport-recycling": {"time": 0.3125, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"roboport": 1}, "outputs": {"steel-plate": 11, "iron-gear-wheel": 11, "advanced-circuit": 11}, "extra_count_fraction": {"steel-plate": 0.25, "iron-gear-wheel": 0.25, "advanced-circuit": 0.25}},
     "rocket": {"time": 4, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"explosives": 1, "iron-plate": 2}, "outputs": {"rocket": 1}},
-    "rocket-fuel": {"time": 15, "prod": true, "limit": 3, "categories": ["crafting-with-fluid", "organic"], "inputs": {"solid-fuel": 10, "light-oil": 10}, "outputs": {"rocket-fuel": 1}},
-    "rocket-fuel-from-jelly": {"time": 10, "prod": true, "limit": 3, "categories": ["organic"], "inputs": {"water": 30, "jelly": 30, "bioflux": 2}, "outputs": {"rocket-fuel": 1}},
+    "rocket-fuel": {"time": 15, "prod": true, "limit": 3, "categories": ["crafting-with-fluid", "organic"], "inputs": {"solid-fuel": 10, "light-oil": 10}, "outputs": {"rocket-fuel": 1}, "shared_sockets": {"biochamber": {"input": [[0, 1]]}}},
+    "rocket-fuel-from-jelly": {"time": 10, "prod": true, "limit": 3, "categories": ["organic"], "inputs": {"water": 30, "jelly": 30, "bioflux": 2}, "outputs": {"rocket-fuel": 1}, "shared_sockets": {"biochamber": {"input": [[0, 1]]}}},
     "rocket-fuel-recycling": {"time": 0.9375, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"rocket-fuel": 1}, "outputs": {"solid-fuel": 2}, "extra_count_fraction": {"solid-fuel": 0.5}},
     "rocket-launcher": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 5, "iron-gear-wheel": 5, "electronic-circuit": 5}, "outputs": {"rocket-launcher": 1}},
     "rocket-launcher-recycling": {"time": 0.625, "prod": false, "limit": 3, "categories": ["recycling"], "hidden": true, "inputs": {"rocket-launcher": 1}, "outputs": {"iron-plate": 1, "iron-gear-wheel": 1, "electronic-circuit": 1}, "extra_count_fraction": {"iron-plate": 0.25, "iron-gear-wheel": 0.25, "electronic-circuit": 0.25}},

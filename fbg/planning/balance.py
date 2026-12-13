@@ -10,7 +10,7 @@ from fractions import Fraction as F
 def column(plan, name):
     """One execution can consume and produce the same material."""
     recipe = plan.rules.recipes[name]
-    net = {k: -F(v) for k, v in recipe["inputs"].items()}
+    net = {k: -F(v) for k, v in plan.ingredients(name).items()}
     for item in recipe["outputs"]:
         net[item] = net.get(item, 0) + plan.output(name, item)
     return {k: v for k, v in net.items() if v}
@@ -77,6 +77,39 @@ def _explain(plan, item):
     return f"no available route to {item}" + (" (" + " | ".join(options) + ")" if options else "")
 
 
+def _recovery_routes(columns, selected, targets, raw):
+    """Find conversions that turn otherwise stranded co-products into external feed."""
+    consumed = {k for net in selected.values() for k, q in net.items() if q < 0}
+    surplus = {k for net in selected.values() for k, q in net.items() if q > 0} - consumed - set(targets)
+    if not surplus:
+        return set()
+    # A useful conversion must both use a co-product and reach a material
+    # which the factory would otherwise import.
+    available = set(surplus)
+    candidates = {}
+    changed = True
+    while changed:
+        changed = False
+        for name, net in columns.items():
+            if name in selected or name in candidates:
+                continue
+            if any(q < 0 and k in available for k, q in net.items()):
+                candidates[name] = net
+                available.update(k for k, q in net.items() if q > 0)
+                changed = True
+    wanted = set(raw) & consumed
+    result = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, net in candidates.items():
+            if name not in result and any(q > 0 and k in wanted for k, q in net.items()):
+                result.add(name)
+                wanted.update(k for k, q in net.items() if q < 0)
+                changed = True
+    return result
+
+
 @dataclass
 class System:
     columns: dict
@@ -134,6 +167,19 @@ def system(plan, *, fixed, oil=None):
             if name not in selected:
                 selected[name] = columns[name]
                 pending.extend(k for k, q in reversed(columns[name].items()) if q < 0)
+    # A raw material is still a potential destination for recovered fluid.
+    # Resolve any extra inputs to the conversion before building the rows.
+    if routes := _recovery_routes(columns, selected, plan.targets, plan.raw):
+        todo = sorted(routes, reverse=True)
+        while todo:
+            name = todo.pop()
+            if name in selected:
+                continue
+            selected[name] = columns[name]
+            for k, q in columns[name].items():
+                if q < 0 and k not in seen:
+                    seen.add(k)
+                    todo.extend(supply[k])
     # Oil fractions share a refinery. The endpoint preference applies only
     # when both the corresponding processing and cracking routes are present.
     if "advanced-oil-processing" in selected:
@@ -186,17 +232,17 @@ def eliminate(equations, keys, approximate=None):
     return result
 
 
-def equations(model, targets):
-    for k, terms in model.balances.items():
-        if k not in model.raw:
-            yield terms, targets.get(k, 0)
-
-
-def reconstruct(plan, model, *, approximate=None, inputs=None, limits=None):
-    eq = list(equations(model, plan.targets))
+def reconstruct(plan, model, *, approximate=None, inputs=None, limits=None, exports=()):
+    eq = [
+        (terms, plan.targets.get(k, 0))
+        for k, terms in model.balances.items()
+        if k not in model.raw and k not in exports
+    ]
     if approximate is not None:
         # Retain tight bounds when a numerical solution mixes several suppliers.
         for k in model.raw:
+            if k in exports:
+                continue
             if inputs[k] < 1e-9:
                 eq.append((model.balances[k], 0))
             elif k in (limits or {}) and abs(inputs[k] - float(limits[k])) < 1e-8:
@@ -206,7 +252,14 @@ def reconstruct(plan, model, *, approximate=None, inputs=None, limits=None):
     if runs is None:
         return False
     external = {}
+    for k in exports:
+        surplus = sum(q * runs.get(r, 0) for r, q in model.balances[k].items()) - plan.targets.get(k, 0)
+        if surplus <= 0:
+            raise ArithmeticError(f"inconsistent surplus flow for {k}")
+        plan.surplus[k] = surplus
     for k in model.raw:
+        if k in exports:
+            continue
         amount = -sum((q * runs.get(r, 0) for r, q in model.balances[k].items()), F())
         if amount < 0:
             raise ValueError(f"unconsumed co-product {k}: {-amount}/s")
@@ -220,6 +273,11 @@ def reconstruct(plan, model, *, approximate=None, inputs=None, limits=None):
 def fixed_balance(plan, oil):
     if oil not in ("water", "crude", None):
         raise ValueError(f"unknown oil route {oil!r}")
+    if plan.byproducts:
+        from fbg.planning.optimizer import optimize
+
+        optimize(plan, system(plan, fixed=True, oil=oil), integer=False)
+        return
     try:
         model = system(plan, fixed=True, oil=oil)
         if reconstruct(plan, model):

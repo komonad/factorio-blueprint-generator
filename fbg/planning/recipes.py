@@ -51,15 +51,45 @@ def _recipe(r):
     return record
 
 
-def _machine(m):
+def _energy(value):
+    """Parse the power and energy literals in the official prototype dump."""
+    import re
+
+    match = re.fullmatch(r"([0-9.]+)([kMGT]?)[WJ]", value)
+    if not match:
+        raise ValueError(f"unsupported energy literal {value!r}")
+    scale = 1000 ** (" kMGT".index(match[2]) if match[2] else 0)
+    return int(Fraction(match[1]) * scale)
+
+
+def _machine(m, fuels):
+    source = m["energy_source"]
+    attributes = {}
+    if source["type"] != "electric":
+        choices = [fuel for cat in source["fuel_categories"] for fuel in fuels.get(cat, ())]
+        if len(choices) != 1:
+            raise ValueError(f"expected a unique fuel for {m['name']}")
+        name, energy = choices[0]
+        attributes["burner"] = dict(
+            item=name,
+            joules=energy,
+            watts=_energy(m["energy_usage"]),
+            effectivity=source.get("effectivity", 1),
+        )
+    width, height = (round(v * 2 + 0.2) for v in m["collision_box"][1])
+    if width != height or (attributes.get("burner") and not m.get("module_slots")):
+        attributes["planning_only"] = True
+        attributes["footprint"] = [width, height]
     return dict(
-        size=round(m["collision_box"][1][0] * 2 + 0.2),
+        **attributes,
+        size=width,
         slots=m.get("module_slots", 0),
         speed=m["crafting_speed"],
         categories=m["crafting_categories"],
         prod=m.get("effect_receiver", {}).get("base_effect", {}).get("productivity", 0),
         surface_conditions=m.get("surface_conditions", []),
-        beacons=m.get("effect_receiver", {}).get("uses_beacon_effects", True),
+        beacons=m.get("effect_receiver", {}).get("uses_beacon_effects", True)
+        and "speed" in m.get("allowed_effects", ["speed"]),
         fluid_ports=[
             [box["production_type"], c["direction"], *c["position"]]
             for box in m.get("fluid_boxes", [])
@@ -71,6 +101,12 @@ def _machine(m):
 def extract(path: Path, game: str, version: str):
     raw = json.loads(path.read_bytes())
     properties = {k: v["default_value"] for k, v in raw["surface-property"].items()}
+    fuels = {}
+    for group in raw.values():
+        for name, obj in group.items():
+            if isinstance(obj, dict) and "fuel_value" in obj:
+                for category in obj.get("fuel_categories", ()):
+                    fuels.setdefault(category, []).append((name, _energy(obj["fuel_value"])))
     rules = {
         "game": game,
         "version": version,
@@ -115,10 +151,10 @@ def extract(path: Path, game: str, version: str):
             if isinstance(obj, dict) and obj.get("spoil_ticks")
         },
         "machines": {
-            n: _machine(m)
+            n: _machine(m, fuels)
             for n, m in (raw["assembling-machine"] | raw["furnace"]).items()
             if m["energy_source"]["type"] == "electric"
-            and m["collision_box"][1][0] == m["collision_box"][1][1]
+            or m["energy_source"].get("burner_usage") in ("nutrients", "food")
         },
         "bonus": {
             effect["recipe"]: [key.removesuffix("-productivity"), effect["change"]]

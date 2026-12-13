@@ -57,6 +57,15 @@ def reconcile(case, levels, seconds):
     }
 
 
+def fuel_usage(case, seconds):
+    """Sum fractional burner consumption independently of belt and fuel inventory changes."""
+    result = Counter()
+    for machine in case["machines"]:
+        if fuel := machine.get("fuel"):
+            result[fuel] += machine["fuel_used"] / seconds
+    return dict(result)
+
+
 def table(path, case, levels, seconds):
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
@@ -73,6 +82,8 @@ def table(path, case, levels, seconds):
                 "input_short_pct",
                 "finished_s",
                 "recipe_changes",
+                "fuel",
+                "fuel_used_s",
             ]
         )
         for m in case["machines"]:
@@ -99,5 +110,7 @@ def table(path, case, levels, seconds):
                     pct(duration("item_ingredient_shortage", "fluid_ingredient_shortage")),
                     round(m["crafts"] / seconds, 5),
                     m.get("changes", ""),
+                    m.get("fuel", ""),
+                    round(m["fuel_used"] / seconds, 6) if m.get("fuel") else "",
                 ]
             )

@@ -18,6 +18,18 @@ def options(parser):
     parser.add_argument("config", type=Path, nargs="?", help="JSON design constraints")
     parser.add_argument("--game", choices=DATASETS, help="official prototype set")
     parser.add_argument("--surface", help="planet or space-platform")
+    parser.add_argument(
+        "--expected",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="use mean quantities of probabilistic products in plans",
+    )
+    parser.add_argument(
+        "--byproducts",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="allow surplus from recipes with multiple outputs",
+    )
     demand = parser.add_mutually_exclusive_group()
     demand.add_argument("--spm", type=float, help="items/min for each of six packs")
     demand.add_argument("--target", action="append", metavar="ITEM=PER_MIN", help="repeatable item demand")
@@ -52,6 +64,8 @@ def read(args):
     for k in (
         "objective",
         "planner",
+        "expected",
+        "byproducts",
         "oil",
         "discharge",
         "attempts",
@@ -101,6 +115,9 @@ def main(argv=None):
     query.add_argument("--uses", help="filter by ingredient")
     query.add_argument("--game", choices=DATASETS, default="space-age")
     query.add_argument("--surface", default="nauvis")
+    query.add_argument(
+        "--expected", action="store_true", help="include mean quantities for probabilistic products"
+    )
     query.add_argument("--all", action="store_true", help="include hidden, random and unsupported entries")
     query.add_argument("--json", action="store_true", help="print all numeric fields")
     make = commands.add_parser("generate", help="plan, route, measure and rank candidates")

@@ -1,7 +1,7 @@
 """Single-machine feed points on the three faces away from a discharge belt."""
 
 from fbg.board import E, N, S, W, move, opposite
-from fbg.planning.model import FLUIDS, MACH, REC
+from fbg.planning.model import FLUIDS, MACH
 from fbg.synthesis.cells import Cell, Infeasible, Pin, hand_candidates, ports, prefer_points
 
 
@@ -22,7 +22,7 @@ def perimeter(plan, item, rate, cfg):
     machine = plan.building(recipe)
     size = MACH[machine]["size"]
     count = rate / plan.output(recipe, item)
-    inputs = REC[recipe]["inputs"]
+    inputs = plan.ingredients(recipe)
     solids = sorted(inputs.keys() - FLUIDS, key=lambda k: (-inputs[k], k))
     if not cfg.shared or item in FLUIDS or len(solids) > 3 * size:
         raise Infeasible("insufficient independent pickup points")

@@ -12,8 +12,8 @@ def form(p, item, cfg):
     m = p.building(r)
     if item in FLUIDS or (item in p.targets and not cfg.share_targets):
         return
-    solid = [k for k in REC[r]["inputs"] if k not in FLUIDS]
-    liquid = set(REC[r]["inputs"]) & FLUIDS
+    solid = [k for k in p.ingredients(r) if k not in FLUIDS]
+    liquid = set(p.ingredients(r)) & FLUIDS
     if (
         not liquid
         and len(solid) == 2
@@ -21,7 +21,7 @@ def form(p, item, cfg):
         and all(
             k not in p.raw
             and p.building(p.recipe(k)) == FOUNDRY
-            and set(REC[p.recipe(k)]["inputs"]) <= FLUIDS
+            and set(p.ingredients(p.recipe(k))) <= FLUIDS
             for k in solid
         )
     ):
@@ -41,17 +41,17 @@ def supplement(p, recipe, amount, chain, cfg, size):
 
     if not cfg.supplement or len(chain) != 2 or size != 4:
         return None
-    first, second = sorted(chain, key=REC[recipe]["inputs"].get)
+    first, second = sorted(chain, key=p.ingredients(recipe).get)
     fast = max(
         v["direct"]
         for (arm, grade), v in arm_data().items()
         if grade == "legendary" and arm in ("stack-inserter", "bulk-inserter")
     )
     maximum = Fraction(str(fast)) * Fraction(str(cfg.hand_use)) * size
-    extra = amount * REC[recipe]["inputs"][second] - maximum
+    extra = amount * p.ingredients(recipe)[second] - maximum
     if extra <= 0:
         return None
-    hand_candidates("direct", amount * REC[recipe]["inputs"][first], size - 1, cfg)
+    hand_candidates("direct", amount * p.ingredients(recipe)[first], size - 1, cfg)
     hand_candidates("feed", extra, 1, cfg)
     return [first, second], extra
 
@@ -85,7 +85,7 @@ def dual(p, item, rates, cfg, shape):
     machine(x, y, r, W if feed else E if not chain else N, count)
     for i, k in enumerate(chain):
         z = p.recipe(k)
-        demand = count * REC[r]["inputs"][k]
+        demand = count * p.ingredients(r)[k]
         direction = E if not i else W
         cx = -4 if not i else size + 3
         offset = int(bool(auxiliary) and not i)
@@ -100,7 +100,7 @@ def dual(p, item, rates, cfg, shape):
         c.inlet(chain[1], extra, Pin(-2, top))
         c.details["supplement"] = dict(item=chain[1], rate=float(extra))
     if feed:
-        demand = count * REC[r]["inputs"][feed]
+        demand = count * p.ingredients(r)[feed]
         if demand > cfg.lane:
             raise Infeasible("dual feed capacity")
         _arm_row(b, [(-1, y)], E, demand, "feed", cfg)
@@ -212,7 +212,7 @@ def bank(p, group, cfg):
     items = sorted(
         group[0].details["chain"],
         key=lambda k: (
-            -float(REC[r]["inputs"][k] / p.output(p.recipe(k), k) / p.capacity(p.recipe(k), cfg.towers))
+            -float(p.ingredients(r)[k] / p.output(p.recipe(k), k) / p.capacity(p.recipe(k), cfg.towers))
         ),
     )
     count = len(group)
@@ -250,7 +250,7 @@ def bank(p, group, cfg):
         for offset, d in ((-1, W), (0, E)):
             i = j + offset
             if 0 <= i < count:
-                amount = ws[i] * REC[r]["inputs"][k]
+                amount = ws[i] * p.ingredients(r)[k]
                 work += amount / p.output(z, k)
                 ys = prefer_points(range(top, bottom + 1), cy)
                 _arm_row(b, [(x + (3 if d == E else -3), y) for y in ys], d, amount, "direct", cfg)

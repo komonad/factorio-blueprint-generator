@@ -6,7 +6,7 @@ from math import ceil
 
 from fbg.board import BULK, STACK, E, N, S
 from fbg.placement.beacons import Demand, allocate
-from fbg.planning.model import FLUIDS, FOUNDRY, FURNACE, MACH, REC, RULES
+from fbg.planning.model import FLUIDS, FOUNDRY, FURNACE, MACH, RULES
 from fbg.synthesis.cells import Cell, Infeasible, Pin, Track, _mix
 
 
@@ -34,14 +34,14 @@ def weave(b, xs, y, buffered):
 def fan_shape(p, item):
     """A consumer pair, a common producer, two molten-fed leaves, and one raw belt."""
     r = p.recipe(item)
-    stream = REC[r]["inputs"]
+    stream = p.ingredients(r)
     if MACH[p.building(r)]["size"] != 3 or len(stream) != 3 or set(stream) & FLUIDS:
         return
     bridge = max(stream, key=stream.get)
     if bridge in p.raw or stream[bridge] < 2 * sum(v for k, v in stream.items() if k != bridge):
         return
     z = p.recipe(bridge)
-    ingredients = REC[z]["inputs"]
+    ingredients = p.ingredients(z)
     if MACH[p.building(z)]["size"] != 3 or len(ingredients) != 3:
         return
     raw = [k for k in ingredients if k in p.raw and k not in FLUIDS]
@@ -53,7 +53,7 @@ def fan_shape(p, item):
         rr = p.recipe(k)
         if p.building(rr) != FOUNDRY:
             return
-        liquid.update(REC[rr]["inputs"])
+        liquid.update(p.ingredients(rr))
     if len(liquid) != 1 or not liquid <= FLUIDS:
         return
 
@@ -85,10 +85,10 @@ def fan(
         raise Infeasible("incompatible fan")
     r, bridge, z, raw, leaves, liquid = shape
     crafts_total = qty / p.output(r, item)
-    bridge_total = crafts_total * REC[r]["inputs"][bridge]
+    bridge_total = crafts_total * p.ingredients(r)[bridge]
     work = bridge_total / p.output(z, bridge)
-    raw_total = work * REC[z]["inputs"][raw]
-    flows = {k: crafts_total * v / 2 for k, v in REC[r]["inputs"].items() if k != bridge}
+    raw_total = work * p.ingredients(z)[raw]
+    flows = {k: crafts_total * v / 2 for k, v in p.ingredients(r).items() if k != bridge}
     if max(flows.values()) > 85:
         raise Infeasible("weave capacity")
     if groups is None:
@@ -103,7 +103,7 @@ def fan(
                 groups,
                 ceil(
                     work
-                    * REC[z]["inputs"][k]
+                    * p.ingredients(z)[k]
                     * (1 + margin)
                     / p.output(p.recipe(k), k)
                     / p.capacity(p.recipe(k), 7)
@@ -212,7 +212,7 @@ def fan(
         for dx, k in zip((-3, 3), leaves):
             recipe = p.recipe(k)
             m = b.machine(x + dx, 0, recipe, S, FOUNDRY, plan=p)
-            need(recipe, work * REC[z]["inputs"][k] / groups / p.output(recipe, k), [m])
+            need(recipe, work * p.ingredients(z)[k] / groups / p.output(recipe, k), [m])
         b.pipes((x - 4, -3), (x - 3, -3), material=liquid)
         b.tunnel((x - 2, -3), (x + 2, -3), "pipe")
         b.pipes((x + 3, -3), (x + 4, -3), material=liquid)
@@ -236,13 +236,13 @@ def fan(
 def star_shape(p, item):
     """One three-square consumer surrounded by three or four smelters."""
     r = p.recipe(item)
-    if MACH[p.building(r)]["size"] != 3 or set(REC[r]["inputs"]) & FLUIDS:
+    if MACH[p.building(r)]["size"] != 3 or set(p.ingredients(r)) & FLUIDS:
         return
     brick = leaf = extra = None
-    for k in REC[r]["inputs"]:
+    for k in p.ingredients(r):
         if k not in p.raw:
             z = p.recipe(k)
-            inputs = set(REC[z]["inputs"])
+            inputs = set(p.ingredients(z))
             if p.building(z) == FURNACE and len(inputs) == 1 and inputs <= set(p.raw):
                 brick = k
                 continue
@@ -263,11 +263,11 @@ def star(p, item, qty, *, groups=2, pitch=10, margin=0.04, rim=0, paired_pickups
     r, brick, leaf, extra = shape
     work = qty / p.output(r, item)
     furnace = p.recipe(brick)
-    (raw,) = REC[furnace]["inputs"]
-    bricks = work * REC[r]["inputs"][brick]
+    (raw,) = p.ingredients(furnace)
+    bricks = work * p.ingredients(r)[brick]
     smelt = bricks / p.output(furnace, brick)
     n = 3 if leaf else 4
-    raw_total = smelt * REC[furnace]["inputs"][raw]
+    raw_total = smelt * p.ingredients(furnace)[raw]
     if float(raw_total) / groups / n > 65 or raw_total * 2 / n > 225:
         raise Infeasible("smelter feed")
     c = Cell("star")
@@ -285,7 +285,7 @@ def star(p, item, qty, *, groups=2, pitch=10, margin=0.04, rim=0, paired_pickups
     upper = []
     lower = []
     if extra:
-        amount = work * REC[r]["inputs"][extra] / groups
+        amount = work * p.ingredients(r)[extra] / groups
         if amount > 62:
             raise Infeasible("secondary feed")
     subgroups = []
@@ -299,13 +299,13 @@ def star(p, item, qty, *, groups=2, pitch=10, margin=0.04, rim=0, paired_pickups
                 toward = S if side < 0 else N
                 if leaf and side < 0 and dx > 0:
                     z = p.recipe(leaf)
-                    part = work * REC[r]["inputs"][leaf] / groups
+                    part = work * p.ingredients(r)[leaf] / groups
                     if part > 110:
                         raise Infeasible("direct foundry hand")
                     cast = b.machine(x + 3, -5, z, S, FOUNDRY, plan=p)
                     req.append(Demand(z, float(part / p.output(z, leaf)), [cast]))
                     b.arm(x + 1, -2, S, STACK)
-                    (material,) = REC[z]["inputs"]
+                    (material,) = p.ingredients(z)
                     c.pipe(material, x + 4, -8)
                 else:
                     cx = x + 2 * dx

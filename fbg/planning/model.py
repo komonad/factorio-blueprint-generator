@@ -15,7 +15,7 @@ from fbg.runtime import ROOT, write_json
 DEFAULT = catalog(surface=None)
 RULES = DEFAULT.data
 REC = DEFAULT.recipes
-MACH = DEFAULT.machines
+MACH = {k: v for k, v in DEFAULT.machines.items() if not v.get("planning_only")}
 FLUIDS = DEFAULT.fluids
 BELT_CAPACITY = DEFAULT.belt_capacity
 belt_rate = DEFAULT.belt_rate
@@ -67,6 +67,10 @@ class Plan:
     game: str = "space-age"
     surface: str = "nauvis"
     productivity_modules: dict = field(default_factory=dict)
+    expected: bool = False
+    byproducts: bool = False
+    nominal_towers: int = 8
+    surplus: dict = field(default_factory=dict, init=False)
     runs: dict = field(default_factory=lambda: defaultdict(F), init=False)
     inputs: dict = field(default_factory=lambda: defaultdict(F), init=False)
     targets: dict = field(default_factory=dict, init=False)
@@ -81,7 +85,7 @@ class Plan:
 
     @property
     def rules(self):
-        return catalog(self.game, self.surface)
+        return catalog(self.game, self.surface, self.expected)
 
     def building(self, r):
         return self.buildings.get(r, self.rules.default[r])
@@ -94,6 +98,9 @@ class Plan:
 
     def capacity(self, r, towers):
         return self.rules.crafts(r, towers, self.building(r), prod_slots=self.modules(r))
+
+    def ingredients(self, r):
+        return self.rules.ingredients(r, self.nominal_towers, self.building(r), self.modules(r))
 
     def output(self, r, item):
         return product_amount(self.rules.recipes[r], item, self.factor(r))
@@ -116,6 +123,7 @@ class Plan:
     def reset(self, targets):
         self.runs.clear()
         self.inputs.clear()
+        self.surplus.clear()
         self.providers.clear()
         self.engine = "fractions"
         self.targets = {k: F(str(q)) for k, q in targets.items()}
@@ -148,11 +156,10 @@ class Plan:
             if item in inputs:
                 self.inputs[item] = inputs[item]
             for name in self.providers.get(item, ()):
-                rec = self.rules.recipes[name]
                 if item in joint:
                     continue
                 self.runs[name] = runs[name]
-                pending.extend(reversed(rec["inputs"]))
+                pending.extend(reversed(self.ingredients(name)))
         # Append joint production before operations that further convert its fractions.
         for name in sorted(runs, key=lambda r: (len(self.rules.recipes[r]["outputs"]) == 1, r)):
             self.runs[name] = runs[name]
@@ -173,11 +180,15 @@ class Plan:
             if count < 0:
                 raise ValueError(f"negative crafts for {r}")
             rec = self.rules.recipes[r]
-            for name, n in rec["inputs"].items():
+            for name, n in self.ingredients(r).items():
                 balance[name] -= count * n
             for name in rec["outputs"]:
                 balance[name] += count * self.output(r, name)
         for name, n in self.targets.items():
+            balance[name] -= n
+        for name, n in self.surplus.items():
+            if not self.byproducts or n <= 0:
+                raise ValueError("invalid surplus")
             balance[name] -= n
         residue = {k: v for k, v in balance.items() if v}
         if residue:
@@ -192,13 +203,18 @@ class Plan:
         pending = {r: self.rules.recipes[r] for r in self.runs}
         available = set(self.inputs)
         while pending:
-            ready = [r for r, recipe in pending.items() if recipe["inputs"].keys() <= available]
+            ready = [r for r in pending if self.ingredients(r).keys() <= available]
             if not ready:
                 break
             for r in ready:
                 available.update(pending.pop(r)["outputs"])
         return {
-            r: {k: q for k, q in rec["inputs"].items() if k not in available} for r, rec in pending.items()
+            r: {
+                k: float(q) if q % 1 else int(q)
+                for k, q in self.ingredients(r).items()
+                if k not in available
+            }
+            for r in pending
         }
 
     def belt_needs(self):
@@ -213,9 +229,9 @@ class Plan:
         out = {}
         for item, quantity in self.inputs.items():
             consumers = {
-                k: n * self.rules.recipes[k]["inputs"][item]
+                k: n * self.ingredients(k)[item]
                 for k, n in self.runs.items()
-                if item in self.rules.recipes[k]["inputs"]
+                if item in self.ingredients(k)
             }
             producers = {
                 k: n * self.output(k, item)
@@ -243,9 +259,11 @@ class Plan:
             out[item] = row
         return out
 
-    def summary(self, towers=8):
+    def summary(self, towers=None):
         from fbg.planning.balance import column
 
+        if towers is None:
+            towers = self.nominal_towers
         operations = {}
         for r, rate in sorted(self.runs.items()):
             recipe = self.rules.recipes[r]
@@ -258,10 +276,20 @@ class Plan:
                 factor=float(self.factor(r)),
                 minimum_machines=math.ceil(rate / capacity),
                 nominal_crafts_s=float(capacity),
-                inputs={k: float(v * rate) for k, v in recipe["inputs"].items()},
+                inputs={k: float(v * rate) for k, v in self.ingredients(r).items()},
                 outputs={k: float(self.output(r, k) * rate) for k in recipe["outputs"]},
                 net_s={k: float(v * rate) for k, v in column(self, r).items()},
             )
+            if fuel := self.rules.fuel(r, self.nominal_towers, self.building(r), self.modules(r)):
+                item, amount = fuel
+                operations[r]["fuel"] = dict(
+                    item=item,
+                    rate_s=float(rate * amount),
+                    per_craft=float(amount),
+                    towers=self.nominal_towers,
+                )
+            if "shared_probability" in recipe or "independent_probability" in recipe:
+                operations[r]["expected_output"] = True
             if "ignored_by_productivity" in recipe:
                 operations[r]["excluded_per_craft"] = recipe["ignored_by_productivity"]
         return dict(
@@ -275,6 +303,7 @@ class Plan:
             inputs={n: float(q) for n, q in self.inputs.items()},
             materials=self.materials(),
             startup_blocked=self.startup(),
+            surplus_s={k: float(v) for k, v in self.surplus.items()},
             minimum_machines=sum(op["minimum_machines"] for op in operations.values()),
             operations=operations,
         )

@@ -126,7 +126,7 @@ class Graph:
             if item in visited or item in self.p.raw or item in FLUIDS:
                 return
             visited.add(item)
-            for k in REC[self.p.recipe(item)]["inputs"]:
+            for k in self.p.ingredients(self.p.recipe(item)):
                 process(k)
             order.append(item)
 
@@ -162,9 +162,9 @@ class Graph:
             r, part, cast, extra = shape
             z = self.p.recipe(part)
             cap = self.p.capacity(z, 7) * self.p.output(z, part)
-            maximum = (3 if cast else 4) * cap / REC[r]["inputs"][part]
+            maximum = (3 if cast else 4) * cap / self.p.ingredients(r)[part]
             if cast:
-                maximum = min(maximum, F(110) / REC[r]["inputs"][cast])
+                maximum = min(maximum, F(110) / self.p.ingredients(r)[cast])
             count = ceil(t.rate * 1.06 / (maximum * self.p.output(r, t.item)))
             if count < 1 or count > 2:
                 return False
@@ -263,7 +263,7 @@ class Graph:
             outputs = REC[recipe]["outputs"]
             if not set(outputs) & FLUIDS:
                 continue
-            if any(k not in FLUIDS for k in REC[recipe]["inputs"]):
+            if any(k not in FLUIDS for k in self.p.ingredients(recipe)):
                 item = next(iter(outputs))
                 self.add(select_row(p, item, rate * p.output(recipe, item), cfg))
             else:

@@ -20,10 +20,20 @@ def limitations(plan, *, construction=False):
     for item, providers in plan.providers.items():
         if len(providers) > 1 and item not in fluids:
             yield f"multiple solid producers for {item}: {', '.join(providers)}"
+    if plan.surplus:
+        yield f"by-product outlets needed for {', '.join(sorted(plan.surplus))}"
     dependencies = TopologicalSorter()
     for r in plan.runs:
         rec = plan.rules.recipes[r]
-        incoming = rec["inputs"].keys()
+        incoming = plan.ingredients(r).keys()
+        machine = plan.rules.machines[plan.building(r)]
+        if "independent_probability" in rec or "shared_probability" in rec:
+            yield f"{r} has probabilistic outputs, expected rates only"
+        if machine.get("planning_only"):
+            yield f"{plan.building(r)} has no physical layout model"
+        if fuel := machine.get("burner"):
+            if fuel["item"] not in plan.inputs:
+                yield f"{r} requires an externally supplied fuel belt for {fuel['item']}"
         outgoing = rec["outputs"].keys()
         if not plan.rules.machines[plan.building(r)]["beacons"]:
             yield f"{plan.building(r)} cannot receive beacon effects"

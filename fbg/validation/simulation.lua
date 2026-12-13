@@ -273,6 +273,11 @@ local function inspect(c,at_start)
       ref.set_recipe=e.type=="assembling-machine" and e.get_control_behavior() and
         e.get_control_behavior().circuit_set_recipe or false
       ref.automatic=e.type=="furnace"
+      if e.burner then
+        ref.burner=e.burner
+        ref.remaining=e.burner.remaining_burning_fuel
+        ref.fuel_used=0
+      end
       ref.lacking={}
       ref.quantities={}
       ref.input=e.get_inventory(defines.inventory.crafter_input)
@@ -312,6 +317,8 @@ local function inspect(c,at_start)
       local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality="legendary"} or 0
       machines[#machines+1]={name=e.name,recipe=recipe_name,position=coord(c,e),
         productivity_modules=prod_slots,speed_modules=speed_slots,
+        fuel=ref.fuel,fuel_used=ref.fuel_used,
+        consumption_bonus=e.consumption_bonus,
         status=statuses[e.status],beacons=#towers,towers=towers,speed=e.crafting_speed,prod=e.productivity_bonus,
         crafts=e.products_finished-(ref.start or 0),lifetime=e.products_finished,fluids=e.get_fluid_contents(),
         states=ref.states,lacking=ref.lacking,run_ticks=ref.run_ticks,completions=ref.completions,
@@ -396,6 +403,21 @@ end
 local function track(c)
   -- Recipe transitions are required for exact per-item counts even in a short commissioning pass.
   for _,ref in ipairs(c.machines) do
+    if ref.burner then
+      local active=ref.burner.currently_burning
+      local remaining=ref.burner.remaining_burning_fuel
+      if active then
+        ref.fuel=active.name.name
+        ref.energy_per_item=active.name.fuel_value
+      end
+      if ref.energy_per_item then
+        -- One burner can replace at most one fuel item in a tick for these prototypes.
+        local delta=ref.remaining-remaining
+        if delta<0 then delta=delta+ref.energy_per_item end
+        ref.fuel_used=ref.fuel_used+delta/ref.energy_per_item
+      end
+      ref.remaining=remaining
+    end
     local code=ref.e.status
     local state=statuses[code] or "unclassified"
     ref.states[state]=(ref.states[state] or 0)+1
@@ -545,9 +567,11 @@ local function finish(c)
   local installed=0
   local module_grades={}
   for _,e in ipairs(c.power) do
-    if not e.electric_network_id or e.energy==0 then fail(c,"no power "..detail(c,e)) end
-    if network and network~=e.electric_network_id then fail(c,"separate power networks") end
-    network=e.electric_network_id
+    if not e.burner then
+      if not e.electric_network_id or e.energy==0 then fail(c,"no power "..detail(c,e)) end
+      if network and network~=e.electric_network_id then fail(c,"separate power networks") end
+      network=e.electric_network_id
+    end
     if is_machine(e) or e.type=="beacon" then
       local inv=e.get_module_inventory()
       if inv then

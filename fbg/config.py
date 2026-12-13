@@ -24,6 +24,8 @@ class Job:
     per_min: dict = field(default_factory=lambda: dict.fromkeys(PACKS, 14400))
     game: str = "space-age"
     surface: str = "nauvis"
+    expected: bool = False
+    byproducts: bool = False
     raw: tuple | None = None
     levels: dict = field(default_factory=dict)
     recipes: dict = field(default_factory=dict)
@@ -76,7 +78,10 @@ class Job:
     def check(self):
         if not isinstance(self.game, str) or not isinstance(self.surface, str):
             raise ValueError("game and surface must be names")
-        rules = catalog(self.game, self.surface)
+        for key in ("expected", "byproducts"):
+            if type(getattr(self, key)) is not bool:
+                raise ValueError(f"{key} must be a boolean")
+        rules = catalog(self.game, self.surface, self.expected)
         for key in (
             "per_min",
             "levels",
@@ -176,6 +181,8 @@ class Job:
                 game=self.game,
                 automatic=self.planner == "auto",
                 surface=self.surface,
+                expected=self.expected,
+                byproducts=self.byproducts,
                 raw=self.raw,
                 prices=self.input_prices,
                 build_prices=self.build_prices,
@@ -205,6 +212,8 @@ class Job:
                 self.game,
                 self.surface,
                 self.productivity_modules,
+                expected=self.expected,
+                byproducts=self.byproducts,
             ).solve(self.rates, self.oil)
             proof = dict(engine=p.engine)
         minimum = p.belt_needs()

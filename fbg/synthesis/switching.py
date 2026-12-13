@@ -32,7 +32,7 @@ def controller(b, machine, gates, source, z, item, first, xy, low, high):
 
 
 def compatible(p, recipes):
-    liquids = [tuple(REC[z]["inputs"]) for z in recipes]
+    liquids = [tuple(p.ingredients(z)) for z in recipes]
     return (
         len(recipes) == 2
         and all(p.building(z) == FOUNDRY for z in recipes)
@@ -67,7 +67,7 @@ def multiplex(p, c):
     recipes = [p.recipe(k) for k in items]
     if not compatible(p, recipes):
         return
-    rates = [qty * REC[r]["inputs"][k] for k in items]
+    rates = [qty * p.ingredients(r)[k] for k in items]
     if max(rates) > 62 or max(rates) > 2 * min(rates):
         return
     duty = sum(q / (p.output(z, k) * p.capacity(z, 4)) for k, z, q in zip(items, recipes, rates))

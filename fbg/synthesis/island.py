@@ -1,7 +1,7 @@
 """A two-axis direct-insertion tree around a four-tile producer."""
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, MACH, REC
+from fbg.planning.model import FLUIDS, MACH
 from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_points
 
 
@@ -9,21 +9,21 @@ def shape(p, item):
     r = p.recipe(item)
     if MACH[p.building(r)]["size"] != 4:
         return
-    solids = [k for k in REC[r]["inputs"] if k not in FLUIDS]
+    solids = [k for k in p.ingredients(r) if k not in FLUIDS]
     if len(solids) != 2:
         return
-    base, tap = sorted(solids, key=lambda k: -REC[r]["inputs"][k])
+    base, tap = sorted(solids, key=lambda k: -p.ingredients(r)[k])
     if base in p.raw:
         return
     z = p.recipe(base)
-    leaves = list(REC[z]["inputs"])
+    leaves = list(p.ingredients(z))
     if len(leaves) != 2 or any(k in p.raw or k in FLUIDS for k in leaves):
         return
     if MACH[p.building(z)]["size"] != 4:
         return
     for k in leaves:
         u = p.recipe(k)
-        if MACH[p.building(u)]["size"] != 5 or not set(REC[u]["inputs"]) <= FLUIDS:
+        if MACH[p.building(u)]["size"] != 5 or not set(p.ingredients(u)) <= FLUIDS:
             return
     return r, z, base, tap, leaves
 
@@ -43,22 +43,22 @@ def build(p, cfg, item, rates, form):
             c.pipe(fluid, x + dx, y + dy)
         c.needs.append((k, demand, [m]))
 
-    supply = sum(rates) / p.output(r, item) * REC[r]["inputs"][base]
+    supply = sum(rates) / p.output(r, item) * p.ingredients(r)[base]
     demand = supply / p.output(z, base)
     unit(z, 0, 0, N, demand)
     for k, y, arm, d in zip(leaves, (-6, 5), (-3, 2), (S, N)):
         u = p.recipe(k)
-        amount = demand * REC[z]["inputs"][k]
+        amount = demand * p.ingredients(z)[k]
         unit(u, 0, y, d, amount / p.output(u, k))
         _arm_row(b, [(x, arm) for x in prefer_points(range(-2, 2), 0)], d, amount, "direct", cfg)
     for q, x, arm, face, d, dir_ in zip(rates, (-5, 5), (-3, 2), (-7, 6), (W, E), (N, S)):
         work = q / p.output(r, item)
         unit(r, x, 0, dir_, work)
-        amount = work * REC[r]["inputs"][base]
+        amount = work * p.ingredients(r)[base]
         if amount <= cfg.lane or q > cfg.lane:
             raise Infeasible("island rate range")
         _arm_row(b, [(arm, y) for y in (1, 0, -1, -2)], d, amount, "direct", cfg)
-        extra = work * REC[r]["inputs"][tap]
+        extra = work * p.ingredients(r)[tap]
         _arm_row(b, [(face, -3)], S, extra, "feed", cfg)
         _arm_row(b, [(face, 2)], S, q, "extract", cfg)
         b.belt(face, -4, E if x < 0 else W)

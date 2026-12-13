@@ -130,9 +130,7 @@ def settings(job, i, plan=None):
             trunk=15,
             restarts=2,
         )
-        contacts = max(
-            (len(plan.rules.recipes[r]["inputs"].keys() - plan.rules.fluids) for r in plan.runs), default=0
-        )
+        contacts = max((len(plan.ingredients(r).keys() - plan.rules.fluids) for r in plan.runs), default=0)
         if i >= 3 and i % 3 != 0:
             cfg["hand_use"] = 0.76 if i % 3 == 1 else 0.64
         crowded = contacts > 4 or (contacts >= 3 and i >= 3)

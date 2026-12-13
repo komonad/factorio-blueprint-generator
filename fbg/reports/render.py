@@ -15,6 +15,7 @@ BY_TYPE = {
     "foundry": "#d78350",
     "assembling-machine-3": "#abc2ca",
     "centrifuge": "#a2bc6e",
+    "biochamber": "#cee188",
     "cryogenic-plant": "#9cebf6",
     "electromagnetic-plant": "#5fc6a9",
     "electric-furnace": "#aa8997",

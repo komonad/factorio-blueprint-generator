@@ -21,19 +21,35 @@ def _permitted(conditions, properties):
     return True
 
 
+def chance(recipe, item):
+    """Shared intervals define a categorical draw, independent rolls are marginal probabilities."""
+    if interval := recipe.get("shared_probability", {}).get(item):
+        value = F(interval["max"]) - F(interval["min"])
+    else:
+        value = F(recipe.get("independent_probability", {}).get(item, 1))
+    if not 0 <= value <= 1:
+        raise ValueError(f"invalid output probability for {item}")
+    # Prototype dumps contain decimal renderings of binary floating point values.
+    return value.limit_denominator(10**9)
+
+
 def product_amount(recipe, item, factor):
     """Apply productivity only to the eligible part of this product."""
     gross = recipe["outputs"][item]
     exempt = recipe.get("ignored_by_productivity", {}).get(item, 0)
     if not 0 <= exempt <= gross:
         raise ValueError(f"invalid productivity exemption for {item}")
-    return exempt + (gross - exempt) * factor
+    actual = exempt + (gross - exempt) * factor
+    if "independent_probability" not in recipe and "shared_probability" not in recipe:
+        return actual
+    return actual * chance(recipe, item)
 
 
 class Catalog:
-    def __init__(self, game, surface):
+    def __init__(self, game, surface, expected=False):
         data = self.data = load_rules(game)
         self.game = game
+        self.expected = expected
         self.surface = surface
         if surface is not None and surface not in data["surfaces"]:
             raise ValueError(f"unknown surface {surface!r} for {game}")
@@ -68,16 +84,10 @@ class Catalog:
                 reasons.append("placeholder")
             if recipe.get("hidden"):
                 reasons.append("hidden")
-            if any(
-                key in recipe
-                for key in (
-                    "independent_probability",
-                    "shared_probability",
-                    "probability",
-                    "extra_count_fraction",
-                )
-            ):
+            if not expected and ("independent_probability" in recipe or "shared_probability" in recipe):
                 reasons.append("random output")
+            if "probability" in recipe or "extra_count_fraction" in recipe:
+                reasons.append("unsupported probability model")
             if not _permitted(recipe.get("surface_conditions", ()), props):
                 reasons.append(f"surface conditions on {surface}")
             if not options:
@@ -99,7 +109,7 @@ class Catalog:
 
     def _priority(self, name):
         m = self.machines[name]
-        return m["prod"], m["slots"], m["speed"], -m["size"]
+        return "burner" not in m, m["prod"], m["slots"], m["speed"], -m["size"]
 
     def explain(self, name):
         if name in self.excluded:
@@ -130,6 +140,37 @@ class Catalog:
         prod += count * self.data["modules"][PROD]["productivity"] * self.multiplier
         return F(1) + min(self.recipes[recipe]["limit"], prod)
 
+    def transmitted(self, towers, machine):
+        """Equivalent number of full-strength speed modules from nearby beacons."""
+        if not towers or not machine["beacons"]:
+            return 0
+        b = self.data["beacon"]
+        return (
+            towers * b["slots"] * (b["base"] + self.quality * b["per_quality"]) * b["profile"][towers - 1]
+        )
+
+    @cache
+    def fuel(self, recipe, towers, building, prod_slots):
+        """Nominal fuel consumption per active craft at a specified beacon count."""
+        m = self.machines[building]
+        if not (fuel := m.get("burner")):
+            return None
+        speed = self.crafts(recipe, towers, building, prod_slots=prod_slots)
+        mods = self.data["modules"]
+        accelerators = m["slots"] - prod_slots + self.transmitted(towers, m)
+        power = max(
+            F(1, 5), 1 + prod_slots * mods[PROD]["consumption"] + accelerators * mods[SPEED]["consumption"]
+        )
+        rate = F(fuel["watts"], fuel["joules"]) * power / fuel["effectivity"]
+        return fuel["item"], rate / speed
+
+    def ingredients(self, recipe, towers, building, prod_slots):
+        ordinary = self.recipes[recipe]["inputs"]
+        if "burner" not in self.machines[building]:
+            return ordinary
+        item, count = self.fuel(recipe, towers, building, prod_slots)
+        return ordinary | {item: ordinary.get(item, 0) + count}
+
     @cache
     def crafts(self, recipe, towers, building, speed_slots=None, *, prod_slots=None):
         """Continuous craft rate before logistics and duty-cycle losses."""
@@ -146,17 +187,10 @@ class Catalog:
         effects = self.data["modules"]
         mod_speed = effects[SPEED]["speed"] * self.multiplier
         factor = 1 + prod_slots * effects[PROD]["speed"] + speed_slots * mod_speed
-        if towers and m["beacons"]:
-            factor += (
-                towers
-                * b["slots"]
-                * (b["base"] + self.quality * b["per_quality"])
-                * b["profile"][towers - 1]
-                * mod_speed
-            )
+        factor += self.transmitted(towers, m) * mod_speed
         return max(factor, F(1, 5)) * self.multiplier * m["speed"] / self.recipes[recipe]["time"]
 
 
 @cache
-def catalog(game="space-age", surface="nauvis"):
-    return Catalog(game, surface)
+def catalog(game="space-age", surface="nauvis", expected=False):
+    return Catalog(game, surface, expected)

@@ -203,9 +203,10 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
             out["full_after_s"] = max(
                 (i + 1 for i, v in enumerate(out["series"]) if v < out["target"]), default=0
             )
-        from fbg.validation.utilization import reconcile
+        from fbg.validation.utilization import fuel_usage, reconcile
 
         r["counter_residual"] = reconcile(r, report["levels"], seconds)
+        r["fuel_s"] = fuel_usage(r, seconds)
         if r["counter_residual"]:
             r["errors"].append(f"production counters disagree: {r['counter_residual']}")
         for check in r["buffer_checks"]:

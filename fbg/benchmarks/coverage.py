@@ -31,11 +31,14 @@ def examples():
             if name in seen or len(recipe["outputs"]) != 1:
                 continue
             item = next(iter(recipe["outputs"]))
-            if item in rules.fluids or item in recipe["inputs"]:
+            inputs = model.ingredients(name)
+            if rules.machines[model.building(name)].get("planning_only"):
+                continue
+            if item in rules.fluids or item in inputs:
                 continue
             seen.add(name)
             # Nominal load is at most five crafts/s and 75% of a belt per solid.
-            quantities = dict(recipe["inputs"]) | {item: model.output(name, item)}
+            quantities = dict(inputs) | {item: model.output(name, item)}
             limit = min(
                 Fraction(45 * rules.belt_rate(k), q) for k, q in quantities.items() if k not in rules.fluids
             )
@@ -46,7 +49,7 @@ def examples():
                     dict(
                         surface=surface,
                         per_min={item: str(rate)},
-                        raw=list(recipe["inputs"]),
+                        raw=list(inputs),
                         recipes={item: name},
                     )
                 ),

@@ -55,7 +55,8 @@ def variants(plan, recipe, towers, objective, build_prices, *, enumerate_all):
             speed = rules.crafts(recipe, towers, building, prod_slots=n)
             charge = _charge(plan, key, objective, build_prices)
             factor = rules.factor(recipe, plan.levels, building, n)
-            net = {k: -F(v) for k, v in rec["inputs"].items()}
+            inputs = rules.ingredients(recipe, towers, building, n)
+            net = {k: -F(v) for k, v in inputs.items()}
             for item in rec["outputs"]:
                 net[item] = net.get(item, 0) + product_amount(rec, item, factor)
             candidates.append((key, net, speed, charge))

@@ -45,6 +45,8 @@ def choose(
     utilization=1,
     game="space-age",
     surface="nauvis",
+    expected=False,
+    byproducts=False,
 ):
     """Plan continuous setup variants or integer equipment counts before physical layout."""
     from fbg.planning.balance import system
@@ -57,6 +59,9 @@ def choose(
         game,
         surface,
         productivity_modules or {},
+        expected=expected,
+        byproducts=byproducts,
+        nominal_towers=towers,
     )
     plan.reset(targets)
     return optimize(
@@ -183,6 +188,17 @@ def optimize(
             if integer:
                 machines[v] = var(price, discrete=True)
                 rows.append(({runs[v]: 1, machines[v]: -float(speed) * utilization}, -np.inf, 0))
+    exports = {}
+    if plan.byproducts:
+        joint = {
+            k
+            for r in model.columns
+            if len(plan.rules.recipes[r]["outputs"]) > 1
+            for k in plan.rules.recipes[r]["outputs"]
+        }
+        for k in sorted(joint & balances.keys()):
+            exports[k] = var(1e-8)
+            balances[k][exports[k]] = -1
     for item, terms in balances.items():
         target = float(plan.targets.get(item, 0))
         rows.append((terms, target, target))
@@ -205,7 +221,12 @@ def optimize(
     positive = {r: values[runs[v]] for r, v in used.items()}
     purchased = {item: values[j] for item, j in inputs.items()}
     reconstruct(
-        plan, System(selected, exact, model.raw), approximate=positive, inputs=purchased, limits=limits
+        plan,
+        System(selected, exact, model.raw),
+        approximate=positive,
+        inputs=purchased,
+        limits=limits,
+        exports=[k for k, j in exports.items() if values[j] > 1e-9],
     )
     for item, quantity in purchased.items():
         if abs(float(plan.inputs.get(item, 0)) - quantity) > 1e-5:

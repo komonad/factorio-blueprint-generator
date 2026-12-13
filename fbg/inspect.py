@@ -52,7 +52,7 @@ def doctor(as_json=False):
 
 
 def recipes(args):
-    rules = catalog(args.game, args.surface)
+    rules = catalog(args.game, args.surface, args.expected)
     matches = {}
     for name, rec in rules.data["recipes"].items():
         if args.query and args.query not in name:
@@ -63,7 +63,11 @@ def recipes(args):
             continue
         if name not in rules.recipes and not (args.all or args.query or args.produces or args.uses):
             continue
-        matches[name] = dict(rec, machines=rules.options[name], excluded=rules.excluded.get(name, []))
+        row = matches[name] = dict(rec, machines=rules.options[name], excluded=rules.excluded.get(name, []))
+        if args.expected and ("shared_probability" in rec or "independent_probability" in rec):
+            from fbg.planning.catalog import chance
+
+            row["mean_outputs"] = {item: q * chance(rec, item) for item, q in rec["outputs"].items()}
     if not matches:
         raise ValueError(f"no matching recipe in {args.game}")
     info = dict(
@@ -89,6 +93,8 @@ def recipes(args):
     for name, rec in matches.items():
         state = ", ".join(rec["excluded"]) or ", ".join(rec["machines"])
         print(f"{name}  {items(rec['inputs'])} -> {items(rec['outputs'])}  [{state}]")
+        if rec.get("mean_outputs"):
+            print(f"  mean outputs: {items(rec['mean_outputs'])}")
         if rec.get("ignored_by_productivity"):
             print(f"  exempt from productivity: {items(rec['ignored_by_productivity'])}")
         if rec.get("surface_conditions"):

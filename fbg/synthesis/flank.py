@@ -1,7 +1,7 @@
 """A fluid-fed producer supplies adjacent machines on opposite faces."""
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, FOUNDRY, MACH, REC
+from fbg.planning.model import FLUIDS, FOUNDRY, MACH
 from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_points
 
 
@@ -11,7 +11,7 @@ def shape(g, item, rate):
     p = g.p
     r = p.recipe(item)
     size = MACH[p.building(r)]["size"]
-    inputs = REC[r]["inputs"]
+    inputs = g.p.ingredients(r)
     if size not in (3, 4) or set(inputs) & FLUIDS or not 2 <= len(inputs) <= 3:
         return
     original = g._row(item, rate)
@@ -25,7 +25,7 @@ def shape(g, item, rate):
         if k in p.raw:
             continue
         recipe = p.recipe(k)
-        if p.building(recipe) != FOUNDRY or not set(REC[recipe]["inputs"]) <= FLUIDS:
+        if p.building(recipe) != FOUNDRY or not set(g.p.ingredients(recipe)) <= FLUIDS:
             continue
         share = work * inputs[k]
         if n % 2 and g.cfg.casters & 1 and share > g.cfg.lane:
@@ -46,7 +46,7 @@ def build(g, item, rate, form):
     width = size * 2 + 7
     halves = 1 + (n % 2)
     work = rate / p.output(recipe, item)
-    amount = work * REC[recipe]["inputs"][part] / n
+    amount = work * g.p.ingredients(recipe)[part] / n
     cast = 2 * amount / p.output(z, part)
     if float(cast) * (1 + cfg.reserve) > p.capacity(z, cfg.towers):
         raise Infeasible("foundry capacity")

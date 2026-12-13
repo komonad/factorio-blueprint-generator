@@ -4,7 +4,7 @@ from itertools import combinations
 from math import ceil
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, MACH, REC
+from fbg.planning.model import FLUIDS, MACH
 from fbg.routing.weave import DORMANT, materialize, schedule
 from fbg.synthesis.cells import (
     Cell,
@@ -23,7 +23,7 @@ def options(plan, item, rate, cfg):
     if not cfg.bridge or not cfg.shared or not cfg.direct or not cfg.side_ports:
         return
     recipe = plan.recipe(item)
-    primary = REC[recipe]["inputs"]
+    primary = plan.ingredients(recipe)
     building = plan.building(recipe)
     if MACH[building]["size"] != 3 or len(primary) != 3 or set(primary) & FLUIDS:
         return
@@ -32,7 +32,7 @@ def options(plan, item, rate, cfg):
         if intermediate in plan.raw:
             continue
         z = plan.recipe(intermediate)
-        secondary = REC[z]["inputs"]
+        secondary = plan.ingredients(z)
         other = plan.building(z)
         if MACH[other]["size"] != 3 or not 2 <= len(secondary) <= 4 or set(secondary) & FLUIDS:
             continue
@@ -135,7 +135,7 @@ def build(plan, cfg, item, rate, recipe, demand, part, z, work, main, feed, n, u
             units.append(b.machine(v, 1, recipe, building=plan.building(recipe), plan=plan))
             _arm_row(b, pads(top[0], v, -1), S, amounts[0], "feed", cfg, True)
             _arm_row(b, pads(collect, v, 3), S, rate / (2 * n), "extract", cfg)
-            q = demand * REC[recipe]["inputs"][part] / (2 * n)
+            q = demand * plan.ingredients(recipe)[part] / (2 * n)
             _arm_row(b, [(x + side * 2, y) for y in (1, 0, 2)], E if side > 0 else W, q, "direct", cfg)
         c.needs.append((recipe, demand / n, units))
     return c

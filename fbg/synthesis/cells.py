@@ -362,7 +362,7 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     )
     b = c.board
     b.tags["side_ports"] = cfg.side_ports
-    input_fluids = [k for k in REC[r]["inputs"] if k in FLUIDS]
+    input_fluids = [k for k in p.ingredients(r) if k in FLUIDS]
     output_fluid = item in FLUIDS
     if direct and (input_fluids or output_fluid or n > 1):
         raise Infeasible("outer face occupied")
@@ -380,16 +380,9 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     machines = []
     d = N
     if input_fluids:
-        if not groups:
-            d = S if build in ("foundry", "cryogenic-plant") else N
-        else:
-            d = {
-                "foundry": E,
-                "cryogenic-plant": E,
-                "electromagnetic-plant": N,
-                "assembling-machine-3": W,
-                "chemical-plant": W,
-            }.get(build, N)
+        # Reserve the north face for solid pickups. Fluid-only rows can use it for the header.
+        incoming = next(side for fluid, _, side in ports(r, build, N) if fluid in input_fluids)
+        d = ((W if groups else N) - incoming) % 16
     for cx in centers:
         cy = top + size // 2
         machines.append(b.machine(cx, cy, r, d, build, plan=p))
@@ -400,7 +393,7 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
         recipe = p.recipe(k)
         cx = -4 if side < 0 else size + 3
         child = b.machine(cx, 2, recipe, E if side < 0 else W, p.building(recipe), plan=p)
-        needed = amount * REC[r]["inputs"][k]
+        needed = amount * p.ingredients(r)[k]
         children.append((child, recipe, needed / p.output(recipe, k)))
         for fluid, (dx, dy), _ in ports(recipe, child["name"], E if side < 0 else W):
             c.pipe(fluid, cx + dx, 2 + dy)
@@ -465,14 +458,14 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
 
 def chains(p, item, cfg):
     r = p.recipe(item)
-    if not cfg.direct or item in FLUIDS or any(k in FLUIDS for k in REC[r]["inputs"]):
+    if not cfg.direct or item in FLUIDS or any(k in FLUIDS for k in p.ingredients(r)):
         return [()]
     leaves = []
-    for k in REC[r]["inputs"]:
+    for k in p.ingredients(r):
         if k in p.raw:
             continue
         recipe = p.recipe(k)
-        if p.building(recipe) == "foundry" and all(t in FLUIDS for t in REC[recipe]["inputs"]):
+        if p.building(recipe) == "foundry" and all(t in FLUIDS for t in p.ingredients(recipe)):
             leaves.append(k)
     return [t for i in range(min(2, len(leaves)), -1, -1) for t in combinations(leaves, i)]
 
@@ -480,7 +473,7 @@ def chains(p, item, cfg):
 def row_candidates(p, item, rate, cfg, only=None):
     """Enumerate direct subgraphs, lane assignments, beacon budgets and hand placements."""
     r = p.recipe(item)
-    base = {k: rate * v / p.output(r, item) for k, v in REC[r]["inputs"].items() if k not in FLUIDS}
+    base = {k: rate * v / p.output(r, item) for k, v in p.ingredients(r).items() if k not in FLUIDS}
     nmin = max(
         1,
         ceil(rate * (1 + cfg.reserve) / (p.output(r, item) * p.capacity(r, min(10, cfg.towers + 2)))),
@@ -521,7 +514,7 @@ def cost_cell(c, cfg):
 def select_row(p, item, rate, cfg):
     from fbg.synthesis.perimeter import perimeter
 
-    if cfg.feed_mode == "perimeter" and len(REC[p.recipe(item)]["inputs"].keys() - FLUIDS) >= 3:
+    if cfg.feed_mode == "perimeter" and len(p.ingredients(p.recipe(item)).keys() - FLUIDS) >= 3:
         return perimeter(p, item, rate, cfg)
     if cfg.bridge:
         from fbg.synthesis.inline import options

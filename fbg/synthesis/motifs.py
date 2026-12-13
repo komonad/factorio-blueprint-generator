@@ -104,7 +104,7 @@ def alternatives(g, c):
             yield alter(base, item, pair=False)
     elif op == "direct":
         yield alter(base, item, direct=False)
-    elif op == "row" and len(REC[g.p.recipe(item)]["inputs"]) > 1 and cfg.casters != 3:
+    elif op == "row" and len(g.p.ingredients(g.p.recipe(item))) > 1 and cfg.casters != 3:
         yield alter(base, item, casters=3)
     if cfg.towers >= 4 and op not in ("fan", "star", "island"):
         yield alter(base, item, towers=cfg.towers - 2)
@@ -115,7 +115,9 @@ def overflow_inputs(plan):
     from fbg.planning.model import FLUIDS
 
     coproducts = [set(REC[r]["outputs"]) & FLUIDS for r in plan.runs if len(REC[r]["outputs"]) > 1]
-    consumers = {k: {r for r in plan.runs if k in REC[r]["inputs"]} for group in coproducts for k in group}
+    consumers = {
+        k: {r for r in plan.runs if k in plan.ingredients(r)} for group in coproducts for k in group
+    }
     return {
         (r, k)
         for group in coproducts
