@@ -1,166 +1,168 @@
 import unittest
 from types import SimpleNamespace
 
-from fbg.reports.analytics import overlaps,tower_metrics
+from fbg.board import STACK, Board, E, S, decode, encode, tiles
 from fbg.placement.beacons import Demand, capacities, solve
-from fbg.board import Board, E, N, S, W, STACK, decode, encode, tiles
-from fbg.synthesis.graph import Graph,merge
-from fbg.placement.grid import grid,install
-from fbg.routing.interface import bank_positions,check_banks,check_edge
-from fbg.routing.junctions import shapes
 from fbg.placement.floorplan import Floor, append, place
-from fbg.routing.matching import trunk_saving
+from fbg.placement.grid import grid, install
+from fbg.planning.model import Plan, crafts
+from fbg.reports.analytics import overlaps, tower_metrics
 from fbg.reports.metrics import transport_length
-from fbg.planning.model import Plan,crafts
-from fbg.routing.peephole import close_endpoints,shorten_outputs
-from fbg.synthesis.cells import Cell,Pin,Settings
-from fbg.validation.simulation import spec
+from fbg.routing.interface import bank_positions, check_banks, check_edge
+from fbg.routing.junctions import shapes
+from fbg.routing.matching import trunk_saving
+from fbg.routing.peephole import close_endpoints, shorten_outputs
 from fbg.routing.weave import DORMANT, materialize, schedule
+from fbg.synthesis.cells import Cell, Pin, Settings
+from fbg.synthesis.graph import Graph, merge
+from fbg.validation.simulation import spec
 
 
 class BoardTests(unittest.TestCase):
     def test_blueprint_and_footprint(self):
-        b=Board()
-        machine=b.machine(0,0,"electronic-circuit")
-        self.assertEqual(set(tiles(machine)),{(x,y) for x in range(-2,2) for y in range(-2,2)})
+        b = Board()
+        machine = b.machine(0, 0, "electronic-circuit")
+        self.assertEqual(set(tiles(machine)), {(x, y) for x in range(-2, 2) for y in range(-2, 2)})
         with self.assertRaises(ValueError):
-            b.belt(1,0)
-        t=encode(b.blueprint("test"))
-        self.assertEqual(encode(decode(t)),t)
-        self.assertEqual(spec("q",t,[])["width"],4)
+            b.belt(1, 0)
+        t = encode(b.blueprint("test"))
+        self.assertEqual(encode(decode(t)), t)
+        self.assertEqual(spec("q", t, [])["width"], 4)
         with self.assertRaises(ValueError):
             decode("1abcdefgh")
 
     def test_underground_layers_and_span(self):
-        b=Board()
-        b.tunnel((0,2),(11,2))
-        b.tunnel((1,2),(10,2),"express")
-        b.tunnel((5,0),(5,4))
-        b.tunnel((0,4),(10,4),"pipe")
-        self.assertEqual(transport_length(b),(27,11))
+        b = Board()
+        b.tunnel((0, 2), (11, 2))
+        b.tunnel((1, 2), (10, 2), "express")
+        b.tunnel((5, 0), (5, 4))
+        b.tunnel((0, 4), (10, 4), "pipe")
+        self.assertEqual(transport_length(b), (27, 11))
         with self.assertRaises(ValueError):
-            b.tunnel((2,2),(9,2))
-        for tier,length in (("turbo",12),("express",10),("pipe",11)):
+            b.tunnel((2, 2), (9, 2))
+        for tier, length in (("turbo", 12), ("express", 10), ("pipe", 11)):
             with self.subTest(tier=tier), self.assertRaises(ValueError):
-                Board().tunnel((0,0),(length,0),tier)
+                Board().tunnel((0, 0), (length, 0), tier)
 
     def test_two_lane_interleaving(self):
-        needs=((0,3,1,1),(5,8,1,1),(10,13,1,1))
-        start=(DORMANT,0)
-        path=schedule(0,14,needs,start,through=0)
+        needs = ((0, 3, 1, 1), (5, 8, 1, 1), (10, 13, 1, 1))
+        start = (DORMANT, 0)
+        path = schedule(0, 14, needs, start, through=0)
         self.assertIsNotNone(path)
-        contacts=materialize(Board(),0,1,path,start)
-        self.assertFalse(contacts[0]&contacts[1])
-        for left,right,n,k in needs:
-            window=set(range(left,right+1))
-            self.assertGreaterEqual(len(contacts[0]&window),n)
-            self.assertGreaterEqual(len(contacts[1]&window),k)
-        self.assertIsNone(schedule(0,1,((0,1,2,1),),start))
+        contacts = materialize(Board(), 0, 1, path, start)
+        self.assertFalse(contacts[0] & contacts[1])
+        for left, right, n, k in needs:
+            window = set(range(left, right + 1))
+            self.assertGreaterEqual(len(contacts[0] & window), n)
+            self.assertGreaterEqual(len(contacts[1] & window), k)
+        self.assertIsNone(schedule(0, 1, ((0, 1, 2, 1),), start))
 
     def test_isolated_pad_caps_the_output_face(self):
-        c=Cell("row")
-        c.board.arm(0,1,S)
-        c.board.belt(0,0)
-        c.inlet("iron-plate",1,Pin(0,0))
-        b=Board()
-        append(b,c,4,5)
-        b.belt(5,5,S)
-        self.assertEqual(close_endpoints(b,SimpleNamespace(cells=[c])),1)
-        self.assertEqual(b.occ[4,5]["direction"],S)
+        c = Cell("row")
+        c.board.arm(0, 1, S)
+        c.board.belt(0, 0)
+        c.inlet("iron-plate", 1, Pin(0, 0))
+        b = Board()
+        append(b, c, 4, 5)
+        b.belt(5, 5, S)
+        self.assertEqual(close_endpoints(b, SimpleNamespace(cells=[c])), 1)
+        self.assertEqual(b.occ[4, 5]["direction"], S)
 
     def test_hand_cannot_jump_to_new_junction(self):
-        c=Cell("row")
-        c.board.machine(0,0,"casting-copper-cable")
-        c.board.arm(2,3,S,STACK)
-        c.board.belt(2,4)
-        c.board.tags["hands"]=[(((2,3),),((2,3),(1,3),(0,3)))]
-        b=Board()
-        append(b,c,10,10)
-        b.belt(10,14,S)
-        self.assertEqual(b.tags.get("hands",[]),[])
+        c = Cell("row")
+        c.board.machine(0, 0, "casting-copper-cable")
+        c.board.arm(2, 3, S, STACK)
+        c.board.belt(2, 4)
+        c.board.tags["hands"] = [(((2, 3),), ((2, 3), (1, 3), (0, 3)))]
+        b = Board()
+        append(b, c, 10, 10)
+        b.belt(10, 14, S)
+        self.assertEqual(b.tags.get("hands", []), [])
 
     def test_slide_preserves_mouth_and_capacity(self):
-        c=merge("iron-plate",[120,120],True)
-        b=Board()
-        append(b,c,5,5)
-        self.assertEqual(shorten_outputs(b,SimpleNamespace(cells=[c])),2)
-        self.assertEqual(b.sinks,{(7,5):"iron-plate"})
-        self.assertEqual(b.occ[6,5]["direction"],E)
-        self.assertEqual(len(b.occ),len(c.board.occ))
+        c = merge("iron-plate", [120, 120], True)
+        b = Board()
+        append(b, c, 5, 5)
+        self.assertEqual(shorten_outputs(b, SimpleNamespace(cells=[c])), 2)
+        self.assertEqual(b.sinks, {(7, 5): "iron-plate"})
+        self.assertEqual(b.occ[6, 5]["direction"], E)
+        self.assertEqual(len(b.occ), len(c.board.occ))
 
 
 class Interfaces(unittest.TestCase):
     def test_bank_intervals(self):
-        items=[("coal",(9,2)),("coal",(7,6)),("stone",(10,11))]
-        pipes={"water":[(15,4)],"molten-iron":[(30,0)]}
-        pos=bank_positions(items,pipes,13)
-        self.assertGreater(abs(pos["water"]-pos["molten-iron"]),1)
-        self.assertEqual(len({pos["coal"]+1,*pos.values()}),5)
-        b=Board()
-        for item in ("coal","coal","stone"):
-            b.source(0,pos[item],item)
-            pos[item]+=1
-        self.assertEqual(check_edge(b.entities),0)
-        b.belt(0,14)
+        items = [("coal", (9, 2)), ("coal", (7, 6)), ("stone", (10, 11))]
+        pipes = {"water": [(15, 4)], "molten-iron": [(30, 0)]}
+        pos = bank_positions(items, pipes, 13)
+        self.assertGreater(abs(pos["water"] - pos["molten-iron"]), 1)
+        self.assertEqual(len({pos["coal"] + 1, *pos.values()}), 5)
+        b = Board()
+        for item in ("coal", "coal", "stone"):
+            b.source(0, pos[item], item)
+            pos[item] += 1
+        self.assertEqual(check_edge(b.entities), 0)
+        b.belt(0, 14)
         with self.assertRaises(ValueError):
             check_edge(b.entities)
-        ports=[dict(kind="item",a="coal",b="coal",position=dict(y=i)) for i in (1,3)]
+        ports = [dict(kind="item", a="coal", b="coal", position=dict(y=i)) for i in (1, 3)]
         with self.assertRaises(ValueError):
             check_banks(ports)
 
     def test_orthogonal_grid(self):
-        b=Board()
-        b.belt(9,5)
-        anchors=grid(b,85,72,{(10,6)},[],regular=True)
-        xs,ys=(sorted({p[i] for p in anchors}) for i in (0,1))
-        self.assertEqual(len(xs)*len(ys),len(anchors))
-        install(b,anchors)
-        for a,_,z,_ in b.wires:
-            x,y=b.entities[a-1]["position"].values()
-            u,v=b.entities[z-1]["position"].values()
-            self.assertTrue((x==u) != (y==v))
-            self.assertLessEqual(abs(x-u)+abs(y-v),18)
-        self.assertNotIn((10,6),b.occ)
+        b = Board()
+        b.belt(9, 5)
+        anchors = grid(b, 85, 72, {(10, 6)}, [], regular=True)
+        xs, ys = (sorted({p[i] for p in anchors}) for i in (0, 1))
+        self.assertEqual(len(xs) * len(ys), len(anchors))
+        install(b, anchors)
+        for a, _, z, _ in b.wires:
+            x, y = b.entities[a - 1]["position"].values()
+            u, v = b.entities[z - 1]["position"].values()
+            self.assertTrue((x == u) != (y == v))
+            self.assertLessEqual(abs(x - u) + abs(y - v), 18)
+        self.assertNotIn((10, 6), b.occ)
 
     def test_side_approach_and_common_path(self):
-        self.assertEqual(trunk_saving((0,0),(40,0),(0,2),(40,2)),36)
-        self.assertLessEqual(trunk_saving((0,0),(10,0),(10,0),(0,0)),0)
-        for d,inputs,outputs,_,_ in shapes(Cell("join")):
-            self.assertEqual((inputs[0][2]-inputs[1][2])%16,8)
-            self.assertEqual(outputs[0][2],d)
+        self.assertEqual(trunk_saving((0, 0), (40, 0), (0, 2), (40, 2)), 36)
+        self.assertLessEqual(trunk_saving((0, 0), (10, 0), (10, 0), (0, 0)), 0)
+        for d, inputs, outputs, _, _ in shapes(Cell("join")):
+            self.assertEqual((inputs[0][2] - inputs[1][2]) % 16, 8)
+            self.assertEqual(outputs[0][2], d)
 
     def test_repeatable_placement(self):
-        plan=Plan().solve({"electronic-circuit":240})
-        g=Graph(plan,Settings(shared=True,compact=False,side_ports=True,pair=True)).lower()
-        f=Floor(seed=12,gap=5,pivot=True,trunk=3,rematch=True,reverse=True)
+        plan = Plan().solve({"electronic-circuit": 240})
+        g = Graph(plan, Settings(shared=True, compact=False, side_ports=True, pair=True)).lower()
+        f = Floor(seed=12, gap=5, pivot=True, trunk=3, rematch=True, reverse=True)
+
         def signature():
-            b,w,h,links,fluids=place(g,f)
+            b, w, h, links, fluids = place(g, f)
             g.audit()
-            return encode(b.blueprint("p")),w,h,links,dict(fluids)
-        self.assertEqual(signature(),signature())
+            return encode(b.blueprint("p")), w, h, links, dict(fluids)
+
+        self.assertEqual(signature(), signature())
 
 
 class TowerTests(unittest.TestCase):
     def test_contact_axes_and_offset_rows(self):
-        geom=tower_metrics({0:[(-3,0),(3,0)],1:[(0,-3),(0,3)],2:[]})
-        self.assertEqual(geom["across_rows"],1)
-        self.assertEqual(geom["across_columns"],1)
-        self.assertEqual(geom["tower_usage"],{0:1,2:2})
-        self.assertTrue(list(overlaps([(0,0),(3,0),(6,0),(1,4),(4,4),(7,4)])))
+        geom = tower_metrics({0: [(-3, 0), (3, 0)], 1: [(0, -3), (0, 3)], 2: []})
+        self.assertEqual(geom["across_rows"], 1)
+        self.assertEqual(geom["across_columns"], 1)
+        self.assertEqual(geom["tower_usage"], {0: 1, 2: 2})
+        self.assertTrue(list(overlaps([(0, 0), (3, 0), (6, 0), (1, 4), (4, 4), (7, 4)])))
 
     def test_one_beacon_serves_two_machines(self):
-        recipe="automation-science-pack"
-        b=Board()
-        need=float(crafts(recipe,1))
-        groups=[Demand(recipe,need,[b.machine(0,y,recipe)]) for y in (0,10)]
-        cover={(0,5):[(0,0),(1,0)],(0,-5):[(0,0)],(0,15):[(1,0)]}
-        chosen,_=solve(groups,cover)
-        self.assertEqual(chosen,[(0,5)])
-        self.assertTrue(all(d["ratio"]>=1 for d in capacities(groups,cover,chosen)))
+        recipe = "automation-science-pack"
+        b = Board()
+        need = float(crafts(recipe, 1))
+        groups = [Demand(recipe, need, [b.machine(0, y, recipe)]) for y in (0, 10)]
+        cover = {(0, 5): [(0, 0), (1, 0)], (0, -5): [(0, 0)], (0, 15): [(1, 0)]}
+        chosen, _ = solve(groups, cover)
+        self.assertEqual(chosen, [(0, 5)])
+        self.assertTrue(all(d["ratio"] >= 1 for d in capacities(groups, cover, chosen)))
 
     def test_direct_service_is_local(self):
-        r="automation-science-pack"
-        machines=[Board().machine(0,0,r) for _ in range(4)]
-        group=Demand(r,1,machines,fixed=(1,7,7,1),coupled=((0,(1,),1),(2,(3,),1)))
-        result=capacities([group],{},[])[0]
-        self.assertAlmostEqual(result["capacity"],float(crafts(r,1)*2))
+        r = "automation-science-pack"
+        machines = [Board().machine(0, 0, r) for _ in range(4)]
+        group = Demand(r, 1, machines, fixed=(1, 7, 7, 1), coupled=((0, (1,), 1), (2, (3,), 1)))
+        result = capacities([group], {}, [])[0]
+        self.assertAlmostEqual(result["capacity"], float(crafts(r, 1) * 2))

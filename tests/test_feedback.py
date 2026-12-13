@@ -2,16 +2,16 @@ import unittest
 from types import SimpleNamespace
 
 from fbg.benchmarks.array import evaluate, failures
-from fbg.solver.balance import apply, reprioritize, trim
-from fbg.board import E, S, Board
+from fbg.board import Board, E, S
 from fbg.config import Job
+from fbg.placement.poles import Grid
+from fbg.planning.model import FURNACE, LEVELS, crafts
+from fbg.routing.manifold import Network, place
+from fbg.solver.balance import apply, reprioritize, trim
 from fbg.solver.diagnose import plots, trace
 from fbg.solver.feedback import path
-from fbg.routing.manifold import Network, place
-from fbg.planning.model import FURNACE, LEVELS, crafts
-from fbg.placement.poles import Grid
-from fbg.validation.replicas import settings, verify
 from fbg.synthesis.cells import Cell, Pin
+from fbg.validation.replicas import settings, verify
 
 
 class FeedbackTests(unittest.TestCase):
@@ -25,31 +25,45 @@ class FeedbackTests(unittest.TestCase):
         sink.inlet("stone-brick", 1.5, Pin(0, 0))
         c.outputs[0].owner = 0
         sink.inputs[0].owner = 1
-        g = SimpleNamespace(cells=[c, sink], edges=[(c.outputs[0], sink.inputs[0])],
-                            p=SimpleNamespace(raw={"stone"}, levels=LEVELS))
-        case = dict(outputs=[dict(name="stone-brick", target=1.5, rate=1, passed=False)],
-                    machines=[dict(position=unit["position"], name=FURNACE, recipe="stone-brick",
-                                   crafts=60, states={"no_ingredients": 180})])
+        g = SimpleNamespace(
+            cells=[c, sink],
+            edges=[(c.outputs[0], sink.inputs[0])],
+            p=SimpleNamespace(raw={"stone"}, levels=LEVELS),
+        )
+        case = dict(
+            outputs=[dict(name="stone-brick", target=1.5, rate=1, passed=False)],
+            machines=[
+                dict(
+                    position=unit["position"],
+                    name=FURNACE,
+                    recipe="stone-brick",
+                    crafts=60,
+                    states={"no_ingredients": 180},
+                )
+            ],
+        )
         return g, case
 
     def test_empty_furnace_and_bonus_production(self):
         g, case = self.furnace()
-        r, = trace(g, case, 60)["shortages"]
+        (r,) = trace(g, case, 60)["shortages"]
         self.assertEqual((r["item"], r["worst_wait_ticks"], r["required_s"]), ("stone", 180, 2))
-        self.assertAlmostEqual(r["consumed_s"], 4/3)
+        self.assertAlmostEqual(r["consumed_s"], 4 / 3)
         case["machines"][0]["crafts"] = 90
         self.assertFalse(trace(g, case, 60)["shortages"])
 
     def test_array_uses_elapsed_ticks_and_measured_positions(self):
         g, case = self.furnace()
-        m, = case["machines"]
-        p = dict(machines=[dict(position=m["position"], states=m["states"], crafts=60)],
-                 outputs=[dict(item="stone-brick", target=1.5, samples=[1] * 5)])
+        (m,) = case["machines"]
+        p = dict(
+            machines=[dict(position=m["position"], states=m["states"], crafts=60)],
+            outputs=[dict(item="stone-brick", target=1.5, samples=[1] * 5)],
+        )
         info, _ = next(plots(g, dict(elapsed=3600, plots=[p]), case))
-        r, = info["diagnosis"]["shortages"]
+        (r,) = info["diagnosis"]["shortages"]
         self.assertEqual((info["sampled_s"], info["elapsed_s"]), (5, 60))
         self.assertEqual(r["machines"], [(5, 5)])
-        self.assertAlmostEqual(r["consumed_s"], 4/3)
+        self.assertAlmostEqual(r["consumed_s"], 4 / 3)
 
     def test_priority_follows_starving_pickup(self):
         b = Board()
@@ -98,8 +112,17 @@ class ReplicaTests(unittest.TestCase):
     def test_window_and_integrity(self):
         s = dict(width=220, height=77, entities=8, modules=2, sinks=[dict(name="iron-plate", rate=240)])
         cfg = settings(2, s)
-        rows = [dict(x=i * cfg["dx"], y=0, entities=8, modules=2, errors=[],
-                     outputs=[dict(item="iron-plate", target=240, samples=[240] * 45)]) for i in range(2)]
+        rows = [
+            dict(
+                x=i * cfg["dx"],
+                y=0,
+                entities=8,
+                modules=2,
+                errors=[],
+                outputs=[dict(item="iron-plate", target=240, samples=[240] * 45)],
+            )
+            for i in range(2)
+        ]
         proof = dict(settings=cfg, plots=rows, blueprint_sha256="A")
         proof["validation"] = evaluate(proof, cfg, s)
         job = Job(copies=2)

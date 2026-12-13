@@ -5,11 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fbg.benchmarks.array import evaluate, schedule
-from fbg.placement.beacons import solve
-from fbg.board import E, Board
 from fbg.benchmarks.continuous import read_chunks, verify_window, window
-from fbg.objectives import choose
 from fbg.benchmarks.repeat import bounds, orders, pairs
+from fbg.board import Board, E
+from fbg.objectives import choose
+from fbg.placement.beacons import solve
 from fbg.routing.router import Link, RoutingError, approaches
 from fbg.synthesis.cells import Pin
 
@@ -28,8 +28,10 @@ class TimingTests(unittest.TestCase):
             self.assertEqual(set(edges.values()), {count // size})
 
     def test_one_run_is_not_a_rank(self):
-        rows = [dict(name="a", metrics=dict(tick_us=4, area=103)),
-                dict(name="b", metrics=dict(tick_us=5, area=100))]
+        rows = [
+            dict(name="a", metrics=dict(tick_us=4, area=103)),
+            dict(name="b", metrics=dict(tick_us=5, area=100)),
+        ]
         self.assertIsNone(bounds([2]))
         for evidence in [None, pairs({"a": [4], "b": [5], "alias": [4]}, {"alias": "a"})]:
             selected, _ = choose(rows, ["tick_us", "area"], evidence=evidence)
@@ -45,7 +47,7 @@ class TimingTests(unittest.TestCase):
         result, trace = choose(rows, ["tick_us", "area"], evidence=data)
         self.assertEqual(result["name"], "b")
         self.assertEqual(trace[0]["remaining"], ["a", "b"])
-        tolerant, _ = choose(rows, [{"tick_us": .12}, "area"], evidence=data)
+        tolerant, _ = choose(rows, [{"tick_us": 0.12}, "area"], evidence=data)
         self.assertEqual(tolerant["name"], "c")
 
     def test_paired_drift_and_missing_control(self):
@@ -98,9 +100,15 @@ class OutletTests(unittest.TestCase):
         outlet["samples"] = [240, 240]
         with TemporaryDirectory() as temp:
             path = Path(temp) / "series"
+
             def save(x):
-                path.write_text(json.dumps(dict(second=30, plots=[row])) + "\n" +
-                                json.dumps(dict(second=32, plots=[dict(row, x=x)], version={"base": "1"})) + "\n")
+                path.write_text(
+                    json.dumps(dict(second=30, plots=[row]))
+                    + "\n"
+                    + json.dumps(dict(second=32, plots=[dict(row, x=x)], version={"base": "1"}))
+                    + "\n"
+                )
+
             save(100)
             data, end, _ = read_chunks(path, spec, cfg, 28, 32)
             self.assertTrue(window(data, 28, 28, end)["passed"])
@@ -129,6 +137,5 @@ class ApproachTests(unittest.TestCase):
 
     def test_joint_selection_keeps_one_predecessor(self):
         pads = {(3, 4): [], (6, 4): []}
-        anchors, _ = solve([], pads, costs=dict.fromkeys(pads, -2),
-                           approaches=[((4, 4), (5, 4))])
+        anchors, _ = solve([], pads, costs=dict.fromkeys(pads, -2), approaches=[((4, 4), (5, 4))])
         self.assertEqual(len(anchors), 1)

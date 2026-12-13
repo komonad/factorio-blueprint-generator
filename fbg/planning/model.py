@@ -1,13 +1,14 @@
 """Exact material balance and capacity bounds for deterministic science routes."""
 
 from __future__ import annotations
+
+import json
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction as F
 from functools import cache
 from itertools import product
-import json
-import math
 
 from fbg.planning.recipes import DATA, PACKS, RAW, RESEARCH
 from fbg.runtime import ROOT, write_json
@@ -15,7 +16,7 @@ from fbg.runtime import ROOT, write_json
 RULES = json.loads(DATA.read_text(encoding="utf-8"), parse_float=F)
 REC = RULES["recipes"]
 MACH = RULES["machines"]
-FLUIDS = set(RULES["fluids"]) | {"light-oil","heavy-oil","lubricant","sulfuric-acid","petroleum-gas"}
+FLUIDS = set(RULES["fluids"]) | {"light-oil", "heavy-oil", "lubricant", "sulfuric-acid", "petroleum-gas"}
 BELT_CAPACITY = int(RULES["belts"]["turbo"]["speed"] * 60 * 8 * 4)
 AM, FOUNDRY, EM, CRYO, FURNACE, CHEM, OIL = MACH
 PROD, SPEED = RULES["modules"]
@@ -23,12 +24,26 @@ LEVELS = dict(zip(RESEARCH, (1, 1, 0, 6)))
 MAXIMUM = dict(zip(RESEARCH, (13, 15, 10, 15)))
 CAST = {next(iter(r["outputs"])): name for name, r in REC.items() if name.startswith("casting-")}
 MACHINE = {
-    **{name: FOUNDRY for name in CAST.values()}, "transport-belt": FOUNDRY, "stone-brick": FURNACE,
-    "steel-plate": FURNACE, "advanced-oil-processing": OIL, "basic-oil-processing": OIL,
-    "heavy-oil-cracking": CHEM, "light-oil-cracking": CHEM, "lubricant": CHEM,
+    **{name: FOUNDRY for name in CAST.values()},
+    "transport-belt": FOUNDRY,
+    "stone-brick": FURNACE,
+    "steel-plate": FURNACE,
+    "advanced-oil-processing": OIL,
+    "basic-oil-processing": OIL,
+    "heavy-oil-cracking": CHEM,
+    "light-oil-cracking": CHEM,
+    "lubricant": CHEM,
     **{r: CRYO for r in ("plastic-bar", "sulfur", "sulfuric-acid", "battery")},
-    **{r: EM for r in ("electronic-circuit", "advanced-circuit", "processing-unit",
-                      "productivity-module", "copper-cable")},
+    **{
+        r: EM
+        for r in (
+            "electronic-circuit",
+            "advanced-circuit",
+            "processing-unit",
+            "productivity-module",
+            "copper-cable",
+        )
+    },
 }
 MACHINE.update({key: AM for key in REC if key not in MACHINE})
 
@@ -70,8 +85,10 @@ def crafts(recipe, towers, building=None, speed_slots=None):
     mod_speed = RULES["modules"][SPEED]["speed"] * F(5, 2)
     factor = 1 + prod_slots * RULES["modules"][PROD]["speed"] + speed_slots * mod_speed
     if towers:
-        factor += towers * b["slots"] * (b["base"] + 5*b["per_quality"]) * b["profile"][towers-1] * mod_speed
-    return max(factor, F(1,5)) * F(5,2) * m["speed"] / REC[recipe]["time"]
+        factor += (
+            towers * b["slots"] * (b["base"] + 5 * b["per_quality"]) * b["profile"][towers - 1] * mod_speed
+        )
+    return max(factor, F(1, 5)) * F(5, 2) * m["speed"] / REC[recipe]["time"]
 
 
 @dataclass
@@ -110,40 +127,50 @@ class Plan:
 
     def oil(self, mode):
         # Joint production ties the three fractions together. All surplus heavy and light oil must crack.
-        ref, basic, hc, lc = "advanced-oil-processing", "basic-oil-processing", "heavy-oil-cracking", "light-oil-cracking"
+        ref, basic, hc, lc = (
+            "advanced-oil-processing",
+            "basic-oil-processing",
+            "heavy-oil-cracking",
+            "light-oil-cracking",
+        )
         h, light_oil, g = "heavy-oil", "light-oil", "petroleum-gas"
         need_h = self.inputs.pop(h, F()) if h not in self.raw else F()
         need_g = self.inputs.pop(g, F()) if g not in self.raw else F()
         h_to_l = self.output(hc, light_oil) / REC[hc]["inputs"][h]
         l_to_g = self.output(lc, g) / REC[lc]["inputs"][light_oil]
         min_ref = need_h / self.output(ref, h)
-        max_ref = (need_g + need_h*h_to_l*l_to_g) / (
-            self.output(ref, g) + (self.output(ref, light_oil) + self.output(ref, h)*h_to_l)*l_to_g)
+        max_ref = (need_g + need_h * h_to_l * l_to_g) / (
+            self.output(ref, g) + (self.output(ref, light_oil) + self.output(ref, h) * h_to_l) * l_to_g
+        )
         if max_ref < min_ref:
             raise ValueError("surplus petroleum cannot be consumed")
         a = {"crude": max_ref, "water": min_ref}[mode]
-        heavy = max(F(), a*self.output(ref, h)-need_h) / REC[hc]["inputs"][h]
-        light = (a*self.output(ref, light_oil)+heavy*self.output(hc, light_oil)) / REC[lc]["inputs"][light_oil]
-        b = (need_g-a*self.output(ref, g)-light*self.output(lc, g)) / self.output(basic, g)
+        heavy = max(F(), a * self.output(ref, h) - need_h) / REC[hc]["inputs"][h]
+        light = (a * self.output(ref, light_oil) + heavy * self.output(hc, light_oil)) / REC[lc]["inputs"][
+            light_oil
+        ]
+        b = (need_g - a * self.output(ref, g) - light * self.output(lc, g)) / self.output(basic, g)
         for r, count in zip((ref, basic, hc, lc), (a, b, heavy, light)):
             if count:
                 self.runs[r] += count
                 for name, n in REC[r]["inputs"].items():
                     if name in self.raw:
-                        self.inputs[name] += count*n
+                        self.inputs[name] += count * n
 
     def solve(self, target=None, oil="crude"):
         self.inputs.clear()
         self.runs.clear()
-        self.targets = {item: F(str(rate)) for item, rate in
-                        (dict.fromkeys(PACKS, 240) if target is None else target).items()}
+        self.targets = {
+            item: F(str(rate))
+            for item, rate in (dict.fromkeys(PACKS, 240) if target is None else target).items()
+        }
         if any(q < 0 for q in self.targets.values()):
             raise ValueError("negative demand")
         for item, rate in self.targets.items():
             self.require(item, rate)
         self.oil(oil)
         if set(self.inputs) - set(self.raw):
-            raise ValueError(f"missing boundary inputs {set(self.inputs)-set(self.raw)}")
+            raise ValueError(f"missing boundary inputs {set(self.inputs) - set(self.raw)}")
         self.check()
         return self
 
@@ -153,9 +180,9 @@ class Plan:
             if count < 0:
                 raise ValueError(f"negative crafts for {r}")
             for name, n in REC[r]["inputs"].items():
-                balance[name] -= count*n
+                balance[name] -= count * n
             for name in REC[r]["outputs"]:
-                balance[name] += count*self.output(r, name)
+                balance[name] += count * self.output(r, name)
         for name, n in self.targets.items():
             balance[name] -= n
         residue = {k: v for k, v in balance.items() if v}
@@ -164,38 +191,55 @@ class Plan:
 
     def belt_needs(self):
         """Lower bound for homogeneous banks carrying four-high stacks."""
-        return {k:math.ceil(q/BELT_CAPACITY) for k,q in self.inputs.items() if k not in FLUIDS and q}
+        return {k: math.ceil(q / BELT_CAPACITY) for k, q in self.inputs.items() if k not in FLUIDS and q}
 
     def materials(self):
-        needs=self.belt_needs()
-        out={}
-        for item,quantity in self.inputs.items():
-            breakdown={k:n*REC[k]["inputs"][item] for k,n in self.runs.items()
-                       if item in REC[k]["inputs"]}
-            if sum(breakdown.values())!=quantity:
+        needs = self.belt_needs()
+        out = {}
+        for item, quantity in self.inputs.items():
+            breakdown = {
+                k: n * REC[k]["inputs"][item] for k, n in self.runs.items() if item in REC[k]["inputs"]
+            }
+            if sum(breakdown.values()) != quantity:
                 raise ValueError(f"unbalanced input {item}")
-            row=dict(rate_s=float(quantity),exact=str(quantity),
-                     consumers_s={k:float(v)for k,v in breakdown.items()})
+            row = dict(
+                rate_s=float(quantity),
+                exact=str(quantity),
+                consumers_s={k: float(v) for k, v in breakdown.items()},
+            )
             if item in needs:
-                n=needs[item]
-                row.update(belt_capacity=BELT_CAPACITY,minimum_belts=n,
-                           utilization=float(quantity/(n*BELT_CAPACITY)),free_s=float(n*BELT_CAPACITY-quantity))
-            out[item]=row
+                n = needs[item]
+                row.update(
+                    belt_capacity=BELT_CAPACITY,
+                    minimum_belts=n,
+                    utilization=float(quantity / (n * BELT_CAPACITY)),
+                    free_s=float(n * BELT_CAPACITY - quantity),
+                )
+            out[item] = row
         return out
 
     def summary(self, towers=8):
         operations = {}
         for r, rate in sorted(self.runs.items()):
             capacity = crafts(r, towers, self.building(r))
-            operations[r] = dict(building=self.building(r), crafts_s=float(rate),
+            operations[r] = dict(
+                building=self.building(r),
+                crafts_s=float(rate),
                 factor=float(yield_factor(r, self.levels, self.building(r))),
-                minimum_machines=math.ceil(rate/capacity), nominal_crafts_s=float(capacity),
-                inputs={k: float(v*rate) for k, v in REC[r]["inputs"].items()},
-                outputs={k: float(self.output(r,k)*rate) for k in REC[r]["outputs"]})
-        return dict(levels=self.levels, towers=towers, alternatives=self.alternatives,
-                    inputs={n:float(q) for n,q in self.inputs.items()},materials=self.materials(),
-                    minimum_machines=sum(op["minimum_machines"] for op in operations.values()),
-                    operations=operations)
+                minimum_machines=math.ceil(rate / capacity),
+                nominal_crafts_s=float(capacity),
+                inputs={k: float(v * rate) for k, v in REC[r]["inputs"].items()},
+                outputs={k: float(self.output(r, k) * rate) for k in REC[r]["outputs"]},
+            )
+        return dict(
+            levels=self.levels,
+            towers=towers,
+            alternatives=self.alternatives,
+            inputs={n: float(q) for n, q in self.inputs.items()},
+            materials=self.materials(),
+            minimum_machines=sum(op["minimum_machines"] for op in operations.values()),
+            operations=operations,
+        )
 
 
 def pareto(rows, dimensions):

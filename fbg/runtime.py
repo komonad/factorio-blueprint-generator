@@ -5,16 +5,20 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 
-ROOT = Path(os.getenv("FBG_HOME",Path.cwd())).expanduser().resolve()
+ROOT = Path(os.getenv("FBG_HOME", Path.cwd())).expanduser().resolve()
 WORK = ROOT / ".work" / "fbg"
 PACKAGE = Path(__file__).resolve().parent
 RESOURCES = PACKAGE / "resources"
 NATIVE = PACKAGE / "native"
-EXE = Path(os.getenv("FACTORIO_EXE", r"C:\Program Files (x86)\Steam\steamapps\common\Factorio\bin\x64\factorio.exe"))
+EXE = Path(
+    os.getenv(
+        "FACTORIO_EXE", r"C:\Program Files (x86)\Steam\steamapps\common\Factorio\bin\x64\factorio.exe"
+    )
+)
 MODS = Path(os.getenv("FACTORIO_MODS", str(Path(os.environ.get("APPDATA", "")) / "Factorio/mods")))
 DEPENDENCIES = ("flib_0.17.2.zip", "EditorExtensions_2.6.1.zip")
 MODULES = ("base", "elevated-rails", "quality", "recycler", "space-age", "flib", "EditorExtensions")
@@ -51,20 +55,37 @@ class Lab:
         names = list(MODULES)
         if not vanilla:
             names.append(MOD)
-            write_json(self.mod / "info.json", dict(
-                name=MOD, title="Factorio Blueprint Generator lab", author="Factorio Blueprint Generator", version="0.1.0",
-                factorio_version="2.1", dependencies=["base", "space-age", "EditorExtensions"]))
+            write_json(
+                self.mod / "info.json",
+                dict(
+                    name=MOD,
+                    title="Factorio Blueprint Generator lab",
+                    author="Factorio Blueprint Generator",
+                    version="0.1.0",
+                    factorio_version="2.1",
+                    dependencies=["base", "space-age", "EditorExtensions"],
+                ),
+            )
         write_json(mods / "mod-list.json", {"mods": [dict(name=n, enabled=True) for n in names]})
         config = self.root / "config.ini"
-        config.write_text("[path]\nread-data=__PATH__executable__/../../data\nwrite-data="
-                          + self.root.as_posix() + "\n[general]\nlocale=en\n", encoding="utf-8")
+        config.write_text(
+            "[path]\nread-data=__PATH__executable__/../../data\nwrite-data="
+            + self.root.as_posix()
+            + "\n[general]\nlocale=en\n",
+            encoding="utf-8",
+        )
         self.base = [str(EXE), "--config", str(config), "--mod-directory", str(mods), "--disable-audio"]
 
     def command(self, phase, *args, timeout=600):
         log = self.root / (phase + ".log")
         with log.open("wb") as out:
-            run = subprocess.run(self.base + [str(a) for a in args], cwd=self.root, stdout=out,
-                                 stderr=subprocess.STDOUT, timeout=timeout)
+            run = subprocess.run(
+                self.base + [str(a) for a in args],
+                cwd=self.root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+            )
         text = log.read_text(encoding="utf-8", errors="replace")
         if run.returncode:
             raise RuntimeError(f"{phase} failed ({run.returncode})\n{text[-2600:]}")

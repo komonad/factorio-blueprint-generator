@@ -2,8 +2,10 @@
 
 from pathlib import Path
 from zipfile import ZipFile
-from fbg.runtime import Lab, MODS, ROOT, digest, write_json
-from fbg.planning.model import LEVELS, MAXIMUM, RESEARCH, Plan
+
+from fbg.planning.model import LEVELS, MAXIMUM, Plan
+from fbg.planning.recipes import RESEARCH
+from fbg.runtime import MODS, ROOT, Lab, digest, write_json
 
 CONTROL = """
 local fp=require("backend.calculation.matrix_engine")
@@ -51,12 +53,19 @@ end)
 
 def reference(plan):
     from fbg.planning.model import MACH, REC
+
     recipes = []
     for r in sorted(plan.runs):
         m = MACH[plan.building(r)]
-        recipes.append(dict(name=r, intrinsic=float(m["prod"]), modules=m["slots"]*.25 if REC[r]["prod"] else 0))
-    return dict(raw=sorted(plan.inputs), goals={k:float(v) for k,v in plan.targets.items()},
-                levels=plan.levels, recipes=recipes)
+        recipes.append(
+            dict(name=r, intrinsic=float(m["prod"]), modules=m["slots"] * 0.25 if REC[r]["prod"] else 0)
+        )
+    return dict(
+        raw=sorted(plan.inputs),
+        goals={k: float(v) for k, v in plan.targets.items()},
+        levels=plan.levels,
+        recipes=recipes,
+    )
 
 
 def check(plans, archive=None):
@@ -65,24 +74,29 @@ def check(plans, archive=None):
     # Load the two pure matrix modules in an isolated lab. No player or factory GUI is needed.
     with ZipFile(archive) as z:
         for module in ("structures", "matrix_engine"):
-            prefix=f"backend/calculation/{module}.lua"
-            dest=lab.mod / prefix
-            dest.parent.mkdir(parents=True,exist_ok=True)
+            prefix = f"backend/calculation/{module}.lua"
+            dest = lab.mod / prefix
+            dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(z.read(archive.stem + "/" + prefix))
     cases = [reference(p) for p in plans]
     result = lab.benchmark(CONTROL, cases, 3)
-    rows=[]
-    for p, case, rates in zip(plans, cases, result["rates"],strict=True):
-        expected = {r:float(p.runs[r]) for r in sorted(p.runs)}
-        expected.update({k:float(p.inputs[k]) for k in sorted(p.inputs)})
-        err = max(abs(a-b) for a,b in zip(expected.values(), rates,strict=True))
+    rows = []
+    for p, case, rates in zip(plans, cases, result["rates"], strict=True):
+        expected = {r: float(p.runs[r]) for r in sorted(p.runs)}
+        expected.update({k: float(p.inputs[k]) for k in sorted(p.inputs)})
+        err = max(abs(a - b) for a, b in zip(expected.values(), rates, strict=True))
         assert err < 1e-6, err
         rows.append(dict(levels=case["levels"], max_absolute_error=err, rates=dict(zip(expected, rates))))
     return dict(engine=result["version"], planner=archive.stem, sha256=digest(archive), cases=rows)
 
 
 if __name__ == "__main__":
-    r = check([Plan(level).solve(oil=mode) for level in (dict.fromkeys(RESEARCH,0),LEVELS,MAXIMUM)
-               for mode in ("crude","water")])
+    r = check(
+        [
+            Plan(level).solve(oil=mode)
+            for level in (dict.fromkeys(RESEARCH, 0), LEVELS, MAXIMUM)
+            for mode in ("crude", "water")
+        ]
+    )
     write_json(ROOT / "results/factory-planner.json", r)
-    print("Maximum absolute error",max(c["max_absolute_error"] for c in r["cases"]))
+    print("Maximum absolute error", max(c["max_absolute_error"] for c in r["cases"]))
