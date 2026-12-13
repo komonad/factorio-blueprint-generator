@@ -76,7 +76,7 @@ def check_output(out, warmup, seconds, strict):
         raise ValueError("output below target")
     from fbg.validation.throughput import passed
 
-    if not out["passed"] or not passed(series, out["lanes"], target, strict):
+    if not out["passed"] or not passed(series, out["lanes"], target, strict, item=out.get("name")):
         raise ValueError("output failed its sampling criterion")
 
 

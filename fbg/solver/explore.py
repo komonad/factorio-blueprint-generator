@@ -13,7 +13,7 @@ from fbg.objectives import priorities
 from fbg.placement.beacons import candidates, demands, headroom
 from fbg.placement.floorplan import place
 from fbg.placement.packing import core
-from fbg.planning.model import RULES, crafts
+from fbg.planning.model import RULES
 from fbg.reports.metrics import direct_count, hardware, transport_length
 from fbg.routing.router import RoutingError, route
 from fbg.runtime import write_json
@@ -196,7 +196,7 @@ class Explorer:
         self.memo = memo
         self.path = path
         self.rng = Random(job.seed)
-        self.count = sum(ceil(rate / crafts(k, 8, plan.building(k))) for k, rate in plan.runs.items())
+        self.count = sum(ceil(rate / plan.capacity(k, 8)) for k, rate in plan.runs.items())
         self.large = self.count >= 48
         self.aligned = job.power.get("aligned") is True or job.power.get("alignment") == "strict"
         self.adaptive = job.power.get("alignment") == "adaptive"
@@ -521,6 +521,15 @@ class Explorer:
                     # A counterflow pair has no free exit for the remainder
                     # of a pickup belt. A parallel pair can feed another row.
                     cfg = policy(old.design, product)
+                    if step["cell"] < len(g.cells) and kind(g.cells[step["cell"]]) in ("row", "perimeter"):
+                        # Long ingredient waits can limit a machine below its beacon capacity.
+                        # Reserve more pickup time only on that product's machines.
+                        duty = next((v for v in (0.76, 0.64) if v < cfg.hand_use), None)
+                        if duty is not None:
+                            design = alter(old.design, product, hand_use=duty)
+                            self.repairs.append(
+                                Proposal(design, old.floor, old.strategy, "pickup capacity")
+                            )
                     if cfg.feed_mode == "counter":
                         design = alter(old.design, product, feed_mode="compact")
                         floor = replace(old.floor, collect=True, residual="tight", through="full")
@@ -575,6 +584,26 @@ class Explorer:
                     )
                 for c in nearby[:2]:
                     self.rewrite(old, g, c, "resource conflict")
+                if not self.large and old.origin != "independent terminals":
+                    # Parallel side loads can compete for the same escape tile.
+                    # Change the contact face before spending more attempts on this footprint.
+                    crowded = next((c for c in nearby if kind(c) == "row" and len(c.inputs) >= 3), None)
+                    if crowded is not None:
+                        item = crowded.details["item"]
+                        n = len(crowded.inputs)
+                        design = alter(old.design, item, feed_mode="perimeter", hand_use=0.76)
+                        floor = replace(
+                            old.floor,
+                            gap=max(old.floor.gap, n + 2),
+                            border=max(old.floor.border, n + 1),
+                            aisle=max(old.floor.aisle, n + 3),
+                            aspect=1.3,
+                            anneal=max(old.floor.anneal, 20000),
+                        )
+                        if design != old.design:
+                            self.repairs.append(
+                                Proposal(design, floor, old.strategy, "independent terminals")
+                            )
             if self.job.objective == "area" and old.origin != "route alternatives":
                 reason = str(attempt.get("reason", ""))
                 if reason.startswith("conflicts ") and int(reason.split()[1]) <= 3:

@@ -92,6 +92,10 @@ def system(plan, *, fixed, oil=None):
             raise ValueError(rules.explain(r))
         if column(plan, r).get(item, 0) <= 0:
             raise ValueError(f"{r} does not supply a net output of {item}")
+    for r in plan.productivity_modules:
+        if r not in rules.recipes:
+            raise ValueError(rules.explain(r))
+        plan.modules(r)
     for r, machine in plan.buildings.items():
         rules.check_machine(r, machine)
     columns = {}

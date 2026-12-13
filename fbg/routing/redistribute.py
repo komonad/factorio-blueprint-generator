@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from fbg.board import move, tiles
-from fbg.planning.model import MACH, REC, crafts
+from fbg.planning.model import MACH, REC, installed_rate
 from fbg.routing.junctions import estimate
 from fbg.synthesis.cells import arm_data, hand_candidates
 
@@ -14,7 +14,7 @@ def growth(g, c):
         return 1.0
     limit = float("inf")
     for r, work, units in c.needs:
-        capacity = sum(crafts(r, g.cfg.towers, m["name"]) for m in units)
+        capacity = sum(installed_rate(r, g.cfg.towers, m) for m in units)
         limit = min(limit, float(capacity / work) / (1 + g.cfg.reserve))
     if not c.details.get("chain"):
         return limit

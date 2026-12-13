@@ -3,7 +3,7 @@
 from math import ceil, floor
 
 from fbg.board import BULK, STACK, E, N, S
-from fbg.planning.model import FLUIDS, FOUNDRY, REC, crafts, module
+from fbg.planning.model import FLUIDS, FOUNDRY, REC
 from fbg.synthesis.cells import Cell, Infeasible, Pin, ports
 
 
@@ -36,7 +36,7 @@ def compatible(p, recipes):
     return (
         len(recipes) == 2
         and all(p.building(z) == FOUNDRY for z in recipes)
-        and module(recipes[0]) == module(recipes[1])
+        and p.modules(recipes[0]) == p.modules(recipes[1])
         and len(set(liquids)) == 1
         and len(liquids[0]) == 1
         and liquids[0][0] in FLUIDS
@@ -70,7 +70,7 @@ def multiplex(p, c):
     rates = [qty * REC[r]["inputs"][k] for k in items]
     if max(rates) > 62 or max(rates) > 2 * min(rates):
         return
-    duty = sum(q / (p.output(z, k) * crafts(z, 4, FOUNDRY)) for k, z, q in zip(items, recipes, rates))
+    duty = sum(q / (p.output(z, k) * p.capacity(z, 4)) for k, z, q in zip(items, recipes, rates))
     if duty > 0.58:
         return
     # Preserve the consumer terminals and the orientation of every external net.
@@ -91,7 +91,7 @@ def multiplex(p, c):
     b.reserved.update((x, y) for x, y in c.board.reserved if 0 <= x <= size)
     if c.board.jumps:
         return
-    m = b.machine(-6, 2, recipes[0], E, FOUNDRY, control_behavior={"set_recipe": True})
+    m = b.machine(-6, 2, recipes[0], E, FOUNDRY, control_behavior={"set_recipe": True}, plan=p)
     for k, (x, y), _ in ports(recipes[0], FOUNDRY, E):
         new.pipe(k, x - 6, y + 2)
     gates = []
@@ -116,7 +116,7 @@ def multiplex(p, c):
         / REC[recipes[0]]["time"]
     )
     minimum = 3 if sum(rates) > 92 else 2
-    safety = max(equivalent * 1.55, 0.96 * crafts(recipes[0], minimum, FOUNDRY))
+    safety = max(equivalent * 1.55, 0.96 * p.capacity(recipes[0], minimum))
     new.needs = [(r, qty, [target]), (recipes[0], safety, [m])]
     new.details = dict(
         c.details,
@@ -141,13 +141,13 @@ def batch_cell(p, rates, *, period=8):
     if not compatible(p, recipes):
         raise Infeasible("batch recipes need one common fluid and identical modules")
     counts = [rates[k] / p.output(z, k) for k, z in zip(names, recipes)]
-    nominal = sum(n / crafts(z, 2, FOUNDRY) for n, z in zip(counts, recipes))
+    nominal = sum(n / p.capacity(z, 2) for n, z in zip(counts, recipes))
     if nominal > 0.48 or sum(rates.values()) > 46:
         raise Infeasible("batch service budget")
     c = Cell("batch")
     c.details = dict(recipes=recipes, rates={k: float(v) for k, v in rates.items()}, period=period)
     b = c.board
-    machine = b.machine(0, 0, recipes[0], E, FOUNDRY, control_behavior={"set_recipe": True})
+    machine = b.machine(0, 0, recipes[0], E, FOUNDRY, control_behavior={"set_recipe": True}, plan=p)
     for k, (x, y), _ in ports(recipes[0], FOUNDRY, E):
         c.pipe(k, x, y)
     equivalent = sum(n * REC[z]["time"] for n, z in zip(counts, recipes)) / REC[recipes[0]]["time"]

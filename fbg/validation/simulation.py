@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 from fbg.board import Board, check_quality, decode, encode, footprint, tiles
-from fbg.planning.model import LEVELS, REC, RULES
+from fbg.planning.model import LEVELS, PROD, REC, RULES, SPEED, belt_rate
 from fbg.runtime import Lab, digest, write_json
 from fbg.validation.throughput import passed
 
@@ -19,6 +19,7 @@ def spec(name, text, sinks, *, surface="nauvis"):
         raise ValueError(f"{surface} requires a heat network")
     entities = decode(text)["blueprint"]["entities"]
     occupied = {}
+    loadouts = {}
     from fbg.placement.poles import Grid
 
     grid = Grid.detect(entities)
@@ -26,6 +27,13 @@ def spec(name, text, sinks, *, surface="nauvis"):
     for e in entities:
         if not env.allows(e["name"]):
             raise ValueError(f"{e['name']} cannot be placed on {surface}")
+        if e["name"] in env.machines:
+            requests = {
+                v["id"]["name"]: sum(t.get("count", 1) for t in v["items"]["in_inventory"])
+                for v in e.get("items", [])
+            }
+            key = (e["name"], requests.get(PROD, 0), requests.get(SPEED, 0))
+            loadouts[key] = loadouts.get(key, 0) + 1
         for cell in tiles(e):
             if cell in occupied:
                 raise ValueError(f"overlap at {cell}")
@@ -36,6 +44,7 @@ def spec(name, text, sinks, *, surface="nauvis"):
         id=name,
         surface=surface,
         properties=RULES["surfaces"][surface],
+        bonuses={k: [tech, float(bonus)] for k, (tech, bonus) in RULES["bonus"].items()},
         text=text,
         width=u - x,
         height=v - y,
@@ -43,11 +52,52 @@ def spec(name, text, sinks, *, surface="nauvis"):
         top=y,
         entities=len(entities),
         modules=mods,
+        loadouts=[[name, prod, speed, n] for (name, prod, speed), n in sorted(loadouts.items())],
         power=grid.summary(),
         min_x=min(e["position"]["x"] for e in entities),
         min_y=min(e["position"]["y"] for e in entities),
         sinks=[dict(name=k, rate=float(v)) for k, v in sinks],
     )
+
+
+def probes(case):
+    """Recover optional instrumentation without assertions about the number of fluids or buffers."""
+    return {
+        key: case[src]
+        for key, src in (
+            ("pipes", "pipe_assignments"),
+            ("guards", "buffer_assignments"),
+            ("meters", "lanes"),
+        )
+        if case.get(src)
+    }
+
+
+def replay(folder, name="recheck"):
+    """Bind meter positions to the exact blueprint that supplied them."""
+    import json
+
+    from fbg.routing.interface import check_edge
+
+    folder = Path(folder)
+    text = (folder / "blueprint.txt").read_text(encoding="utf-8").strip()
+    measured = folder / "validation.json"
+    if measured.exists():
+        prev = json.loads(measured.read_bytes())
+        (case,) = prev["cases"]
+        sinks = [(v["name"], v["target"]) for v in case["outputs"]]
+        meters = probes(case)
+    else:
+        prev = json.loads((folder / "replay.json").read_bytes())
+        case = json.loads((folder / "probes.json").read_bytes())
+        sinks = [(v["name"], v["rate"]) for v in case["sinks"]]
+        meters = {key: case[key] for key in ("pipes", "guards", "meters") if case.get(key)}
+    if hashlib.sha256(text.encode()).hexdigest() != case["blueprint_sha256"]:
+        raise ValueError("exchange string differs from verification data")
+    check_edge(decode(text)["blueprint"]["entities"])
+    data = spec(name, text, sinks, surface=case.get("surface", "nauvis"))
+    data.update(clean_edges=True, **meters)
+    return data, prev
 
 
 def setup(name, board: Board, rate=240):
@@ -127,6 +177,14 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
                 raise ValueError("missing buffer checks")
         if case.get("pipes"):
             r["pipe_assignments"] = case["pipes"]
+        if "loadouts" in case:
+            from collections import Counter
+
+            used = Counter(
+                (m["name"], m["productivity_modules"], m["speed_modules"]) for m in r["machines"]
+            )
+            if used != {(k, p, s): n for k, p, s, n in case["loadouts"]}:
+                r["errors"].append("installed machine modules differ from blueprint")
         for m in r["machines"]:
             m["towers"] = list(m["towers"])
             if report["activity"]:
@@ -138,9 +196,9 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
             data = out["series"][warmup:]
             if len(data) != seconds or sum(data) != out["total"] or sum(out["lanes"]) != out["total"]:
                 raise ValueError("inconsistent measurement counters")
-            exact = strict or out["target"] >= 240
+            exact = strict or out["target"] >= belt_rate(out["name"])
             out["criterion"] = "per-second" if exact else "mean"
-            out["passed"] = passed(data, out["lanes"], out["target"], strict)
+            out["passed"] = passed(data, out["lanes"], out["target"], strict, item=out["name"])
             out["minimum"], out["maximum"] = min(data), max(data)
             out["full_after_s"] = max(
                 (i + 1 for i, v in enumerate(out["series"]) if v < out["target"]), default=0

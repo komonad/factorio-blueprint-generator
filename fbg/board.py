@@ -8,7 +8,7 @@ import zlib
 from collections import Counter
 
 from fbg.placement.poles import POLES, Grid
-from fbg.planning.model import FURNACE, MACH, MACHINE, RULES, SPEED, check_machine, module
+from fbg.planning.model import FURNACE, MACH, MACHINE, PROD, RULES, SPEED, check_machine, module
 
 N, E, S, W = 0, 4, 8, 12
 V = {N: (0, -1), E: (1, 0), S: (0, 1), W: (-1, 0)}
@@ -70,13 +70,15 @@ def tiles(e):
             yield xx, yy
 
 
-def slots(name, count, inventory, quality=QUALITY):
+def slots(name, count, inventory, quality=QUALITY, *, offset=0):
     return (
         [
             {
                 "id": {"name": name, "quality": quality},
                 "items": {
-                    "in_inventory": [{"inventory": inventory, "stack": i, "count": 1} for i in range(count)]
+                    "in_inventory": [
+                        {"inventory": inventory, "stack": offset + i, "count": 1} for i in range(count)
+                    ]
                 },
             }
         ]
@@ -205,13 +207,20 @@ class Board:
     def wire(self, a, b, first=1, second=None):
         self.wires.append([a["entity_number"], first, b["entity_number"], second or first])
 
-    def machine(self, x, y, recipe, d=N, building=None, count=None, **attrs):
+    def machine(self, x, y, recipe, d=N, building=None, count=None, *, plan=None, **attrs):
         name = building or MACHINE[recipe]
         check_machine(recipe, name)
         n = MACH[name]["slots"] if count is None else count
         if name != FURNACE:
             attrs.update(recipe=recipe, recipe_quality="normal")
-        return self.add(name, x, y, d, quality=QUALITY, items=slots(module(recipe), n, 4), **attrs)
+        if plan is None:
+            items = slots(module(recipe), n, 4)
+        else:
+            if name != plan.building(recipe):
+                raise ValueError(f"{recipe} expects {plan.building(recipe)}, got {name}")
+            prod = plan.modules(recipe)
+            items = slots(PROD, prod, 4) + slots(SPEED, n - prod, 4, offset=prod)
+        return self.add(name, x, y, d, quality=QUALITY, items=items, **attrs)
 
     def beacon(self, x, y):
         return self.add("beacon", x, y, quality=QUALITY, items=slots(SPEED, 2, 1))

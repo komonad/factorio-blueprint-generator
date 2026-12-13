@@ -24,6 +24,7 @@ class Choice:
     bound: float
     counts: dict
     engine: str
+    variants: int
 
 
 def choose(
@@ -32,28 +33,39 @@ def choose(
     levels=None,
     raw=None,
     prices=None,
+    build_prices=None,
+    automatic=False,
     objective="inputs",
     towers=8,
     forced=None,
     buildings=None,
+    productivity_modules=None,
     oil=None,
     limits=None,
     utilization=1,
     game="space-age",
     surface="nauvis",
 ):
-    """Select production rates and integer equipment counts before physical layout."""
+    """Plan continuous setup variants or integer equipment counts before physical layout."""
     from fbg.planning.balance import system
 
     plan = Plan(
-        levels, forced or {}, buildings or {}, tuple(raw) if raw is not None else None, game, surface
+        levels,
+        forced or {},
+        buildings or {},
+        tuple(raw) if raw is not None else None,
+        game,
+        surface,
+        productivity_modules or {},
     )
     plan.reset(targets)
     return optimize(
         plan,
         system(plan, fixed=False, oil=oil),
-        integer=True,
+        integer=not automatic,
+        automatic=automatic,
         prices=prices,
+        build_prices=build_prices,
         objective=objective,
         towers=towers,
         limits=limits,
@@ -61,14 +73,79 @@ def choose(
     )
 
 
-def optimize(
-    plan, model, *, integer, prices=None, objective="inputs", towers=8, limits=None, utilization=1
-):
-    """Use the same net material columns for continuous and discrete planning."""
-    import numpy as np
-    from scipy.optimize import Bounds, LinearConstraint, milp
+def _exclusive_solution(obj, integers, upper, constraints, columns, groups):
+    """Branch only when a relaxed assignment actually mixes incompatible setups.
 
-    from fbg.planning.balance import reconstruct
+    The physical generator uses one machine and module configuration per
+    recipe. Excluding one of two nonzero rates covers every admissible
+    solution without an arbitrary upper bound on factory size.
+    """
+    import numpy as np
+    from scipy.optimize import Bounds, milp
+
+    best = None
+    seen = set()
+    pending = [frozenset()]
+    while pending:
+        banned = pending.pop()
+        if banned in seen:
+            continue
+        seen.add(banned)
+        bounds = np.array(upper, dtype=float)
+        for key in banned:
+            bounds[columns[key]] = 0
+        result = milp(
+            obj,
+            integrality=integers,
+            bounds=Bounds(0, bounds),
+            constraints=constraints,
+            options={"mip_rel_gap": 0.0, "time_limit": 15},
+        )
+        if result.status == 2:
+            continue
+        if not result.success:
+            raise ValueError(f"HiGHS material balance: {result.message}")
+        if best is not None and result.fun >= best.fun - 1e-9:
+            continue
+        for group in groups:
+            active = sorted(
+                (k for k in group if result.x[columns[k]] > 1e-9), key=lambda k: result.x[columns[k]]
+            )
+            if len(active) > 1:
+                pending.append(banned | {active[-1]})
+                pending.append(banned | {active[0]})
+                break
+        else:
+            best = result
+    if best is None:
+        raise ValueError(
+            "no feasible material balance, check external inputs, limits and co-product outlets"
+        )
+    return best
+
+
+def optimize(
+    plan,
+    model,
+    *,
+    integer,
+    automatic=False,
+    prices=None,
+    build_prices=None,
+    objective="inputs",
+    towers=8,
+    limits=None,
+    utilization=1,
+):
+    """Use the same signed material rows for continuous and discrete planning."""
+    from collections import defaultdict
+
+    import numpy as np
+    from scipy.optimize import LinearConstraint
+    from scipy.sparse import coo_matrix
+
+    from fbg.planning.balance import System, reconstruct
+    from fbg.planning.equipment import variants
 
     rates = RAW_WEIGHTS | (prices or {})
     if not 0 < utilization <= 1:
@@ -77,7 +154,9 @@ def optimize(
         raise ValueError("expected nonnegative prices")
     limits = limits or {}
     obj, integers, hi, rows = [], [], [], []
-    runs, inputs, machines = {}, {}, {}
+    runs, inputs, machines, columns = {}, {}, {}, {}
+    groups = defaultdict(list)
+    balances = defaultdict(dict)
 
     def var(c, discrete=False, cap=np.inf):
         obj.append(c)
@@ -88,60 +167,68 @@ def optimize(
     for k in model.raw:
         c = rates.get(k, 1)
         inputs[k] = var(c if objective == "inputs" else 1e-6 * c, cap=limits.get(k, np.inf))
-    for r in sorted(model.columns):
-        runs[r] = var(1e-9 if integer else 1e-5)
-        if not integer:
-            continue
-        machine = plan.building(r)
-        spec = plan.rules.machines[machine]
-        cap = float(plan.rules.crafts(r, towers, machine)) * utilization
-        size = spec["size"]
-        price = {
-            "inputs": 1e-5,
-            "area": size * (size + 7),
-            "cost": 4 + spec["slots"],
-            "arms": 1 + len(plan.rules.recipes[r]["inputs"]),
-            "balanced": 1,
-            "machines": 1,
-        }[objective]
-        machines[r] = var(price, discrete=True)
-        rows.append(({runs[r]: 1, machines[r]: -cap}, -np.inf, 0))
-
-    for item, terms in model.balances.items():
-        coeffs = {runs[r]: float(v) for r, v in terms.items()}
-        if item in inputs:
-            coeffs[inputs[item]] = 1
+        balances[k][inputs[k]] = 1
+    for recipe in sorted(model.columns):
+        for v, net, speed, price in variants(
+            plan, recipe, towers, objective, build_prices or {}, enumerate_all=automatic
+        ):
+            columns[v] = net
+            craft_price = 1e-9 if integer else 1e-5
+            if automatic:
+                craft_price = price / (float(speed) * utilization) + 1e-9
+            runs[v] = var(craft_price)
+            groups[recipe].append(v)
+            for item, qty in net.items():
+                balances[item][runs[v]] = float(qty)
+            if integer:
+                machines[v] = var(price, discrete=True)
+                rows.append(({runs[v]: 1, machines[v]: -float(speed) * utilization}, -np.inf, 0))
+    for item, terms in balances.items():
         target = float(plan.targets.get(item, 0))
-        rows.append((coeffs, target, target))
-    matrix = np.zeros((len(rows), len(obj)))
-    for i, (terms, _, _) in enumerate(rows):
-        for j, coefficient in terms.items():
-            matrix[i, j] = coefficient
-    result = milp(
-        obj,
-        integrality=integers,
-        bounds=Bounds(0, hi),
-        constraints=LinearConstraint(matrix, [v[1] for v in rows], [v[2] for v in rows]),
-        options={"mip_rel_gap": 0.0, "time_limit": 15},
+        rows.append((terms, target, target))
+    entries = [(i, j, q) for i, (terms, _, _) in enumerate(rows) for j, q in terms.items() if q]
+    i, j, coef = zip(*entries, strict=True)
+    matrix = coo_matrix((coef, (i, j)), shape=(len(rows), len(obj))).tocsc()
+    constraints = LinearConstraint(matrix, [v[1] for v in rows], [v[2] for v in rows])
+    result = _exclusive_solution(
+        obj, integers, hi, constraints, runs, [v for v in groups.values() if len(v) > 1]
     )
-    if not result.success:
-        raise ValueError(f"HiGHS material balance: {result.message}")
     values = result.x
-    positive = {r: values[j] for r, j in runs.items() if values[j] > 1e-9}
+    used = {v.recipe: v for v, k in runs.items() if values[k] > 1e-9}
+    plan.buildings = plan.buildings | {r: v.building for r, v in used.items()}
+    plan.productivity_modules = plan.productivity_modules | {r: v.prod for r, v in used.items()}
+    selected = {r: columns[used[r]] for r in model.columns if r in used}
+    exact = defaultdict(dict)
+    for r, col in selected.items():
+        for item, value in col.items():
+            exact[item][r] = value
+    positive = {r: values[runs[v]] for r, v in used.items()}
     purchased = {item: values[j] for item, j in inputs.items()}
-    reconstruct(plan, model, approximate=positive, inputs=purchased, limits=limits)
+    reconstruct(
+        plan, System(selected, exact, model.raw), approximate=positive, inputs=purchased, limits=limits
+    )
     for item, quantity in purchased.items():
         if abs(float(plan.inputs.get(item, 0)) - quantity) > 1e-5:
             raise ArithmeticError(f"inconsistent raw flow for {item}")
-    counts = {r: round(values[machines[r]]) for r in plan.runs} if integer else {}
+    counts = {r: round(values[machines[used[r]]]) for r in plan.runs} if integer else {}
+    if automatic:
+        from fractions import Fraction
+        from math import ceil
+
+        counts = {
+            r: ceil(rate / plan.capacity(r, towers) / Fraction(str(utilization)))
+            for r, rate in plan.runs.items()
+        }
     for r, n in counts.items():
-        if (
-            float(plan.runs[r])
-            > n * float(plan.rules.crafts(r, towers, plan.building(r))) * utilization + 1e-7
-        ):
+        if float(plan.runs[r]) > n * float(plan.capacity(r, towers)) * utilization + 1e-7:
             raise ArithmeticError(f"inconsistent machine capacity for {r}")
-    plan.engine = "HiGHS" if integer else "HiGHS LP"
+    plan.engine = "HiGHS MILP" if integer else "HiGHS LP"
     bound = getattr(result, "mip_dual_bound", None)
     return Choice(
-        plan, float(result.fun), float(result.fun if bound is None else bound), counts, plan.engine
+        plan,
+        float(result.fun),
+        float(result.fun if bound is None else bound),
+        counts,
+        plan.engine,
+        len(columns),
     )

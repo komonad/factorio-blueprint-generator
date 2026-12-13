@@ -46,9 +46,9 @@ class Catalog:
         }
         self.quality = data["levels"].get("legendary", 0)
         self.multiplier = 1 + F(3, 10) * self.quality
-        self.belt_capacity = int(max(b["speed"] for b in data["belts"].values()) * 60 * 8) * (
-            4 if game == "space-age" else 1
-        )
+        self.max_stack = 4 if game == "space-age" else 1
+        self.fastest_belt = max(data["belts"], key=lambda k: data["belts"][k]["speed"])
+        self.belt_capacity = self.belt_rate(None)
         self.recipes = {}
         self.default = {}
         self.options = {}
@@ -88,6 +88,12 @@ class Catalog:
             self.recipes[name] = recipe
             self.default[name] = max(options, key=self._priority)
 
+    def belt_rate(self, item, tier=None):
+        """Items per second on two lanes with the highest permitted stack height."""
+        speed = self.data["belts"][tier or self.fastest_belt]["speed"]
+        stack = min(self.max_stack, self.data["stack_sizes"].get(item, self.max_stack))
+        return int(speed * 60 * 8 * stack)
+
     def allows(self, entity):
         return _permitted(self.data["entity_conditions"].get(entity, []), self.properties)
 
@@ -106,24 +112,33 @@ class Catalog:
         if building not in self.options[recipe]:
             raise ValueError(f"{building} cannot craft {recipe} on {self.surface}")
 
-    def factor(self, recipe, levels, building):
+    def productivity_slots(self, recipe, building, selected=None):
+        self.check_machine(recipe, building)
+        maximum = self.machines[building]["slots"] if self.recipes[recipe]["prod"] else 0
+        if selected is None:
+            return maximum
+        if type(selected) is not int or not 0 <= selected <= maximum:
+            raise ValueError(f"{building} running {recipe} permits 0..{maximum} productivity modules")
+        return selected
+
+    def factor(self, recipe, levels, building, prod_slots=None):
         self.check_machine(recipe, building)
         m = self.machines[building]
         key, bonus = self.data["bonus"].get(recipe, ("", 0))
         prod = m["prod"] + bonus * levels.get(key, 0)
-        if self.recipes[recipe]["prod"]:
-            prod += m["slots"] * self.data["modules"][PROD]["productivity"] * self.multiplier
+        count = self.productivity_slots(recipe, building, prod_slots)
+        prod += count * self.data["modules"][PROD]["productivity"] * self.multiplier
         return F(1) + min(self.recipes[recipe]["limit"], prod)
 
     @cache
-    def crafts(self, recipe, towers, building, speed_slots=None):
+    def crafts(self, recipe, towers, building, speed_slots=None, *, prod_slots=None):
         """Continuous craft rate before logistics and duty-cycle losses."""
         self.check_machine(recipe, building)
         m = self.machines[building]
         b = self.data["beacon"]
         if towers < 0 or towers > len(b["profile"]):
             raise ValueError(f"unsupported beacon count {towers}")
-        prod_slots = m["slots"] if self.recipes[recipe]["prod"] else 0
+        prod_slots = self.productivity_slots(recipe, building, prod_slots)
         if speed_slots is None:
             speed_slots = m["slots"] - prod_slots
         if not 0 <= speed_slots <= m["slots"] - prod_slots:

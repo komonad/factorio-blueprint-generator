@@ -19,9 +19,17 @@ def utilization(m, levels, seconds):
         return None
     load = 0.0
     for k, n in tally.items():
-        factor = float(yield_factor(k, levels, m["name"]))
+        factor = float(yield_factor(k, levels, m["name"], prod_slots=m.get("productivity_modules")))
         rate = (
-            float(crafts(k, m["beacons"], m["name"]))
+            float(
+                crafts(
+                    k,
+                    m["beacons"],
+                    m["name"],
+                    m.get("speed_modules"),
+                    prod_slots=m.get("productivity_modules"),
+                )
+            )
             if m.get("set_recipe")
             else m["speed"] / float(REC[k]["time"])
         )
@@ -40,7 +48,8 @@ def reconcile(case, levels, seconds):
         tally = m["completions"] if m.get("set_recipe") else {m["recipe"]: m["crafts"]}
         for recipe, n in tally.items():
             for name, q in REC[recipe]["outputs"].items():
-                totals[name] += n * q
+                invisible = REC[recipe].get("ignored_by_stats", {}).get(name, 0)
+                totals[name] += n * (q - invisible)
     return {
         name: float(q - case["flows"][name]["produced"])
         for name, q in totals.items()

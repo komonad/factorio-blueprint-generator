@@ -56,7 +56,7 @@ def banks(ready, free, amount, lane, collect=True):
                 yield left + right, sizes
 
 
-def forest(need, starts, tails, count, *, beam=80, reserve=0.02, collect=False):
+def forest(need, starts, tails, count, *, beam=80, reserve=0.02, collect=False, capacity=BELT_CAPACITY):
     """Each expansion replaces a source by either a through feed or two side feeds.
 
     A terminal is selected at most once as a parent. The remaining capacity
@@ -66,14 +66,14 @@ def forest(need, starts, tails, count, *, beam=80, reserve=0.02, collect=False):
     n = len(need)
     if not 0 < count < n or len(tails) != n or len(starts) != n:
         return ()
-    lane = BELT_CAPACITY // 2
+    lane = capacity // 2
     total = sum(need)
-    if total > count * BELT_CAPACITY:
+    if total > count * capacity:
         return ()
     # Retain most of the average headroom on every root of a saturated bank.
     cap = max(
-        F(BELT_CAPACITY) * (1 - F(str(reserve))),
-        F(total, count) + F(1, 4) * (BELT_CAPACITY - F(total, count)),
+        F(capacity) * (1 - F(str(reserve))),
+        F(total, count) + F(1, 4) * (capacity - F(total, count)),
     )
 
     def head(i):
@@ -115,11 +115,11 @@ def forest(need, starts, tails, count, *, beam=80, reserve=0.02, collect=False):
                 if collect and len(usable) > 7:
                     usable = sorted(usable, key=lambda i: length((i,), j))[:7]
                 for ids, sizes in banks(usable, free, amount, lane, collect):
-                    capacity = sum(sizes)
+                    received = sum(sizes)
                     remaining = list(free)
                     for i in ids:
                         remaining[i] = 0
-                    remaining[j] = max(F(0), min(capacity, head(j)) - amount)
+                    remaining[j] = max(F(0), min(received, head(j)) - amount)
                     mask = used | (1 << j) | sum(1 << i for i in ids)
                     score = price + length(ids, j) + 4 * (len(ids) - 1)
                     if collect:
@@ -162,7 +162,8 @@ def apply(g, b, nodes, width, height, inlets, *, saturated_only=False, collect=F
         count = inlets.get(item, len(ports))
         if len(ports) <= count:
             continue
-        if saturated_only and sum(t.rate for t in ports) * (1 + g.cfg.reserve) <= BELT_CAPACITY * count:
+        capacity = g.p.rules.belt_rate(item)
+        if saturated_only and sum(t.rate for t in ports) * (1 + g.cfg.reserve) <= capacity * count:
             continue
         pins = [real(g, t) for t in ports]
         outputs = {}
@@ -194,6 +195,7 @@ def apply(g, b, nodes, width, height, inlets, *, saturated_only=False, collect=F
             [outputs[i][1] if i in outputs else None for i in range(len(ports))],
             count,
             collect=collect,
+            capacity=capacity,
         )
         if not plan:
             continue

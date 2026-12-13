@@ -327,7 +327,7 @@ def simplify(b, g, level=3):
 def thin_rows(b, g, margin, allocation):
     """Remove surplus independent workers only when their entire load can be reassigned."""
     from fbg.placement.beacons import demands
-    from fbg.planning.model import REC, crafts
+    from fbg.planning.model import REC, installed_rate
     from fbg.synthesis.cells import hand_candidates
 
     by_cell = {d.cell: d for d in demands(g, b) if len(d.machines) > 1}
@@ -345,7 +345,7 @@ def thin_rows(b, g, margin, allocation):
             continue
         d = by_cell[c.index]
         recipe, target, machines = c.needs[0]
-        rates = [float(crafts(recipe, n, e["name"])) for n, e in zip(d.fixed, d.machines)]
+        rates = [float(installed_rate(recipe, n, e)) for n, e in zip(d.fixed, d.machines)]
         capacity = sum(rates)
         removed = set()
         for j in sorted(range(len(machines)), key=lambda j: rates[j]):

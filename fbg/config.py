@@ -28,6 +28,7 @@ class Job:
     levels: dict = field(default_factory=dict)
     recipes: dict = field(default_factory=dict)
     buildings: dict = field(default_factory=dict)
+    productivity_modules: dict = field(default_factory=dict)
     power: dict = field(default_factory=dict)
     constraints: dict = field(default_factory=dict)
     optimize: list = field(default_factory=list)
@@ -81,6 +82,7 @@ class Job:
             "levels",
             "recipes",
             "buildings",
+            "productivity_modules",
             "design",
             "floor",
             "allocation",
@@ -108,8 +110,8 @@ class Job:
             raise ValueError("unknown objective or oil route")
         if self.discharge not in ("adaptive", "straight"):
             raise ValueError("discharge must be adaptive or straight")
-        if self.planner not in ("fixed", "milp"):
-            raise ValueError("planner must be fixed or milp")
+        if self.planner not in ("fixed", "milp", "auto"):
+            raise ValueError("planner must be fixed, auto or milp")
         from fbg.objectives import priorities, validate
         from fbg.placement.poles import Grid
 
@@ -167,16 +169,19 @@ class Job:
 
     def plan(self):
         self.check()
-        if self.planner == "milp":
+        if self.planner in ("milp", "auto"):
             result = choose(
                 self.rates,
                 levels=self.levels,
                 game=self.game,
+                automatic=self.planner == "auto",
                 surface=self.surface,
                 raw=self.raw,
                 prices=self.input_prices,
+                build_prices=self.build_prices,
                 forced=self.recipes,
                 buildings=self.buildings,
+                productivity_modules=self.productivity_modules,
                 oil=self.oil,
                 limits=self.input_limits_s,
                 objective=self.objective
@@ -184,10 +189,22 @@ class Job:
                 else "area",
             )
             p = result.plan
-            proof = dict(engine=result.engine, value=result.value, bound=result.bound, counts=result.counts)
+            proof = dict(
+                engine=result.engine,
+                value=result.value,
+                bound=result.bound,
+                counts=result.counts,
+                variants=result.variants,
+            )
         else:
             p = Plan(
-                self.levels, self.recipes, self.buildings, tuple(self.raw), self.game, self.surface
+                self.levels,
+                self.recipes,
+                self.buildings,
+                tuple(self.raw),
+                self.game,
+                self.surface,
+                self.productivity_modules,
             ).solve(self.rates, self.oil)
             proof = dict(engine=p.engine)
         minimum = p.belt_needs()

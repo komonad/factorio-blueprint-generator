@@ -102,6 +102,12 @@ def extract(path: Path, game: str, version: str):
             for n, f in raw["fluid"].items()
             if not f.get("parameter") and n != "fluid-unknown"
         },
+        "stack_sizes": {
+            k: obj["stack_size"]
+            for group in raw.values()
+            for k, obj in group.items()
+            if isinstance(obj, dict) and "stack_size" in obj and obj["stack_size"] < 16
+        },
         "spoil_ticks": {
             n: obj["spoil_ticks"]
             for group in raw.values()
@@ -155,6 +161,8 @@ def save_rules(path, data):
 
 def bind_sockets(data):
     # A recipe may map two physical openings to the same fluid storage index.
+    from fbg.planning.catalog import _permitted
+
     tasks = []
     for name, r in data["recipes"].items():
         if not (r["inputs"].keys() | r["outputs"].keys()) & data["fluids"].keys():
@@ -162,7 +170,12 @@ def bind_sockets(data):
         for key, m in data["machines"].items():
             if not (m["fluid_ports"] and set(r["categories"]) & set(m["categories"])):
                 continue
-            tasks.append(dict(name=key, recipe=name))
+            for properties in data["surfaces"].values():
+                if _permitted(r.get("surface_conditions", ()), properties) and _permitted(
+                    m["surface_conditions"], properties
+                ):
+                    tasks.append(dict(name=key, recipe=name, properties=properties))
+                    break
     ctrl = Path(__file__).with_name("sockets.lua").read_text(encoding="utf-8")
     result = Lab("sockets").benchmark(ctrl, tasks, 3)
     for task, groups in zip(tasks, result, strict=True):

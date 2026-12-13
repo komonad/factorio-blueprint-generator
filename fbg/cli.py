@@ -12,7 +12,6 @@ from fbg.config import OBJECTIVES, Job
 from fbg.planning.recipes import DATASETS, PACKS
 from fbg.runtime import ROOT, write_json
 from fbg.search import run
-from fbg.validation.simulation import spec
 
 
 def options(parser):
@@ -23,7 +22,7 @@ def options(parser):
     demand.add_argument("--spm", type=float, help="items/min for each of six packs")
     demand.add_argument("--target", action="append", metavar="ITEM=PER_MIN", help="repeatable item demand")
     parser.add_argument("--objective", choices=OBJECTIVES)
-    parser.add_argument("--planner", choices=("fixed", "milp"))
+    parser.add_argument("--planner", choices=("fixed", "milp", "auto"))
     parser.add_argument("--oil", choices=("crude", "water"))
     parser.add_argument("--raw", help="comma-separated list of allowed external inputs")
     parser.add_argument("--discharge", choices=("straight", "adaptive"))
@@ -116,7 +115,7 @@ def main(argv=None):
     normalize.add_argument("folder", type=Path)
     normalize.add_argument("-o", "--out", type=Path, required=True)
     normalize.add_argument("--job", default="refine")
-    replay = commands.add_parser("verify", help="rerun headless checks from a published candidate")
+    replay = commands.add_parser("verify", help="check a layout draft or rerun a verified candidate")
     replay.add_argument("folder", type=Path)
     replay.add_argument("--copies", type=int)
     replay.add_argument("--warmup", type=int)
@@ -129,7 +128,13 @@ def main(argv=None):
         help="pause all output loaders between two warmup seconds",
     )
     replay.add_argument("--hands", action=argparse.BooleanOptionalAction, default=None)
-    replay.add_argument("--surface", action=argparse.BooleanOptionalAction, default=None)
+    replay.add_argument(
+        "--surface-activity",
+        "--surface",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="sample occupancy of above-ground belts",
+    )
     replay.add_argument("--job", default="recheck")
     replay.add_argument("--out", type=Path)
     render = commands.add_parser("render", help="standalone map and plot")
@@ -311,38 +316,18 @@ def main(argv=None):
 
         experiment()
     elif args.cmd == "verify":
-        import hashlib
-
-        p = args.folder
-        prev = json.loads((p / "validation.json").read_text(encoding="utf-8"))
-        (case,) = prev["cases"]
-        bp = (p / "blueprint.txt").read_text(encoding="utf-8").strip()
-        if hashlib.sha256(bp.encode()).hexdigest() != case["blueprint_sha256"]:
-            raise ValueError("exchange string differs from validation")
-        from fbg.board import decode
-        from fbg.routing.interface import check_edge
-
-        check_edge(decode(bp)["blueprint"]["entities"])
-        md = spec(
-            "recheck",
-            bp,
-            [(v["name"], v["target"]) for v in case["outputs"]],
-            surface=case.get("surface", "nauvis"),
-        )
+        from fbg.validation.simulation import replay as verification_case
         from fbg.validation.simulation import test
 
-        if case.get("pipe_assignments"):
-            md["pipes"] = case["pipe_assignments"]
-        if case.get("buffer_assignments"):
-            md["guards"] = case["buffer_assignments"]
-        if case.get("lanes"):
-            md["meters"] = case["lanes"]
+        md, prev = verification_case(args.folder)
         stall = args.stall or prev.get("stall")
         flags = {"stall": stall} if stall else {}
         flags["activity"] = prev.get("activity", False)
         flags["arm_activity"] = args.hands if args.hands is not None else prev.get("arm_activity", False)
         flags["surface_activity"] = (
-            args.surface if args.surface is not None else prev.get("surface_activity", False)
+            args.surface_activity
+            if args.surface_activity is not None
+            else prev.get("surface_activity", False)
         )
         warmup = prev["warmup"] if args.warmup is None else args.warmup
         seconds = prev["seconds"] if args.seconds is None else args.seconds
@@ -361,7 +346,7 @@ def main(argv=None):
         copies = (
             args.copies
             if args.copies is not None
-            else prev.get("replicas", {}).get("validation", {}).get("copies", 1)
+            else prev.get("replicas", {}).get("validation", {}).get("copies", prev.get("copies", 1))
         )
         if copies < 1:
             raise ValueError("copies must be positive")

@@ -14,6 +14,7 @@ LABELS = dict(zip(PACKS, ("红瓶", "绿瓶", "军用", "蓝瓶", "紫瓶", "黄
 BY_TYPE = {
     "foundry": "#d78350",
     "assembling-machine-3": "#abc2ca",
+    "centrifuge": "#a2bc6e",
     "cryogenic-plant": "#9cebf6",
     "electromagnetic-plant": "#5fc6a9",
     "electric-furnace": "#aa8997",
@@ -53,7 +54,8 @@ ABBR = dict(zip(PACKS, ("R", "G", "M", "B", "P", "Y"))) | {
 }
 
 
-def marks(text):
+def marks(text, machines=()):
+    recipes = {(m["position"]["x"], m["position"]["y"]): m.get("recipe") for m in machines}
     entities = decode(text)["blueprint"]["entities"]
     x, y, r, b = footprint({pt for e in entities for pt in tiles(e)})
     data = []
@@ -65,13 +67,13 @@ def marks(text):
         w, h = dimensions(name, d)
         cx, cy = e["position"]["x"] - x, e["position"]["y"] - y
         recipe = e.get("recipe", "")
-        if name == "electric-furnace" and not recipe:
-            recipe = "stone-brick"
+        if name in MACH and not recipe:
+            recipe = recipes.get((cx + x, cy + y)) or ""
         if e.get("control_behavior", {}).get("set_recipe"):
             color = "#ee94bc"
             recipe = "recipe-switch"
         elif name in MACH:
-            color = COLORS.get(recipe, BY_TYPE[name])
+            color = COLORS.get(recipe, BY_TYPE.get(name, "#abc2ca"))
         elif name == "roboport":
             color = "#a993ff"
         elif name == "beacon":
@@ -143,9 +145,9 @@ def draw(directory, scale=9):
 
     p = Path(directory)
     txt = (p / "blueprint.txt").read_text(encoding="utf-8").strip()
-    width, height, entities, links = marks(txt)
     report = json.loads((p / "validation.json").read_text(encoding="utf-8"))
     case = report["cases"][0]
+    width, height, entities, links = marks(txt, case["machines"])
     s = max(scale, round(1300 / width), -(-len(case["outputs"]) * 66 // height))
     left, top = 86, 158
     right = left + width * s
@@ -334,9 +336,9 @@ def viewer(directory):
     p = Path(directory)
     txt = (p / "blueprint.txt").read_text(encoding="utf-8").strip()
     bp = decode(txt)["blueprint"]
-    width, height, entities, links = marks(txt)
     report = json.loads((p / "validation.json").read_text(encoding="utf-8"))
     case = report["cases"][0]
+    width, height, entities, links = marks(txt, case["machines"])
     import hashlib
 
     if case["blueprint_sha256"] != hashlib.sha256(txt.encode()).hexdigest():

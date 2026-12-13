@@ -35,7 +35,10 @@ script.on_event(defines.events.on_tick,function(ev)
       local recipe=f.recipes[r.name]
       local mult=1+math.min(3,r.intrinsic+r.modules+recipe.productivity_bonus)
       for _,v in pairs(recipe.ingredients) do cols[v.name][i]=cols[v.name][i]-v.amount end
-      for _,v in pairs(recipe.products) do cols[v.name][i]=cols[v.name][i]+v.amount*mult end
+      for _,v in pairs(recipe.products) do
+        local exempt=v.ignored_by_productivity or 0
+        cols[v.name][i]=cols[v.name][i]+exempt+(v.amount-exempt)*mult
+      end
     end
     for i,name in ipairs(s.raw) do cols[name][#s.recipes+i]=1 end
     fp.to_reduced_row_echelon_form(rows)
@@ -52,14 +55,12 @@ end)
 
 
 def reference(plan):
-    from fbg.planning.model import MACH, REC
+    from fbg.planning.model import MACH
 
     recipes = []
     for r in sorted(plan.runs):
         m = MACH[plan.building(r)]
-        recipes.append(
-            dict(name=r, intrinsic=float(m["prod"]), modules=m["slots"] * 0.25 if REC[r]["prod"] else 0)
-        )
+        recipes.append(dict(name=r, intrinsic=float(m["prod"]), modules=plan.modules(r) * 0.25))
     return dict(
         raw=sorted(plan.inputs),
         goals={k: float(v) for k, v in plan.targets.items()},

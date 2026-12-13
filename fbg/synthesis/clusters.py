@@ -6,7 +6,7 @@ from math import ceil
 
 from fbg.board import BULK, STACK, E, N, S
 from fbg.placement.beacons import Demand, allocate
-from fbg.planning.model import FLUIDS, FOUNDRY, FURNACE, MACH, REC, RULES, crafts
+from fbg.planning.model import FLUIDS, FOUNDRY, FURNACE, MACH, REC, RULES
 from fbg.synthesis.cells import Cell, Infeasible, Pin, Track, _mix
 
 
@@ -58,7 +58,7 @@ def fan_shape(p, item):
         return
 
     def load(k):
-        return ingredients[k] / (p.output(p.recipe(k), k) * crafts(p.recipe(k), 7, FOUNDRY))
+        return ingredients[k] / (p.output(p.recipe(k), k) * p.capacity(p.recipe(k), 7))
 
     return r, bridge, z, raw[0], tuple(sorted(leaves, key=load)), next(iter(liquid))
 
@@ -94,7 +94,7 @@ def fan(
     if groups is None:
         groups = max(
             1,
-            ceil(crafts_total * (1 + margin) / 4 / crafts(r, 8, p.building(r))),
+            ceil(crafts_total * (1 + margin) / 4 / p.capacity(r, 8)),
             ceil(raw_total / 2 / 78),
             ceil(bridge_total / 4 / 105),
         )
@@ -106,7 +106,7 @@ def fan(
                     * REC[z]["inputs"][k]
                     * (1 + margin)
                     / p.output(p.recipe(k), k)
-                    / crafts(p.recipe(k), 7, FOUNDRY)
+                    / p.capacity(p.recipe(k), 7)
                 ),
             )
     c = Cell("fan")
@@ -149,12 +149,12 @@ def fan(
         b.path((collect[-1] + 1, line), (end, line), (end, 0))
         consumers = []
         for station, x in enumerate(xs):
-            m = b.machine(x, 5 * sign, z, building=p.building(z))
+            m = b.machine(x, 5 * sign, z, building=p.building(z), plan=p)
             need(z, work / (2 * groups), [m])
             pair = []
             for dx in (-1, 1):
                 cx = x + dx * 2
-                m = b.machine(cx, y, r, building=p.building(r))
+                m = b.machine(cx, y, r, building=p.building(r), plan=p)
                 consumers.append(m)
                 pair.append(m)
                 grab = min((u for u in feed if abs(u - cx) <= 1), key=lambda u: abs(u - cx))
@@ -211,7 +211,7 @@ def fan(
     for i, x in enumerate(xs):
         for dx, k in zip((-3, 3), leaves):
             recipe = p.recipe(k)
-            m = b.machine(x + dx, 0, recipe, S, FOUNDRY)
+            m = b.machine(x + dx, 0, recipe, S, FOUNDRY, plan=p)
             need(recipe, work * REC[z]["inputs"][k] / groups / p.output(recipe, k), [m])
         b.pipes((x - 4, -3), (x - 3, -3), material=liquid)
         b.tunnel((x - 2, -3), (x + 2, -3), "pipe")
@@ -291,7 +291,7 @@ def star(p, item, qty, *, groups=2, pitch=10, margin=0.04, rim=0, paired_pickups
     subgroups = []
     for i, x in enumerate(xs):
         first = len(req)
-        m = b.machine(x, 0, r, building=p.building(r))
+        m = b.machine(x, 0, r, building=p.building(r), plan=p)
         req.append(Demand(r, float(work / groups), [m]))
         units = []
         for side in (-1, 1):
@@ -302,14 +302,14 @@ def star(p, item, qty, *, groups=2, pitch=10, margin=0.04, rim=0, paired_pickups
                     part = work * REC[r]["inputs"][leaf] / groups
                     if part > 110:
                         raise Infeasible("direct foundry hand")
-                    cast = b.machine(x + 3, -5, z, S, FOUNDRY)
+                    cast = b.machine(x + 3, -5, z, S, FOUNDRY, plan=p)
                     req.append(Demand(z, float(part / p.output(z, leaf)), [cast]))
                     b.arm(x + 1, -2, S, STACK)
                     (material,) = REC[z]["inputs"]
                     c.pipe(material, x + 4, -8)
                 else:
                     cx = x + 2 * dx
-                    units.append(b.machine(cx, side * 4, furnace, building=FURNACE))
+                    units.append(b.machine(cx, side * 4, furnace, building=FURNACE, plan=p))
                     b.arm(cx, side * 6, toward, STACK)
                     b.arm(x + dx, side * 2, toward, BULK)
                     (upper if side < 0 else lower).append(cx)

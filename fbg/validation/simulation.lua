@@ -307,7 +307,11 @@ local function inspect(c,at_start)
         local pos=coord(c,b)
         towers[#towers+1]={pos.x,pos.y}
       end
+      local modules=e.get_module_inventory()
+      local prod_slots=modules and modules.get_item_count{name="productivity-module-3",quality="legendary"} or 0
+      local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality="legendary"} or 0
       machines[#machines+1]={name=e.name,recipe=recipe_name,position=coord(c,e),
+        productivity_modules=prod_slots,speed_modules=speed_slots,
         status=statuses[e.status],beacons=#towers,towers=towers,speed=e.crafting_speed,prod=e.productivity_bonus,
         crafts=e.products_finished-(ref.start or 0),lifetime=e.products_finished,fluids=e.get_fluid_contents(),
         states=ref.states,lacking=ref.lacking,run_ticks=ref.run_ticks,completions=ref.completions,
@@ -645,10 +649,17 @@ script.on_event(defines.events.on_tick,function(event)
   if event.tick==1 then
     force=game.forces.player
     force.research_all_technologies()
-    for item,level in pairs(cfg.levels) do
-      local tech=force.technologies[item.."-productivity"]
-      tech.level=level+1
-      assert(math.abs(force.recipes[item].productivity_bonus-level*.1)<.00001)
+    local bonuses=cfg.cases[1] and cfg.cases[1].bonuses or {}
+    for _,rule in pairs(bonuses) do
+      local tech=force.technologies[rule[1].."-productivity"]
+      tech.level=(cfg.levels[rule[1]] or 0)+1
+    end
+    for name,rule in pairs(bonuses) do
+      local expected=(cfg.levels[rule[1]] or 0)*rule[2]
+      assert(math.abs(force.recipes[name].productivity_bonus-expected)<.00001,name)
+    end
+    for name,level in pairs(cfg.levels) do
+      if not next(bonuses) then force.technologies[name.."-productivity"].level=level+1 end
     end
     assert(force.belt_stack_size_bonus==3 and force.bulk_inserter_capacity_bonus==11)
     if cfg.array then

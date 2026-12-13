@@ -1,0 +1,97 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from fbg.benchmarks.coverage import examples
+from fbg.board import Board, encode
+from fbg.config import Job
+from fbg.planning.catalog import catalog
+from fbg.planning.model import MACH, MACHINE, belt_rate
+from fbg.reports.render import marks
+from fbg.runtime import write_json
+from fbg.search import deliver, settings
+from fbg.synthesis.cells import Settings, hand_candidates, tracks
+from fbg.synthesis.graph import Graph
+from fbg.validation.simulation import replay, spec
+from fbg.validation.throughput import failures, passed
+
+
+class CoverageTests(unittest.TestCase):
+    def test_each_eligible_single_step_builds_a_balanced_graph(self):
+        recipes = set()
+        surfaces = set()
+        for name, job in examples():
+            with self.subTest(recipe=name):
+                self.assertNotIn(name, recipes)
+                recipes.add(name)
+                surfaces.add(job.surface)
+                plan, _ = job.plan()
+                self.assertEqual(list(plan.runs), [name])
+                Graph(plan, settings(job, 0, plan)[0]).lower().audit()
+        self.assertGreater(len(recipes), 200)
+        self.assertEqual(surfaces, set(catalog().data["surfaces"]) - set(catalog().data["heating"]))
+
+    def test_three_sided_intake_keeps_each_terminal_unique(self):
+        job = dict(examples())["oil-refinery"]
+        plan, _ = job.plan()
+        graph = Graph(plan, settings(job, 0, plan)[0]).lower()
+        units = [c for c in graph.cells if c.kind == "perimeter"]
+        self.assertTrue(units)
+        for c in units:
+            self.assertEqual(len(c.inputs), 5)
+            self.assertEqual(len({t.pin.at() for t in c.inputs}), len(c.inputs))
+            self.assertEqual(len({t.pin.d for t in c.inputs}), 3)
+
+    def test_stack_limits_apply_to_both_lanes_and_inserter_payloads(self):
+        item = "promethium-asteroid-chunk"
+        self.assertEqual(belt_rate(item), 60)
+        self.assertEqual(belt_rate(item, "express"), 45)
+        self.assertEqual(belt_rate("iron-plate"), 240)
+        self.assertEqual(catalog("base").belt_rate("iron-plate"), 45)
+        self.assertFalse(tracks({item: 61}, (item,)))
+        self.assertTrue(tracks({item: 60}, (item,)))
+        self.assertGreater(hand_candidates("feed", 20, 8, Settings(), loads=((item, 20),))[-1], 1)
+        self.assertEqual(failures([59, 61], 60, item=item), 2)
+        self.assertFalse(passed([60, 60], [64, 56], 60, item=item))
+        self.assertTrue(passed([60, 60], [60, 60], 60, item=item))
+        p, _ = Job(
+            surface="space-platform",
+            per_min={"promethium-science-pack": 9000},
+            raw=(item, "quantum-processor", "biter-egg"),
+        ).plan()
+        self.assertEqual(p.belt_needs()[item], 3)
+
+    def test_draw_machines_without_dedicated_colors(self):
+        board = Board()
+        for i, name in enumerate(MACH):
+            recipe = next((k for k, v in MACHINE.items() if v == name), None)
+            if not recipe:
+                recipe = next(
+                    k
+                    for k, options in catalog().options.items()
+                    if k in catalog().recipes and name in options
+                )
+            board.machine(i * 12, 0, recipe, building=name)
+        _, _, entities, _ = marks(encode(board.blueprint("Equipment")))
+        self.assertEqual({e[5] for e in entities}, set(MACH))
+        self.assertTrue(all(e[7].startswith("#") for e in entities))
+        self.assertTrue(all(e[6] == "" for e in entities if e[5] == "electric-furnace"))
+
+    def test_draft_retains_measurement_locations_and_checks_hash(self):
+        board = Board()
+        board.source(0, 0, "iron-plate")
+        board.path((1, 0), (4, 0))
+        board.sink(4, 0, "iron-plate")
+        md = spec("draft", encode(board.blueprint("Draft")), [("iron-plate", 20)], surface="fulgora")
+        md["meters"] = [dict(item="iron-plate", tile=[1, 0])]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            deliver(root, md, {})
+            write_json(root / "replay.json", {"seconds": 30})
+            restored, config = replay(root)
+            self.assertEqual(config["seconds"], 30)
+            for key in ("surface", "properties", "meters", "text", "sinks"):
+                self.assertEqual(restored[key], md[key])
+            (root / "blueprint.txt").write_text("other", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                replay(root)

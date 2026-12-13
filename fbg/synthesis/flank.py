@@ -1,7 +1,7 @@
 """A fluid-fed producer supplies adjacent machines on opposite faces."""
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, FOUNDRY, MACH, REC, crafts
+from fbg.planning.model import FLUIDS, FOUNDRY, MACH, REC
 from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_points
 
 
@@ -48,7 +48,7 @@ def build(g, item, rate, form):
     work = rate / p.output(recipe, item)
     amount = work * REC[recipe]["inputs"][part] / n
     cast = 2 * amount / p.output(z, part)
-    if float(cast) * (1 + cfg.reserve) > crafts(z, cfg.towers, FOUNDRY):
+    if float(cast) * (1 + cfg.reserve) > p.capacity(z, cfg.towers):
         raise Infeasible("foundry capacity")
     c = Cell("row")
     b = c.board
@@ -66,14 +66,14 @@ def build(g, item, rate, form):
     for i in range(n * halves // 2):
         x = i * width + size + 3
         cy = 2
-        m = b.machine(x, cy, z, S, FOUNDRY)
+        m = b.machine(x, cy, z, S, FOUNDRY, plan=p)
         for liquid, (dx, dy), _ in ports(z, FOUNDRY, S):
             c.pipe(liquid, x + dx, cy + dy)
         c.needs.append((z, cast, [m]))
         for side in (-1, 1):
             lo = x - 3 - size if side < 0 else x + 4
             cx = lo + size // 2
-            e = b.machine(cx, top + size // 2, recipe, N, p.building(recipe))
+            e = b.machine(cx, top + size // 2, recipe, N, p.building(recipe), plan=p)
             _arm_row(
                 b,
                 [(x + 3 * side, y) for y in prefer_points(range(top, 4), 2)],

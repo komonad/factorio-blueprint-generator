@@ -61,7 +61,9 @@ def measurements(g, case, seconds):
                     if m.get("recipe") and m["recipe"] != recipe:
                         break
                     n = m["crafts"]
-                yield_per_cycle = float(yield_factor(recipe, g.p.levels, m["name"]))
+                yield_per_cycle = float(
+                    yield_factor(recipe, g.p.levels, m["name"], prod_slots=m.get("productivity_modules"))
+                )
                 units.append((p, m, n / yield_per_cycle))
             else:
                 if not units or demand[recipe] <= 0:

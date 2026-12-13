@@ -3,7 +3,6 @@
 from itertools import combinations
 
 from fbg.board import QUALITY, STACK, E, S, W, tiles
-from fbg.planning.model import crafts
 from fbg.routing.peephole import ahead, ground
 from fbg.synthesis.cells import Pin, arm_data
 
@@ -36,9 +35,7 @@ def distribute(g, c, taps, allow_extra=False):
     if not handmap or max(handmap) != port.pin.x:
         return
     speed = arm_data()[STACK, QUALITY]["extract"] * g.cfg.hand_use
-    unit_rate = float(g.p.output(recipe, item) * crafts(recipe, g.cfg.towers, machines[0]["name"])) / (
-        1 + g.cfg.reserve
-    )
+    unit_rate = float(g.p.output(recipe, item) * g.p.capacity(recipe, g.cfg.towers)) / (1 + g.cfg.reserve)
     options = []
     for j in range(1, len(taps)):
         for first in combinations(range(len(taps)), j):

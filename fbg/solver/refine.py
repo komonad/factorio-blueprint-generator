@@ -13,7 +13,7 @@ from fbg.reports.audit import audited, restore
 from fbg.reports.metrics import observed, physical
 from fbg.runtime import write_json
 from fbg.search import deliver, finish_geometry, observe
-from fbg.validation.simulation import spec
+from fbg.validation.simulation import probes, spec
 
 
 def refine(source, dest, job_name="refine"):
@@ -36,12 +36,7 @@ def refine(source, dest, job_name="refine"):
     (old,) = read("validation.json")["cases"]
     targets = [(o["name"], o["target"]) for o in old["outputs"]]
     request = spec("refine", encode(bp), targets, surface=plan.surface)
-    request.update(
-        clean_edges=True,
-        pipes=old["pipe_assignments"],
-        guards=old["buffer_assignments"],
-        meters=old["lanes"],
-    )
+    request.update(clean_edges=True, **probes(old))
     metrics = physical(board, plan, job.build_prices, job.input_prices)
     goals.enforce(job.constraints, metrics, plan)
     report = observe(job, request, plan, job.seconds)

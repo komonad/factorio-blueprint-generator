@@ -1,7 +1,7 @@
 """A two-axis direct-insertion tree around a four-tile producer."""
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, MACH, REC, crafts
+from fbg.planning.model import FLUIDS, MACH, REC
 from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_points
 
 
@@ -36,9 +36,9 @@ def build(p, cfg, item, rates, form):
 
     def unit(k, x, y, d, demand):
         building = p.building(k)
-        if crafts(k, cfg.towers, building) < demand * (1 + cfg.reserve):
+        if p.capacity(k, cfg.towers) < demand * (1 + cfg.reserve):
             raise Infeasible("island capacity")
-        m = b.machine(x, y, k, d, building)
+        m = b.machine(x, y, k, d, building, plan=p)
         for fluid, (dx, dy), _ in ports(k, building, d):
             c.pipe(fluid, x + dx, y + dy)
         c.needs.append((k, demand, [m]))

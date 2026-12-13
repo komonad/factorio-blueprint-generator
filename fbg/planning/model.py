@@ -18,6 +18,7 @@ REC = DEFAULT.recipes
 MACH = DEFAULT.machines
 FLUIDS = DEFAULT.fluids
 BELT_CAPACITY = DEFAULT.belt_capacity
+belt_rate = DEFAULT.belt_rate
 AM = "assembling-machine-3"
 FOUNDRY = "foundry"
 EM = "electromagnetic-plant"
@@ -38,12 +39,23 @@ def check_machine(recipe, building):
     DEFAULT.check_machine(recipe, building)
 
 
-def yield_factor(recipe, levels, building=None):
-    return DEFAULT.factor(recipe, levels, building or MACHINE[recipe])
+def yield_factor(recipe, levels, building=None, *, prod_slots=None):
+    return DEFAULT.factor(recipe, levels, building or MACHINE[recipe], prod_slots)
 
 
-def crafts(recipe, towers, building=None, speed_slots=None):
-    return DEFAULT.crafts(recipe, towers, building or MACHINE[recipe], speed_slots)
+def crafts(recipe, towers, building=None, speed_slots=None, *, prod_slots=None):
+    return DEFAULT.crafts(recipe, towers, building or MACHINE[recipe], speed_slots, prod_slots=prod_slots)
+
+
+def installed_rate(recipe, towers, entity):
+    """Read the actual loadout even after the production group moves."""
+    if "items" not in entity:
+        return crafts(recipe, towers, entity["name"])
+    counts = {
+        request["id"]["name"]: sum(slot.get("count", 1) for slot in request["items"]["in_inventory"])
+        for request in entity["items"]
+    }
+    return crafts(recipe, towers, entity["name"], counts.get(SPEED, 0), prod_slots=counts.get(PROD, 0))
 
 
 @dataclass
@@ -54,6 +66,7 @@ class Plan:
     raw: tuple | None = None
     game: str = "space-age"
     surface: str = "nauvis"
+    productivity_modules: dict = field(default_factory=dict)
     runs: dict = field(default_factory=lambda: defaultdict(F), init=False)
     inputs: dict = field(default_factory=lambda: defaultdict(F), init=False)
     targets: dict = field(default_factory=dict, init=False)
@@ -73,8 +86,14 @@ class Plan:
     def building(self, r):
         return self.buildings.get(r, self.rules.default[r])
 
+    def modules(self, r):
+        return self.rules.productivity_slots(r, self.building(r), self.productivity_modules.get(r))
+
     def factor(self, r):
-        return self.rules.factor(r, self.levels, self.building(r))
+        return self.rules.factor(r, self.levels, self.building(r), self.modules(r))
+
+    def capacity(self, r, towers):
+        return self.rules.crafts(r, towers, self.building(r), prod_slots=self.modules(r))
 
     def output(self, r, item):
         return product_amount(self.rules.recipes[r], item, self.factor(r))
@@ -184,7 +203,7 @@ class Plan:
 
     def belt_needs(self):
         return {
-            k: math.ceil(q / self.rules.belt_capacity)
+            k: math.ceil(q / self.rules.belt_rate(k))
             for k, q in self.inputs.items()
             if k not in self.rules.fluids and q
         }
@@ -214,7 +233,7 @@ class Plan:
                 row["internal_supply_s"] = {k: float(v) for k, v in producers.items()}
             if item in needs:
                 n = needs[item]
-                capacity = self.rules.belt_capacity
+                capacity = self.rules.belt_rate(item)
                 row.update(
                     belt_capacity=capacity,
                     minimum_belts=n,
@@ -230,9 +249,11 @@ class Plan:
         operations = {}
         for r, rate in sorted(self.runs.items()):
             recipe = self.rules.recipes[r]
-            capacity = self.rules.crafts(r, towers, self.building(r))
+            capacity = self.capacity(r, towers)
             operations[r] = dict(
                 building=self.building(r),
+                productivity_modules=self.modules(r),
+                speed_modules=self.rules.machines[self.building(r)]["slots"] - self.modules(r),
                 crafts_s=float(rate),
                 factor=float(self.factor(r)),
                 minimum_machines=math.ceil(rate / capacity),

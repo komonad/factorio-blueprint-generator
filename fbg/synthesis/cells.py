@@ -11,7 +11,7 @@ from itertools import combinations
 from math import ceil, floor
 
 from fbg.board import BULK, QUALITY, STACK, Board, E, N, S, W, move
-from fbg.planning.model import FLUIDS, MACH, REC, crafts
+from fbg.planning.model import FLUIDS, MACH, REC, RULES, belt_rate, installed_rate
 from fbg.runtime import RESOURCES
 
 
@@ -126,7 +126,7 @@ def arm_data():
         }
 
 
-def hand_candidates(mode, rate, available, cfg, *, mixed=False):
+def hand_candidates(mode, rate, available, cfg, *, mixed=False, loads=()):
     """A hand carrying mixed inputs must be able to release a partial stack."""
     if available < 1:
         raise Infeasible("no exposed tiles")
@@ -137,7 +137,15 @@ def hand_candidates(mode, rate, available, cfg, *, mixed=False):
     choices = []
     for k in kinds:
         speed = arm_data()[k, QUALITY][mode] * use
-        count = max(1, ceil(float(rate) / speed - 1e-12))
+        # A machine inventory cannot contribute more than one item stack per swing.
+        # Weight the extra trips by each ingredient's share of a mixed stream.
+        payload = {STACK: 16, BULK: 12}.get(k, 3)
+        effort = float(rate)
+        for item, amount in loads:
+            limit = RULES["stack_sizes"].get(item, payload)
+            if limit < payload:
+                effort += float(amount) * (payload / limit - 1)
+        count = max(1, ceil(effort / speed - 1e-12))
         if count > available:
             continue
         price = {"inserter": 1, "fast-inserter": 2, BULK: 4, STACK: 9}[k]
@@ -163,8 +171,9 @@ def tracks(flows, raw, limit=104):
             for items, tier, cap in ((pair, "turbo", limit), (rest, "express", limit * 0.75)):
                 if not items:
                     continue
-                full = len(items) == 1 and float(flows[items[0]]) > cap
-                if any(float(flows[k]) > cap * (2 if full else 1) + 1e-9 for k in items):
+                limits = {k: min(cap, belt_rate(k, tier) / 2) for k in items}
+                full = len(items) == 1 and float(flows[items[0]]) > limits[items[0]]
+                if any(float(flows[k]) > limits[k] * (2 if full else 1) + 1e-9 for k in items):
                     break
                 assignment.append(Track(items, tier, full))
             else:
@@ -271,7 +280,7 @@ def beacon_count(b, e):
 
 
 def machines_per_second(b, e, recipe):
-    return crafts(recipe, beacon_count(b, e), e["name"])
+    return installed_rate(recipe, beacon_count(b, e), e)
 
 
 def ports(recipe, building, d, *, all_openings=False):
@@ -292,8 +301,8 @@ def ports(recipe, building, d, *, all_openings=False):
             yield item, move((floor(x), floor(y)), side), side
 
 
-def _arm_row(b, points, travel, rate, mode, cfg, mixed=False, locked=None):
-    kind, quality, num = hand_candidates(mode, rate, len(points), cfg, mixed=mixed)
+def _arm_row(b, points, travel, rate, mode, cfg, mixed=False, locked=None, *, loads=()):
+    kind, quality, num = hand_candidates(mode, rate, len(points), cfg, mixed=mixed, loads=loads)
     if locked:
         kind, quality = locked
     if cfg.flexible and travel in (N, S) and mode in ("feed", "extract") and num < len(points):
@@ -383,14 +392,14 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
             }.get(build, N)
     for cx in centers:
         cy = top + size // 2
-        machines.append(b.machine(cx, cy, r, d, build))
+        machines.append(b.machine(cx, cy, r, d, build, plan=p))
         for fluid, (dx, dy), side in ports(r, build, d):
             c.pipe(fluid, cx + dx, cy + dy)
     children = []
     for side, k in zip((-1, 1), direct):
         recipe = p.recipe(k)
         cx = -4 if side < 0 else size + 3
-        child = b.machine(cx, 2, recipe, E if side < 0 else W, p.building(recipe))
+        child = b.machine(cx, 2, recipe, E if side < 0 else W, p.building(recipe), plan=p)
         needed = amount * REC[r]["inputs"][k]
         children.append((child, recipe, needed / p.output(recipe, k)))
         for fluid, (dx, dy), _ in ports(recipe, child["name"], E if side < 0 else W):
@@ -407,7 +416,7 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
 
     def est(m, recipe):
         if cfg.shared:
-            return crafts(recipe, cfg.towers, m["name"])
+            return p.capacity(recipe, cfg.towers)
         return machines_per_second(b, m, recipe)
 
     safety = 1 + cfg.reserve
@@ -418,9 +427,10 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     edge = (n - 1) * pitch + size - 1
     narrow = cfg.shared and (not direct or (len(groups) == 1 and len(groups[0].items) == 1))
     hand_rates = [sum(flows[k] for k in t.items) / n for t in groups]
+    loads = [tuple((k, flows[k] / n) for k in t.items) for t in groups]
     counts = [
-        hand_candidates("feed", q, size, cfg, mixed=len(t.items) > 1)[-1]
-        for q, t in zip(hand_rates, groups)
+        hand_candidates("feed", q, size, cfg, mixed=len(stream) > 1, loads=stream)[-1]
+        for q, stream in zip(hand_rates, loads)
     ]
     windows = [(i * pitch, i * pitch + size - 1, *counts) for i in range(n)]
     exposed = input_tracks(
@@ -436,12 +446,12 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     )
     for i, cx in enumerate(centers):
         xs = range(i * pitch, i * pitch + size)
-        for t, available, q in zip(groups, exposed, hand_rates):
+        for stream, available, q in zip(loads, exposed, hand_rates):
             pts = [(xx, iy + 1) for xx in prefer_points(set(xs) & available, cx)]
-            _arm_row(b, pts, S, q, "feed", cfg, len(t.items) > 1)
+            _arm_row(b, pts, S, q, "feed", cfg, len(stream) > 1, loads=stream)
         if not output_fluid:
             pts = [(xx, oy - 1) for xx in prefer_points(xs, cx)]
-            _arm_row(b, pts, S, rate / n, "extract", cfg)
+            _arm_row(b, pts, S, rate / n, "extract", cfg, loads=((item, rate / n),))
     if not output_fluid:
         if cfg.shared:
             xs = [x for x, y in b.occ if y == oy - 1 and b.occ[x, y]["name"].endswith("inserter")]
@@ -473,11 +483,7 @@ def row_candidates(p, item, rate, cfg, only=None):
     base = {k: rate * v / p.output(r, item) for k, v in REC[r]["inputs"].items() if k not in FLUIDS}
     nmin = max(
         1,
-        ceil(
-            rate
-            * (1 + cfg.reserve)
-            / (p.output(r, item) * crafts(r, min(10, cfg.towers + 2), p.building(r)))
-        ),
+        ceil(rate * (1 + cfg.reserve) / (p.output(r, item) * p.capacity(r, min(10, cfg.towers + 2)))),
     )
     for direct in chains(p, item, cfg) if only is None else [only]:
         if direct and nmin > 1:
@@ -513,6 +519,10 @@ def cost_cell(c, cfg):
 
 
 def select_row(p, item, rate, cfg):
+    from fbg.synthesis.perimeter import perimeter
+
+    if cfg.feed_mode == "perimeter" and len(REC[p.recipe(item)]["inputs"].keys() - FLUIDS) >= 3:
+        return perimeter(p, item, rate, cfg)
     if cfg.bridge:
         from fbg.synthesis.inline import options
 
@@ -521,5 +531,5 @@ def select_row(p, item, rate, cfg):
             return special
     candidates = list(row_candidates(p, item, rate, cfg))
     if not candidates:
-        raise Infeasible(f"{item} {float(rate):.3f}/s cannot fit a row")
+        return perimeter(p, item, rate, cfg)
     return min(candidates, key=lambda c: cost_cell(c, cfg))

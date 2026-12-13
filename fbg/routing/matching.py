@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from fbg.planning.model import belt_rate
 from fbg.routing.junctions import estimate
 from fbg.synthesis.cells import hand_candidates
 
@@ -93,7 +94,7 @@ def combine_lanes(g, threshold):
     for i, (a, z) in enumerate(g.edges):
         c = g.cells[z.owner]
         predecessors[z.owner].append(a)
-        if c.kind == "row" and not z.full and z.rate <= 120:
+        if c.kind == "row" and not z.full and z.rate * 2 <= belt_rate(z.item):
             groups[c.index, z.pin.x, z.pin.y].append(i)
 
     def origin(t):
@@ -170,11 +171,11 @@ def pair_sources(g, capacity, threshold, *, balanced=()):
     choices = []
     for i, j in combinations(range(len(g.external)), 2):
         a, b = g.external[i], g.external[j]
-        if a.item != b.item or a.rate + b.rate > capacity:
+        if a.item != b.item or a.rate + b.rate > min(capacity, belt_rate(a.item)):
             continue
         # On nearly saturated banks, combining two partial lanes leaves the
         # full-width draws independent of a shared splitter's priority.
-        if a.item in balanced and max(a.rate, b.rate) > 120:
+        if a.item in balanced and max(a.rate, b.rate) * 2 > belt_rate(a.item):
             continue
         x, y = points[i]
         u, v = points[j]
@@ -249,7 +250,7 @@ def bundle(g, threshold):
 
     lanes = {}
     for i, (src, dst) in enumerate(g.edges):
-        if src.rate > 120 or "|" in src.item:
+        if src.rate * 2 > belt_rate(src.item) or "|" in src.item:
             continue
         if any(g.cells[t.owner].kind in ("join", "fork") for t in (src, dst)):
             continue

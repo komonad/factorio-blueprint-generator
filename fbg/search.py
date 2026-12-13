@@ -23,13 +23,16 @@ from fbg.synthesis.cells import Settings
 from fbg.validation.simulation import spec, test
 
 
+class NoLayoutError(RuntimeError):
+    """The search budget ended without a layout meeting all required checks."""
+
+
 def settings(job, i, plan=None):
     """Sample graph decomposition, clearance and placement independently of recipe names."""
-    from fbg.planning.model import crafts
 
     if plan is None:
         plan, _ = job.plan()
-    count = sum(ceil(rate / crafts(k, 8, plan.building(k))) for k, rate in plan.runs.items())
+    count = sum(ceil(rate / plan.capacity(k, 8)) for k, rate in plan.runs.items())
     large = count >= 48
     policy = {
         "underground": "balanced",
@@ -127,12 +130,29 @@ def settings(job, i, plan=None):
             trunk=15,
             restarts=2,
         )
+        contacts = max(
+            (len(plan.rules.recipes[r]["inputs"].keys() - plan.rules.fluids) for r in plan.runs), default=0
+        )
+        if i >= 3 and i % 3 != 0:
+            cfg["hand_use"] = 0.76 if i % 3 == 1 else 0.64
+        crowded = contacts > 4 or (contacts >= 3 and i >= 3)
+        if crowded and i % 3 == 1:
+            cfg["feed_mode"] = "perimeter"
+        if crowded and i % 3:
+            clearance = contacts + (i // 3) % 3
+            floor.update(
+                gap=clearance + 1,
+                aisle=clearance + 2,
+                border=clearance,
+                anneal=max(floor["anneal"], 20000),
+                aspect=1.3 + (i % 2) * 0.4,
+            )
         allocation = dict(
             margin=0.05, price=450, share=0.28, turns=True, polish=35, express=72, lock=True, shorten=2
         )
     if not large and i % 3 == 0 and count <= 12:
         cfg["share_targets"] = True
-        if any(rate > 240 for rate in plan.targets.values()):
+        if any(v > plan.rules.belt_rate(k) for k, v in plan.targets.items()):
             cfg.update(supplement=True, hand_use=0.98, towers=8, reserve=0.015, lane=108)
             allocation["margin"] = 0.02
             floor.update(gap=4, trim=3)
@@ -156,7 +176,7 @@ def settings(job, i, plan=None):
         and 12 <= design.fan_pitch <= 20
         and 0 <= design.towers <= 12
         and design.max_taps >= 1
-        and design.feed_mode in ("forward", "counter", "compact")
+        and design.feed_mode in ("forward", "counter", "compact", "perimeter")
         and type(design.recessed_feeds) is bool
         and design.objective in ("cost", "balanced", "area", "arms", "inputs")
     ):
@@ -220,8 +240,8 @@ def specimen(name, b, g):
     check_edge(b.entities)
     doc = b.blueprint(label(p), desc)
     targets = [
-        (b.sinks[t], p.targets[b.sinks[t]] / ceil(p.targets[b.sinks[t]] / 240))
-        for t in sorted(b.sinks, key=lambda pt: pt[1])
+        (item, p.targets[item] / ceil(p.targets[item] / p.rules.belt_rate(item)))
+        for _, item in sorted(b.sinks.items(), key=lambda entry: entry[0][1])
     ]
     md = spec(name, encode(doc), targets, surface=p.surface)
     md["clean_edges"] = True
@@ -414,7 +434,13 @@ def deliver(folder, md, summary, report=None):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "blueprint.txt").write_text(md["text"], encoding="utf-8")
     write_json(folder / "manifest.json", summary)
-    if report is not None:
+    if report is None:
+        from hashlib import sha256
+
+        payload = {k: md[k] for k in ("surface", "sinks", "pipes", "guards", "meters") if k in md}
+        payload["blueprint_sha256"] = sha256(md["text"].encode()).hexdigest()
+        write_json(folder / "probes.json", payload)
+    else:
         write_json(folder / "validation.json", report)
         if report["cases"][0].get("hands"):
             from fbg.reports.handload import table
@@ -571,7 +597,6 @@ def run(job: Job, out, *, layout_only=False):
             registry = cells(g, retained)
             metrics["buffered_hands"] = sum(len(c["buffers"]) for c in registry)
             attempt.update(status="verified" if report else "unverified", metrics=metrics)
-            accepted.append(attempt)
             detail = dict(
                 candidate=attempt,
                 cells=registry,
@@ -585,6 +610,7 @@ def run(job: Job, out, *, layout_only=False):
             )
             write_json(folder / "replay.json", asdict(frozen))
             write_json(folder / "goals.json", job.goals())
+            accepted.append(attempt)
             print(
                 name,
                 attempt["status"],
@@ -610,7 +636,9 @@ def run(job: Job, out, *, layout_only=False):
             write_json(out / "trials.json", history)
             explore.feedback(attempt)
     if not accepted:
-        raise RuntimeError(f"No qualifying layout after {len(history)} attempts. See {out / 'trials.json'}")
+        raise NoLayoutError(
+            f"No qualifying layout after {len(history)} attempts. See {out / 'trials.json'}"
+        )
     order = list(goals.priorities(job.optimize))
 
     def objective(row):

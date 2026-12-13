@@ -80,7 +80,7 @@ def evaluate(report, settings, specimen):
             target = row["target"]
             minimum[item] = min(*data, minimum.get(item, max(data)))
             maximum[item] = max(*data, maximum.get(item, min(data)))
-            n = failures(data, target, settings.get("strict", False))
+            n = failures(data, target, settings.get("strict", False), item=item)
             if n:
                 defects.append(dict(plot=i + 1, item=item, minimum=min(data), mean=mean(data), failures=n))
                 missing += n

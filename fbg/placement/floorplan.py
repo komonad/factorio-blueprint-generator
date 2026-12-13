@@ -344,7 +344,7 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
     balanced = {
         k
         for k, n in f.inlets.items()
-        if f.balance_ports and (1 + g.cfg.reserve) * g.p.inputs.get(k, 0) > 240 * n
+        if f.balance_ports and (1 + g.cfg.reserve) * g.p.inputs.get(k, 0) > g.p.rules.belt_rate(k) * n
     }
     if f.residual != "off":
         if not f.pivot or f.residual not in ("tight", "all"):
@@ -449,11 +449,16 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
             if item in balanced:
                 # Feed any partial-width group from the nearest outer row.
                 # A full-width middle input then supplies two splitter sides.
-                light = [i for i, t in enumerate(targets) if t.rate <= 120]
+                light = [i for i, t in enumerate(targets) if t.rate <= g.p.rules.belt_rate(item) / 2]
                 if len(light) == 1:
                     i = light[0]
                     targets.insert(0 if i * 2 < len(targets) else len(targets), targets.pop(i))
-            targets, plans = ordered(targets, count, reserve=None if item in balanced else f.inlet_reserve)
+            targets, plans = ordered(
+                targets,
+                count,
+                capacity=g.p.rules.belt_rate(item),
+                reserve=None if item in balanced else f.inlet_reserve,
+            )
             banks_by_item[item] = targets
             options[item] = plans
             for y in range(height - len(targets) + 1):

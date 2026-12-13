@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from fbg.board import belt_tier, move
+from fbg.planning.model import belt_rate
 from fbg.routing.junctions import estimate
 from fbg.routing.peephole import ahead, contacts, sidefeed
 from fbg.synthesis.cells import Pin, Port
@@ -25,7 +26,8 @@ def outlet(cell, t, dual=False, *, mixed=False):
     touched = False
     hands = contacts(b)
     seen = set()
-    capacity = 240 if dual else 120
+    lanes = 1 if dual else 2
+    capacity = belt_rate(t.item) // lanes
     while p not in seen:
         seen.add(p)
         e = b.occ.get(p)
@@ -39,8 +41,7 @@ def outlet(cell, t, dual=False, *, mixed=False):
         name = e["name"]
         if not name.endswith(("transport-belt", "underground-belt")):
             return
-        if name.startswith("express-"):
-            capacity = 180 if dual else 90
+        capacity = min(capacity, belt_rate(t.item, belt_tier(name)) // lanes)
         for _, _, side in hands.get(p, ()):
             if side != 1:
                 return

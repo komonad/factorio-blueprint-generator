@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, FOUNDRY, MACH, REC, crafts
+from fbg.planning.model import FLUIDS, FOUNDRY, MACH, REC
 from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_points
 
 
@@ -72,9 +72,9 @@ def dual(p, item, rates, cfg, shape):
 
     def machine(x, y, recipe, d, load):
         machine = p.building(recipe)
-        if crafts(recipe, cfg.towers, machine) < load * (1 + cfg.reserve):
+        if p.capacity(recipe, cfg.towers) < load * (1 + cfg.reserve):
             raise Infeasible("dual craft capacity")
-        entity = b.machine(x, y, recipe, d, machine)
+        entity = b.machine(x, y, recipe, d, machine, plan=p)
         c.needs.append((recipe, load, [entity]))
         for k, (dx, dy), _ in ports(recipe, machine, d):
             c.pipe(k, x + dx, y + dy)
@@ -212,9 +212,7 @@ def bank(p, group, cfg):
     items = sorted(
         group[0].details["chain"],
         key=lambda k: (
-            -float(
-                REC[r]["inputs"][k] / p.output(p.recipe(k), k) / crafts(p.recipe(k), cfg.towers, FOUNDRY)
-            )
+            -float(REC[r]["inputs"][k] / p.output(p.recipe(k), k) / p.capacity(p.recipe(k), cfg.towers))
         ),
     )
     count = len(group)
@@ -238,14 +236,14 @@ def bank(p, group, cfg):
     )
     for i, load in enumerate(ws):
         x = i * pitch
-        e = b.machine(x + size // 2, cy, r, building=name)
+        e = b.machine(x + size // 2, cy, r, building=name, plan=p)
         c.needs.append((r, load, [e]))
     for j in range(count + 1):
         k = items[j % 2]
         z = p.recipe(k)
         x = left + j * pitch
         side = E if j == 0 else W if j == count else S if j % 2 else N
-        entity = b.machine(x, cy, z, side, FOUNDRY)
+        entity = b.machine(x, cy, z, side, FOUNDRY, plan=p)
         for fluid, (dx, dy), _ in ports(z, FOUNDRY, side):
             c.pipe(fluid, x + dx, cy + dy)
         work = 0
@@ -256,7 +254,7 @@ def bank(p, group, cfg):
                 work += amount / p.output(z, k)
                 ys = prefer_points(range(top, bottom + 1), cy)
                 _arm_row(b, [(x + (3 if d == E else -3), y) for y in ys], d, amount, "direct", cfg)
-        if work * (1 + cfg.reserve) > crafts(z, cfg.towers, FOUNDRY):
+        if work * (1 + cfg.reserve) > p.capacity(z, cfg.towers):
             raise Infeasible("shared producer load")
         c.needs.append((z, work, [entity]))
     moves = []

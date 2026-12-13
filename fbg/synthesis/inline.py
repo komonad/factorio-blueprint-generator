@@ -4,7 +4,7 @@ from itertools import combinations
 from math import ceil
 
 from fbg.board import E, N, S, W
-from fbg.planning.model import FLUIDS, MACH, REC, crafts
+from fbg.planning.model import FLUIDS, MACH, REC
 from fbg.routing.weave import DORMANT, materialize, schedule
 from fbg.synthesis.cells import (
     Cell,
@@ -37,8 +37,8 @@ def options(plan, item, rate, cfg):
         if MACH[other]["size"] != 3 or not 2 <= len(secondary) <= 4 or set(secondary) & FLUIDS:
             continue
         work = demand * primary[intermediate] / plan.output(z, intermediate)
-        capacity = crafts(z, cfg.bridge, other)
-        n = ceil(max(demand / (2 * crafts(recipe, cfg.bridge, building)), work / capacity) * 1.015)
+        capacity = plan.capacity(z, cfg.bridge)
+        n = ceil(max(demand / (2 * plan.capacity(recipe, cfg.bridge)), work / capacity) * 1.015)
         if n < 1 or work < 0.5 * n * capacity or n > 12:
             continue
         main = {k: demand * v for k, v in primary.items() if k != intermediate}
@@ -125,14 +125,14 @@ def build(plan, cfg, item, rate, recipe, demand, part, z, work, main, feed, n, u
         return [(i, y) for i in prefer_points({x - 1, x, x + 1} & xs, x)]
 
     for x in producers:
-        p = b.machine(x, 1, z, building=plan.building(z))
+        p = b.machine(x, 1, z, building=plan.building(z), plan=plan)
         c.needs.append((z, work / n, [p]))
         _arm_row(b, pads(top[1], x, -1), S, amounts[1], "feed", cfg, len(upper) > 1)
         _arm_row(b, pads(delivery, x, 3), N, amounts[2], "feed", cfg, len(lower) > 1)
         units = []
         for side in (-1, 1):
             v = x + side * 4
-            units.append(b.machine(v, 1, recipe, building=plan.building(recipe)))
+            units.append(b.machine(v, 1, recipe, building=plan.building(recipe), plan=plan))
             _arm_row(b, pads(top[0], v, -1), S, amounts[0], "feed", cfg, True)
             _arm_row(b, pads(collect, v, 3), S, rate / (2 * n), "extract", cfg)
             q = demand * REC[recipe]["inputs"][part] / (2 * n)

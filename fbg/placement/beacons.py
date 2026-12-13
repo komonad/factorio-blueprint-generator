@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from math import ceil, floor
 
 from fbg.placement.poles import DEFAULT
-from fbg.planning.model import MACH, crafts
+from fbg.planning.model import MACH, installed_rate
 
 
 @dataclass
@@ -219,7 +219,7 @@ def mandatory_tiles(groups, coverage, anchors):
 
             def output(n):
                 name = d.recipes[j] if d.recipes else d.recipe
-                return d.share(j) * float(crafts(name, n + d.existing(j), e["name"]))
+                return d.share(j) * float(installed_rate(name, n + d.existing(j), e))
 
             upper = min(len(RULES["beacon"]["profile"]) - d.existing(j), independent_limit(spots))
             base.append(output(upper))
@@ -273,7 +273,7 @@ def capacities(groups, coverage, positions, margin=0):
     for i, d in enumerate(groups):
         towers = [count[i, j] + d.existing(j) for j in range(len(d.machines))]
         work = [
-            d.share(j) * float(crafts(d.recipes[j] if d.recipes else d.recipe, t, e["name"]))
+            d.share(j) * float(installed_rate(d.recipes[j] if d.recipes else d.recipe, t, e))
             for j, (t, e) in enumerate(zip(towers, d.machines))
         ]
         rate = d.total(work)
@@ -303,7 +303,7 @@ def vulnerable(groups, coverage, positions, margin):
                 if k == i:
                     towers[j] -= 1
             work = [
-                d.share(j) * float(crafts(d.recipes[j] if d.recipes else d.recipe, t, e["name"]))
+                d.share(j) * float(installed_rate(d.recipes[j] if d.recipes else d.recipe, t, e))
                 for j, (t, e) in enumerate(zip(towers, d.machines))
             ]
             rate = d.total(work)
@@ -404,13 +404,16 @@ def solve(
         base = 0.0
         limits = []
         for j, m in enumerate(d.machines):
-            name = m["name"]
             incident = incidents[i, j]
             if len(d.machines) == 1:
                 minimum = max(
                     0,
                     next(
-                        (t for t in range(20) if d.share(j) * float(crafts(d.recipe, t, name)) >= target),
+                        (
+                            t
+                            for t in range(20)
+                            if d.share(j) * float(installed_rate(d.recipe, t, m)) >= target
+                        ),
                         20,
                     )
                     - d.existing(j),
@@ -424,7 +427,7 @@ def solve(
                                 (
                                     t
                                     for t in range(21)
-                                    if d.share(j) * float(crafts(d.recipe, t, name)) >= d.rate
+                                    if d.share(j) * float(installed_rate(d.recipe, t, m)) >= d.rate
                                 ),
                                 21,
                             )
@@ -435,12 +438,12 @@ def solve(
                 break
             first = d.existing(j)
             recipe = d.recipes[j] if d.recipes else d.recipe
-            previous = d.share(j) * float(crafts(recipe, first, name))
+            previous = d.share(j) * float(installed_rate(recipe, first, m))
             constant = previous
             pieces = []
             upgrades = []
             for t in range(first + 1, min(20, first + len(incident)) + 1):
-                speed = d.share(j) * float(crafts(recipe, t, name))
+                speed = d.share(j) * float(installed_rate(recipe, t, m))
                 step = var(0)
                 pieces.append((step, previous - speed))
                 upgrades.append((step, 1))

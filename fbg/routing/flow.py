@@ -6,7 +6,7 @@ from itertools import combinations
 from math import floor
 
 from fbg.board import LOAD, belt_tier, move, opposite, tiles
-from fbg.planning.model import MACH, REC, RULES, crafts
+from fbg.planning.model import MACH, REC, belt_rate, installed_rate
 from fbg.routing.peephole import ahead, contacts, fed, ground
 from fbg.synthesis.cells import beacon_count
 
@@ -16,10 +16,8 @@ SOURCE = "supply"
 SINK = "demand"
 
 
-def capacity(e):
-    tier = belt_tier(e["name"])
-    speed = RULES["belts"].get(tier, RULES["belts"]["turbo"])["speed"]
-    return int(speed * 60 * 4 * 4)
+def capacity(e, item=None):
+    return belt_rate(item, belt_tier(e["name"])) / 2
 
 
 def successors(b, p, lane):
@@ -47,12 +45,12 @@ def successors(b, p, lane):
     yield target, lane
 
 
-def network(b, starts):
+def network(b, starts, item=None):
     edges = {}
     todo = deque()
     for p in starts:
         for side in (0, 1):
-            edges[SOURCE, ("in", p, side)] = capacity(b.occ[p])
+            edges[SOURCE, ("in", p, side)] = capacity(b.occ[p], item)
             todo.append((p, side))
     seen = set()
     while todo:
@@ -61,7 +59,7 @@ def network(b, starts):
             continue
         seen.add((p, side))
         e = b.occ[p]
-        limit = capacity(e)
+        limit = capacity(e, item)
         source = ("in", p, side)
         target = ("out", p, side)
         if e["name"].endswith("splitter"):
@@ -104,7 +102,7 @@ def consumers(b, g, item, seen, hands):
             unit = b.occ.get(pt)
             if unit and unit["name"] in MACH:
                 cap = float(
-                    crafts(recipe, beacon_count(b, unit), unit["name"]) * REC[recipe]["inputs"][item]
+                    installed_rate(recipe, beacon_count(b, unit), unit) * REC[recipe]["inputs"][item]
                 )
                 machines[unit["entity_number"]] = Load(recipe, c.index, pt, 0.0, cap, [])
     for p, side in sorted(seen):
@@ -216,7 +214,7 @@ def check(b, g, *, stress=True):
             by_item[e["filters"][0]["name"]].append(next(tiles(e)))
     report = {}
     for item, starts in sorted(by_item.items()):
-        edges, seen = network(b, starts)
+        edges, seen = network(b, starts, item)
         loads = consumers(b, g, item, seen, hands)
         needs = {
             r: float(rate * REC[r]["inputs"][item])
@@ -261,7 +259,7 @@ def check(b, g, *, stress=True):
             group = [a for a in loads if a.cell == i]
             total = sum(t.nominal for t in group)
             # Normalize a side preference to the physical capacity of the busiest lane.
-            bias = min(0.5, max(0.0, 2 * 120 / max(total, 0.01) - 1))
+            bias = min(0.5, max(0.0, belt_rate(item) / max(total, 0.01) - 1))
             if bias <= 0:
                 continue
             v, shortage, where = schedule(edges, loads, bias=bias, fixed=(i,))
@@ -288,7 +286,7 @@ def check(b, g, *, stress=True):
             and 0 < sum(t.nominal for t in group) <= 180
         ]
         coupled = []
-        if rate > 120 * len(starts):
+        if rate > belt_rate(item) / 2 * len(starts):
             for pair in combinations(ids, 2):
                 _, shortage, where = schedule(edges, loads, bias=1 / 3, fixed=pair)
                 if shortage:

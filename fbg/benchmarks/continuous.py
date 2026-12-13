@@ -4,8 +4,10 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+from fbg.planning.model import belt_rate
 from fbg.runtime import write_json
 from fbg.validation.simulation import CONTROL
+from fbg.validation.throughput import failures
 
 
 def capture(lab, specimen, levels, settings, *, start, stop, traces=(), inventory=(), control=CONTROL):
@@ -125,8 +127,6 @@ def read_chunks(path, specimen, settings, start, stop, *, partial=False):
 
 def window(streams, origin, start, stop, *, strict=False):
     """Each second t represents ticks 60(t-1)+1 through 60t inclusive."""
-    from fbg.validation.throughput import failures
-
     if start < origin or start >= stop or not streams:
         raise ValueError("empty capture window")
     left, right = start - origin, stop - origin
@@ -156,11 +156,15 @@ def window(streams, origin, start, stop, *, strict=False):
         row["minimum"] = min(row["minimum"], min(values))
         row["maximum"] = max(row["maximum"], max(values))
         total += len(values)
-        bad = failures(values, target, strict)
+        bad = failures(values, target, strict, item=key)
         row["failures"] += bad
         if not bad:
             continue
-        failed = [t for t, v in enumerate(values, start + 1) if v < target or target == 240 and v != target]
+        failed = [
+            t
+            for t, v in enumerate(values, start + 1)
+            if v < target or target == belt_rate(key) and v != target
+        ]
         row["missing"] += sum(max(target - v, 0) for v in values)
         row["excess"] += sum(max(v - target, 0) for v in values)
         if failed:
@@ -225,7 +229,10 @@ def verify_window(q, settings, targets, start, seconds):
             raise ValueError(f"inconsistent totals for {name}")
         if not item["failures"] and (
             item["total"] + 1e-8 < seconds * copies * sum(rates)
-            or (min(rates) == max(rates) == 240 and (item["minimum"] != 240 or item["maximum"] != 240))
+            or (
+                min(rates) == max(rates) == belt_rate(name)
+                and (item["minimum"] != rates[0] or item["maximum"] != rates[0])
+            )
             or (settings.get("strict") and item["minimum"] < min(rates))
         ):
             raise ValueError(f"inconsistent throughput for {name}")

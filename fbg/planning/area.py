@@ -29,7 +29,7 @@ def capacity_bound(plan, grid, connected):
         ends = sum(bool(set(rules.recipes[name][k]) - rules.fluids) for k in ("inputs", "outputs"))
         choices = []
         for towers in range(maximum + 1):
-            work = rules.crafts(name, towers, building)
+            work = plan.capacity(name, towers)
             tiles = size * size + Fraction(9 * towers, 12) + Fraction(ends, 2)
             choices.append((tiles * rate / work, towers))
         value, count = min(choices)
@@ -40,7 +40,7 @@ def capacity_bound(plan, grid, connected):
     sources = sum(plan.belt_needs().values()) + sum(
         k in rules.fluids and v > 0 for k, v in plan.inputs.items()
     )
-    sinks = sum(ceil(v / rules.belt_capacity) for v in plan.targets.values())
+    sinks = sum(ceil(v / rules.belt_rate(k)) for k, v in plan.targets.items())
     low = max(sources, sinks, 1)
     core = ceil(production) + grid.size**2 + sinks
     best = None

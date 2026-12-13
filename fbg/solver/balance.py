@@ -7,7 +7,7 @@ from math import floor
 from fbg.board import tiles
 from fbg.placement.beacons import demands, zone
 from fbg.placement.regularity import centers, influence
-from fbg.planning.model import crafts
+from fbg.planning.model import installed_rate
 
 
 def mobilize(b, p, links, power):
@@ -53,7 +53,7 @@ def trim(b, g, recipe, power, *, exclude=(), limit=12):
             k = m["entity_number"]
             count = d.existing(j) - removed[k] - int(k in lose)
             name = d.recipes[j] if d.recipes else d.recipe
-            work.append(d.share(j) * float(crafts(name, count, m["name"])))
+            work.append(d.share(j) * float(installed_rate(name, count, m)))
         return d.total(work)
 
     trials = []

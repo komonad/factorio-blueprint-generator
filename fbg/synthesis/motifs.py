@@ -7,7 +7,7 @@ from fbg.planning.model import REC
 # A replay records only decisions that differ from the graph-wide policy.
 OPTIONS = {
     "recessed_feeds": (False, True),
-    "feed_mode": ("forward", "compact", "counter"),
+    "feed_mode": ("forward", "compact", "counter", "perimeter"),
     "islands": (False, True),
     "star": (False, True),
     "fold": (False, True),
@@ -23,6 +23,7 @@ OPTIONS = {
     "bulk_outlets": (2, 3, 4, 5, 6),
     "bridge": (0, 8),
     "towers": tuple(range(2, 13)),
+    "hand_use": (0.76, 0.64),
     "max_taps": (1, 2, 3, 4),
 }
 
@@ -70,7 +71,7 @@ def alternatives(g, c):
     base = g.cfg
     cfg = policy(base, item)
     op = kind(c)
-    if c.kind == "row" and len(c.details.get("tracks", ())) >= 2:
+    if op == "perimeter" or (c.kind == "row" and len(c.details.get("tracks", ())) >= 2):
         for mode in OPTIONS["feed_mode"]:
             if mode != cfg.feed_mode:
                 yield alter(base, item, feed_mode=mode)

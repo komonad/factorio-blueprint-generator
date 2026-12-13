@@ -7,7 +7,7 @@ from fractions import Fraction as F
 from math import ceil
 
 from fbg.board import E, N, S, move, opposite
-from fbg.planning.model import FLUIDS, MACH, REC, Plan, crafts
+from fbg.planning.model import FLUIDS, MACH, REC, Plan
 from fbg.synthesis.cells import (
     Cell,
     Infeasible,
@@ -63,7 +63,7 @@ def chemistry(p, r, count, cfg):
     c = Cell("fluid")
     c.details = dict(recipe=r, rate=float(count))
     b = c.board
-    e = b.machine(0, 0, r, building=name)
+    e = b.machine(0, 0, r, building=name, plan=p)
     offset = size // 2 + 3
     if not cfg.shared:
         for side in (-1, 1):
@@ -75,7 +75,7 @@ def chemistry(p, r, count, cfg):
             b.add("overflow-valve", *pt, opposite(d))
             pt = move(pt, d)
         c.pipe(mat, *pt)
-    c.details["capacity"] = float(crafts(r, cfg.towers if cfg.shared else beacon_count(b, e), name))
+    c.details["capacity"] = float(p.capacity(r, cfg.towers if cfg.shared else beacon_count(b, e)))
     c.needs.append((r, count, [e]))
     return c
 
@@ -161,7 +161,7 @@ class Graph:
                 return False
             r, part, cast, extra = shape
             z = self.p.recipe(part)
-            cap = crafts(z, 7, self.p.building(z)) * self.p.output(z, part)
+            cap = self.p.capacity(z, 7) * self.p.output(z, part)
             maximum = (3 if cast else 4) * cap / REC[r]["inputs"][part]
             if cast:
                 maximum = min(maximum, F(110) / REC[r]["inputs"][cast])
@@ -191,7 +191,8 @@ class Graph:
 
     def _partition(self, t, root=False):
         q = t.rate
-        if not t.full and (q <= self.cfg.lane or (root and q <= 120)) and self._row(t.item, q):
+        limit = self.p.rules.belt_rate(t.item) / 2
+        if not t.full and q <= (limit if root else min(limit, self.cfg.lane)) and self._row(t.item, q):
             return [t]
         if q < F(1, 1024):
             raise Infeasible(f"cannot subdivide {t}")
@@ -206,12 +207,13 @@ class Graph:
 
             if form(self.p, item, self.cfg):
                 return [(t.rate, [t]) for t in ports]
+        limit = min(self.cfg.lane, self.p.rules.belt_rate(item) / 2)
         bins = []
         for t in sorted(ports, key=lambda t: -t.rate):
             chosen = None
             best = -1
             for i, (total, ts) in enumerate(bins):
-                if total > best and len(ts) < self.cfg.max_taps and total + t.rate <= self.cfg.lane:
+                if total > best and len(ts) < self.cfg.max_taps and total + t.rate <= limit:
                     if item in self.p.raw or self._row(item, total + t.rate):
                         chosen = i
                         best = total
@@ -230,7 +232,8 @@ class Graph:
         for item, qty in p.targets.items():
             if item in FLUIDS:
                 raise ValueError("final output requires an item")
-            count = ceil(qty / 240)
+            capacity = p.rules.belt_rate(item)
+            count = ceil(qty / capacity)
             for _ in range(count):
                 rate = qty / count
                 local = policy(cfg, item)
@@ -254,7 +257,7 @@ class Graph:
                         goal = self.add(merge(item, [rate], True), False)
                         self.connect(block.outputs[0], goal.inputs[0])
                         continue
-                lanes = ceil(rate / 120)
+                lanes = ceil(2 * rate / capacity)
                 self.add(merge(item, [rate / lanes] * lanes, True))
         for recipe, rate in p.runs.items():
             outputs = REC[recipe]["outputs"]

@@ -9,7 +9,9 @@ script.on_event(defines.events.on_tick,function(e)
   surface.force_generate_chunk_requests()
   local sockets={}
   for _,task in ipairs(cfg) do
+    for name,value in pairs(task.properties) do surface.set_property(name,value) end
     local m=assert(surface.create_entity{name=task.name,position={0,0},recipe=task.recipe,force=f})
+    assert(m.get_recipe() and m.get_recipe().name==task.recipe,task.name.." cannot bind "..task.recipe)
     local groups={}
     for j=1,m.fluids_count do
       local pos={}

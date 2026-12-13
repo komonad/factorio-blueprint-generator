@@ -150,7 +150,7 @@ def networks(demand, count, *, reverse=False):
     return sorted(plans, key=score)
 
 
-def ordered(targets, count, *, reserve=None):
+def ordered(targets, count, *, reserve=None, capacity=CAPACITY):
     """Choose a feasible order with few inversions relative to destination y.
 
     Rows outside the contiguous intake interval receive everything through
@@ -159,7 +159,8 @@ def ordered(targets, count, *, reserve=None):
     from itertools import combinations
 
     n = len(targets)
-    rates = [t.rate for t in targets]
+    # The splitter search uses full stack equivalents on all internal edges.
+    rates = [t.rate * CAPACITY / capacity for t in targets]
     plans = networks(rates, count)
     if reserve is not None and n > count:
         indices, chosen = compact(tuple(rates), count, reserve)
@@ -273,8 +274,11 @@ def fits(board, start, plan):
 
 
 def place(board, item, start, demand, count, *, reverse=False, options=None):
+    from fbg.planning.model import belt_rate
     from fbg.routing.router import RoutingError
 
+    scale = Fraction(CAPACITY, belt_rate(item))
+    demand = [v * scale for v in demand]
     plans = options if options is not None else networks(demand, count, reverse=reverse)
     for plan in plans:
         if not fits(board, start, plan):
@@ -300,8 +304,8 @@ def place(board, item, start, demand, count, *, reverse=False, options=None):
             origin_y=start,
             count=plan.count,
             columns=plan.columns,
-            demand_s=list(map(float, demand)),
-            net_transfers_s=list(map(float, plan.transfers)),
+            demand_s=[float(v / scale) for v in demand],
+            net_transfers_s=[float(v / scale) for v in plan.transfers],
         )
         return [Pin(x, start + i) for i, x in enumerate(rows)]
     raise RoutingError(f"no inlet network for {item}: {count} sources to {len(demand)} rows")
