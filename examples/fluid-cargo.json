@@ -1,0 +1,10 @@
+{
+  "byproducts": true,
+  "sites": {
+    "vulcanus": {"raw": ["sulfuric-acid", "steel-plate"]},
+    "fulgora": {"per_min": {"sulfuric-acid": 30000}}
+  },
+  "routes": [
+    {"from": "vulcanus", "to": "fulgora", "travel_s": 15}
+  ]
+}

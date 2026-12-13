@@ -10,7 +10,14 @@ from unittest.mock import patch
 from fbg.cli import main
 from fbg.config import Job
 from fbg.planning.network import payload, solve
-from fbg.validation.transfers import assess, check_inventory, contracts, receiving_flows, sample_duration
+from fbg.validation.transfers import (
+    account_transfers,
+    assess,
+    check_inventory,
+    contracts,
+    receiving_flows,
+    sample_duration,
+)
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -39,6 +46,91 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(p.surface, k)
             self.assertEqual(p.summary()["operations"], s["production"]["operations"])
             self.assertFalse(s["layout_limitations"])
+
+    def test_barrel_shipments_include_empty_containers_and_hidden_counters(self):
+        plan = solve(example("fluid-cargo"))
+        routes, issues = contracts(plan)
+        self.assertFalse(issues)
+        (route,) = routes
+        item = "sulfuric-acid-barrel"
+        self.assertEqual((route["item"], route["batch"], route["delay"]), (item, 100, 900))
+        self.assertEqual(plan["launches_per_min"], 6)
+        self.assertEqual(plan["sites"]["fulgora"]["production"]["surplus_s"], {"barrel": 10})
+        for site in plan["sites"].values():
+            self.assertFalse(site["layout_limitations"])
+        src, dest = "vulcanus/" + item, "fulgora/" + item
+
+        def snapshot(count):
+            return dict(
+                sources={src: dict(withdrawn=count, waiting=0, produced=0)},
+                destinations={dest: dict(inserted=count, waiting=0, stored=0, used=0, produced=0)},
+                shipments=[
+                    dict(
+                        origin="vulcanus",
+                        destination="fulgora",
+                        item=item,
+                        batch=100,
+                        flight_limit=3,
+                        departures=count // 100,
+                        arrivals=count // 100,
+                        dispatched=count,
+                        arrived=count,
+                        in_transit=0,
+                        first_departure=120,
+                        first_arrival=1020,
+                    )
+                ],
+            )
+
+        cases = [
+            dict(id=name, errors=[], machines=[dict(recipe=recipe, lifetime=1400, crafts=1000)])
+            for name, recipe in [("vulcanus", item), ("fulgora", "empty-" + item)]
+        ]
+        cases[1].update(
+            outputs=[
+                dict(
+                    name=name,
+                    target=q,
+                    passed=True,
+                    total=100 * q,
+                    produced=100 * q,
+                    rate=q,
+                    series=[0] + [0, 2 * q] * 50,
+                )
+                for name, q in [("sulfuric-acid", 500), ("barrel", 10)]
+            ],
+            flows={name: dict(produced=0, used=0) for name in (item, "sulfuric-acid", "barrel")},
+        )
+        report = dict(
+            cases=cases,
+            cargo=dict(initial=snapshot(400), final=snapshot(1400)),
+            warmup=1,
+            seconds=100,
+            contracts=routes,
+        )
+        with self.assertRaisesRegex(ValueError, "cargo exceeds"):
+            check_inventory(report["cargo"]["initial"])
+        account_transfers(report)
+        account_transfers(report)
+        self.assertEqual(report["cargo"]["initial"]["sources"][src]["produced"], 400)
+        dest_port = report["cargo"]["final"]["destinations"][dest]
+        self.assertEqual((dest_port["reported_used"], dest_port["used"]), (0, 1400))
+        result = assess(plan, report)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(
+            {r["item"]: r["produced"] for r in result["outputs"]}, {"barrel": 1000, "sulfuric-acid": 50000}
+        )
+        for output in result["outputs"]:
+            self.assertEqual(output["longest_zero_s"], 1)
+            self.assertEqual(output["short_seconds"], 50)
+            self.assertEqual(output["buffer_units"], output["target_s"])
+        with self.assertRaisesRegex(ValueError, "terminal samples"):
+            assess(plan, report | {"warmup": 2})
+        cases[1]["outputs"][-1]["passed"] = False
+        self.assertEqual(assess(plan, report)["status"], "failed")
+        cases[1]["outputs"].pop()
+        with self.assertRaisesRegex(ValueError, "outlet target"):
+            assess(plan, report)
 
     def test_automatic_freight_matches_the_known_payload_optimum(self):
         data = example("network")

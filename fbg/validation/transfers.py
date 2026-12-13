@@ -9,7 +9,9 @@ from math import ceil, lcm
 from fbg.config import Job
 from fbg.planning.catalog import catalog
 from fbg.runtime import write_json
-from fbg.validation.simulation import replay, test
+from fbg.validation.simulation import replay, set_environment, test
+from fbg.validation.throughput import continuity
+from fbg.validation.utilization import unreported
 
 
 def contracts(network):
@@ -27,6 +29,7 @@ def contracts(network):
             or dst["job"] is None
             or k not in src["production"]["targets"]
             or k in src["demand_s"]
+            or k in src["production"].get("surplus_s", {})
             or k in src["imports_s"]
             or k not in dst["production"]["inputs"]
             or k in dst["purchased_s"]
@@ -59,10 +62,31 @@ def sample_duration(network, default):
         periods.append((F(60 * batch) / F(r["exact_per_min"])).numerator)
     for site in network["sites"].values():
         for k, q in site["demand_s"].items():
+            if k in catalog().fluids:
+                continue
             stack = min(catalog().max_stack, catalog().data["stack_sizes"].get(k, 16))
             periods.append((stack / F(str(q))).numerator)
     interval = lcm(*periods)
     return interval * ceil(default / interval) if interval <= default * 2 else default
+
+
+def account_transfers(report):
+    """Restore hidden transfers from fixed, nonproductive crafts at both snapshot boundaries."""
+    before, after = report["cargo"]["initial"], report["cargo"]["final"]
+    cases = {c["id"]: c for c in report["cases"]}
+    for group, fields in (("sources", ("produced",)), ("destinations", ("produced", "used"))):
+        for key, end in after[group].items():
+            surface, item = key.split("/", 1)
+            machines = cases[surface]["machines"]
+            for field in fields:
+                used = field == "used"
+                total = unreported(machines, item, consumed=used, lifetime=True)
+                if not total:
+                    continue
+                change = unreported(machines, item, consumed=used)
+                for port, amount in ((before[group][key], total - change), (end, total)):
+                    raw = port.setdefault("reported_" + field, port[field])
+                    port[field] = raw + amount
 
 
 def check_inventory(snapshot):
@@ -121,7 +145,10 @@ def receiving_flows(network, report):
             raise ValueError(f"missing local production counts at {key}")
         observed = {k: end[k] - start[k] for k in ("produced", "used", "inserted")}
         flow = cases[surface]["flows"].get(item, {})
-        if min(observed.values()) < 0 or any(observed[k] != flow.get(k) for k in ("used", "produced")):
+        if min(observed.values()) < 0 or any(
+            end.get("reported_" + k, end[k]) - start.get("reported_" + k, start[k]) != flow.get(k)
+            for k in ("used", "produced")
+        ):
             raise ValueError(f"inconsistent production counters at {key}")
         if not supply.get("internal_supply_s"):
             if end["produced"]:
@@ -205,20 +232,37 @@ def assess(network, report):
         site = network["sites"][case["id"]]
         if case["errors"]:
             passed = False
-        for k, required in site["demand_s"].items():
+        surplus = site["production"].get("surplus_s", {})
+        for k, required in (Counter(site["demand_s"]) + Counter(surplus)).items():
             sinks = [t for t in case["outputs"] if t["name"] == k]
             if abs(sum(t["target"] for t in sinks) - required) > 1e-7:
                 raise ValueError(f"outlet target mismatch at {case['id']} for {k}")
             ok = bool(sinks) and all(t["passed"] for t in sinks)
             passed &= ok
+            produced = case["flows"][k]["produced"]
+            if k in catalog().fluids:
+                produced = sum(t["produced"] for t in sinks)
+            else:
+                produced += unreported(case.get("machines", ()), k)
+            profile = {}
+            if "warmup" in report:
+                sample = [
+                    sum(values)
+                    for values in zip(*(t["series"][report["warmup"] :] for t in sinks), strict=True)
+                ]
+                if len(sample) != report["seconds"]:
+                    raise ValueError(f"missing terminal samples for {k}")
+                profile = continuity(sample, required, k)
             outputs.append(
                 dict(
                     surface=case["id"],
+                    **profile,
                     item=k,
                     target_s=required,
                     passed=ok,
                     total=sum(t["total"] for t in sinks),
-                    produced=case["flows"][k]["produced"],
+                    produced=produced,
+                    **({"surplus_s": surplus[k]} if k in surplus else {}),
                     used=case["flows"][k]["used"],
                     rate_s=sum(t["rate"] for t in sinks),
                 )
@@ -243,6 +287,9 @@ def verify(
     hands=None,
     surface_activity=None,
     native=False,
+    orbit=None,
+    clear_asteroids=False,
+    strict=False,
 ):
     requests, issues = contracts(network)
     if not requests:
@@ -261,7 +308,7 @@ def verify(
         actual = Counter()
         for port in md["sinks"]:
             actual[port["name"]] += port["rate"]
-        expected = site["production"]["targets"]
+        expected = Counter(site["production"]["targets"]) + Counter(site["production"].get("surplus_s", {}))
         if (
             md["surface"] != name
             or prev["levels"] != levels
@@ -269,9 +316,8 @@ def verify(
             or any(abs(actual[k] - v) > 1e-7 for k, v in expected.items())
         ):
             raise ValueError(f"factory does not match the network plan at {name}")
-        if native:
-            md["native"] = True
         cases.append(md)
+    set_environment(cases, native=native, orbit=orbit, clear_asteroids=clear_asteroids)
     defaults = Job()
     warmup = defaults.warmup if warmup is None else warmup
     seconds = sample_duration(network, defaults.seconds) if seconds is None else seconds
@@ -285,11 +331,13 @@ def verify(
         surface_activity=bool(surface_activity),
         **({"stall": stall} if stall else {}),
         shipments=requests,
+        strict=strict,
         activity=True,
         quiet=True,
     )
     report["contracts"] = requests
+    account_transfers(report)
     report["linked"] = assess(network, report)
     if out is not None:
         write_json(out, report)
-    return report["linked"] | dict(seconds=seconds, warmup=warmup)
+    return report["linked"] | dict(seconds=seconds, warmup=warmup, strict=strict)

@@ -154,6 +154,21 @@ def parser():
         action="store_true",
         help="build on the actual planet or an orbital platform in the test save",
     )
+    replay.add_argument(
+        "--orbit",
+        metavar="PLANET",
+        help="test a space platform above this planet, implies --native",
+    )
+    replay.add_argument(
+        "--clear-asteroids",
+        action="store_true",
+        help="remove asteroids on test platforms to isolate production, implies --native",
+    )
+    replay.add_argument(
+        "--strict",
+        action="store_true",
+        help="require every sampled second at terminal outlets to meet its target",
+    )
     replay.add_argument("--warmup", type=int)
     replay.add_argument("--seconds", type=int)
     replay.add_argument(
@@ -161,7 +176,7 @@ def parser():
         type=int,
         nargs=2,
         metavar=("START", "END"),
-        help="pause all output loaders between two warmup seconds",
+        help="pause all outlet loaders and drains between two warmup seconds",
     )
     replay.add_argument("--hands", action=argparse.BooleanOptionalAction, default=None)
     replay.add_argument(
@@ -411,6 +426,9 @@ def _verify_network(args, path):
         hands=args.hands,
         surface_activity=args.surface_activity,
         native=args.native,
+        orbit=args.orbit,
+        clear_asteroids=args.clear_asteroids,
+        strict=args.strict or previous.get("strict", False),
     )
     print(json.dumps(linked, ensure_ascii=False, indent=2))
     return 0 if linked["status"] == "verified" else 1
@@ -422,11 +440,10 @@ def _verify(args):
         return _verify_network(args, path)
 
     from fbg.validation.simulation import replay as verification_case
-    from fbg.validation.simulation import test
+    from fbg.validation.simulation import set_environment, test
 
     md, prev = verification_case(args.folder)
-    if args.native:
-        md["native"] = True
+    set_environment([md], native=args.native, orbit=args.orbit, clear_asteroids=args.clear_asteroids)
     stall = args.stall or prev.get("stall")
     flags = {"stall": stall} if stall else {}
     flags["activity"] = prev.get("activity", False)
@@ -442,7 +459,7 @@ def _verify(args):
         seconds,
         job=args.job,
         levels=prev["levels"],
-        strict=prev.get("strict", False),
+        strict=args.strict or prev.get("strict", False),
         **flags,
     )
     from fbg.routing.interface import check_banks
@@ -465,7 +482,7 @@ def _verify(args):
                 warmup=warmup,
                 seconds=seconds,
                 levels=prev["levels"],
-                strict=prev.get("strict", False),
+                strict=args.strict or prev.get("strict", False),
             ),
             md,
             report,

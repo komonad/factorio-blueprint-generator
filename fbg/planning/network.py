@@ -294,6 +294,7 @@ def _site_job(plan):
         surface=plan.surface,
         per_min={k: str(60 * v) for k, v in plan.targets.items()},
         raw=tuple(sorted(plan.inputs)),
+        byproducts=bool(plan.surplus),
         levels=plan.levels,
         buildings={r: plan.building(r) for r in plan.runs},
         productivity_modules={r: plan.modules(r) for r in plan.runs},
@@ -308,7 +309,7 @@ def _site_job(plan):
         replay, _ = job.plan()
     except ValueError as exc:
         return None, [str(exc)]
-    if plan.runs != replay.runs or plan.inputs != replay.inputs:
+    if plan.runs != replay.runs or plan.inputs != replay.inputs or plan.surplus != replay.surplus:
         return None, ["local planning did not reproduce the joint recipe rates"]
     return job.goals(), []
 

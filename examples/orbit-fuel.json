@@ -1,0 +1,9 @@
+{
+  "sites": {
+    "vulcanus": {"raw": ["coal", "sulfuric-acid"]},
+    "space-platform": {"raw": ["ice"], "per_min": {"thruster-fuel": 36000}}
+  },
+  "routes": [
+    {"from": "vulcanus", "to": "space-platform", "travel_s": 10}
+  ]
+}
