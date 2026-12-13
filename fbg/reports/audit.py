@@ -91,6 +91,7 @@ def audited(folder):
         specimen = spec(
             p.name, text, [(t["name"], t["target"]) for t in case["outputs"]], surface=job.surface
         )
+        specimen["guards"] = case.get("buffer_assignments", [])
         verify(job, report.get("replicas"), specimen, checksum)
     b = restore(text)
     from fbg.board import check_quality
@@ -115,11 +116,11 @@ def audited(folder):
     banks = check_banks(case["inputs"])
     if len(case["outputs"]) != len(b.sinks):
         raise ValueError("wrong number of sinks")
+    from fbg.validation.throughput import buffer_failures
+
     guards = case.get("buffer_checks", [])
     switches = sum(bool(m.get("set_recipe")) for m in case["machines"])
-    if len(guards) != len(case.get("buffer_assignments", [])) or any(
-        g["shortage_ticks"] or g["ticks"] != 60 * seconds for g in guards
-    ):
+    if buffer_failures(case.get("buffer_assignments", []), guards, seconds):
         raise ValueError("missing or starved buffer")
     if switches and not guards:
         raise ValueError("unguarded recipe switching")

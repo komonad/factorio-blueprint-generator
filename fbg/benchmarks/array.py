@@ -14,7 +14,7 @@ from fbg.board import decode
 from fbg.routing.interface import check_edge
 from fbg.runtime import Lab, digest, write_json
 from fbg.validation.simulation import CONTROL, spec
-from fbg.validation.throughput import failures
+from fbg.validation.throughput import buffer_failures, failures
 
 
 def load(folder):
@@ -29,6 +29,7 @@ def load(folder):
     targets = [(o["name"], o["target"]) for o in c["outputs"]]
     data = spec(p.name, text, targets, surface=c.get("surface", "nauvis"))
     data["clean_edges"] = True
+    data["guards"] = c.get("buffer_assignments", [])
     return data, signature, verified["levels"], sorted(targets)
 
 
@@ -63,6 +64,7 @@ def evaluate(report, settings, specimen):
     positions = set()
     missing = 0
     defects = []
+    guard_errors = []
     minimum = {}
     maximum = {}
     total = 0
@@ -73,6 +75,8 @@ def evaluate(report, settings, specimen):
             from fbg.placement.heating import verify_record
 
             verify_record(specimen["surface"], specimen["heating"], p.get("heating"), sample_count)
+        for fault in buffer_failures(specimen.get("guards", []), p.get("buffer_checks", []), sample_count):
+            guard_errors.append(dict(plot=i + 1, **fault))
         positions.add((p["x"], p["y"]))
         if Counter((o["item"], o["target"]) for o in p["outputs"]) != targets:
             raise ValueError("missing array outlet")
@@ -91,7 +95,7 @@ def evaluate(report, settings, specimen):
             total += len(data)
     if len(positions) != count:
         raise ValueError("duplicate plot coordinates")
-    return dict(
+    summary = dict(
         copies=count,
         outputs=count * sum(targets.values()),
         samples=total,
@@ -99,8 +103,11 @@ def evaluate(report, settings, specimen):
         minimum=minimum,
         maximum=maximum,
         defects=defects,
-        passed=missing == 0,
+        passed=missing == 0 and not guard_errors,
     )
+    if specimen and specimen.get("guards"):
+        summary.update(guarded_consumers=count * len(specimen["guards"]), buffer_defects=guard_errors)
+    return summary
 
 
 def sample(lab, settings, levels, warmup, specimen, profile=False):
@@ -223,7 +230,14 @@ def compare(
             r = sample(lab, settings, research, warmup, cases[name], profile)
             if not r["validation"]["passed"]:
                 write_json(lab.root / (name + "-incomplete.json"), r)
-                print(name, "output deficits", r["validation"]["failures"], flush=True)
+                print(
+                    name,
+                    "output deficits",
+                    r["validation"]["failures"],
+                    "buffer faults",
+                    len(r["validation"].get("buffer_defects", ())),
+                    flush=True,
+                )
             report["runs"].append(dict(name=name, block=block, **r))
             print(
                 name,
@@ -271,7 +285,7 @@ def summarize(report):
                 q["copies"] != copies
                 or q["samples"] != samples
                 or q["outputs"] != copies * len(report["targets"])
-                or q["passed"] != (q["failures"] == 0)
+                or q["passed"] != (q["failures"] == 0 and not q.get("buffer_defects"))
                 or q["failures"] != sum(d["failures"] for d in q["defects"])
                 or len(r["windows"]) != cfg["rounds"]
             ):
@@ -284,7 +298,9 @@ def summarize(report):
             passed=all(q["passed"] for q in quality),
             failures=sum(q["failures"] for q in quality),
             samples=sum(q["samples"] for q in quality),
-            failed_copies=len({d["plot"] for q in quality for d in q["defects"]}),
+            failed_copies=len(
+                {d["plot"] for q in quality for d in (*q["defects"], *q.get("buffer_defects", ()))}
+            ),
             tick_us=median(r["timing"]["wholeUpdate"]["mean_us"] for r in records),
             minimum_us=min(windows),
             maximum_us=max(windows),

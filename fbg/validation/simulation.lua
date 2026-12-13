@@ -212,9 +212,11 @@ local function commission(i,spec)
     end
     assert(machine,"missing buffer consumer")
     local report={recipe=machine.get_recipe().name,consumer=g.consumer,minimum={},maximum={},
-                  empty_ticks={},lack_ticks={},shortage_ticks=0,ticks=0}
+                  empty_ticks={},lack_ticks={},missing={},shortage_ticks=0,ticks=0}
     local need={}
-    for _,it in pairs(machine.get_recipe().ingredients) do need[it.name]=it.amount end
+    for _,it in pairs(machine.get_recipe().ingredients) do
+      if it.type=="item" then need[it.name]=it.amount end
+    end
     for _,k in ipairs(g.items) do
       report.minimum[k]=1e9
       report.maximum[k]=0
@@ -364,16 +366,19 @@ local function stocks(c)
     local r=pair.report
     r.ticks=r.ticks+1
     local starved=(pair.machine.status==defines.entity_status.item_ingredient_shortage)
-    if starved then r.shortage_ticks=r.shortage_ticks+1 end
+    if starved then
+      r.shortage_ticks=r.shortage_ticks+1
+      for k,n in pairs(pair.need) do
+        if pair.input.get_item_count(k)<n then r.missing[k]=(r.missing[k] or 0)+1 end
+      end
+    end
     for _,k in ipairs(pair.items) do
       local stock=0
       for _,inv in ipairs(pair.bins) do stock=stock+inv.get_item_count(k) end
       if stock<r.minimum[k] then r.minimum[k]=stock end
       if stock>r.maximum[k] then r.maximum[k]=stock end
       if stock==0 then r.empty_ticks[k]=r.empty_ticks[k]+1 end
-      if starved and pair.input.get_item_count(k)<pair.need[k] then
-        r.lack_ticks[k]=r.lack_ticks[k]+1
-      end
+      r.lack_ticks[k]=r.missing[k] or 0
     end
   end
 end
@@ -683,6 +688,7 @@ local function array_tick(tick)
     for _,c in ipairs(contexts) do
       measure(c,offset)
       if a.diagnose then track(c) elseif c.heating then check_heat(c) end
+      if #c.guards>0 then stocks(c) end
     end
   end
   if elapsed==a.rounds*period+a.check then
@@ -691,6 +697,10 @@ local function array_tick(tick)
       local plot={errors=c.errors,heating=c.heating,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
       for _,sink in ipairs(c.sinks) do
         plot.outputs[#plot.outputs+1]={item=sink.name,target=sink.target,samples=sink.series}
+      end
+      if #c.guards>0 then
+        plot.buffer_checks={}
+        for j,pair in ipairs(c.guards) do plot.buffer_checks[j]=pair.report end
       end
       if a.diagnose then
         plot.machines={}

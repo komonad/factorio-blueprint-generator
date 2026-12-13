@@ -185,7 +185,7 @@ def trace(g, case, seconds):
     return dict(outlets=problems, shortages=roots)
 
 
-def plots(g, report, reference, *, strict=False):
+def plots(g, report, reference, *, strict=False, failed=None):
     """Relate full-window production counts to sampled machine states for failed copies."""
     from statistics import mean
 
@@ -194,6 +194,8 @@ def plots(g, report, reference, *, strict=False):
     locations = {location(m["position"]): m for m in reference["machines"]}
     seconds = report["elapsed"] / 60
     for index, plot in enumerate(report["plots"], 1):
+        if failed is not None and index not in failed:
+            continue
         outputs = [
             dict(
                 name=t["item"],
@@ -204,7 +206,7 @@ def plots(g, report, reference, *, strict=False):
             )
             for t in plot["outputs"]
         ]
-        if all(v["passed"] for v in outputs):
+        if failed is None and all(v["passed"] for v in outputs):
             continue
         if not plot.get("machines"):
             raise ValueError("missing diagnostic machine states")
@@ -223,7 +225,7 @@ def plots(g, report, reference, *, strict=False):
                 entry["lacking"] = dict(ingredient_waits(entry, entry["recipe"]))
                 entry["states"] = {k: v for k, v in entry["states"].items() if k != "no_ingredients"}
             units.append(entry)
-        case = dict(outputs=outputs, machines=units)
+        case = dict(outputs=outputs, machines=units, buffer_checks=plot.get("buffer_checks", []))
         yield (
             dict(
                 plot=index,

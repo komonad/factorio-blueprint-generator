@@ -137,6 +137,55 @@ class ReplicaTests(unittest.TestCase):
         self.assertEqual(failures([4, 8], 6, True), 1)
         self.assertEqual(failures([4, 4], 6), 1)
 
+    def test_full_outlet_cannot_mask_an_interrupted_consumer(self):
+        guard = dict(consumer=[3.5, 2.5], items=["gear", "steel"])
+        s = dict(
+            width=30,
+            height=10,
+            entities=30,
+            modules=0,
+            sinks=[dict(name="iron-plate", rate=240)],
+            guards=[guard],
+        )
+        cfg = settings(1, s) | {"consecutive_s": 3}
+        zero = dict.fromkeys(guard["items"], 0)
+        row = dict(
+            consumer=guard["consumer"],
+            recipe="consumer",
+            ticks=180,
+            empty_ticks=zero.copy(),
+            lack_ticks=zero.copy(),
+            shortage_ticks=0,
+        )
+        plot = dict(
+            x=0,
+            y=0,
+            entities=30,
+            modules=0,
+            errors=[],
+            buffer_checks=[row],
+            outputs=[dict(item="iron-plate", target=240, samples=[240] * 3)],
+        )
+        proof = dict(plots=[plot], elapsed=180)
+        self.assertTrue(evaluate(proof, cfg, s)["passed"])
+        row.update(shortage_ticks=2, missing={"pipe": 2})
+        result = evaluate(proof, cfg, s)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["failures"], 0)
+        self.assertEqual(result["buffer_defects"][0]["missing"], {"pipe": 2})
+        row.update(shortage_ticks=0, missing={})
+        row["empty_ticks"]["gear"] = 1
+        self.assertFalse(evaluate(proof, cfg, s)["passed"])
+        for bad in (
+            [],
+            [dict(row, ticks=179)],
+            [dict(row, consumer=[2.5, 3.5])],
+            [dict(row, lack_ticks={})],
+            [dict(row, shortage_ticks=-1)],
+        ):
+            with self.subTest(record=bad), self.assertRaises(ValueError):
+                evaluate(dict(proof, plots=[dict(plot, buffer_checks=bad)]), cfg, s)
+
     def test_replica_spacing(self):
         cfg = settings(32, dict(width=181, height=105))
         self.assertEqual((cfg["cols"], cfg["rows"], cfg["dx"], cfg["dy"]), (4, 8, 384, 224))

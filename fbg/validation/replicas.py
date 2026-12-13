@@ -15,9 +15,12 @@ def summary(validation):
     ranges = ", ".join(
         f"{k} {v}..{validation['maximum'][k]}/s" for k, v in sorted(validation["minimum"].items())
     )
+    buffers = ""
+    if n := validation.get("guarded_consumers"):
+        buffers = f", {n} guarded consumers, {len(validation['buffer_defects'])} buffer faults"
     return (
         f"{validation['copies']} copies, {validation['outputs']} outlets, "
-        f"{validation['samples']} samples, {validation['failures']} misses | {ranges}"
+        f"{validation['samples']} samples, {validation['failures']} misses{buffers} | {ranges}"
     )
 
 
@@ -52,10 +55,10 @@ def analyze(g, specimen, case, report, cfg):
     if result["passed"] or g is None:
         return proof, None, None
     bad = {r["plot"] for r in result["defects"]}
+    bad.update(r["plot"] for r in result.get("buffer_defects", ()))
     rows = [
         (info, snapshot)
-        for info, snapshot in plots(g, report, case, strict=cfg.get("strict", False))
-        if info["plot"] in bad
+        for info, snapshot in plots(g, report, case, strict=cfg.get("strict", False), failed=bad)
     ]
     if not rows:
         raise ValueError("replica deficit has no diagnostic snapshot")
