@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "factorio-blueprint-generator"
 version = "0.1.0"
 description = "Plan, synthesize and verify Factorio Space Age production blueprints"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["numpy>=2,<3", "scipy>=1.14,<2", "pillow>=11,<13"]
 
