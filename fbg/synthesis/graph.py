@@ -127,8 +127,9 @@ class Graph:
             if item in visited or item in self.p.raw or item in FLUIDS:
                 return
             visited.add(item)
-            for k in self.p.ingredients(self.p.recipe(item)):
-                process(k)
+            for recipe in self.p.providers[item]:
+                for k in self.p.ingredients(recipe):
+                    process(k)
             order.append(item)
 
         for r in self.p.runs:
@@ -136,13 +137,17 @@ class Graph:
                 process(item)
         return order[::-1]
 
-    def _row(self, item, rate):
-        from copy import deepcopy
+    def _row(self, item, rate, recipe=None):
+        from copy import copy, deepcopy
 
-        key = item, rate, self.cfg
+        key = item, rate, self.cfg, recipe
         if key not in self._memo:
             try:
-                self._memo[key] = select_row(self.p, item, rate, self.cfg)
+                source = self.p
+                if recipe:
+                    source = copy(self.p)
+                    source.providers = self.p.providers | {item: [recipe]}
+                self._memo[key] = select_row(source, item, rate, self.cfg)
             except Infeasible:
                 self._memo[key] = None
         return deepcopy(self._memo[key])
@@ -190,15 +195,12 @@ class Graph:
         self.connect(cell.outputs[0], t)
         return True
 
-    def _partition(self, t, root=False):
+    def _partition(self, t, root=False, lookup=None):
         """Find a feasible row count by bisection before building the join tree."""
+        lookup = lookup or self._row
         item = t.item
         limit = self.p.rules.belt_rate(item) / 2
-        if (
-            not t.full
-            and t.rate <= (limit if root else min(limit, self.cfg.lane))
-            and self._row(item, t.rate)
-        ):
+        if not t.full and t.rate <= (limit if root else min(limit, self.cfg.lane)) and lookup(item, t.rate):
             return [t]
 
         # A full belt divides demand equally between its two lanes.
@@ -206,13 +208,13 @@ class Graph:
         q = t.rate / lanes
         hi = max(1, ceil(q / min(limit, self.cfg.lane)))
         lo = hi - 1
-        while not self._row(item, q / hi):
+        while not lookup(item, q / hi):
             if q / hi < F(1, 1024):
                 raise Infeasible(f"cannot subdivide {t}")
             lo, hi = hi, 2 * hi
         while lo + 1 < hi:
             count = (lo + hi) // 2
-            if self._row(item, q / count):
+            if lookup(item, q / count):
                 hi = count
             else:
                 lo = count
@@ -228,9 +230,10 @@ class Graph:
 
         return divide(t, hi * lanes)
 
-    def _groups(self, ports, item):
+    def _groups(self, ports, item, lookup=None):
+        lookup = lookup or self._row
         # Best-fit decreasing exploits small compatible taps without exceeding the tested row capacity.
-        if self.cfg.individual and self.cfg.shared and self.cfg.pair and item not in self.p.raw:
+        if self.cfg.individual and self.cfg.shared and self.cfg.pair and self.p.single_source(item):
             from fbg.synthesis.sharing import form
 
             if form(self.p, item, self.cfg):
@@ -242,7 +245,7 @@ class Graph:
             best = -1
             for i, (total, ts) in enumerate(bins):
                 if total > best and len(ts) < self.cfg.max_taps and total + t.rate <= limit:
-                    if item in self.p.raw or self._row(item, total + t.rate):
+                    if item in self.p.raw or lookup(item, total + t.rate):
                         chosen = i
                         best = total
             if chosen is None:
@@ -251,6 +254,54 @@ class Graph:
                 bins[chosen][1].append(t)
                 bins[chosen] = (best + t.rate, bins[chosen][1])
         return bins
+
+    def _join_supplies(self, target, first):
+        rates = [first, target.rate - first]
+        junction = self.add(merge(target.item, rates, side_ports=self.cfg.side_ports), False)
+        if not target.full:
+            junction.details["mix"] = True
+        self.connect(junction.outputs[0], target)
+        return junction.inputs
+
+    def _supply_rows(self, item, requests, recipe=None):
+        cfg = self.cfg
+
+        def lookup(name, rate):
+            return self._row(name, rate, recipe)
+
+        ports = []
+        for t in requests:
+            if recipe or not self.cluster(t):
+                ports.extend(self._partition(t, self.cells[t.owner].kind == "goal", lookup))
+        bins = self._groups(ports, item, lookup)
+        if not recipe and cfg.casters and cfg.shared and cfg.direct and cfg.side_ports:
+            from fbg.synthesis.flank import combine
+
+            bins = combine(self, item, bins)
+        if not recipe and cfg.islands:
+            from fbg.synthesis.island import combine
+
+            bins = combine(self, item, bins)
+        if not recipe and cfg.shared and cfg.pair:
+            from fbg.synthesis.sharing import combine
+
+            bins = combine(self, item, bins)
+        for q, targets in bins:
+            row = lookup(item, q)
+            if not row:
+                raise Infeasible(f"unsatisfied {item} at {q}")
+            from fbg.synthesis.branches import distribute, independent
+
+            sections = independent(self, row, targets) if cfg.independent_feeds else None
+            if sections:
+                for group, target in zip(sections, targets, strict=True):
+                    self.add(group)
+                    self.connect(group.outputs[0], target)
+                continue
+            groups = distribute(self, row, targets, cfg.opposed > 1) if cfg.opposed else None
+            self.add(row)
+            for out, group in zip(row.outputs, groups or (targets,), strict=True):
+                self._split_to(out, group)
 
     def lower(self):
         from fbg.synthesis.eligibility import require_layout
@@ -265,7 +316,7 @@ class Graph:
             for _ in range(count):
                 rate = qty / count
                 local = policy(cfg, item)
-                if local.shared and local.direct and local.fold:
+                if local.shared and local.direct and local.fold and p.single_source(item):
                     from fbg.synthesis.clusters import fan, fan_shape
 
                     if fan_shape(p, item):
@@ -307,39 +358,16 @@ class Graph:
                 from fbg.routing.taps import pair_bus
 
                 pair_bus(self, item)
-            ports = []
-            for t in self.pending.pop(item, []):
-                if not self.cluster(t):
-                    ports.extend(self._partition(t, self.cells[t.owner].kind == "goal"))
-            bins = self._groups(ports, item)
-            if cfg.casters and cfg.shared and cfg.direct and cfg.side_ports:
-                from fbg.synthesis.flank import combine
+            requests = self.pending.pop(item, [])
+            providers = p.providers.get(item, ())
+            if len(providers) < 2:
+                self._supply_rows(item, requests)
+                continue
+            from fbg.synthesis.providers import assign
 
-                bins = combine(self, item, bins)
-            if cfg.islands:
-                from fbg.synthesis.island import combine
-
-                bins = combine(self, item, bins)
-            if cfg.shared and cfg.pair:
-                from fbg.synthesis.sharing import combine
-
-                bins = combine(self, item, bins)
-            for q, targets in bins:
-                row = self._row(item, q)
-                if not row:
-                    raise Infeasible(f"unsatisfied {item} at {q}")
-                from fbg.synthesis.branches import distribute, independent
-
-                sections = independent(self, row, targets) if cfg.independent_feeds else None
-                if sections:
-                    for group, target in zip(sections, targets, strict=True):
-                        self.add(group)
-                        self.connect(group.outputs[0], target)
-                    continue
-                groups = distribute(self, row, targets, cfg.opposed > 1) if cfg.opposed else None
-                self.add(row)
-                for out, group in zip(row.outputs, groups or (targets,), strict=True):
-                    self._split_to(out, group)
+            amounts = {r: p.runs[r] * p.output(r, item) for r in providers}
+            for recipe, consumers in assign(requests, amounts, self._join_supplies).items():
+                self._supply_rows(item, consumers, recipe)
         self.cfg = cfg = global_settings
         for item, ports_in in self.pending.items():
             if item not in p.raw:
@@ -384,6 +412,13 @@ class Graph:
             for t in c.inputs:
                 if target[id(t)] != 1:
                     raise ValueError(f"unconnected or multiply-connected consumer {t}")
+        for item, providers in self.p.providers.items():
+            if len(providers) < 2 or item in FLUIDS:
+                continue
+            for recipe in providers:
+                work = sum(q for c in self.cells for r, q, _ in c.needs if r == recipe)
+                if work != self.p.runs[recipe]:
+                    raise ValueError(f"incorrect supply from {recipe} for {item}")
         for k in self.p.raw:
             if k not in FLUIDS:
                 actual = sum(t.rate for t in self.external if t.item == k)

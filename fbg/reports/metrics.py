@@ -52,6 +52,7 @@ UNIT_PRICE = {
     "long-handed-inserter": 1.5,
     "steel-chest": 1.8,
     "decider-combinator": 1.5,
+    "arithmetic-combinator": 1.5,
     "storage-tank": 1,
     "constant-combinator": 1,
     "infinity-chest": 0,
@@ -358,11 +359,15 @@ def observed(case, seconds, p, weights=None):
     drift = {
         k: t["produced"] - t["used"] for k, t in flows.items() if k not in p.inputs and k not in p.targets
     }
+    from fbg.validation.utilization import supply_mix
+
     topology = {}
+    if mix := supply_mix(case, p, seconds):
+        topology["supply_mix"] = mix
     if all("towers" in m for m in case["machines"]):
         from fbg.reports.analytics import measured_towers
 
-        topology = measured_towers(case["machines"], towers)
+        topology.update(measured_towers(case["machines"], towers))
     if case.get("hands"):
         from fbg.reports.handload import summary
 
@@ -469,8 +474,13 @@ def transport_weights(plan, weights=None):
         if k in plan.raw or k in FLUIDS:
             return cost.get(k, 0.1 if k in FLUIDS else 1.0)
         if k not in cost:
-            r = plan.recipe(k)
-            cost[k] = float(sum(unit(name) * n for name, n in REC[r]["inputs"].items()) / plan.output(r, k))
+            sources = plan.providers[k]
+            quantity = sum(plan.runs[r] * plan.output(r, k) for r in sources)
+            total = sum(
+                plan.runs[r] * sum(unit(name) * n for name, n in plan.ingredients(r).items())
+                for r in sources
+            )
+            cost[k] = float(total / quantity)
         return cost[k]
 
     return {k: 1 + 0.38 * log1p(unit(k)) for r in plan.runs for k in REC[r]["outputs"] if k not in FLUIDS}

@@ -61,6 +61,24 @@ class Grid:
     def covers(self, p, xy):
         return all(r - self.lo <= v < r + self.hi for r, v in zip(p, xy, strict=True))
 
+    def vacancies(self, board, *, extra_rows=0):
+        """Free powered tiles between the two interface columns."""
+        from math import floor
+
+        left, top, right, bottom = board.bounds()
+        free = set()
+        for e in board.entities:
+            if e["name"] != self.pole:
+                continue
+            x, y = (floor(e["position"][axis]) for axis in ("x", "y"))
+            free.update(
+                (u, v)
+                for u in range(max(left + 1, x - self.lo), min(right - 1, x + self.hi))
+                for v in range(max(top - extra_rows, y - self.lo), min(bottom + extra_rows, y + self.hi))
+                if (u, v) not in board.occ and (u, v) not in board.reserved
+            )
+        return free
+
     def summary(self):
         return dict(
             pole=self.pole,

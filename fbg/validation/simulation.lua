@@ -241,6 +241,14 @@ local function commission(i,spec)
     t.target=spec.sinks[k].rate
     if t.lines[1].line_length~=1 then fail(c,"meter not straight") end
   end
+  c.regulators={}
+  for _,m in ipairs(spec.regulators or {}) do
+    local p={m.tile[1]+c.dx+.5,m.tile[2]+c.dy+.5}
+    local belt=assert(placed(surface,m.belt,p))
+    local row={tile=m.tile,a=m.item,lanes={0,0},ticks=0,windows=0}
+    c.regulators[#c.regulators+1]=row
+    c.intake[#c.intake+1]={row=row,lines={belt.get_transport_line(1),belt.get_transport_line(2)},last={}}
+  end
   c.guards={}
   for _,g in ipairs(spec.guards or {}) do
     local bins={}
@@ -535,6 +543,10 @@ end
 
 local function track_input(c,first)
   for _,sample in ipairs(c.intake) do
+    if sample.row.ticks then
+      if first then sample.row.windows=sample.row.windows+1
+      else sample.row.ticks=sample.row.ticks+1 end
+    end
     local current={}
     for lane,line in ipairs(sample.lines) do
       for _,item in ipairs(line.get_detailed_contents()) do
@@ -702,6 +714,7 @@ local function finish(c)
   end
   local reach=construction(c)
   return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,environment=c.environment,heating=c.heating,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
+    metered=#c.regulators>0 and c.regulators or nil,
     buffer_checks=buffer_checks,counts=c.counts,inputs=c.sources,outputs=results,arms=#c.arms,direct=c.direct,fluid_segments=networks,
     equipment=c.equipment,module_qualities=module_grades,
     lanes=cfg.activity and c.spec.meters or nil,surface_lanes=c.surface_lanes,snapshots=c.snapshots,
@@ -719,6 +732,7 @@ local function array_tick(tick)
     for _,c in ipairs(contexts) do
       -- Prime stack identities without retaining a partial sample.
       measure(c,0)
+      if #c.regulators>0 then track_input(c,true) end
       for _,sink in ipairs(c.sinks) do sink.series[#sink.series]=nil end
     end
     if elapsed==0 and contexts[1] then
@@ -730,6 +744,7 @@ local function array_tick(tick)
   else
     for _,c in ipairs(contexts) do
       measure(c,offset)
+      if #c.regulators>0 then track_input(c,false) end
       if a.diagnose then track(c) elseif c.heating then check_heat(c) end
       if #c.guards>0 then stocks(c) end
     end
@@ -741,6 +756,7 @@ local function array_tick(tick)
       for _,sink in ipairs(c.sinks) do
         plot.outputs[#plot.outputs+1]={item=sink.name,target=sink.target,samples=sink.series}
       end
+      if #c.regulators>0 then plot.metered=c.regulators end
       if #c.guards>0 then
         plot.buffer_checks={}
         for j,pair in ipairs(c.guards) do plot.buffer_checks[j]=pair.report end
@@ -840,7 +856,7 @@ script.on_event(defines.events.on_tick,function(event)
     if cfg.stall and (event.tick==cfg.stall[1]*60 or event.tick==cfg.stall[2]*60) then
       for _,t in ipairs(c.sinks) do t.e.disabled_by_script=(event.tick==cfg.stall[1]*60) end
     end
-    if cfg.activity and event.tick>=60*cfg.warmup then track_input(c,event.tick==60*cfg.warmup) end
+    if (cfg.activity or #c.regulators>0) and event.tick>=60*cfg.warmup then track_input(c,event.tick==60*cfg.warmup) end
     measure(c,event.tick)
     if event.tick==60*cfg.warmup then inspect(c,true) end
   end

@@ -515,7 +515,7 @@ def chains(p, item, cfg):
         return [()]
     leaves = []
     for k in p.ingredients(r):
-        if k in p.raw:
+        if not p.single_source(k):
             continue
         recipe = p.recipe(k)
         if p.building(recipe) == "foundry" and all(t in FLUIDS for t in p.ingredients(recipe)):

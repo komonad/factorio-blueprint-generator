@@ -50,6 +50,7 @@ def reassign(g, allowance):
         if (
             c.kind == "row"
             and c.details.get("branches")
+            and g.p.single_source(src.item)
             and not c.details.get("switch")
             and "|" not in src.item
         ):

@@ -37,7 +37,7 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(match_pairs(7, []), [])
 
     def test_source_capacity_and_reset(self):
-        p = SimpleNamespace(raw=("stone",), inputs={"stone": 270})
+        p = SimpleNamespace(raw=("stone",), inputs={"stone": 270}, providers={})
         g = Graph(p, Settings())
         for i, rate in enumerate((147, 83, 40)):
             c = Cell("row")

@@ -51,3 +51,35 @@ def buffer_failures(guards, checks, seconds):
                 )
             )
     return faults
+
+
+def meter_failures(specimen, observed, seconds, windows=1):
+    """Check belt arrivals at each pulse gate, independently of machine inventory."""
+    from fbg.solver.metering import BURST
+
+    assigned = specimen.get("regulators", [])
+    checks = observed.get("metered", [])
+    if len(checks) != len(assigned):
+        raise ValueError("missing supply regulator readings")
+    faults = []
+    for gate, row in zip(assigned, checks, strict=True):
+        item = gate["item"]
+        if (
+            row["tile"] != gate["tile"]
+            or row["a"] != item
+            or row["ticks"] != seconds * 60
+            or row["windows"] != windows
+            or len(row["lanes"]) != 2
+            or any(type(n) is not int or n < 0 for n in row["lanes"])
+        ):
+            raise ValueError("inconsistent supply regulator readings")
+        # An observation boundary can cross a credit reset and two ticks of pending pulses.
+        allowance = windows * (BURST + 2 * 2 * 4)
+        amount = sum(row["lanes"])
+        expected = gate["step"] * row["ticks"] / gate["cost"]
+        full = any(t["name"] == item and t["rate"] == belt_rate(item) for t in specimen["sinks"])
+        if amount > expected + allowance or (full and amount < expected - allowance):
+            faults.append(
+                dict(item=item, tile=gate["tile"], expected=expected, observed=amount, allowance=allowance)
+            )
+    return faults

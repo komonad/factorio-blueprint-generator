@@ -38,14 +38,14 @@ def fan_shape(p, item):
     if MACH[p.building(r)]["size"] != 3 or len(stream) != 3 or set(stream) & FLUIDS:
         return
     bridge = max(stream, key=stream.get)
-    if bridge in p.raw or stream[bridge] < 2 * sum(v for k, v in stream.items() if k != bridge):
+    if not p.single_source(bridge) or stream[bridge] < 2 * sum(v for k, v in stream.items() if k != bridge):
         return
     z = p.recipe(bridge)
     ingredients = p.ingredients(z)
     if MACH[p.building(z)]["size"] != 3 or len(ingredients) != 3:
         return
     raw = [k for k in ingredients if k in p.raw and k not in FLUIDS]
-    leaves = [k for k in ingredients if k not in p.raw and k not in FLUIDS]
+    leaves = [k for k in ingredients if p.single_source(k) and k not in FLUIDS]
     if len(raw) != 1 or len(leaves) != 2:
         return
     liquid = set()
@@ -240,7 +240,7 @@ def star_shape(p, item):
         return
     brick = leaf = extra = None
     for k in p.ingredients(r):
-        if k not in p.raw:
+        if p.single_source(k):
             z = p.recipe(k)
             inputs = set(p.ingredients(z))
             if p.building(z) == FURNACE and len(inputs) == 1 and inputs <= set(p.raw):

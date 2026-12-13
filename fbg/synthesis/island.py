@@ -13,11 +13,11 @@ def shape(p, item):
     if len(solids) != 2:
         return
     base, tap = sorted(solids, key=lambda k: -p.ingredients(r)[k])
-    if base in p.raw:
+    if not p.single_source(base):
         return
     z = p.recipe(base)
     leaves = list(p.ingredients(z))
-    if len(leaves) != 2 or any(k in p.raw or k in FLUIDS for k in leaves):
+    if len(leaves) != 2 or any(not p.single_source(k) or k in FLUIDS for k in leaves):
         return
     if MACH[p.building(z)]["size"] != 4:
         return

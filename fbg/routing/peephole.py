@@ -243,6 +243,8 @@ def shorten_outputs(b, g, maximum=2):
     if not b.sinks:
         return 0
     goals = [c for c in g.cells if c.kind == "goal"]
+    if any(c.details.get("settle") for c in goals):
+        maximum = min(maximum, 1)
 
     def shiftable(points, steps):
         x = max(p[0] for p in points)

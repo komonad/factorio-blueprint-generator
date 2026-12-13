@@ -31,6 +31,7 @@ LEGEND = (
     ("电炉", "#aa8997"),
     ("化工炼油", "#9094e3"),
     ("切配方", "#ee94bc"),
+    ("运算器", "#fb86cf"),
     ("插件塔", "#3b5063"),
     ("机器人平台", "#a993ff"),
     ("供电", "#fdc05c"),
@@ -77,7 +78,7 @@ def marks(text, machines=()):
             color = "#ffffff"
         elif name == "steel-chest":
             color = "#f69a68"
-        elif name == "decider-combinator":
+        elif name in ("decider-combinator", "arithmetic-combinator"):
             color = "#fb86cf"
         elif name.endswith("inserter"):
             color = "#f4c25e" if name == "stack-inserter" else "#a1d8b2"
@@ -430,6 +431,20 @@ def viewer(directory):
     )
     left = bp["entities"][0]["position"]["x"] - entities[0][0]
     top = bp["entities"][0]["position"]["y"] - entities[0][1]
+    if observations := case.get("metered"):
+        from fbg.solver.metering import probes as regulators
+
+        summary["regulators"] = [
+            dict(
+                x=t["tile"][0] + 0.5 - left,
+                y=t["tile"][1] + 0.5 - top,
+                item=t["item"],
+                target_s=60 * t["step"] / t["cost"],
+                measured_s=sum(row["lanes"]) / report["seconds"],
+                items=sum(row["lanes"]),
+            )
+            for t, row in zip(regulators(bp), observations, strict=True)
+        ]
     if protection := case.get("lightning"):
         summary["lightning"] = protection
     if heat := case.get("heating"):

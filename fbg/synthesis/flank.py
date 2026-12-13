@@ -22,7 +22,7 @@ def shape(g, item, rate):
         return
     work = rate / p.output(r, item)
     for k in sorted(inputs, key=lambda k: -inputs[k]):
-        if k in p.raw:
+        if not p.single_source(k):
             continue
         recipe = p.recipe(k)
         if p.building(recipe) != FOUNDRY or not set(g.p.ingredients(recipe)) <= FLUIDS:

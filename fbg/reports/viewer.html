@@ -89,6 +89,11 @@ const fluidAt=new Map(pipeMap.map(([x,y,k])=>[at(x,y),k]));
 if(pipeMap.length)id("mode").add(new Option("流体管网","fluids"));
 const ports=new Map(banks.map(([x,y,item])=>[at(x,y),item]));
 const meters=new Map(probes.map(r=>[at(r[0],r[1]),r]));
+const gates=new Map((summary.regulators||[]).map(g=>[at(g.x,g.y),g]));
+if(gates.size)id("mode").querySelector('[value="logic"]').textContent=stops.length?"切配方与限流":"供料限流";
+function gateLabel(g){
+ return display(g.item)+" · 计划 "+Number(g.target_s.toFixed(3))+"/s · 实测 "+Number(g.measured_s.toFixed(3))+"/s";
+}
 const samples=new Map(surface.map(r=>[at(r[0],r[1]),r]));
 const handsByTile=new Map(hands.map(r=>[at(r[0],r[1]),r]));
 const handLabel={direct:"直插",extract:"出料",feed:"上料",buffer:"经缓存"};
@@ -172,7 +177,13 @@ function legend(){
   else text("未验证独立建造覆盖","#ffa272");
   if(robots.length)text("悬停平台查看单站范围 · 绿色建造 · 橙色物流");
  }else if(mode()==="logic"){
-  if(!stops.length){text("无切配方控制器");return}
+  for(const gate of gates.values()){
+   const btn=document.createElement("button");
+   btn.textContent=gateLabel(gate);
+   btn.onclick=()=>{active=-1;filter("",false);legend();fit(gate.x-12,gate.y-8,gate.x+12,gate.y+8)};
+   box.append(btn);
+  }
+  if(!stops.length){text(gates.size?"选择支路查看控制器与计数带":"无切配方控制器");return}
   for(let i=0;i<stops.length;i++){
    const btn=document.createElement("button");
    btn.textContent=(i+1)+" · "+display(stops[i][2]);btn.style.color=i===active?"#92f5c4":"";
@@ -328,7 +339,7 @@ function draw(){
   else if(layer==="construction")focus=n==="roboport";
   else if(layer==="network")focus=isPole(n)||n.includes("accumulator");
   else if(layer==="lanes")focus=meters.has(e);
-  else if(layer==="logic")focus=r==="recipe-switch"||n.includes("chest")||n.includes("combinator")||stops.some(a=>a[0]===x&&a[1]===y);
+  else if(layer==="logic")focus=gates.has(e)||r==="recipe-switch"||n.includes("chest")||n.includes("combinator")||stops.some(a=>a[0]===x&&a[1]===y);
   g.globalAlpha=light?1:!focus?.18:sel&&!matched?.24:1;
   g.fillStyle=fill;
   const inset=z<3?.02:.06;
@@ -362,6 +373,9 @@ function draw(){
  }
  if(layer==="logic"){
   for(const [x,y,u,v,red] of circuits)line(x,y,u,v,red?"#ff7269":"#7be5a0",Math.max(1.7/z,.08));
+  for(const {x,y} of gates.values()){
+   g.strokeStyle="#fff";g.lineWidth=2/z;g.strokeRect(x-.52,y-.52,1.04,1.04)
+  }
   for(const [x,y,recipe,minima,lack,stock,boxes]of stops){
    g.strokeStyle="#fff";g.lineWidth=2/z;
    for(const [i,j]of boxes)g.strokeRect(i-.52,j-.52,1.04,1.04)
@@ -395,6 +409,10 @@ function hit(evt){
    if(s[4]!=null)info.push("工作 "+s[4]+"%");
    if(s[7])info.push(display(s[7][0])+" "+s[7][1]+" /s");
    if(s[6].length)info.push(s[6].map(display).join(" ⇄ ")+" · 切换 "+s[5]+" 次")
+ }
+ if(gates.has(hot)){
+  const gate=gates.get(hot);
+  info.push(gateLabel(gate)+" · 共 "+count(gate.items)+" 件")
  }
  if(fluidAt.has(hot)&&!ports.has(hot))info.push(display(fluidAt.get(hot)));
  if(summary.lightning)info.push("距最近避雷针 "+Math.min(...rods.map(([x,y])=>Math.hypot(a-x,b-y))).toFixed(2)+" 格");

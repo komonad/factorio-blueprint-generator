@@ -161,9 +161,15 @@ class Job:
             raise ValueError("inlets require positive integer limits on external items")
         if type(self.seed) is not int or self.seed < 0 or set(self.input_limits_s) - set(self.raw):
             raise ValueError("invalid seed or external limits")
-        for values in (self.input_prices, self.build_prices, self.input_limits_s):
+        try:
+            limits = [F(str(v)) for v in self.input_limits_s.values()]
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ValueError("invalid external input limit") from exc
+        if any(q < 0 for q in limits):
+            raise ValueError("negative external input limit")
+        for values in (self.input_prices, self.build_prices):
             if any(type(v) not in (int, float) or not isfinite(v) or v < 0 for v in values.values()):
-                raise ValueError("nonnegative, finite prices and limits required")
+                raise ValueError("nonnegative, finite prices required")
         if not isinstance(self.stall, (list, tuple)) or any(type(n) is not int for n in self.stall):
             raise ValueError("stall must be an array of seconds")
         if self.stall and (len(self.stall) != 2 or not 0 < self.stall[0] < self.stall[1] < self.warmup):
@@ -243,7 +249,11 @@ class Job:
             if k not in ("design", "floor", "allocation", "job", "seed", "per_min")
             and v != getattr(defaults, k)
         }
-        if set(self.per_min) == set(PACKS) and len(set(self.per_min.values())) == 1:
+        if (
+            set(self.per_min) == set(PACKS)
+            and len(set(self.per_min.values())) == 1
+            and type(next(iter(self.per_min.values()))) in (int, float)
+        ):
             target = {"spm": next(iter(self.per_min.values()))}
         else:
             target = {"per_min": self.per_min}

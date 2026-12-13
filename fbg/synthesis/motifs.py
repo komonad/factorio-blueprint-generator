@@ -104,7 +104,7 @@ def alternatives(g, c):
             yield alter(base, item, pair=False)
     elif op == "direct":
         yield alter(base, item, direct=False)
-    elif op == "row" and len(g.p.ingredients(g.p.recipe(item))) > 1 and cfg.casters != 3:
+    elif op == "row" and len(g.p.ingredients(c.details["recipe"])) > 1 and cfg.casters != 3:
         yield alter(base, item, casters=3)
     if cfg.towers >= 4 and op not in ("fan", "star", "island"):
         yield alter(base, item, towers=cfg.towers - 2)

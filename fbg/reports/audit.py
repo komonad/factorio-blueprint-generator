@@ -117,7 +117,10 @@ def audited(folder):
     banks = check_banks(case["inputs"])
     if len(case["outputs"]) != len(b.sinks):
         raise ValueError("wrong number of sinks")
-    from fbg.validation.throughput import buffer_failures
+    from fbg.validation.throughput import buffer_failures, meter_failures
+
+    if meter_failures(specimen, case, seconds):
+        raise ValueError("supply regulator missed quota")
 
     guards = case.get("buffer_checks", [])
     switches = sum(bool(m.get("set_recipe")) for m in case["machines"])

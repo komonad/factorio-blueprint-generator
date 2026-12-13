@@ -1,7 +1,7 @@
 """Place powered lightning rods with conservative coverage of all entity centers."""
 
 from collections import Counter
-from math import floor, hypot
+from math import hypot
 
 from fbg.placement.poles import Grid
 
@@ -64,18 +64,8 @@ def _cover(positions, pads, radius):
 def install(board, radius):
     """Prefer unused sites inside the current body. Preserve both exchange columns."""
     power = Grid.detect(board.entities)
-    left, top, right, bottom = board.bounds()
-    pads = set()
-    for e in board.entities:
-        if e["name"] != power.pole:
-            continue
-        x, y = map(floor, center(e))
-        pads.update(
-            (u, v)
-            for u in range(max(left + 1, x - power.lo), min(right - 1, x + power.hi))
-            for v in range(max(top - 1, y - power.lo), min(bottom + 1, y + power.hi))
-            if (u, v) not in board.occ and (u, v) not in board.reserved
-        )
+    _, top, _, bottom = board.bounds()
+    pads = power.vacancies(board, extra_rows=1)
     positions = [center(e) for e in board.entities]
     sites = _cover(positions, {p for p in pads if top <= p[1] < bottom}, radius)
     if sites is None:

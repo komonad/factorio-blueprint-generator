@@ -171,7 +171,7 @@ def coalesce(g):
     from fbg.synthesis.motifs import policy
 
     def enabled(c):
-        return all(policy(g.cfg, t.item).switches for t in c.outputs)
+        return all(g.p.single_source(t.item) and policy(g.cfg, t.item).switches for t in c.outputs)
 
     g.cells = [(multiplex(g.p, c) or c) if enabled(c) else c for c in g.cells]
     candidates = []

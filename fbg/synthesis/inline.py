@@ -29,7 +29,7 @@ def options(plan, item, rate, cfg):
         return
     demand = rate / plan.output(recipe, item)
     for intermediate in primary:
-        if intermediate in plan.raw:
+        if not plan.single_source(intermediate):
             continue
         z = plan.recipe(intermediate)
         secondary = plan.ingredients(z)

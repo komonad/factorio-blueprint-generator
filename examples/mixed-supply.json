@@ -1,0 +1,13 @@
+{
+  "surface": "fulgora",
+  "per_min": {"copper-cable": 14400},
+  "raw": ["copper-plate", "molten-copper"],
+  "planner": "auto",
+  "objective": "inputs",
+  "input_prices": {"molten-copper": 1},
+  "input_limits_s": {"copper-plate": 20},
+  "copies": 4,
+  "strict": true,
+  "warmup": 120,
+  "seconds": 120
+}

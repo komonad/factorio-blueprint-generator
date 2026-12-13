@@ -106,15 +106,17 @@ def real(g, port):
 
 
 def fold_sink(c, width):
-    """End opposite lane feeds on the last tile. A single incoming belt needs a straight exit."""
+    """Reserve a straight belt when upstream merging can change arrival phase."""
     (item,) = c.board.sinks.values()
     c.board = Board()
     if len(c.inputs) == 2:
         for t, d in zip(c.inputs, (S, N), strict=True):
             t.pin = Pin(0, 0, d)
-        c.x = width - 2
-        c.board.belt(0, 0)
-        c.board.sink(1, 0, item)
+        run = 2 if c.details.get("settle") else 1
+        c.x = width - run - 1
+        for x in range(run):
+            c.board.belt(x, 0)
+        c.board.sink(run, 0, item)
     else:
         (t,) = c.inputs
         t.pin = Pin(0, 0, E)
@@ -362,6 +364,10 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
         nodes.extend(pair_sources(g, f.source_capacity, f.source_saving, balanced=balanced))
         if f.through == "full":
             b.tags["cascades"] += cascade(g, b, nodes, width, height, sources=True)
+    for source, target in g.edges:
+        dest = g.cells[target.owner]
+        if dest.kind == "goal" and len(dest.inputs) == 2 and g.cells[source.owner].details.get("mix"):
+            dest.details["settle"] = True
     for c in goals:
         if f.compact_sinks:
             fold_sink(c, width)

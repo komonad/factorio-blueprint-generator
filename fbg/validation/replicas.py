@@ -18,6 +18,8 @@ def summary(validation):
     buffers = ""
     if n := validation.get("guarded_consumers"):
         buffers = f", {n} guarded consumers, {len(validation['buffer_defects'])} buffer faults"
+    if n := validation.get("metered_branches"):
+        buffers += f", {n} metered branches, {len(validation['meter_defects'])} quota faults"
     return (
         f"{validation['copies']} copies, {validation['outputs']} outlets, "
         f"{validation['samples']} samples, {validation['failures']} misses{buffers} | {ranges}"
@@ -56,6 +58,7 @@ def analyze(g, specimen, case, report, cfg):
         return proof, None, None
     bad = {r["plot"] for r in result["defects"]}
     bad.update(r["plot"] for r in result.get("buffer_defects", ()))
+    bad.update(r["plot"] for r in result.get("meter_defects", ()))
     rows = [
         (info, snapshot)
         for info, snapshot in plots(g, report, case, strict=cfg.get("strict", False), failed=bad)

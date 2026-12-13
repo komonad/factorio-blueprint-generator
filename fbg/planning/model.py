@@ -105,6 +105,10 @@ class Plan:
     def output(self, r, item):
         return product_amount(self.rules.recipes[r], item, self.factor(r))
 
+    def single_source(self, item):
+        """Whether a cell can embed the entire local supply without splitting recipe quotas."""
+        return item not in self.raw and len(self.providers.get(item, ())) < 2
+
     def recipe(self, item):
         routes = self.providers.get(item)
         if routes:

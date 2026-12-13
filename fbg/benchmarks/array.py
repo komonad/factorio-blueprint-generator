@@ -14,7 +14,7 @@ from fbg.board import decode
 from fbg.routing.interface import check_edge
 from fbg.runtime import Lab, digest, write_json
 from fbg.validation.simulation import CONTROL, check_environment, spec
-from fbg.validation.throughput import buffer_failures, failures
+from fbg.validation.throughput import buffer_failures, failures, meter_failures
 
 
 def load(folder):
@@ -65,6 +65,7 @@ def evaluate(report, settings, specimen):
     missing = 0
     defects = []
     guard_errors = []
+    meter_errors = []
     minimum = {}
     maximum = {}
     total = 0
@@ -78,6 +79,10 @@ def evaluate(report, settings, specimen):
             verify_record(specimen["surface"], specimen["heating"], p.get("heating"), sample_count)
         for fault in buffer_failures(specimen.get("guards", []), p.get("buffer_checks", []), sample_count):
             guard_errors.append(dict(plot=i + 1, **fault))
+        if specimen.get("regulators"):
+            windows = 1 if "consecutive_s" in settings else settings["rounds"] + 1
+            for fault in meter_failures(specimen, p, sample_count, windows):
+                meter_errors.append(dict(plot=i + 1, **fault))
         positions.add((p["x"], p["y"]))
         if Counter((o["item"], o["target"]) for o in p["outputs"]) != targets:
             raise ValueError("missing array outlet")
@@ -104,8 +109,10 @@ def evaluate(report, settings, specimen):
         minimum=minimum,
         maximum=maximum,
         defects=defects,
-        passed=missing == 0 and not guard_errors,
+        passed=missing == 0 and not guard_errors and not meter_errors,
     )
+    if specimen and specimen.get("regulators"):
+        summary.update(metered_branches=count * len(specimen["regulators"]), meter_defects=meter_errors)
     if specimen and specimen.get("guards"):
         summary.update(guarded_consumers=count * len(specimen["guards"]), buffer_defects=guard_errors)
     return summary

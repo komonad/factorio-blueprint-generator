@@ -15,7 +15,10 @@ def spec(name, text, sinks, *, surface="nauvis"):
     from fbg.planning.catalog import catalog
 
     env = catalog(surface=surface)
-    entities = decode(text)["blueprint"]["entities"]
+    from fbg.solver.metering import probes as regulators
+
+    blueprint = decode(text)["blueprint"]
+    entities = blueprint["entities"]
     occupied = {}
     loadouts = {}
     from fbg.placement.poles import Grid
@@ -51,6 +54,7 @@ def spec(name, text, sinks, *, surface="nauvis"):
     return dict(
         id=name,
         surface=surface,
+        regulators=list(regulators(blueprint)),
         properties=RULES["surfaces"][surface],
         heating=heating,
         lightning=lightning,
@@ -231,6 +235,11 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
                 seen = set().union(*meter.get("materials", []))
                 if not seen <= allowed:
                     r["errors"].append(f"unexpected material at {meter['tile']}: {sorted(seen - allowed)}")
+        if case.get("regulators"):
+            from fbg.validation.throughput import meter_failures
+
+            for failure in meter_failures(case, r, seconds):
+                r["errors"].append(f"supply regulator missed quota: {failure}")
         r["buffer_checks"] = list(r.get("buffer_checks", []))
         if case.get("guards"):
             r["buffer_assignments"] = case["guards"]

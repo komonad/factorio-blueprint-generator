@@ -57,6 +57,27 @@ def reconcile(case, levels, seconds):
     }
 
 
+def supply_mix(case, plan, seconds):
+    """Compare production counters with the assigned shares of mixed solid supplies."""
+    rows = {}
+    for item, providers in plan.providers.items():
+        if len(providers) < 2 or item in plan.rules.fluids:
+            continue
+        by_recipe = rows[item] = {}
+        for r in providers:
+            workers = [m for m in case["machines"] if m.get("recipe") == r]
+            # Mixed recipe rows have dedicated machines. products_finished includes bonus crafts.
+            count = sum(m["crafts"] for m in workers) * REC[r]["outputs"][item]
+            target = plan.runs[r] * plan.output(r, item)
+            delta = count - seconds * target
+            by_recipe[r] = dict(
+                planned_s=float(target),
+                observed_s=float(count / seconds),
+                difference_items=float(delta),
+            )
+    return rows
+
+
 def fuel_usage(case, seconds):
     """Sum fractional burner consumption independently of belt and fuel inventory changes."""
     result = Counter()

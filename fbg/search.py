@@ -301,11 +301,16 @@ def observe(job, md, p, seconds):
     return report
 
 
-def finish_geometry(b, power, plan=None):
+def finish_geometry(b, power, graph=None):
     """Reserve heater sites before moving towers on freezing surfaces."""
     from fbg.placement.regularity import regularize
     from fbg.routing.surface import open_spans
 
+    plan = graph.p if graph else None
+    if graph:
+        from fbg.solver.metering import install as regulate
+
+        regulate(b, graph, power)
     if plan and plan.surface in plan.rules.data["heating"]:
         from fbg.placement.heating import install
 
@@ -343,7 +348,7 @@ def commission(job, name, b, g):
             from copy import deepcopy
 
             trial = deepcopy(b)
-        finish_geometry(trial, grid, g.p)
+        finish_geometry(trial, grid, g)
         md = specimen(name, trial, g)
         report = observe(job, md, g.p, window)
         r = report["cases"][0]
@@ -560,7 +565,7 @@ def run(job: Job, out, *, layout_only=False):
             if layout_only:
                 retained = set()
                 b = drop_straight(b, g, set(alternatives(g)))
-                finish_geometry(b, Grid.parse(job.power), plan)
+                finish_geometry(b, Grid.parse(job.power), g)
                 md = specimen(name, b, g)
             else:
                 b, md, report, audit, retained = commission(job, name, b, g)
@@ -585,7 +590,7 @@ def run(job: Job, out, *, layout_only=False):
                         flush=True,
                     )
                     continue
-            for key in ("heating", "lightning"):
+            for key in ("heating", "lightning", "regulators"):
                 if key in b.tags:
                     paths[key] = b.tags[key]
             paths["surface"] = b.tags.get("surface", {})

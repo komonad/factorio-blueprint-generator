@@ -19,7 +19,7 @@ def form(p, item, cfg):
         and len(solid) == 2
         and cfg.direct
         and all(
-            k not in p.raw
+            p.single_source(k)
             and p.building(p.recipe(k)) == FOUNDRY
             and set(p.ingredients(p.recipe(k))) <= FLUIDS
             for k in solid

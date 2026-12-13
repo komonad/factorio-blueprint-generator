@@ -276,8 +276,6 @@ def _site_job(plan):
         return None, issues
     if not plan.targets:
         issues.append("site has no net product outlet")
-    for item in plan.inputs.keys() & plan.providers.keys() - plan.rules.fluids:
-        issues.append(f"mixed local and imported supply of {item}")
     if issues:
         return None, issues
     job = Job(
@@ -289,12 +287,17 @@ def _site_job(plan):
         productivity_modules={r: plan.modules(r) for r in plan.runs},
         recipes={k: v[0] for k, v in plan.providers.items() if len(v) == 1},
     )
+    if any(len(names) > 1 for item, names in plan.providers.items() if item not in plan.rules.fluids):
+        # Rebuild the split from exact local supply budgets, including imports.
+        job.planner = "auto"
+        job.objective = "inputs"
+        job.input_limits_s = {k: str(v) for k, v in plan.inputs.items()}
     try:
         replay, _ = job.plan()
     except ValueError as exc:
         return None, [str(exc)]
     if plan.runs != replay.runs or plan.inputs != replay.inputs:
-        return None, ["selected local mix requires multiple suppliers or a different oil balance"]
+        return None, ["local planning did not reproduce the joint recipe rates"]
     return job.goals(), []
 
 
