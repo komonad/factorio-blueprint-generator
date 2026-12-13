@@ -1,4 +1,4 @@
-"""Check native single-recipe measurements and export one row per manufacturing recipe."""
+"""Check native single-recipe measurements and export one row per recipe product."""
 
 import argparse
 import csv
@@ -15,7 +15,6 @@ from fbg.validation.utilization import reconcile
 
 
 def check_sample(job, row, layout, report, case, window):
-    item, rate = next(iter(job.rates.items()))
     rules = catalog(surface=job.surface)
     warmup, seconds = window
     if (
@@ -33,19 +32,32 @@ def check_sample(job, row, layout, report, case, window):
         raise ValueError("exchange string differs from sample")
     if not case["passed"] or case["errors"] or reconcile(case, job.levels, seconds):
         raise ValueError("invalid production measurement")
-    (out,) = case["outputs"]
-    check_output(out, warmup, seconds, job.strict)
-    minimum = min(out["series"][warmup:])
-    if not (
-        out["name"] == item == row["product"]
-        and isclose(out["target"], float(rate))
-        and isclose(row["target_s"], float(rate))
-        and isclose(row["mean_s"], out["rate"])
-        and minimum == out["minimum"] == row["minimum"]
-        and row["environment"] == case["environment"]
+    targets = row["targets_s"]
+    if (
+        targets.keys() != job.rates.keys()
+        or row["outlets"].keys() != targets.keys()
+        or len(case["outputs"]) != len(targets)
+        or {t["name"] for t in case["outputs"]} != targets.keys()
+        or row["environment"] != case["environment"]
     ):
-        raise ValueError("recipe or summary differs from sample")
-    return out["rate"], minimum
+        raise ValueError("recipe products differ from sample")
+
+    values = {}
+    for out in case["outputs"]:
+        item = out["name"]
+        rate = float(job.rates[item])
+        measured = row["outlets"][item]
+        check_output(out, warmup, seconds, job.strict)
+        minimum = min(out["series"][warmup:])
+        if not (
+            isclose(out["target"], rate)
+            and isclose(targets[item], rate)
+            and isclose(measured["mean_s"], out["rate"])
+            and minimum == out["minimum"] == measured["minimum"]
+        ):
+            raise ValueError(f"summary for {item} differs from measurement")
+        values[item] = (rate, out["rate"], minimum)
+    return values
 
 
 def measurements(root, surface, window):
@@ -79,10 +91,10 @@ def measurements(root, surface, window):
             elif row["status"] != "passed":
                 raise ValueError(f"{surface}/{name} has status {row['status']}")
             try:
-                mean, low = check_sample(jobs[name], row, layout, sample, case, window)
+                values = check_sample(jobs[name], row, layout, sample, case, window)
             except ValueError as exc:
                 raise ValueError(f"{surface}/{name}: {exc}") from exc
-            yield (name, row["product"], row["target_s"]), mean, low
+            yield name, values
     if missing := jobs.keys() - seen:
         raise ValueError(f"missing samples on {surface} for {sorted(missing)}")
 
@@ -96,10 +108,11 @@ def export(root, dest):
     for site in sites:
         fields.extend([f"{site}_mean_s", f"{site}_minimum"])
         count = steady = 0
-        for key, mean, low in measurements(root / site, site, window):
-            rows.setdefault(key, {})[site] = (f"{mean:.5f}", low)
+        for name, outputs in measurements(root / site, site, window):
             count += 1
-            steady += low >= key[2]
+            steady += all(low + 1e-6 >= rate for rate, _, low in outputs.values())
+            for item, (rate, mean, low) in outputs.items():
+                rows.setdefault((name, item, rate), {})[site] = (f"{mean:.5f}", f"{low:.10g}")
         print(site, count, "mean passes,", steady, "per-second passes")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", newline="", encoding="utf8") as stream:
@@ -107,7 +120,9 @@ def export(root, dest):
         writer.writerow(fields)
         for k, values in sorted(rows.items()):
             writer.writerow([*k, *(v for site in sites for v in values.get(site, ("", "")))])
-    print(len(rows), "recipes, warmup and measurement seconds", window)
+    print(
+        len({k[0] for k in rows}), "recipes,", len(rows), "products, warmup and measurement seconds", window
+    )
 
 
 def evaluate_matrix(root, *, warmup=90, seconds=60):

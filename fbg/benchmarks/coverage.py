@@ -1,4 +1,4 @@
-"""Exercise isolated solid-output recipes using the same layout and game paths as the CLI."""
+"""Exercise isolated recipes using the same layout and game paths as the CLI."""
 
 from __future__ import annotations
 
@@ -26,32 +26,41 @@ def examples(surface=None):
         model = Plan(surface=site)
         rules = model.rules
         for name, recipe in rules.recipes.items():
-            if name in seen or len(recipe["outputs"]) != 1:
+            outputs = recipe["outputs"].keys()
+            if name in seen or not outputs or len(outputs - rules.fluids) > 1:
                 continue
-            item = next(iter(recipe["outputs"]))
             inputs = model.ingredients(name)
             if rules.machines[model.building(name)].get("planning_only"):
                 continue
-            if item in rules.fluids or item in inputs:
+            if outputs & inputs.keys():
                 continue
             seen.add(name)
             # Nominal load is at most five crafts/s and 75% of a belt per solid.
-            quantities = dict(inputs) | {item: model.output(name, item)}
-            limit = min(
-                Fraction(45 * rules.belt_rate(k), q) for k, q in quantities.items() if k not in rules.fluids
+            amounts = {item: model.output(name, item) for item in outputs}
+            belt_limits = (
+                Fraction(45 * rules.belt_rate(k), q)
+                for k, q in (dict(inputs) | amounts).items()
+                if k not in rules.fluids
             )
-            rate = quantities[item] * min(300, int(limit))
+            crafts = min(300, int(min(belt_limits, default=300)))
             yield (
                 name,
                 Job.from_dict(
                     dict(
                         surface=site,
-                        per_min={item: str(rate)},
+                        per_min={item: str(amount * crafts) for item, amount in amounts.items()},
                         raw=list(inputs),
-                        recipes={item: name},
+                        recipes=dict.fromkeys(outputs, name),
                     )
                 ),
             )
+
+
+def outlets(case, targets):
+    results = {t["name"]: dict(mean_s=t["rate"], minimum=t["minimum"]) for t in case["outputs"]}
+    if len(results) != len(case["outputs"]) or results.keys() != targets.keys():
+        raise ValueError("incomplete or repeated product in single-recipe measurement")
+    return results
 
 
 @dataclass
@@ -96,8 +105,7 @@ class Coverage:
             pending[name] = dict(
                 status="passed" if case["passed"] else "shortfall" if not case["errors"] else "invalid",
                 environment=case["environment"],
-                mean_s=case["outputs"][0]["rate"],
-                minimum=case["outputs"][0]["minimum"],
+                outlets=outlets(case, row["targets_s"]),
                 errors=case["errors"],
                 blueprint_sha256=case["blueprint_sha256"],
             )
@@ -116,8 +124,7 @@ class Coverage:
         )
         row = self.rows[name] = dict(
             surface=job.surface,
-            product=next(iter(job.rates)),
-            target_s=float(next(iter(job.rates.values()))),
+            targets_s={k: float(v) for k, v in job.rates.items()},
         )
         if issues := list(limitations(job.plan()[0])):
             row.update(status="unsupported", issues=issues)
@@ -161,16 +168,12 @@ class Coverage:
                 write_json(folder / "native.json", verified)
                 if not verified["cases"][0]["passed"]:
                     continue
-            outlet = verified["cases"][0]["outputs"][0]
-            row["draft"] = {
-                key: row[key] for key in ("blueprint_sha256", "mean_s", "minimum", "area", "errors")
-            }
+            row["draft"] = {key: row[key] for key in ("blueprint_sha256", "outlets", "area", "errors")}
             row.update(
                 status="recovered",
                 blueprint_sha256=audit["sha256"],
                 environment=verified["cases"][0]["environment"],
-                mean_s=outlet["rate"],
-                minimum=outlet["minimum"],
+                outlets=outlets(verified["cases"][0], row["targets_s"]),
                 area=audit["metrics"]["area"],
                 errors=[],
             )

@@ -3,7 +3,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 
-from fbg.benchmarks.coverage import Coverage, evaluate, examples
+from fbg.benchmarks.coverage import Coverage, evaluate, examples, outlets
 from fbg.benchmarks.matrix import check_sample
 from fbg.board import BULK, STACK, Board, encode
 from fbg.config import Job
@@ -35,14 +35,16 @@ class CoverageTests(unittest.TestCase):
     def test_measurements_keep_identical_recipe_names_on_different_sites_separate(self):
         with tempfile.TemporaryDirectory() as folder:
             study = Coverage(Path(folder), "lab", True)
-            study.rows["accumulator"] = dict(surface="fulgora", status="draft")
+            study.rows["accumulator"] = dict(
+                surface="fulgora", status="draft", targets_s={"accumulator": 4}
+            )
             case = dict(
                 id="accumulator",
                 surface="nauvis",
                 passed=True,
                 errors=[],
                 environment={},
-                outputs=[dict(rate=4, minimum=4)],
+                outputs=[dict(name="accumulator", rate=4, minimum=4)],
                 blueprint_sha256="test",
             )
             with self.assertRaisesRegex(ValueError, "site"):
@@ -59,6 +61,15 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(study.checkpoint(), {"passed": 1})
             with self.assertRaisesRegex(ValueError, "unexpected"):
                 study.record(valid)
+
+    def test_joint_samples_require_each_product_once(self):
+        job = dict(examples("vulcanus"))["molten-iron-from-lava"]
+        self.assertEqual(set(job.rates), {"stone", "molten-iron"})
+        ports = [dict(name=k, rate=float(v), minimum=0) for k, v in job.rates.items()]
+        self.assertEqual(outlets(dict(outputs=ports), job.rates).keys(), job.rates.keys())
+        for subset in (ports[:1], ports[:1] * 2, ports + ports[:1]):
+            with self.assertRaisesRegex(ValueError, "incomplete or repeated"):
+                outlets(dict(outputs=subset), job.rates)
 
     def test_each_eligible_single_step_builds_a_balanced_graph(self):
         recipes = set()
@@ -105,10 +116,8 @@ class CoverageTests(unittest.TestCase):
             surface=job.surface,
             environment=env,
             blueprint_sha256=checksum,
-            target_s=rate,
-            product="accumulator",
-            mean_s=8,
-            minimum=6,
+            targets_s={"accumulator": rate},
+            outlets={"accumulator": dict(mean_s=8, minimum=6)},
         )
         case = dict(
             surface=job.surface,
@@ -126,7 +135,9 @@ class CoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "blueprint.txt").write_text(text, encoding="utf8")
-            self.assertEqual(check_sample(job, row, folder, report, case, (1, 2)), (8, 6))
+            self.assertEqual(
+                check_sample(job, row, folder, report, case, (1, 2)), {"accumulator": (rate, 8, 6)}
+            )
             for change in (
                 dict(blueprint_sha256=""),
                 dict(environment=dict(kind="lab")),
