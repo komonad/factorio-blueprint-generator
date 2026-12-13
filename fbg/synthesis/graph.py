@@ -261,7 +261,8 @@ class Graph:
                 self.add(merge(item, [rate / lanes] * lanes, True))
         for recipe, rate in p.runs.items():
             outputs = REC[recipe]["outputs"]
-            if not set(outputs) & FLUIDS:
+            # Rows with a solid co-product are sized from their downstream belt demand.
+            if not outputs.keys() <= FLUIDS:
                 continue
             if any(k not in FLUIDS for k in self.p.ingredients(recipe)):
                 item = next(iter(outputs))

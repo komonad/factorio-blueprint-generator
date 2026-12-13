@@ -301,14 +301,31 @@ def ports(recipe, building, d, *, all_openings=False):
             yield item, move((floor(x), floor(y)), side), side
 
 
-def _arm_row(b, points, travel, rate, mode, cfg, mixed=False, locked=None, *, loads=()):
+def release_settings(plan, item, rate, cfg):
+    """Bound the fill time of partial outlets while preserving full belt stacks."""
+    target = plan.targets.get(item)
+    if not target or target >= plan.rules.belt_rate(item) or rate >= 32:
+        return {}
+    stack = plan.rules.max_stack
+    limit = plan.rules.data["stack_sizes"].get(item, 16)
+    speed = arm_data()[STACK, QUALITY]["extract"] * cfg.hand_use
+    # The hand fixtures bound extraction at payload n from below by n/16 of full throughput.
+    # Choose a payload at most half a second of nominal output when one stack fits.
+    for size in range(16 - stack, 0, -stack):
+        if size <= limit and (size <= rate / 2 or size == stack) and speed * size / 16 >= rate:
+            return {"override_stack_size": size}
+    return {}
+
+
+def _arm_row(b, points, travel, rate, mode, cfg, mixed=False, locked=None, *, loads=(), plan=None):
     kind, quality, num = hand_candidates(mode, rate, len(points), cfg, mixed=mixed, loads=loads)
     if locked:
         kind, quality = locked
     if cfg.flexible and travel in (N, S) and mode in ("feed", "extract") and num < len(points):
         b.tags.setdefault("hands", []).append((tuple(points[:num]), tuple(points)))
+    settings = release_settings(plan, loads[0][0], rate / num, cfg) if plan and mode == "extract" else {}
     for x, y in points[:num]:
-        b.arm(x, y, travel, kind, quality=quality)
+        b.arm(x, y, travel, kind, quality=quality, **settings)
     return num
 
 
@@ -345,6 +362,19 @@ def prefer_points(xs, center):
     return sorted(xs, key=lambda x: (abs(x - center), x))
 
 
+def _heated_contacts(streams, amounts):
+    """Leave at least one heater site in reach of every hand between two solid faces."""
+    from itertools import product
+
+    choices = [combinations(xs, n) for xs, n in zip(streams, amounts, strict=True)]
+    for scheme in product(*choices):
+        taken = set().union(*scheme)
+        if any(x - 1 in taken and x + 1 in taken for x in taken):
+            continue
+        return scheme
+    raise Infeasible("no heater access between face and belt")
+
+
 def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     r = p.recipe(item)
     build = p.building(r)
@@ -366,7 +396,8 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     output_fluid = item in FLUIDS
     if direct and (input_fluids or output_fluid or n > 1):
         raise Infeasible("outer face occupied")
-    gap = 3 if input_fluids and groups else 0
+    cold = p.surface in p.rules.data["heating"]
+    gap = 3 if input_fluids and groups else int(cold)
     if direct:
         gap = 0
     pitch = size + gap
@@ -439,12 +470,15 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     )
     for i, cx in enumerate(centers):
         xs = range(i * pitch, i * pitch + size)
-        for stream, available, q in zip(loads, exposed, hand_rates):
-            pts = [(xx, iy + 1) for xx in prefer_points(set(xs) & available, cx)]
+        positions = [prefer_points(set(xs) & available, cx) for available in exposed]
+        if cold:
+            positions = _heated_contacts(positions, counts)
+        for stream, available, q in zip(loads, positions, hand_rates):
+            pts = [(xx, iy + 1) for xx in available]
             _arm_row(b, pts, S, q, "feed", cfg, len(stream) > 1, loads=stream)
         if not output_fluid:
             pts = [(xx, oy - 1) for xx in prefer_points(xs, cx)]
-            _arm_row(b, pts, S, rate / n, "extract", cfg, loads=((item, rate / n),))
+            _arm_row(b, pts, S, rate / n, "extract", cfg, loads=((item, rate / n),), plan=p)
     if not output_fluid:
         if cfg.shared:
             xs = [x for x, y in b.occ if y == oy - 1 and b.occ[x, y]["name"].endswith("inserter")]
@@ -453,6 +487,12 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
         c.outlet(item, rate, Pin(right, oy))
     c.needs.append((r, amount, machines))
     c.needs.extend((z, q, [m]) for m, z, q in children)
+    if cold:
+        from fbg.placement.heating import demand, reach
+
+        for e in demand(b.entities, p.rules.data["heat_watts"]).values():
+            if reach(e) <= b.occ.keys():
+                raise Infeasible("no heater access inside row")
     return c
 
 

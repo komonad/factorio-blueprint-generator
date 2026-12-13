@@ -104,6 +104,17 @@ def pivot(g, error, blocked, banks, starts, outlets=None):
 
 
 def allocate(g, f=Floor(), strategy=Allocation(), *, power=DEFAULT, construction=False):
+    def build(clearance):
+        return _attempt(g, f, strategy, power, construction, clearance)
+
+    if g.p.surface in g.p.rules.data["heating"]:
+        from fbg.placement.heating import reroute
+
+        return reroute(build, g)
+    return build(None)
+
+
+def _attempt(g, f, strategy, power, construction, clearance):
     cuts = set()
     banks = {}
     changes = []
@@ -111,7 +122,9 @@ def allocate(g, f=Floor(), strategy=Allocation(), *, power=DEFAULT, construction
     outlets = {}
     for step in range(strategy.relocate + 1):
         try:
-            b, paths = _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction)
+            b, paths = _allocate(
+                g, f, strategy, cuts, banks, starts, outlets, power, construction, clearance
+            )
             if changes:
                 paths["relocations"] = changes
             return b, paths
@@ -125,9 +138,19 @@ def allocate(g, f=Floor(), strategy=Allocation(), *, power=DEFAULT, construction
     raise ValueError("invalid relocation limit")
 
 
-def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction):
+def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction, clearance):
     """Only the final, physically placeable towers count toward a candidate's capacity."""
-    b, w, h, links, fluids = place(g, f, exclusions=cuts, banks=banks, power=power)
+
+    def floor():
+        result = place(g, f, exclusions=cuts, banks=banks, power=power)
+        if clearance is not None:
+            board, width, height, nets, _ = result
+            board.reserved.update(clearance)
+            fixed, _ = approaches(board, nets, width, height, turns=strategy.turns)
+            board.tags["fixed_tiles"] = board.reserved.union(board.occ, fixed)
+        return result
+
+    b, w, h, links, fluids = floor()
     starts.update(b.tags["bank_positions"])
     outlets.clear()
     outlets.update((v.a.at(), v.item) for v in links[len(g.edges) :])
@@ -265,7 +288,7 @@ def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction)
     for iteration in range(strategy.repairs + 1):
         if iteration:
             try:
-                b, w, h, links, fluids = place(g, f, exclusions=cuts, banks=banks, power=power)
+                b, w, h, links, fluids = floor()
                 for p in protected:
                     power.add(b, p)
                 if stations and "grid" not in b.tags:

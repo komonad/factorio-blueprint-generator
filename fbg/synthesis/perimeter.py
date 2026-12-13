@@ -2,7 +2,15 @@
 
 from fbg.board import E, N, S, W, move, opposite
 from fbg.planning.model import FLUIDS, MACH
-from fbg.synthesis.cells import Cell, Infeasible, Pin, hand_candidates, ports, prefer_points
+from fbg.synthesis.cells import (
+    Cell,
+    Infeasible,
+    Pin,
+    hand_candidates,
+    ports,
+    prefer_points,
+    release_settings,
+)
 
 
 def _contacts(size, blocked):
@@ -52,7 +60,7 @@ def perimeter(plan, item, rate, cfg):
     kind, quality, hands = hand_candidates("extract", rate, size, cfg, loads=((item, rate),))
     xs = prefer_points(range(floor - size, floor), 0)[:hands]
     for x in xs:
-        b.arm(x, floor, S, kind, quality=quality)
+        b.arm(x, floor, S, kind, quality=quality, **release_settings(plan, item, rate / hands, cfg))
     b.path((min(xs), floor + 1), (max(xs) + 1, floor + 1))
     c.outlet(item, rate, Pin(max(xs), floor + 1))
     c.needs.append((recipe, count, [m]))

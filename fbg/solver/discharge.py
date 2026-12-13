@@ -8,9 +8,19 @@ from fbg.synthesis.cells import Infeasible, buffer_tail
 
 def prepare(g):
     """Reserve the union of the straight and side-entry footprints before routing."""
+    terminals = {c.index for c in g.cells if c.kind == "goal"}
+    terminals.update(
+        a.owner
+        for a, z in g.edges
+        if g.cells[z.owner].kind == "goal"
+        and g.cells[a.owner].kind == "join"
+        and g.cells[a.owner].details.get("sink") == z.owner
+    )
+    editable = {a.owner for a, z in g.edges if z.owner in terminals}
     for c in g.cells:
         if (
-            c.kind == "row"
+            c.index in editable
+            and c.kind == "row"
             and c.details.get("item") in g.p.targets
             and not c.details.get("buffer")
             and c.details.get("count", 0) > 1

@@ -115,6 +115,12 @@ def extract(path: Path, game: str, version: str):
             for k, v in (raw["planet"] | raw.get("surface", {})).items()
         },
         "heating": [k for k, p in raw["planet"].items() if p.get("entities_require_heating")],
+        "heat_watts": {
+            k: _energy(entity["heating_energy"])
+            for group in raw.values()
+            for k, entity in group.items()
+            if isinstance(entity, dict) and entity.get("heating_energy")
+        },
         "entity_conditions": {
             k: entity["surface_conditions"]
             for kind in (

@@ -468,7 +468,10 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
     b.tags["bank_positions"] = starts.copy()
     for k in sorted(raw_pipes):
         y = starts[k]
-        b.fluid(0, y, k)
+        source = b.fluid(0, y, k)
+        if k in g.p.providers:
+            # Leave room for recovered fluid before the external supply tops up the segment.
+            source["infinity_settings"]["percentage"] = 0.5
         fluids[k].append((0, y))
     for item, targets in banks_by_item.items():
         start = starts[item]

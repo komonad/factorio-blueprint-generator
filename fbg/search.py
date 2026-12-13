@@ -299,13 +299,20 @@ def observe(job, md, p, seconds):
     return report
 
 
-def finish_geometry(b, power):
-    """Resolve equivalent tower assignments before classifying empty spans."""
+def finish_geometry(b, power, plan=None):
+    """Reserve heater sites before moving towers on freezing surfaces."""
     from fbg.placement.regularity import regularize
     from fbg.routing.surface import open_spans
 
-    b.tags["regularity"] = regularize(b, power)
-    b.tags["surface"] = open_spans(b)
+    if plan and plan.surface in plan.rules.data["heating"]:
+        from fbg.placement.heating import install
+
+        b.tags["surface"] = open_spans(b)
+        install(b, plan.rules.data["heat_watts"])
+        b.tags["regularity"] = regularize(b, power)
+    else:
+        b.tags["regularity"] = regularize(b, power)
+        b.tags["surface"] = open_spans(b)
 
 
 def commission(job, name, b, g):
@@ -330,7 +337,7 @@ def commission(job, name, b, g):
             from copy import deepcopy
 
             trial = deepcopy(b)
-        finish_geometry(trial, grid)
+        finish_geometry(trial, grid, g.p)
         md = specimen(name, trial, g)
         report = observe(job, md, g.p, window)
         r = report["cases"][0]
@@ -545,7 +552,7 @@ def run(job: Job, out, *, layout_only=False):
             if layout_only:
                 retained = set()
                 b = drop_straight(b, g, set(alternatives(g)))
-                finish_geometry(b, Grid.parse(job.power))
+                finish_geometry(b, Grid.parse(job.power), plan)
                 md = specimen(name, b, g)
             else:
                 b, md, report, audit, retained = commission(job, name, b, g)
@@ -570,9 +577,13 @@ def run(job: Job, out, *, layout_only=False):
                         flush=True,
                     )
                     continue
+            if "heating" in b.tags:
+                paths["heating"] = b.tags["heating"]
             paths["surface"] = b.tags.get("surface", {})
             paths["regularity"] = b.tags.get("regularity", {})
             metrics = physical(b, plan, job.build_prices, job.input_prices)
+            if job.max_interface and metrics["height"] > job.max_interface:
+                raise ValueError("final interface width exceeds limit")
             goals.enforce(job.constraints, metrics, plan)
             if job.max_entities and metrics["entities"] > job.max_entities:
                 raise ValueError("too many entities")

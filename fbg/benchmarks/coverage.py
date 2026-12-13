@@ -25,8 +25,6 @@ def examples():
     for surface in catalog().data["surfaces"]:
         model = Plan(surface=surface)
         rules = model.rules
-        if surface in rules.data["heating"]:
-            continue
         for name, recipe in rules.recipes.items():
             if name in seen or len(recipe["outputs"]) != 1:
                 continue
@@ -119,7 +117,7 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False)
         row.update(status="draft", area=selected["metrics"]["area"])
         if not offline:
             pending.append(md)
-        if len(pending) == batch or (offline and len(rows) % batch == 0):
+        if md.get("heating") or len(pending) == batch or (offline and len(rows) % batch == 0):
             measure()
             checkpoint()
     measure()

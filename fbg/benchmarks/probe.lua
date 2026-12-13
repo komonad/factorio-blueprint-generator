@@ -22,7 +22,7 @@ local function loader(x, y, mode, first, second, size)
   return l
 end
 
-local function trial(q, arm, mode)
+local function trial(q, arm, mode, payload)
   local n=#cells
   local x,y=-138.5+18*(n%16),-136.5+10*math.floor(n/16)
   local reach = arm=="long-handed-inserter" and 2 or 1
@@ -30,6 +30,7 @@ local function trial(q, arm, mode)
   build("substation",x-3.5,y+3.5)
   build("ee-infinity-accumulator-primary-output",x-5.5,y+3.5)
   local a=build(arm,x,y,0,{quality=q})
+  if payload then a.inserter_stack_size_override=payload end
   if arm=="burner-inserter" then
     assert(a.get_fuel_inventory().insert({name="rocket-fuel",count=10})==10)
   end
@@ -67,7 +68,7 @@ local function trial(q, arm, mode)
     local c=build("infinity-chest",x,dst)
     c.remove_unfiltered_items=true
   end
-  cells[n+1]={arm=a,monitor=monitor,mode=mode,n=0,last=0,max=0,pickups=0,window=0,lo=1e8,hi=0,items={}}
+  cells[n+1]={arm=a,monitor=monitor,mode=mode,payload=payload,n=0,last=0,max=0,pickups=0,window=0,lo=1e8,hi=0,items={}}
 end
 
 local function setup()
@@ -88,6 +89,9 @@ local function setup()
   for _,q in ipairs(cfg.qualities) do
     for _,arm in ipairs(cfg.arms) do
       for _,mode in ipairs(cfg.modes) do trial(q,arm,mode) end
+      if arm=="stack-inserter" then
+        for _,payload in ipairs(cfg.payloads or {}) do trial(q,arm,"extract",payload) end
+      end
     end
   end
 end
@@ -115,7 +119,7 @@ script.on_event(defines.events.on_tick,function(e)
   end
   if elapsed==cfg.seconds*60 then
     for _,t in ipairs(cells) do
-      report.trials[#report.trials+1]={quality=t.arm.quality.name,arm=t.arm.name,mode=t.mode,
+      report.trials[#report.trials+1]={quality=t.arm.quality.name,arm=t.arm.name,mode=t.mode,payload=t.payload,
         rate=t.n/cfg.seconds,minimum=t.lo,maximum=t.hi,max_hand=t.max,pickups=t.pickups,delivered=t.items,
         feed=t.monitor and {t.monitor.get_transport_line(1).get_item_count(),t.monitor.get_transport_line(2).get_item_count()}}
     end

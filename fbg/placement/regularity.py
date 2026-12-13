@@ -56,6 +56,7 @@ def options(b, power, old, limit):
     x_min, t, r, z = b.bounds()
     buildings = {p for p, e in b.occ.items() if e["name"] != "beacon"}
     occupied = buildings | b.reserved
+    heaters = {p for p, e in b.occ.items() if e["name"] in ("heat-pipe", "heat-interface")}
     covered = set()
     for e in b.entities:
         if e["name"] == power.pole:
@@ -89,6 +90,10 @@ def options(b, power, old, limit):
                 if q == p or links.get(p) != links.get(q):
                     continue
                 pad = zone(u, v)
+                if heaters and not any(
+                    (i, j) in heaters for i in range(u - 2, u + 3) for j in range(v - 2, v + 3)
+                ):
+                    continue
                 if occupied.isdisjoint(pad) and not covered.isdisjoint(pad):
                     choices[p].append(q)
     return choices, constraints

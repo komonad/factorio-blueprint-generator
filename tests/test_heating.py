@@ -1,0 +1,88 @@
+import unittest
+from types import SimpleNamespace
+
+from fbg.board import Board, encode
+from fbg.config import Job
+from fbg.placement.heating import PIPE, SOURCE, check, conflicts, install, reserve
+from fbg.planning.catalog import catalog
+from fbg.search import settings
+from fbg.solver.discharge import prepare
+from fbg.synthesis.cells import Settings, release_settings
+from fbg.synthesis.eligibility import require_layout
+from fbg.synthesis.graph import Graph
+from fbg.validation.simulation import spec
+
+
+class HeatingTests(unittest.TestCase):
+    def setUp(self):
+        self.watts = catalog(surface="aquilo").data["heat_watts"]
+
+    def test_diagonal_consumption_and_orthogonal_connections(self):
+        b = Board()
+        b.add(SOURCE, 0, 0, temperature=1000, mode="at-least")
+        b.belt(1, 1)
+        self.assertEqual(check(b.entities, self.watts)["watts"], 10000)
+        b.add(PIPE, -1, 1)
+        with self.assertRaisesRegex(ValueError, "disconnected"):
+            check(b.entities, self.watts)
+        b.add(PIPE, -1, 0)
+        self.assertEqual(check(b.entities, self.watts)["pipes"], 2)
+        b.entities[0]["temperature"] = 0
+        with self.assertRaisesRegex(ValueError, "heat interface"):
+            check(b.entities, self.watts)
+
+    def test_coverage_respects_interface_columns_and_serialization(self):
+        b = Board()
+        b.source(0, 0, "iron-plate")
+        b.path((1, 0), (8, 0))
+        b.sink(8, 0, "iron-plate")
+
+        def probe():
+            return spec("cold", encode(b.blueprint("Plate")), [("iron-plate", 30)], surface="aquilo")
+
+        with self.assertRaisesRegex(ValueError, "no heat network"):
+            probe()
+        summary = install(b, self.watts)
+        self.assertEqual(summary, probe()["heating"])
+        self.assertEqual(summary["sources"], 1)
+        self.assertEqual(summary["consumers"], 7)
+        self.assertEqual(summary["watts"], 70000)
+        self.assertEqual({p for p in b.occ if p[0] in (0, 8)}, {(0, 0), (8, 0)})
+        self.assertLessEqual(b.metrics()["height"], 2)
+
+    def test_conflict_cut_avoids_fixed_tiles(self):
+        b = Board()
+        for y in range(3):
+            b.source(0, y, "iron-plate")
+            b.path((1, y), (4, y))
+            b.sink(4, y, "iron-plate")
+        b.tags["fixed_tiles"] = {(2, 1), (1, 1), (3, 1)}
+        cuts = conflicts(b, self.watts)
+        self.assertTrue(cuts)
+        self.assertEqual(len(reserve(cuts, set())), 1)
+        self.assertTrue(all(not c & b.tags["fixed_tiles"] for c in cuts))
+        b.tags["fixed_tiles"] = set(b.occ)
+        with self.assertRaisesRegex(ValueError, "heater site"):
+            conflicts(b, self.watts)
+
+    def test_returning_fluid_row_has_one_cooling_stage(self):
+        job = Job(
+            per_min={"cryogenic-science-pack": 1200},
+            surface="aquilo",
+            raw=("lithium-plate", "ice", "fluoroketone-cold"),
+        )
+        p, _ = job.plan()
+        require_layout(p)
+        graph = prepare(Graph(p, settings(job, 0, p)[0]).lower())
+        rows = [c.details["recipe"] for c in graph.cells if "recipe" in c.details]
+        self.assertCountEqual(rows, ["fluoroketone-cooling", "cryogenic-science-pack"])
+        self.assertEqual(p.inputs["fluoroketone-cold"], 20)
+        self.assertEqual(p.runs["fluoroketone-cooling"], 2)
+
+    def test_small_outlet_releases_whole_stacks_without_limiting_full_belts(self):
+        p = SimpleNamespace(targets={"iron-plate": 20, "steel-plate": 240}, rules=catalog())
+        cfg = Settings()
+        self.assertEqual(release_settings(p, "iron-plate", 10, cfg), {"override_stack_size": 4})
+        self.assertFalse(release_settings(p, "iron-plate", 45, cfg))
+        self.assertFalse(release_settings(p, "steel-plate", 10, cfg))
+        self.assertFalse(release_settings(p, "copper-plate", 10, cfg))

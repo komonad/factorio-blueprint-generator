@@ -29,7 +29,7 @@ class CoverageTests(unittest.TestCase):
                 self.assertEqual(list(plan.runs), [name])
                 Graph(plan, settings(job, 0, plan)[0]).lower().audit()
         self.assertGreater(len(recipes), 200)
-        self.assertEqual(surfaces, set(catalog().data["surfaces"]) - set(catalog().data["heating"]))
+        self.assertEqual(surfaces, set(catalog().data["surfaces"]))
 
     def test_three_sided_intake_keeps_each_terminal_unique(self):
         job = dict(examples())["oil-refinery"]

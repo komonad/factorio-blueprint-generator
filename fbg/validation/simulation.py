@@ -15,8 +15,6 @@ def spec(name, text, sinks, *, surface="nauvis"):
     from fbg.planning.catalog import catalog
 
     env = catalog(surface=surface)
-    if surface in env.data["heating"]:
-        raise ValueError(f"{surface} requires a heat network")
     entities = decode(text)["blueprint"]["entities"]
     occupied = {}
     loadouts = {}
@@ -39,11 +37,17 @@ def spec(name, text, sinks, *, surface="nauvis"):
                 raise ValueError(f"overlap at {cell}")
             occupied[cell] = e
 
+    heating = None
+    if surface in env.data["heating"]:
+        from fbg.placement.heating import check
+
+        heating = check(entities, env.data["heat_watts"])
     x, y, u, v = footprint(occupied)
     return dict(
         id=name,
         surface=surface,
         properties=RULES["surfaces"][surface],
+        heating=heating,
         bonuses={k: [tech, float(bonus)] for k, (tech, bonus) in RULES["bonus"].items()},
         text=text,
         width=u - x,
@@ -114,6 +118,9 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
         raise ValueError("stall must end before sampling")
     if min(warmup, seconds) < 1:
         raise ValueError("positive windows required")
+    planets = [case["surface"] for case in cases if case.get("heating")]
+    if len(planets) != len(set(planets)):
+        raise ValueError("each cold planet needs its own set of production statistics")
     lab = Lab(job)
     materials = sorted({item for rec in REC.values() for k in ("inputs", "outputs") for item in rec[k]})
     cfg = dict(
@@ -140,6 +147,8 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
             "properties", {}
         ):
             raise ValueError("surface properties differ from the planned environment")
+        if case.get("heating") and r.get("heating", {}).get("planet") != case["surface"]:
+            raise ValueError("missing cold planet measurement")
         r["errors"] = list(r["errors"])
         r["inputs"] = list(r["inputs"])
         try:

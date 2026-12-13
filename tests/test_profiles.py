@@ -48,14 +48,14 @@ class ProfileTests(unittest.TestCase):
         )
         self.assertIsNone(p["lower_bound"])
 
-    def test_no_robot_network_in_space_or_unheated_aquilo_verification(self):
+    def test_construction_and_heating_are_independent(self):
         p, _ = Job(per_min={"iron-chest": 60}, surface="space-platform").plan()
         require_layout(p)
         with self.assertRaisesRegex(ValueError, "roboports"):
             require_layout(p, construction=True)
         p, _ = Job(per_min={"iron-chest": 60}, surface="aquilo").plan()
-        with self.assertRaisesRegex(ValueError, "heat network"):
-            require_layout(p)
+        require_layout(p)
+        self.assertIn(p.surface, p.rules.data["heating"])
 
     def test_invalid_specifications_are_actionable(self):
         for bad in [

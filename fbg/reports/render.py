@@ -89,6 +89,8 @@ def marks(text, machines=()):
             color = "#fb86cf"
         elif name.endswith("inserter"):
             color = "#f4c25e" if name == "stack-inserter" else "#a1d8b2"
+        elif name in ("heat-interface", "heat-pipe"):
+            color = "#ef5841" if name == "heat-interface" else "#ee9137"
         elif "pipe" in name or "valve" in name:
             color = "#62b6e8"
         elif name.startswith("express-"):

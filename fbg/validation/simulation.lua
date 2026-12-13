@@ -26,16 +26,33 @@ end
 
 local array_surface
 local function prepare_surface(i,size,spec)
-  local surface=game.create_surface("factory-"..i,{
-    default_enable_all_autoplace_controls=false,
-    autoplace_settings={entity={treat_missing_as_default=false}}})
-  if spec then
+  local surface
+  if spec and spec.heating then
+    -- Freezing is a planet rule, independent of surface property overrides.
+    surface=game.planets[spec.surface].create_surface()
+  else
+    surface=game.create_surface("factory-"..i,{
+      default_enable_all_autoplace_controls=false,
+      autoplace_settings={entity={treat_missing_as_default=false}}})
+  end
+  if spec and not spec.heating then
     for name,value in pairs(spec.properties or {}) do
       surface.set_property(name,value)
     end
   end
   surface.request_to_generate_chunks({0,0},math.ceil(size/64)+1)
   surface.force_generate_chunk_requests()
+  if spec and spec.heating then
+    local half=math.ceil(size/2)+4
+    for _,e in pairs(surface.find_entities_filtered{area={{-half,-half},{half,half}},force="neutral"}) do
+      if e.valid then e.destroy() end
+    end
+    for y=-half,half do
+      local row={}
+      for x=-half,half do row[#row+1]={name="concrete",position={x,y}} end
+      surface.set_tiles(row,true,true,true)
+    end
+  end
   return surface
 end
 
@@ -44,6 +61,11 @@ local function commission(i,spec)
            solved=0,modules=0,revived=0,direct=0,underground=0,samples={},totals={},counts={},meaning={}}
   local surface=array_surface or prepare_surface(i,math.max(spec.width,spec.height),spec)
   c.surface=surface
+  if spec.heating then
+    assert(surface.planet and surface.planet.name==spec.surface,"missing cold planet")
+    c.freezable={}
+    c.heating={planet=surface.planet.name,watts=spec.heating.watts,checked_ticks=0,frozen_ticks=0}
+  end
   c.properties={}
   for name in pairs(spec.properties or {}) do c.properties[name]=surface.get_property(name) end
   local position={0,0}
@@ -101,6 +123,7 @@ local function commission(i,spec)
   for _,e in pairs(entities) do
     if e.name~="ee-infinity-loader-chest" then
       ns=ns+1
+      if c.freezable and e.is_freezable then c.freezable[#c.freezable+1]=e end
       local q=qname(e.quality)
       local special=is_machine(e) or e.type=="beacon" or e.type=="inserter"
       local expected=special and "legendary" or "normal"
@@ -400,7 +423,18 @@ local function track_hands(c)
   end
 end
 
+local function check_heat(c)
+  c.heating.checked_ticks=c.heating.checked_ticks+1
+  for _,e in ipairs(c.freezable) do
+    if e.frozen then
+      c.heating.frozen_ticks=c.heating.frozen_ticks+1
+      fail(c,"frozen "..detail(c,e))
+    end
+  end
+end
+
 local function track(c)
+  if c.heating then check_heat(c) end
   -- Recipe transitions are required for exact per-item counts even in a short commissioning pass.
   for _,ref in ipairs(c.machines) do
     if ref.burner then
@@ -608,8 +642,12 @@ local function finish(c)
     hands={}
     for _,ref in ipairs(c.hands) do hands[#hands+1]=ref.row end
   end
+  if c.heating then
+    c.heating.freezable=#c.freezable
+    if c.heating.checked_ticks~=60*cfg.seconds then fail(c,"incomplete heating record") end
+  end
   local reach=construction(c)
-  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
+  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,heating=c.heating,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
     buffer_checks=buffer_checks,counts=c.counts,inputs=c.sources,outputs=results,arms=#c.arms,direct=c.direct,fluid_segments=networks,
     equipment=c.equipment,module_qualities=module_grades,
     lanes=cfg.activity and c.spec.meters or nil,surface_lanes=c.surface_lanes,snapshots=c.snapshots,
@@ -638,13 +676,13 @@ local function array_tick(tick)
   else
     for _,c in ipairs(contexts) do
       measure(c,offset)
-      if a.diagnose then track(c) end
+      if a.diagnose then track(c) elseif c.heating then check_heat(c) end
     end
   end
   if elapsed==a.rounds*period+a.check then
     local out={version=script.active_mods,plots={},flows={},elapsed=elapsed}
     for i,c in ipairs(contexts) do
-      local plot={errors=c.errors,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
+      local plot={errors=c.errors,heating=c.heating,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
       for _,sink in ipairs(c.sinks) do
         plot.outputs[#plot.outputs+1]={item=sink.name,target=sink.target,samples=sink.series}
       end

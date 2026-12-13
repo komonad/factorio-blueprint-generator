@@ -12,6 +12,7 @@
     }
   },
   "heating": [],
+  "heat_watts": {},
   "entity_conditions": {},
   "fluids": {
     "water": 15,

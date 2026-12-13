@@ -19,6 +19,8 @@ UNIT_PRICE = {
     "express-splitter": 8,
     "roboport": 25,
     "pipe": 0.08,
+    "heat-pipe": 3,
+    "heat-interface": 15,
     "pipe-to-ground": 0.65,
     "overflow-valve": 1.2,
     "substation": 15,
@@ -327,6 +329,10 @@ def physical(b, p, prices=None, weights=None, *, include_interfaces=False):
     m["direct"] = direct_count(b)
     m["coverage_per_beacon"] = geom["coverage"]
     m["towers_per_machine"] = geom["coverage"] * m["counts"].get("beacon", 0) / max(1, m["machines"])
+    if p.surface in p.rules.data["heating"]:
+        m["heating_watts"] = sum(p.rules.data["heat_watts"].get(k, 0) * v for k, v in m["counts"].items())
+        m["heat_sources"] = m["counts"].get("heat-interface", 0)
+        m["heat_pipes"] = m["counts"].get("heat-pipe", 0)
     m["input_index"] = input_index(p.inputs, weights)
     m["underground_pairs"] = sum(n for k, n in m["counts"].items() if k.endswith("underground-belt")) // 2
     m["beacons"] = m["counts"].get("beacon", 0)
