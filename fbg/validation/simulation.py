@@ -131,9 +131,15 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
         materials=materials,
         **options,
     )
+    if options.get("shipments"):
+        from shutil import copyfile
+
+        copyfile(CONTROL.with_name("transfers.lua"), lab.mod / "transfers.lua")
     report = lab.benchmark(
         CONTROL.read_text(encoding="utf-8"), cfg, 60 * (warmup + seconds) + 2, fresh=fresh
     )
+    if options.get("shipments"):
+        report["transfers_sha256"] = digest(lab.mod / "transfers.lua")
     report["dependencies"] = lab.mods
     report["control_sha256"] = digest(CONTROL)
     report["activity"] = bool(options.get("activity"))

@@ -24,5 +24,10 @@ script.on_event(defines.events.on_tick,function(e)
     sockets[#sockets+1]=groups
     m.destroy()
   end
-  helpers.write_file("results.json",helpers.table_to_json(sockets),false)
+  -- The engine computes missing prototype weights from ingredients and stack sizes.
+  local cargo={}
+  for name,p in pairs(prototypes.item) do
+    if p.weight>0 then cargo[name]={weight=p.weight,stack=p.stack_size} end
+  end
+  helpers.write_file("results.json",helpers.table_to_json{sockets=sockets,cargo=cargo},false)
 end)

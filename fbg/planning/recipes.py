@@ -169,6 +169,11 @@ def extract(path: Path, game: str, version: str):
             if effect["type"] == "change-recipe-productivity"
         },
     }
+    if game == "space-age":
+        rules["rocket"] = {
+            "weight": raw["utility-constants"]["default"]["default_rocket_lift_weight"],
+            "slots": raw["rocket-silo-rocket"]["rocket-silo-rocket"]["inventory_size"],
+        }
     b = raw["beacon"]["beacon"]
     rules["beacon"] = dict(
         base=b["distribution_effectivity"],
@@ -194,11 +199,12 @@ def extract(path: Path, game: str, version: str):
 def save_rules(path, data):
     """Keep each recipe on one line so prototype changes have local diffs."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    header = json.dumps({k: v for k, v in data.items() if k != "recipes"}, indent=2).removesuffix("\n}")
-    rows = [f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in data["recipes"].items()]
-    path.write_text(
-        header + ',\n  "recipes": {\n' + ",\n".join(rows) + "\n  }\n}\n", encoding="utf-8", newline="\n"
-    )
+    tables = [k for k in ("cargo", "recipes") if k in data]
+    content = json.dumps({k: v for k, v in data.items() if k not in tables}, indent=2).removesuffix("\n}")
+    for field in tables:
+        rows = [f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in data[field].items()]
+        content += ',\n  "' + field + '": {\n' + ",\n".join(rows) + "\n  }"
+    path.write_text(content + "\n}\n", encoding="utf-8", newline="\n")
 
 
 def bind_sockets(data):
@@ -220,7 +226,9 @@ def bind_sockets(data):
                     break
     ctrl = Path(__file__).with_name("sockets.lua").read_text(encoding="utf-8")
     result = Lab("sockets").benchmark(ctrl, tasks, 3)
-    for task, groups in zip(tasks, result, strict=True):
+    materials = {k for rec in data["recipes"].values() for side in ("inputs", "outputs") for k in rec[side]}
+    data["cargo"] = {k: row for k, row in sorted(result["cargo"].items()) if k in materials}
+    for task, groups in zip(tasks, result["sockets"], strict=True):
         if not groups:
             continue
         machine = task["name"]

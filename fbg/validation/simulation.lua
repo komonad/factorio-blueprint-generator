@@ -1,5 +1,7 @@
 local cfg = helpers.json_to_table(require("cases"))
 local contexts = {}
+local transfer=cfg.shipments and require("transfers")
+local initial_cargo
 local statuses = {}
 for name,id in pairs(defines.entity_status) do statuses[id]=name end
 local force
@@ -732,9 +734,14 @@ script.on_event(defines.events.on_tick,function(event)
       end
     else
       for i,spec in ipairs(cfg.cases) do contexts[i]=commission(i,spec) end
+      if transfer then transfer.connect(contexts,cfg.shipments) end
     end
   end
   if cfg.array then array_tick(event.tick) return end
+  if transfer then
+    transfer.tick(event.tick)
+    if event.tick==60*cfg.warmup then initial_cargo=transfer.snapshot() end
+  end
   if cfg.timing then
     -- Keep probes out of the timed ticks. Both counter snapshots bracket the window.
     if event.tick==60*cfg.warmup then
@@ -773,6 +780,7 @@ script.on_event(defines.events.on_tick,function(event)
   if event.tick==60*(cfg.warmup+cfg.seconds) then
     local out={version=script.active_mods,levels=cfg.levels,warmup=cfg.warmup,seconds=cfg.seconds,cases={}}
     for i,c in ipairs(contexts) do out.cases[i]=finish(c) end
+    if transfer then out.cargo={initial=initial_cargo,final=transfer.snapshot()} end
     helpers.write_file("results.json",helpers.table_to_json(out),false)
   end
 end)

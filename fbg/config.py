@@ -75,7 +75,7 @@ class Job:
         except (ValueError, ZeroDivisionError) as exc:
             raise ValueError("per_min requires finite numbers or fractions") from exc
 
-    def check(self):
+    def check(self, *, allow_empty=False):
         if not isinstance(self.game, str) or not isinstance(self.surface, str):
             raise ValueError("game and surface must be names")
         for key in ("expected", "byproducts"):
@@ -109,7 +109,9 @@ class Job:
         for key in ("recipes", "buildings"):
             if any(not isinstance(v, str) or not v for v in getattr(self, key).values()):
                 raise ValueError(f"{key} must map names to names")
-        if not self.per_min or any(q <= 0 or k in self.raw for k, q in self.rates.items()):
+        if (not allow_empty and not self.per_min) or any(
+            q <= 0 or k in self.raw for k, q in self.rates.items()
+        ):
             raise ValueError("each requested output must be a positive, internally produced material")
         if self.objective not in OBJECTIVES or self.oil not in ("crude", "water"):
             raise ValueError("unknown objective or oil route")

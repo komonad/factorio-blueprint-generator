@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fbg.config import OBJECTIVES, Job
-from fbg.planning.recipes import DATASETS, PACKS
+from fbg.planning.recipes import DATASETS
 from fbg.runtime import ROOT, write_json
 from fbg.search import run
 
@@ -54,14 +54,9 @@ def read(args):
     config = json.loads(args.config.read_text(encoding="utf-8-sig")) if args.config else {}
     if not isinstance(config, dict):
         raise ValueError("configuration must be a JSON object")
-    if args.game:
-        config["game"] = args.game
-    if args.surface:
-        config["surface"] = args.surface
-    if args.raw:
-        config["raw"] = [item.strip() for item in args.raw.split(",")]
-    job = Job.from_dict(config)
     for k in (
+        "game",
+        "surface",
         "objective",
         "planner",
         "expected",
@@ -79,10 +74,26 @@ def read(args):
         "copies",
     ):
         if getattr(args, k) is not None:
-            setattr(job, k, getattr(args, k))
+            config[k] = getattr(args, k)
     for k in ("max_interface", "max_depth", "max_arms", "max_entities", "max_cost"):
         if getattr(args, k) is not None:
-            setattr(job, k, getattr(args, k))
+            config[k] = getattr(args, k)
+    if args.raw is not None:
+        config["raw"] = [item.strip() for item in args.raw.split(",")] if args.raw else []
+    if args.spm is not None:
+        config.pop("per_min", None)
+        config["spm"] = args.spm
+    if args.target:
+        config.pop("spm", None)
+        targets = config["per_min"] = {}
+        for spec_ in args.target:
+            if "=" not in spec_:
+                raise ValueError("--target requires ITEM=PER_MIN")
+            k, n = spec_.rsplit("=", 1)
+            if k in targets:
+                raise ValueError(f"duplicate target {k}")
+            targets[k] = n
+    job = Job.from_dict(config)
     if args.objective == "area":
         job.optimize = ["area"] + [
             v for v in job.optimize if (v if isinstance(v, str) else next(iter(v))) != "area"
@@ -92,19 +103,10 @@ def read(args):
         job.floor.pop("seed", None)
     if args.switches is not None:
         job.constraints["switches"] = args.switches
-    if args.spm is not None:
-        job.per_min = dict.fromkeys(PACKS, args.spm)
-    if args.target:
-        job.per_min = {}
-        for spec_ in args.target:
-            k, n = spec_.rsplit("=", 1)
-            if k in job.per_min:
-                raise ValueError(f"duplicate target {k}")
-            job.per_min[k] = n
     return job.check()
 
 
-def main(argv=None):
+def parser():
     cli = argparse.ArgumentParser(prog="fbg")
     commands = cli.add_subparsers(dest="cmd", required=True)
     doctor = commands.add_parser("doctor", help="check tool, game and mod paths")
@@ -120,6 +122,16 @@ def main(argv=None):
     )
     query.add_argument("--all", action="store_true", help="include hidden, random and unsupported entries")
     query.add_argument("--json", action="store_true", help="print all numeric fields")
+    network = commands.add_parser("network", help="balance production and cargo across multiple surfaces")
+    network.add_argument("config", type=Path, help="JSON sites, local demands and cargo routes")
+    network.add_argument(
+        "-o", "--out", type=Path, help="write the balance and local job files to a directory"
+    )
+    mode = network.add_mutually_exclusive_group()
+    mode.add_argument("--generate", action="store_true", help="build, simulate and package all local jobs")
+    mode.add_argument("--layout-only", action="store_true", help="build unverified local drafts")
+    for name in ("attempts", "warmup", "seconds"):
+        network.add_argument("--" + name, type=int)
     make = commands.add_parser("generate", help="plan, route, measure and rank candidates")
     options(make)
     make.add_argument(
@@ -216,203 +228,324 @@ def main(argv=None):
     commands.add_parser("phase", help="single-arm discharge comparisons")
     commands.add_parser("perf", help="equal-output transfer benchmarks")
     commands.add_parser("probe", help="measure inserter throughputs")
-    args = cli.parse_args(argv)
-    if args.cmd == "doctor":
-        from fbg.inspect import doctor
+    return cli
 
-        return doctor(args.json)
-    if args.cmd == "recipes":
-        from fbg.inspect import recipes
 
-        recipes(args)
-        return 0
-    if args.cmd == "render":
-        from fbg.reports.render import draw, viewer
+def _output():
+    return ROOT / "output" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
 
-        viewer(args.folder)
-        draw(args.folder)
-    elif args.cmd == "regularize":
-        from fbg.solver.refine import refine
 
-        print(json.dumps(refine(args.folder, args.out, args.job), ensure_ascii=False, indent=2))
-    elif args.cmd == "book":
-        from fbg.reports.book import package
+def _doctor(args):
+    from fbg.inspect import doctor
 
-        report = package(args.folders, args.out, args.label, not args.offline, args.job)
-        print(
-            len(report["entries"]),
-            "blueprints",
-            "verified import" if report["verified"] else "offline",
-            args.out,
-        )
-    elif args.cmd == "rank":
-        from fbg.reports.audit import rank
+    return doctor(args.json)
 
-        timing = json.loads(args.timing.read_text(encoding="utf-8")) if args.timing else None
-        ref = json.loads(args.reference.read_text(encoding="utf-8")) if args.reference else None
-        trials = json.loads(args.repetitions.read_bytes()) if args.repetitions else None
-        table = rank(
-            args.folders,
-            args.objective,
-            args.area_slack,
-            timing,
-            ref,
-            repetitions=trials,
-            policy=Job.read(args.policy) if args.policy else None,
-        )
-        if args.catalog:
-            from fbg.reports.render import catalog
 
-            catalog(args.catalog, args.folders, table)
-            if timing and "array" in timing:
-                from fbg.benchmarks.array import annotate
+def _recipes(args):
+    from fbg.inspect import recipes
 
-                annotate(args.folders, timing, repetitions=trials)
-        if args.out:
-            write_json(args.out, table)
-        print("candidate             X    Y   area  arms  direct  beacons  pairs    cost     tick us")
-        for row in table["candidates"]:
-            m = row["metrics"]
-            star = "*" if row["name"] == table["selected"] else " "
-            timing = f"{m['tick_us']:.2f}" if "tick_us" in m else "-"
-            print(
-                f"{star}{row['name']:<18} {m['depth']:4} {m['interface_width']:4} {m['area']:6} "
-                f"{m['arms']:5} {m['direct']:7} {m['beacons']:8} {m['underground_pairs']:6} "
-                f"{m['cost_index']:9.0f} {timing:>9}"
-            )
-        print("selected", table["selected"], "frontier", ", ".join(table["frontier"]))
-    elif args.cmd == "repeat":
-        from fbg.benchmarks.repeat import compare
-
-        options_ = {k: v for k, v in vars(args).items() if k not in ("cmd", "folders", "out")}
-        report = compare(args.folders, args.out, **options_)
-        summary = report["summary"]
-        print("control p90", round(summary["noise_pct"], 2), "%")
-        for n, m in summary["summary"].items():
-            print(n, round(m["tick_us"], 1), "us/tick", summary["rounds"], "trials")
-    elif args.cmd == "array":
-        from fbg.benchmarks.array import annotate, compare
-
-        options_ = {k: v for k, v in vars(args).items() if k not in ("cmd", "folders", "out")}
-        report = compare(args.folders, args.out, **options_)
-        annotate(args.folders, report)
-        for name, m in report["summary"].items():
-            print(
-                name,
-                round(m["tick_us"], 2),
-                "us/tick",
-                m["failures"],
-                "deficits in",
-                m["samples"],
-                "samples",
-            )
-        print("qualified", *report["ranked"])
-    elif args.cmd == "compare":
-        from fbg.benchmarks.timing import compare
-
-        report = compare(
-            args.folders,
-            args.out,
-            repeats=args.repeats,
-            seconds=args.seconds,
-            warmup=args.warmup,
-            job=args.job,
-        )
-        for k, v in report["summary"].items():
-            print(k, round(v["tick_us"], 2), "us/tick")
-    elif args.cmd == "perf":
-        from fbg.benchmarks.timing import run as experiment
-
-        experiment()
-    elif args.cmd == "phase":
-        from fbg.benchmarks.phase import main as experiment
-
-        experiment()
-    elif args.cmd == "probe":
-        from fbg.benchmarks.probe import main as experiment
-
-        experiment()
-    elif args.cmd == "verify":
-        from fbg.validation.simulation import replay as verification_case
-        from fbg.validation.simulation import test
-
-        md, prev = verification_case(args.folder)
-        stall = args.stall or prev.get("stall")
-        flags = {"stall": stall} if stall else {}
-        flags["activity"] = prev.get("activity", False)
-        flags["arm_activity"] = args.hands if args.hands is not None else prev.get("arm_activity", False)
-        flags["surface_activity"] = (
-            args.surface_activity
-            if args.surface_activity is not None
-            else prev.get("surface_activity", False)
-        )
-        warmup = prev["warmup"] if args.warmup is None else args.warmup
-        seconds = prev["seconds"] if args.seconds is None else args.seconds
-        report = test(
-            [md],
-            warmup,
-            seconds,
-            job=args.job,
-            levels=prev["levels"],
-            strict=prev.get("strict", False),
-            **flags,
-        )
-        from fbg.routing.interface import check_banks
-
-        report["cases"][0]["input_banks"] = check_banks(report["cases"][0]["inputs"])
-        copies = (
-            args.copies
-            if args.copies is not None
-            else prev.get("replicas", {}).get("validation", {}).get("copies", prev.get("copies", 1))
-        )
-        if copies < 1:
-            raise ValueError("copies must be positive")
-        if copies > 1:
-            from fbg.validation.replicas import retest
-
-            retest(
-                Job(
-                    job=args.job,
-                    copies=copies,
-                    warmup=warmup,
-                    levels=prev["levels"],
-                    strict=prev.get("strict", False),
-                ),
-                md,
-                report,
-            )
-        if args.out:
-            write_json(args.out, report)
-        if not report["cases"][0]["passed"]:
-            return 1
-    elif args.cmd == "plan":
-        job = read(args)
-        plan, details = job.plan()
-        from fbg.placement.poles import Grid
-        from fbg.planning.area import capacity_bound
-        from fbg.synthesis.eligibility import limitations
-
-        issues = list(limitations(plan, construction=job.constraints.get("construction") == "connected"))
-        result = dict(
-            summary=plan.summary(),
-            layout_limitations=issues,
-            solver=details,
-            lower_bound=None
-            if issues
-            else capacity_bound(
-                plan, Grid.parse(job.power), job.constraints.get("construction") == "connected"
-            ),
-        )
-        if args.out:
-            write_json(args.out, result)
-        else:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        job = read(args)
-        folder = args.out or ROOT / "output" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        best = run(job, folder, layout_only=args.layout_only)
-        print(best["name"], best["status"], (folder / "blueprint.txt").resolve())
+    recipes(args)
     return 0
+
+
+def _render(args):
+    from fbg.reports.render import draw, viewer
+
+    viewer(args.folder)
+    draw(args.folder)
+    return 0
+
+
+def _regularize(args):
+    from fbg.solver.refine import refine
+
+    print(json.dumps(refine(args.folder, args.out, args.job), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _book(args):
+    from fbg.reports.book import package
+
+    report = package(args.folders, args.out, args.label, not args.offline, args.job)
+    print(
+        len(report["entries"]),
+        "blueprints",
+        "verified import" if report["verified"] else "offline",
+        args.out,
+    )
+    return 0
+
+
+def _rank(args):
+    from fbg.reports.audit import rank
+
+    timing = json.loads(args.timing.read_text(encoding="utf-8")) if args.timing else None
+    ref = json.loads(args.reference.read_text(encoding="utf-8")) if args.reference else None
+    trials = json.loads(args.repetitions.read_bytes()) if args.repetitions else None
+    table = rank(
+        args.folders,
+        args.objective,
+        args.area_slack,
+        timing,
+        ref,
+        repetitions=trials,
+        policy=Job.read(args.policy) if args.policy else None,
+    )
+    if args.catalog:
+        from fbg.reports.render import catalog
+
+        catalog(args.catalog, args.folders, table)
+        if timing and "array" in timing:
+            from fbg.benchmarks.array import annotate
+
+            annotate(args.folders, timing, repetitions=trials)
+    if args.out:
+        write_json(args.out, table)
+    print("candidate             X    Y   area  arms  direct  beacons  pairs    cost     tick us")
+    for row in table["candidates"]:
+        m = row["metrics"]
+        star = "*" if row["name"] == table["selected"] else " "
+        timing = f"{m['tick_us']:.2f}" if "tick_us" in m else "-"
+        print(
+            f"{star}{row['name']:<18} {m['depth']:4} {m['interface_width']:4} {m['area']:6} "
+            f"{m['arms']:5} {m['direct']:7} {m['beacons']:8} {m['underground_pairs']:6} "
+            f"{m['cost_index']:9.0f} {timing:>9}"
+        )
+    print("selected", table["selected"], "frontier", ", ".join(table["frontier"]))
+    return 0
+
+
+def _repeat(args):
+    from fbg.benchmarks.repeat import compare
+
+    options_ = {k: v for k, v in vars(args).items() if k not in ("cmd", "folders", "out")}
+    report = compare(args.folders, args.out, **options_)
+    summary = report["summary"]
+    print("control p90", round(summary["noise_pct"], 2), "%")
+    for n, m in summary["summary"].items():
+        print(n, round(m["tick_us"], 1), "us/tick", summary["rounds"], "trials")
+    return 0
+
+
+def _array(args):
+    from fbg.benchmarks.array import annotate, compare
+
+    options_ = {k: v for k, v in vars(args).items() if k not in ("cmd", "folders", "out")}
+    report = compare(args.folders, args.out, **options_)
+    annotate(args.folders, report)
+    for name, m in report["summary"].items():
+        print(
+            name,
+            round(m["tick_us"], 2),
+            "us/tick",
+            m["failures"],
+            "deficits in",
+            m["samples"],
+            "samples",
+        )
+    print("qualified", *report["ranked"])
+    return 0
+
+
+def _compare(args):
+    from fbg.benchmarks.timing import compare
+
+    report = compare(
+        args.folders,
+        args.out,
+        repeats=args.repeats,
+        seconds=args.seconds,
+        warmup=args.warmup,
+        job=args.job,
+    )
+    for k, v in report["summary"].items():
+        print(k, round(v["tick_us"], 2), "us/tick")
+    return 0
+
+
+def _perf(args):
+    from fbg.benchmarks.timing import run as experiment
+
+    experiment()
+    return 0
+
+
+def _phase(args):
+    from fbg.benchmarks.phase import main as experiment
+
+    experiment()
+    return 0
+
+
+def _probe(args):
+    from fbg.benchmarks.probe import main as experiment
+
+    experiment()
+    return 0
+
+
+def _verify(args):
+    from fbg.validation.simulation import replay as verification_case
+    from fbg.validation.simulation import test
+
+    md, prev = verification_case(args.folder)
+    stall = args.stall or prev.get("stall")
+    flags = {"stall": stall} if stall else {}
+    flags["activity"] = prev.get("activity", False)
+    flags["arm_activity"] = args.hands if args.hands is not None else prev.get("arm_activity", False)
+    flags["surface_activity"] = (
+        args.surface_activity if args.surface_activity is not None else prev.get("surface_activity", False)
+    )
+    warmup = prev["warmup"] if args.warmup is None else args.warmup
+    seconds = prev["seconds"] if args.seconds is None else args.seconds
+    report = test(
+        [md],
+        warmup,
+        seconds,
+        job=args.job,
+        levels=prev["levels"],
+        strict=prev.get("strict", False),
+        **flags,
+    )
+    from fbg.routing.interface import check_banks
+
+    report["cases"][0]["input_banks"] = check_banks(report["cases"][0]["inputs"])
+    copies = (
+        args.copies
+        if args.copies is not None
+        else prev.get("replicas", {}).get("validation", {}).get("copies", prev.get("copies", 1))
+    )
+    if copies < 1:
+        raise ValueError("copies must be positive")
+    if copies > 1:
+        from fbg.validation.replicas import retest
+
+        retest(
+            Job(
+                job=args.job,
+                copies=copies,
+                warmup=warmup,
+                levels=prev["levels"],
+                strict=prev.get("strict", False),
+            ),
+            md,
+            report,
+        )
+    if args.out:
+        write_json(args.out, report)
+    if not report["cases"][0]["passed"]:
+        return 1
+    return 0
+
+
+def _plan(args):
+    job = read(args)
+    plan, details = job.plan()
+    from fbg.placement.poles import Grid
+    from fbg.planning.area import capacity_bound
+    from fbg.synthesis.eligibility import limitations
+
+    issues = list(limitations(plan, construction=job.constraints.get("construction") == "connected"))
+    result = dict(
+        summary=plan.summary(),
+        layout_limitations=issues,
+        solver=details,
+        lower_bound=None
+        if issues
+        else capacity_bound(
+            plan, Grid.parse(job.power), job.constraints.get("construction") == "connected"
+        ),
+    )
+    if args.out:
+        write_json(args.out, result)
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _generate(args):
+    job = read(args)
+    folder = args.out or _output()
+    best = run(job, folder, layout_only=args.layout_only)
+    print(best["name"], best["status"], (folder / "blueprint.txt").resolve())
+    return 0
+
+
+def _network(args):
+    from fbg.planning.network import solve
+
+    result = solve(json.loads(args.config.read_text(encoding="utf-8-sig")))
+    generate = args.generate or args.layout_only
+    if not args.out and not generate:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    folder = args.out or _output()
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise ValueError(f"network output must be new or empty: {folder}")
+    write_json(folder / "network.json", result)
+    print(f"{result['launches_per_min']:.4g} launches/min", folder / "network.json")
+    options = {
+        k: v for k, v in vars(args).items() if k in ("attempts", "warmup", "seconds") and v is not None
+    }
+    layouts = []
+    skipped = []
+    for surface, site in result["sites"].items():
+        if site["job"] is None:
+            if site["layout_limitations"]:
+                skipped.append(surface)
+                print(surface, *site["layout_limitations"])
+            continue
+        job = Job.from_dict(site["job"] | options)
+        write_json(folder / "jobs" / f"{surface}.json", job.goals())
+        if generate:
+            from fbg.search import NoLayoutError
+
+            try:
+                dest = folder / surface
+                run(job, dest, layout_only=args.layout_only)
+                layouts.append(dest)
+            except NoLayoutError as error:
+                skipped.append(surface)
+                print(surface, error, file=sys.stderr)
+    if generate and skipped:
+        print("no layout for", ", ".join(skipped), file=sys.stderr)
+        return 1
+    if args.generate and layouts:
+        from fbg.reports.book import package
+        from fbg.validation.transfers import verify
+
+        linked = verify(result, folder, warmup=args.warmup, seconds=args.seconds)
+        result["linked"] = linked
+        write_json(folder / "network.json", result)
+        print("cargo check", linked["status"], *linked.get("issues", ()))
+        if linked["status"] == "failed":
+            return 1
+        package(layouts, folder / "book.txt", "Factorio Blueprint Generator · Network")
+        print("book", folder / "book.txt")
+    return 0
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    functions = {
+        "network": _network,
+        "doctor": _doctor,
+        "recipes": _recipes,
+        "render": _render,
+        "regularize": _regularize,
+        "book": _book,
+        "rank": _rank,
+        "repeat": _repeat,
+        "array": _array,
+        "compare": _compare,
+        "perf": _perf,
+        "phase": _phase,
+        "probe": _probe,
+        "verify": _verify,
+        "plan": _plan,
+        "generate": _generate,
+    }
+    return functions[args.cmd](args)
 
 
 def entrypoint():

@@ -117,8 +117,8 @@ class System:
     raw: tuple
 
 
-def system(plan, *, fixed, oil=None):
-    """Restrict the balance to possible net suppliers of the requested products."""
+def allowed_columns(plan):
+    """Apply local recipe and equipment restrictions before tracing material demand."""
     rules = plan.rules
     for item, r in plan.alternatives.items():
         if r not in rules.recipes:
@@ -137,7 +137,12 @@ def system(plan, *, fixed, oil=None):
         if any(q > 0 and plan.alternatives.get(item, r) != r for item, q in net.items()):
             continue
         columns[r] = net
-    columns = _remove_inverse_pairs(columns, set(plan.raw) | plan.targets.keys())
+    return columns
+
+
+def system(plan, *, fixed, oil=None):
+    """Restrict the balance to possible net suppliers of the requested products."""
+    columns = _remove_inverse_pairs(allowed_columns(plan), set(plan.raw) | plan.targets.keys())
     columns = _viable(columns, plan.raw)
     ready = _reachable(columns, plan.raw)
     supply = defaultdict(list)

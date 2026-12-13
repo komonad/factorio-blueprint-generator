@@ -78,57 +78,6 @@ def choose(
     )
 
 
-def _exclusive_solution(obj, integers, upper, constraints, columns, groups):
-    """Branch only when a relaxed assignment actually mixes incompatible setups.
-
-    The physical generator uses one machine and module configuration per
-    recipe. Excluding one of two nonzero rates covers every admissible
-    solution without an arbitrary upper bound on factory size.
-    """
-    import numpy as np
-    from scipy.optimize import Bounds, milp
-
-    best = None
-    seen = set()
-    pending = [frozenset()]
-    while pending:
-        banned = pending.pop()
-        if banned in seen:
-            continue
-        seen.add(banned)
-        bounds = np.array(upper, dtype=float)
-        for key in banned:
-            bounds[columns[key]] = 0
-        result = milp(
-            obj,
-            integrality=integers,
-            bounds=Bounds(0, bounds),
-            constraints=constraints,
-            options={"mip_rel_gap": 0.0, "time_limit": 15},
-        )
-        if result.status == 2:
-            continue
-        if not result.success:
-            raise ValueError(f"HiGHS material balance: {result.message}")
-        if best is not None and result.fun >= best.fun - 1e-9:
-            continue
-        for group in groups:
-            active = sorted(
-                (k for k in group if result.x[columns[k]] > 1e-9), key=lambda k: result.x[columns[k]]
-            )
-            if len(active) > 1:
-                pending.append(banned | {active[-1]})
-                pending.append(banned | {active[0]})
-                break
-        else:
-            best = result
-    if best is None:
-        raise ValueError(
-            "no feasible material balance, check external inputs, limits and co-product outlets"
-        )
-    return best
-
-
 def optimize(
     plan,
     model,
@@ -146,11 +95,10 @@ def optimize(
     from collections import defaultdict
 
     import numpy as np
-    from scipy.optimize import LinearConstraint
-    from scipy.sparse import coo_matrix
 
     from fbg.planning.balance import System, reconstruct
     from fbg.planning.equipment import variants
+    from fbg.planning.linear import Program
 
     rates = RAW_WEIGHTS | (prices or {})
     if not 0 < utilization <= 1:
@@ -158,16 +106,11 @@ def optimize(
     if any(v < 0 for v in rates.values()):
         raise ValueError("expected nonnegative prices")
     limits = limits or {}
-    obj, integers, hi, rows = [], [], [], []
+    program = Program()
+    rows, var = program.rows, program.variable
     runs, inputs, machines, columns = {}, {}, {}, {}
     groups = defaultdict(list)
     balances = defaultdict(dict)
-
-    def var(c, discrete=False, cap=np.inf):
-        obj.append(c)
-        integers.append(int(discrete))
-        hi.append(cap)
-        return len(obj) - 1
 
     for k in model.raw:
         c = rates.get(k, 1)
@@ -182,7 +125,7 @@ def optimize(
             if automatic:
                 craft_price = price / (float(speed) * utilization) + 1e-9
             runs[v] = var(craft_price)
-            groups[recipe].append(v)
+            groups[recipe].append(runs[v])
             for item, qty in net.items():
                 balances[item][runs[v]] = float(qty)
             if integer:
@@ -202,13 +145,7 @@ def optimize(
     for item, terms in balances.items():
         target = float(plan.targets.get(item, 0))
         rows.append((terms, target, target))
-    entries = [(i, j, q) for i, (terms, _, _) in enumerate(rows) for j, q in terms.items() if q]
-    i, j, coef = zip(*entries, strict=True)
-    matrix = coo_matrix((coef, (i, j)), shape=(len(rows), len(obj))).tocsc()
-    constraints = LinearConstraint(matrix, [v[1] for v in rows], [v[2] for v in rows])
-    result = _exclusive_solution(
-        obj, integers, hi, constraints, runs, [v for v in groups.values() if len(v) > 1]
-    )
+    result = program.solve(groups.values())
     values = result.x
     used = {v.recipe: v for v, k in runs.items() if values[k] > 1e-9}
     plan.buildings = plan.buildings | {r: v.building for r, v in used.items()}

@@ -1,0 +1,172 @@
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from copy import deepcopy
+from pathlib import Path
+
+from fbg.cli import main
+from fbg.config import Job
+from fbg.planning.network import payload, solve
+from fbg.validation.transfers import check_inventory, contracts, sample_duration
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def example(key):
+    return json.loads((EXAMPLES / (key + ".json")).read_bytes())
+
+
+class NetworkTests(unittest.TestCase):
+    def test_transfer_cost_and_exact_local_replay(self):
+        report = solve(example("network"))
+        self.assertEqual(payload("tungsten-plate"), 250)
+        self.assertEqual(payload("superconductor"), 1000)
+        self.assertEqual(report["launches_per_min"], 6)
+        self.assertEqual(
+            report["sites"]["aquilo"]["imports_s"], {"tungsten-plate": 20, "superconductor": 20}
+        )
+        self.assertEqual(sample_duration(report, 105), 200)
+        routes, issues = contracts(report)
+        self.assertFalse(issues)
+        self.assertEqual(
+            {r["item"]: r["delay"] for r in routes}, {"tungsten-plate": 600, "superconductor": 1200}
+        )
+        for k, s in report["sites"].items():
+            p, _ = Job.from_dict(s["job"]).plan()
+            self.assertEqual(p.surface, k)
+            self.assertEqual(p.summary()["operations"], s["production"]["operations"])
+            self.assertFalse(s["layout_limitations"])
+
+    def test_binding_launch_cap_changes_origin(self):
+        data = example("limited-route")
+        for limit, first, second in [(1, 480, 0), (0.24, 240, 240), (0, 0, 480)]:
+            with self.subTest(limit=limit):
+                data["routes"][0]["launches_per_min"] = limit
+                report = solve(data)
+                flows = {r["origin"]: r["per_min"] for r in report["shipments"]}
+                self.assertEqual(flows.get("vulcanus", 0), first)
+                self.assertEqual(flows.get("fulgora", 0), second)
+        data["routes"][1]["launches_per_min"] = 0.47
+        with self.assertRaisesRegex(ValueError, "feasible"):
+            solve(data)
+
+    def test_alternative_cargo_uses_mass_and_processing_yield(self):
+        data = {
+            "sites": {
+                "vulcanus": {"raw": ["tungsten-ore", "molten-iron"]},
+                "aquilo": {
+                    "per_min": {"fusion-generator": 12},
+                    "raw": ["superconductor", "molten-iron", "quantum-processor"],
+                },
+            },
+            "routes": [{"from": "vulcanus", "to": "aquilo", "items": ["tungsten-ore", "tungsten-plate"]}],
+        }
+        s = solve(data)
+        self.assertEqual(len(s["shipments"]), 1)
+        self.assertEqual(s["shipments"][0]["item"], "tungsten-plate")
+        self.assertEqual(s["launches_per_min"], 4.8)
+        data["routes"][0]["items"] = ["tungsten-ore"]
+        ore = solve(data)
+        self.assertEqual(ore["launches_per_min"], 19.2)
+        self.assertIn("tungsten-plate", ore["sites"]["aquilo"]["production"]["operations"])
+        self.assertTrue(contracts(ore)[1])
+
+    def test_joint_return_and_boundary_fuel(self):
+        data = {
+            "sites": {
+                "aquilo": {
+                    "per_min": {"cryogenic-science-pack": 1200},
+                    "raw": ["ice", "lithium-plate", "fluoroketone-cold"],
+                },
+                "gleba": {"per_min": {"carbon-fiber": 240}, "raw": ["yumako-mash", "carbon", "nutrients"]},
+            }
+        }
+        s = solve(data)
+        self.assertEqual(s["sites"]["aquilo"]["purchased_s"]["fluoroketone-cold"], 20)
+        self.assertGreater(s["sites"]["gleba"]["purchased_s"]["nutrients"], 0)
+        self.assertIsNotNone(s["sites"]["gleba"]["job"])
+
+    def test_route_checks_reject_spoiled_inputs_and_fluids(self):
+        data = example("network")
+        for patch in (
+            {"items": ["iron-plate", "iron-plate"]},
+            {"items": ["water"]},
+            {"to": "unknown"},
+            {"from": "aquilo"},
+            {"launches_per_min": -1},
+            {"items": ["agricultural-science-pack"], "travel_s": 3600},
+        ):
+            config = deepcopy(data)
+            config["routes"][0].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                solve(config)
+        data["routes"].pop()
+        with self.assertRaisesRegex(ValueError, "route"):
+            solve(data)
+
+    def test_orbital_drop_has_no_rocket_charge(self):
+        s = solve(
+            {
+                "sites": {
+                    "space-platform": {"raw": ["iron-plate"]},
+                    "nauvis": {"per_min": {"iron-chest": 60}},
+                },
+                "routes": [{"from": "space-platform", "to": "nauvis", "items": ["iron-plate"]}],
+            }
+        )
+        self.assertEqual(s["launches_per_min"], 0)
+        self.assertEqual(s["shipments"][0]["per_min"], 480)
+        self.assertIsNone(s["shipments"][0]["per_launch"])
+        self.assertIsNone(s["sites"]["space-platform"]["job"])
+
+    def test_inventory_detects_untracked_creation(self):
+        report = dict(
+            sources={"vulcanus/iron-plate": dict(withdrawn=2001, waiting=1, produced=2002)},
+            destinations={"nauvis/iron-plate": dict(waiting=1, inserted=999, used=980, stored=18)},
+            shipments=[
+                dict(
+                    origin="vulcanus",
+                    destination="nauvis",
+                    item="iron-plate",
+                    batch=1000,
+                    departures=2,
+                    dispatched=2000,
+                    arrivals=1,
+                    arrived=1000,
+                    in_transit=1000,
+                )
+            ],
+        )
+        check_inventory(report)
+        for group, port, key in (
+            ("sources", "vulcanus/iron-plate", "withdrawn"),
+            ("destinations", "nauvis/iron-plate", "inserted"),
+            ("shipments", 0, "in_transit"),
+        ):
+            data = deepcopy(report)
+            data[group][port][key] += 1
+            with self.assertRaisesRegex(ValueError, "cargo"):
+                check_inventory(data)
+
+    def test_cli_persists_sharable_jobs_without_game(self):
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()):
+            folder = Path(td)
+            cmd = ["network", str(EXAMPLES / "network.json"), "-o", str(folder)]
+            self.assertEqual(main(cmd), 0)
+            self.assertEqual(len(list((folder / "jobs").glob("*.json"))), 3)
+            self.assertTrue((folder / "network.json").exists())
+            with self.assertRaisesRegex(ValueError, "empty"):
+                main(cmd)
+            args = ["plan", "--target", "iron-plate=60", "--raw", "iron-ore", "--game", "base"]
+            self.assertEqual(main(args), 0)
+
+    def test_cli_targets_replace_the_file_before_validation(self):
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()) as out:
+            file = Path(td) / "plan.json"
+            file.write_text('{"spm":60,"raw":["iron-plate"]}', encoding="utf8")
+            self.assertEqual(main(["plan", str(file), "--target", "iron-chest=60"]), 0)
+            self.assertEqual(json.loads(out.getvalue())["summary"]["inputs"], {"iron-plate": 8})
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                main(["plan", "--target", "iron-plate=60", "--target", "iron-plate=30"])

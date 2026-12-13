@@ -1,0 +1,42 @@
+{
+  "objective": "inputs",
+  "sites": {
+    "vulcanus": {
+      "raw": [
+        "molten-iron"
+      ],
+      "input_prices": {
+        "molten-iron": 0.001
+      }
+    },
+    "fulgora": {
+      "raw": [
+        "iron-ore"
+      ]
+    },
+    "nauvis": {
+      "per_min": {
+        "iron-chest": 60
+      }
+    }
+  },
+  "routes": [
+    {
+      "from": "vulcanus",
+      "to": "nauvis",
+      "items": [
+        "iron-plate"
+      ],
+      "launches_per_min": 0.24,
+      "travel_s": 15
+    },
+    {
+      "from": "fulgora",
+      "to": "nauvis",
+      "items": [
+        "iron-plate"
+      ],
+      "travel_s": 30
+    }
+  ]
+}

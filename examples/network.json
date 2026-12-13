@@ -1,0 +1,44 @@
+{
+  "sites": {
+    "vulcanus": {
+      "raw": [
+        "tungsten-ore",
+        "molten-iron"
+      ]
+    },
+    "fulgora": {
+      "raw": [
+        "holmium-plate",
+        "copper-plate",
+        "plastic-bar",
+        "light-oil"
+      ]
+    },
+    "aquilo": {
+      "raw": [
+        "quantum-processor"
+      ],
+      "per_min": {
+        "fusion-generator": 12
+      }
+    }
+  },
+  "routes": [
+    {
+      "from": "vulcanus",
+      "to": "aquilo",
+      "items": [
+        "tungsten-plate"
+      ],
+      "travel_s": 10
+    },
+    {
+      "from": "fulgora",
+      "to": "aquilo",
+      "items": [
+        "superconductor"
+      ],
+      "travel_s": 20
+    }
+  ]
+}
