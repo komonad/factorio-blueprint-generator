@@ -1,51 +1,33 @@
-"""Exact material balance and capacity bounds for deterministic science routes."""
+"""Exact material accounting, equipment capacity and startup requirements."""
 
 from __future__ import annotations
 
-import json
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction as F
-from functools import cache
 from itertools import product
 
-from fbg.planning.recipes import DATA, PACKS, RAW, RESEARCH
+from fbg.planning.catalog import PROD, SPEED, catalog, product_amount
+from fbg.planning.recipes import BASE_RAW, PACKS, RAW, RESEARCH
 from fbg.runtime import ROOT, write_json
 
-RULES = json.loads(DATA.read_text(encoding="utf-8"), parse_float=F)
-REC = RULES["recipes"]
-MACH = RULES["machines"]
-FLUIDS = set(RULES["fluids"]) | {"light-oil", "heavy-oil", "lubricant", "sulfuric-acid", "petroleum-gas"}
-BELT_CAPACITY = int(RULES["belts"]["turbo"]["speed"] * 60 * 8 * 4)
-AM, FOUNDRY, EM, CRYO, FURNACE, CHEM, OIL = MACH
-PROD, SPEED = RULES["modules"]
+DEFAULT = catalog(surface=None)
+RULES = DEFAULT.data
+REC = DEFAULT.recipes
+MACH = DEFAULT.machines
+FLUIDS = DEFAULT.fluids
+BELT_CAPACITY = DEFAULT.belt_capacity
+AM = "assembling-machine-3"
+FOUNDRY = "foundry"
+EM = "electromagnetic-plant"
+CRYO = "cryogenic-plant"
+FURNACE = "electric-furnace"
+CHEM = "chemical-plant"
+OIL = "oil-refinery"
 LEVELS = dict(zip(RESEARCH, (1, 1, 0, 6)))
 MAXIMUM = dict(zip(RESEARCH, (13, 15, 10, 15)))
-CAST = {next(iter(r["outputs"])): name for name, r in REC.items() if name.startswith("casting-")}
-MACHINE = {
-    **{name: FOUNDRY for name in CAST.values()},
-    "transport-belt": FOUNDRY,
-    "stone-brick": FURNACE,
-    "steel-plate": FURNACE,
-    "advanced-oil-processing": OIL,
-    "basic-oil-processing": OIL,
-    "heavy-oil-cracking": CHEM,
-    "light-oil-cracking": CHEM,
-    "lubricant": CHEM,
-    **{r: CRYO for r in ("plastic-bar", "sulfur", "sulfuric-acid", "battery")},
-    **{
-        r: EM
-        for r in (
-            "electronic-circuit",
-            "advanced-circuit",
-            "processing-unit",
-            "productivity-module",
-            "copper-cable",
-        )
-    },
-}
-MACHINE.update({key: AM for key in REC if key not in MACHINE})
+MACHINE = DEFAULT.default
 
 
 def module(recipe):
@@ -53,135 +35,128 @@ def module(recipe):
 
 
 def check_machine(recipe, building):
-    if not set(REC[recipe]["categories"]) & set(MACH[building]["categories"]):
-        raise ValueError(f"{building} cannot craft {recipe}")
+    DEFAULT.check_machine(recipe, building)
 
 
 def yield_factor(recipe, levels, building=None):
-    building = building or MACHINE[recipe]
-    check_machine(recipe, building)
-    m = MACH[building]
-    key, bonus = RULES["bonus"].get(recipe, ("", 0))
-    prod = m["prod"] + bonus * levels.get(key, 0)
-    if REC[recipe]["prod"]:
-        prod += m["slots"] * RULES["modules"][PROD]["productivity"] * F(5, 2)
-    return F(1) + min(REC[recipe]["limit"], prod)
+    return DEFAULT.factor(recipe, levels, building or MACHINE[recipe])
 
 
-@cache
 def crafts(recipe, towers, building=None, speed_slots=None):
-    """Continuous craft rate with legendary equipment. Belt and arm capacity are separate."""
-    building = building or MACHINE[recipe]
-    check_machine(recipe, building)
-    m = MACH[building]
-    b = RULES["beacon"]
-    if towers < 0 or towers > len(b["profile"]):
-        raise ValueError(towers)
-    if speed_slots is None:
-        speed_slots = 0 if REC[recipe]["prod"] else m["slots"]
-    if not 0 <= speed_slots <= m["slots"] or (REC[recipe]["prod"] and speed_slots):
-        raise ValueError(speed_slots)
-    prod_slots = m["slots"] if REC[recipe]["prod"] else 0
-    mod_speed = RULES["modules"][SPEED]["speed"] * F(5, 2)
-    factor = 1 + prod_slots * RULES["modules"][PROD]["speed"] + speed_slots * mod_speed
-    if towers:
-        factor += (
-            towers * b["slots"] * (b["base"] + 5 * b["per_quality"]) * b["profile"][towers - 1] * mod_speed
-        )
-    return max(factor, F(1, 5)) * F(5, 2) * m["speed"] / REC[recipe]["time"]
+    return DEFAULT.crafts(recipe, towers, building or MACHINE[recipe], speed_slots)
 
 
 @dataclass
 class Plan:
-    levels: dict = field(default_factory=lambda: LEVELS.copy())
+    levels: dict | None = None
     alternatives: dict = field(default_factory=dict)
     buildings: dict = field(default_factory=dict)
-    raw: tuple = RAW
+    raw: tuple | None = None
+    game: str = "space-age"
+    surface: str = "nauvis"
     runs: dict = field(default_factory=lambda: defaultdict(F), init=False)
     inputs: dict = field(default_factory=lambda: defaultdict(F), init=False)
     targets: dict = field(default_factory=dict, init=False)
+    providers: dict = field(default_factory=dict, init=False)
+    engine: str = field(default="fractions", init=False)
+
+    def __post_init__(self):
+        if self.raw is None:
+            self.raw = BASE_RAW if self.game == "base" else RAW
+        if self.levels is None:
+            self.levels = {} if self.game == "base" else LEVELS.copy()
+
+    @property
+    def rules(self):
+        return catalog(self.game, self.surface)
 
     def building(self, r):
-        return self.buildings.get(r, MACHINE[r])
+        return self.buildings.get(r, self.rules.default[r])
+
+    def factor(self, r):
+        return self.rules.factor(r, self.levels, self.building(r))
 
     def output(self, r, item):
-        return REC[r]["outputs"][item] * yield_factor(r, self.levels, self.building(r))
-
-    def require(self, item, rate):
-        if not rate:
-            return
-        if item in self.raw or item in ("heavy-oil", "petroleum-gas"):
-            self.inputs[item] += rate
-            return
-        r = self.recipe(item)
-        count = rate / self.output(r, item)
-        self.runs[r] += count
-        for name, n in REC[r]["inputs"].items():
-            self.require(name, n * count)
+        return product_amount(self.rules.recipes[r], item, self.factor(r))
 
     def recipe(self, item):
-        r = self.alternatives.get(item, CAST.get(item, item))
-        if r not in REC or item not in REC[r]["outputs"]:
-            raise ValueError(f"no route to {item}, add an allowed input or recipe")
-        return r
+        routes = self.providers.get(item)
+        if routes:
+            if len(routes) != 1:
+                raise ValueError(f"multiple providers for {item}: {', '.join(routes)}")
+            return routes[0]
+        if item in self.alternatives:
+            return self.alternatives[item]
+        for name, rec in self.rules.recipes.items():
+            if item in rec["outputs"] and name.startswith("casting-"):
+                return name
+        if item in self.rules.recipes and item in self.rules.recipes[item]["outputs"]:
+            return item
+        raise ValueError(f"no selected recipe for {item}")
 
-    def oil(self, mode):
-        # Joint production ties the three fractions together. All surplus heavy and light oil must crack.
-        ref, basic, hc, lc = (
-            "advanced-oil-processing",
-            "basic-oil-processing",
-            "heavy-oil-cracking",
-            "light-oil-cracking",
-        )
-        h, light_oil, g = "heavy-oil", "light-oil", "petroleum-gas"
-        need_h = self.inputs.pop(h, F()) if h not in self.raw else F()
-        need_g = self.inputs.pop(g, F()) if g not in self.raw else F()
-        h_to_l = self.output(hc, light_oil) / REC[hc]["inputs"][h]
-        l_to_g = self.output(lc, g) / REC[lc]["inputs"][light_oil]
-        min_ref = need_h / self.output(ref, h)
-        max_ref = (need_g + need_h * h_to_l * l_to_g) / (
-            self.output(ref, g) + (self.output(ref, light_oil) + self.output(ref, h) * h_to_l) * l_to_g
-        )
-        if max_ref < min_ref:
-            raise ValueError("surplus petroleum cannot be consumed")
-        a = {"crude": max_ref, "water": min_ref}[mode]
-        heavy = max(F(), a * self.output(ref, h) - need_h) / REC[hc]["inputs"][h]
-        light = (a * self.output(ref, light_oil) + heavy * self.output(hc, light_oil)) / REC[lc]["inputs"][
-            light_oil
-        ]
-        b = (need_g - a * self.output(ref, g) - light * self.output(lc, g)) / self.output(basic, g)
-        for r, count in zip((ref, basic, hc, lc), (a, b, heavy, light)):
-            if count:
-                self.runs[r] += count
-                for name, n in REC[r]["inputs"].items():
-                    if name in self.raw:
-                        self.inputs[name] += count * n
+    def reset(self, targets):
+        self.runs.clear()
+        self.inputs.clear()
+        self.providers.clear()
+        self.engine = "fractions"
+        self.targets = {k: F(str(q)) for k, q in targets.items()}
+        if not self.targets or any(q <= 0 for q in self.targets.values()):
+            raise ValueError("expected positive demands")
+        if set(self.targets) & set(self.raw):
+            raise ValueError("outputs require local production")
+
+    def install(self, runs, inputs):
+        """Keep downstream-first enumeration stable for the geometry search."""
+        from fbg.planning.balance import column
+
+        for r in runs:
+            for k, amount in column(self, r).items():
+                if amount > 0:
+                    self.providers.setdefault(k, []).append(r)
+        joint = {
+            k
+            for r in runs
+            if len(self.rules.recipes[r]["outputs"]) > 1
+            for k in self.rules.recipes[r]["outputs"]
+        }
+        pending = list(reversed(self.targets))
+        seen = set()
+        while pending:
+            item = pending.pop()
+            if item in seen:
+                continue
+            seen.add(item)
+            if item in inputs:
+                self.inputs[item] = inputs[item]
+            for name in self.providers.get(item, ()):
+                rec = self.rules.recipes[name]
+                if item in joint:
+                    continue
+                self.runs[name] = runs[name]
+                pending.extend(reversed(rec["inputs"]))
+        # Append joint production before operations that further convert its fractions.
+        for name in sorted(runs, key=lambda r: (len(self.rules.recipes[r]["outputs"]) == 1, r)):
+            self.runs[name] = runs[name]
+        self.inputs.update(inputs)
 
     def solve(self, target=None, oil="crude"):
-        self.inputs.clear()
-        self.runs.clear()
-        self.targets = {
-            item: F(str(rate))
-            for item, rate in (dict.fromkeys(PACKS, 240) if target is None else target).items()
-        }
-        if any(q < 0 for q in self.targets.values()):
-            raise ValueError("negative demand")
-        for item, rate in self.targets.items():
-            self.require(item, rate)
-        self.oil(oil)
-        if set(self.inputs) - set(self.raw):
-            raise ValueError(f"missing boundary inputs {set(self.inputs) - set(self.raw)}")
-        self.check()
+        from fbg.planning.balance import fixed_balance
+
+        self.reset(dict.fromkeys(PACKS, 240) if target is None else target)
+        fixed_balance(self, oil)
         return self
 
     def check(self):
         balance = defaultdict(F, self.inputs)
+        if self.inputs.keys() - set(self.raw) or any(q < 0 for q in self.inputs.values()):
+            raise ValueError("invalid external inputs")
         for r, count in self.runs.items():
             if count < 0:
                 raise ValueError(f"negative crafts for {r}")
-            for name, n in REC[r]["inputs"].items():
+            rec = self.rules.recipes[r]
+            for name, n in rec["inputs"].items():
                 balance[name] -= count * n
-            for name in REC[r]["outputs"]:
+            for name in rec["outputs"]:
                 balance[name] += count * self.output(r, name)
         for name, n in self.targets.items():
             balance[name] -= n
@@ -189,54 +164,96 @@ class Plan:
         if residue:
             raise ValueError(residue)
 
+    def startup(self):
+        """Find recipes still blocked after every available first craft.
+
+        Quantities are missing ingredients for a single execution of each
+        recipe. Summing these alternatives need not give a minimal seed.
+        """
+        pending = {r: self.rules.recipes[r] for r in self.runs}
+        available = set(self.inputs)
+        while pending:
+            ready = [r for r, recipe in pending.items() if recipe["inputs"].keys() <= available]
+            if not ready:
+                break
+            for r in ready:
+                available.update(pending.pop(r)["outputs"])
+        return {
+            r: {k: q for k, q in rec["inputs"].items() if k not in available} for r, rec in pending.items()
+        }
+
     def belt_needs(self):
-        """Lower bound for homogeneous banks carrying four-high stacks."""
-        return {k: math.ceil(q / BELT_CAPACITY) for k, q in self.inputs.items() if k not in FLUIDS and q}
+        return {
+            k: math.ceil(q / self.rules.belt_capacity)
+            for k, q in self.inputs.items()
+            if k not in self.rules.fluids and q
+        }
 
     def materials(self):
         needs = self.belt_needs()
         out = {}
         for item, quantity in self.inputs.items():
-            breakdown = {
-                k: n * REC[k]["inputs"][item] for k, n in self.runs.items() if item in REC[k]["inputs"]
+            consumers = {
+                k: n * self.rules.recipes[k]["inputs"][item]
+                for k, n in self.runs.items()
+                if item in self.rules.recipes[k]["inputs"]
             }
-            if sum(breakdown.values()) != quantity:
+            producers = {
+                k: n * self.output(k, item)
+                for k, n in self.runs.items()
+                if item in self.rules.recipes[k]["outputs"]
+            }
+            if sum(consumers.values()) - sum(producers.values()) != quantity:
                 raise ValueError(f"unbalanced input {item}")
             row = dict(
                 rate_s=float(quantity),
                 exact=str(quantity),
-                consumers_s={k: float(v) for k, v in breakdown.items()},
+                consumers_s={k: float(v) for k, v in consumers.items()},
             )
+            if producers:
+                row["internal_supply_s"] = {k: float(v) for k, v in producers.items()}
             if item in needs:
                 n = needs[item]
+                capacity = self.rules.belt_capacity
                 row.update(
-                    belt_capacity=BELT_CAPACITY,
+                    belt_capacity=capacity,
                     minimum_belts=n,
-                    utilization=float(quantity / (n * BELT_CAPACITY)),
-                    free_s=float(n * BELT_CAPACITY - quantity),
+                    utilization=float(quantity / (n * capacity)),
+                    free_s=float(n * capacity - quantity),
                 )
             out[item] = row
         return out
 
     def summary(self, towers=8):
+        from fbg.planning.balance import column
+
         operations = {}
         for r, rate in sorted(self.runs.items()):
-            capacity = crafts(r, towers, self.building(r))
+            recipe = self.rules.recipes[r]
+            capacity = self.rules.crafts(r, towers, self.building(r))
             operations[r] = dict(
                 building=self.building(r),
                 crafts_s=float(rate),
-                factor=float(yield_factor(r, self.levels, self.building(r))),
+                factor=float(self.factor(r)),
                 minimum_machines=math.ceil(rate / capacity),
                 nominal_crafts_s=float(capacity),
-                inputs={k: float(v * rate) for k, v in REC[r]["inputs"].items()},
-                outputs={k: float(self.output(r, k) * rate) for k in REC[r]["outputs"]},
+                inputs={k: float(v * rate) for k, v in recipe["inputs"].items()},
+                outputs={k: float(self.output(r, k) * rate) for k in recipe["outputs"]},
+                net_s={k: float(v * rate) for k, v in column(self, r).items()},
             )
+            if "ignored_by_productivity" in recipe:
+                operations[r]["excluded_per_craft"] = recipe["ignored_by_productivity"]
         return dict(
+            game=self.game,
+            version=self.rules.data["version"],
+            surface=self.surface,
             levels=self.levels,
             towers=towers,
             alternatives=self.alternatives,
+            targets={k: float(v) for k, v in self.targets.items()},
             inputs={n: float(q) for n, q in self.inputs.items()},
             materials=self.materials(),
+            startup_blocked=self.startup(),
             minimum_machines=sum(op["minimum_machines"] for op in operations.values()),
             operations=operations,
         )

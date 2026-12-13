@@ -3,8 +3,6 @@
 from fractions import Fraction
 from math import ceil
 
-from fbg.planning.model import BELT_CAPACITY, FLUIDS, MACH, REC, RULES, crafts
-
 
 def capacity_bound(plan, grid, connected):
     """Charge disjoint machine pads, fractional beacon area and half an arm per role.
@@ -19,18 +17,19 @@ def capacity_bound(plan, grid, connected):
     square of side s+2 and a border of thickness three. This bounds contacts
     by 4 + 4 ceil((s+2)/3). Fractional work allows time sharing.
     """
+    rules = plan.rules
     production = Fraction()
     by_recipe = {}
     for name, rate in plan.runs.items():
         building = plan.building(name)
-        size = MACH[building]["size"]
+        size = rules.machines[building]["size"]
         if size < 3:
             raise ValueError("range relaxation requires production pads of size at least three")
-        maximum = min(len(RULES["beacon"]["profile"]), 4 + 4 * ceil((size + 2) / 3))
-        ends = sum(bool(set(REC[name][k]) - FLUIDS) for k in ("inputs", "outputs"))
+        maximum = min(len(rules.data["beacon"]["profile"]), 4 + 4 * ceil((size + 2) / 3))
+        ends = sum(bool(set(rules.recipes[name][k]) - rules.fluids) for k in ("inputs", "outputs"))
         choices = []
         for towers in range(maximum + 1):
-            work = crafts(name, towers, building)
+            work = rules.crafts(name, towers, building)
             tiles = size * size + Fraction(9 * towers, 12) + Fraction(ends, 2)
             choices.append((tiles * rate / work, towers))
         value, count = min(choices)
@@ -38,8 +37,10 @@ def capacity_bound(plan, grid, connected):
         production += value
     # Source and sink columns remain exclusive. A full destination has at
     # least one belt tile to its left, even with opposing lane entrances.
-    sources = sum(plan.belt_needs().values()) + sum(k in FLUIDS and v > 0 for k, v in plan.inputs.items())
-    sinks = sum(ceil(v / BELT_CAPACITY) for v in plan.targets.values())
+    sources = sum(plan.belt_needs().values()) + sum(
+        k in rules.fluids and v > 0 for k, v in plan.inputs.items()
+    )
+    sinks = sum(ceil(v / rules.belt_capacity) for v in plan.targets.values())
     low = max(sources, sinks, 1)
     core = ceil(production) + grid.size**2 + sinks
     best = None

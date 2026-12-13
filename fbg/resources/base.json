@@ -1,0 +1,481 @@
+{
+  "game": "base",
+  "version": "2.1.25",
+  "surfaces": {
+    "nauvis": {
+      "gravity": 10,
+      "pressure": 1000,
+      "magnetic-field": 90,
+      "robot-energy-usage": 1,
+      "solar-power": 100,
+      "day-night-cycle": 25200
+    }
+  },
+  "heating": [],
+  "entity_conditions": {},
+  "fluids": {
+    "water": 15,
+    "steam": 15,
+    "sulfuric-acid": 25,
+    "crude-oil": 25,
+    "heavy-oil": 25,
+    "light-oil": 25,
+    "petroleum-gas": 25,
+    "lubricant": 25
+  },
+  "spoil_ticks": {},
+  "machines": {
+    "assembling-machine-1": {
+      "size": 3,
+      "slots": 0,
+      "speed": 0.5,
+      "categories": [
+        "crafting",
+        "advanced-crafting"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": false,
+      "fluid_ports": []
+    },
+    "assembling-machine-2": {
+      "size": 3,
+      "slots": 2,
+      "speed": 0.75,
+      "categories": [
+        "crafting",
+        "advanced-crafting",
+        "crafting-with-fluid"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": [
+        [
+          "input",
+          0,
+          0,
+          -1
+        ],
+        [
+          "output",
+          8,
+          0,
+          1
+        ]
+      ]
+    },
+    "assembling-machine-3": {
+      "size": 3,
+      "slots": 4,
+      "speed": 1.25,
+      "categories": [
+        "crafting",
+        "advanced-crafting",
+        "crafting-with-fluid"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": [
+        [
+          "input",
+          0,
+          0,
+          -1
+        ],
+        [
+          "output",
+          8,
+          0,
+          1
+        ]
+      ]
+    },
+    "oil-refinery": {
+      "size": 5,
+      "slots": 3,
+      "speed": 1,
+      "categories": [
+        "oil-processing"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": [
+        [
+          "input",
+          8,
+          -1,
+          2
+        ],
+        [
+          "input",
+          8,
+          1,
+          2
+        ],
+        [
+          "output",
+          0,
+          -2,
+          -2
+        ],
+        [
+          "output",
+          0,
+          0,
+          -2
+        ],
+        [
+          "output",
+          0,
+          2,
+          -2
+        ]
+      ]
+    },
+    "chemical-plant": {
+      "size": 3,
+      "slots": 3,
+      "speed": 1,
+      "categories": [
+        "chemistry"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": [
+        [
+          "input",
+          0,
+          -1,
+          -1
+        ],
+        [
+          "input",
+          0,
+          1,
+          -1
+        ],
+        [
+          "output",
+          8,
+          -1,
+          1
+        ],
+        [
+          "output",
+          8,
+          1,
+          1
+        ]
+      ]
+    },
+    "centrifuge": {
+      "size": 3,
+      "slots": 2,
+      "speed": 1,
+      "categories": [
+        "centrifuging"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": []
+    },
+    "electric-furnace": {
+      "size": 3,
+      "slots": 2,
+      "speed": 2,
+      "categories": [
+        "smelting"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": true,
+      "fluid_ports": []
+    }
+  },
+  "bonus": {},
+  "beacon": {
+    "base": 1.5,
+    "per_quality": 0.2,
+    "profile": [
+      1,
+      0.7071,
+      0.5773,
+      0.5,
+      0.4472,
+      0.4082,
+      0.3779,
+      0.3535,
+      0.3333,
+      0.3162,
+      0.3015,
+      0.2886,
+      0.2773,
+      0.2672,
+      0.2581,
+      0.25,
+      0.2425,
+      0.2357,
+      0.2294,
+      0.2236,
+      0.2182,
+      0.2132,
+      0.2085,
+      0.2041
+    ],
+    "slots": 2
+  },
+  "levels": {
+    "normal": 0
+  },
+  "modules": {
+    "productivity-module-3": {
+      "productivity": 0.1,
+      "consumption": 0.8,
+      "pollution": 0.1,
+      "speed": -0.15
+    },
+    "speed-module-3": {
+      "speed": 0.5,
+      "consumption": 0.7,
+      "quality": -0.025
+    }
+  },
+  "belts": {
+    "express": {
+      "speed": 0.09375,
+      "reach": 9
+    },
+    "fast": {
+      "speed": 0.0625,
+      "reach": 7
+    },
+    "basic": {
+      "speed": 0.03125,
+      "reach": 5
+    }
+  },
+  "recipes": {
+    "accumulator": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 2, "battery": 5}, "outputs": {"accumulator": 1}},
+    "active-provider-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-chest": 1, "electronic-circuit": 3, "advanced-circuit": 1}, "outputs": {"active-provider-chest": 1}},
+    "advanced-circuit": {"time": 6, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 2, "plastic-bar": 2, "copper-cable": 4}, "outputs": {"advanced-circuit": 1}},
+    "advanced-oil-processing": {"time": 5, "prod": true, "limit": 3, "categories": ["oil-processing"], "inputs": {"water": 50, "crude-oil": 100}, "outputs": {"heavy-oil": 25, "light-oil": 45, "petroleum-gas": 55}},
+    "arithmetic-combinator": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"copper-cable": 5, "electronic-circuit": 5}, "outputs": {"arithmetic-combinator": 1}},
+    "artillery-shell": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"explosive-cannon-shell": 4, "radar": 1, "explosives": 8}, "outputs": {"artillery-shell": 1}},
+    "artillery-turret": {"time": 40, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 60, "concrete": 60, "iron-gear-wheel": 40, "advanced-circuit": 20}, "outputs": {"artillery-turret": 1}},
+    "artillery-wagon": {"time": 4, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"engine-unit": 64, "iron-gear-wheel": 10, "steel-plate": 40, "pipe": 16, "advanced-circuit": 20}, "outputs": {"artillery-wagon": 1}},
+    "assembling-machine-1": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 3, "iron-gear-wheel": 5, "iron-plate": 9}, "outputs": {"assembling-machine-1": 1}},
+    "assembling-machine-2": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 2, "electronic-circuit": 3, "iron-gear-wheel": 5, "assembling-machine-1": 1}, "outputs": {"assembling-machine-2": 1}},
+    "assembling-machine-3": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"speed-module": 4, "assembling-machine-2": 2}, "outputs": {"assembling-machine-3": 1}},
+    "atomic-bomb": {"time": 50, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 10, "explosives": 10, "uranium-235": 30}, "outputs": {"atomic-bomb": 1}},
+    "automation-science-pack": {"time": 5, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"copper-plate": 1, "iron-gear-wheel": 1}, "outputs": {"automation-science-pack": 1}},
+    "barrel": {"time": 1, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 1}, "outputs": {"barrel": 1}},
+    "basic-oil-processing": {"time": 5, "prod": true, "limit": 3, "categories": ["oil-processing"], "main_product": "", "inputs": {"crude-oil": 100}, "input_fluidbox_index": {"crude-oil": 2}, "outputs": {"petroleum-gas": 45}, "fluidbox_index": {"petroleum-gas": 3}},
+    "battery": {"time": 4, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"sulfuric-acid": 20, "iron-plate": 1, "copper-plate": 1}, "outputs": {"battery": 1}},
+    "battery-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"battery": 5, "steel-plate": 10}, "outputs": {"battery-equipment": 1}},
+    "battery-mk2-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"battery-equipment": 10, "processing-unit": 15, "low-density-structure": 5}, "outputs": {"battery-mk2-equipment": 1}},
+    "beacon": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 20, "advanced-circuit": 20, "steel-plate": 10, "copper-cable": 10}, "outputs": {"beacon": 1}},
+    "belt-immunity-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 5, "steel-plate": 10}, "outputs": {"belt-immunity-equipment": 1}},
+    "big-electric-pole": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-stick": 8, "steel-plate": 5, "copper-cable": 4}, "outputs": {"big-electric-pole": 1}},
+    "boiler": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"stone-furnace": 1, "pipe": 4}, "outputs": {"boiler": 1}},
+    "buffer-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-chest": 1, "electronic-circuit": 3, "advanced-circuit": 1}, "outputs": {"buffer-chest": 1}},
+    "bulk-inserter": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 15, "electronic-circuit": 15, "advanced-circuit": 1, "fast-inserter": 1}, "outputs": {"bulk-inserter": 1}},
+    "burner-inserter": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 1, "iron-gear-wheel": 1}, "outputs": {"burner-inserter": 1}},
+    "burner-mining-drill": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 3, "stone-furnace": 1, "iron-plate": 3}, "outputs": {"burner-mining-drill": 1}},
+    "cannon-shell": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 2, "plastic-bar": 2, "explosives": 1}, "outputs": {"cannon-shell": 1}},
+    "car": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"engine-unit": 8, "iron-plate": 20, "steel-plate": 5}, "outputs": {"car": 1}},
+    "cargo-landing-pad": {"time": 30, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"concrete": 200, "steel-plate": 25, "processing-unit": 10}, "outputs": {"cargo-landing-pad": 1}},
+    "cargo-wagon": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 10, "iron-plate": 20, "steel-plate": 20}, "outputs": {"cargo-wagon": 1}},
+    "centrifuge": {"time": 4, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"concrete": 100, "steel-plate": 50, "advanced-circuit": 100, "iron-gear-wheel": 100}, "outputs": {"centrifuge": 1}},
+    "chemical-plant": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 5, "iron-gear-wheel": 5, "electronic-circuit": 5, "pipe": 5}, "outputs": {"chemical-plant": 1}},
+    "chemical-science-pack": {"time": 24, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"engine-unit": 2, "advanced-circuit": 3, "sulfur": 1}, "outputs": {"chemical-science-pack": 2}},
+    "cliff-explosives": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"explosives": 10, "grenade": 1, "barrel": 1}, "outputs": {"cliff-explosives": 1}},
+    "cluster-grenade": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"grenade": 7, "explosives": 5, "steel-plate": 5}, "outputs": {"cluster-grenade": 1}},
+    "coal-liquefaction": {"time": 5, "prod": true, "limit": 3, "categories": ["oil-processing"], "inputs": {"coal": 10, "heavy-oil": 25, "steam": 50}, "input_ignored_by_stats": {"heavy-oil": 25}, "outputs": {"heavy-oil": 90, "light-oil": 20, "petroleum-gas": 10}, "ignored_by_stats": {"heavy-oil": 25}, "ignored_by_productivity": {"heavy-oil": 25}},
+    "combat-shotgun": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 15, "iron-gear-wheel": 5, "copper-plate": 10, "wood": 10}, "outputs": {"combat-shotgun": 1}},
+    "concrete": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"stone-brick": 5, "iron-ore": 1, "water": 100}, "outputs": {"concrete": 10}},
+    "constant-combinator": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"copper-cable": 5, "electronic-circuit": 2}, "outputs": {"constant-combinator": 1}},
+    "construction-robot": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"flying-robot-frame": 1, "electronic-circuit": 2}, "outputs": {"construction-robot": 1}},
+    "copper-cable": {"time": 0.5, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"copper-plate": 1}, "outputs": {"copper-cable": 2}},
+    "copper-plate": {"time": 3.2, "prod": true, "limit": 3, "categories": ["smelting"], "inputs": {"copper-ore": 1}, "outputs": {"copper-plate": 1}},
+    "crude-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"crude-oil": 50, "barrel": 1}, "input_ignored_by_stats": {"crude-oil": 50, "barrel": 1}, "outputs": {"crude-oil-barrel": 1}, "ignored_by_stats": {"crude-oil-barrel": 1}},
+    "decider-combinator": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"copper-cable": 5, "electronic-circuit": 5}, "outputs": {"decider-combinator": 1}},
+    "defender-capsule": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"piercing-rounds-magazine": 3, "electronic-circuit": 3, "iron-gear-wheel": 3}, "outputs": {"defender-capsule": 1}},
+    "destroyer-capsule": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"distractor-capsule": 4, "speed-module": 1}, "outputs": {"destroyer-capsule": 1}},
+    "discharge-defense-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 5, "steel-plate": 20, "laser-turret": 10}, "outputs": {"discharge-defense-equipment": 1}},
+    "display-panel": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 1, "electronic-circuit": 1}, "outputs": {"display-panel": 1}},
+    "distractor-capsule": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"defender-capsule": 4, "advanced-circuit": 3}, "outputs": {"distractor-capsule": 1}},
+    "efficiency-module": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 5, "electronic-circuit": 5}, "outputs": {"efficiency-module": 1}},
+    "efficiency-module-2": {"time": 30, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"efficiency-module": 4, "advanced-circuit": 5, "processing-unit": 5}, "outputs": {"efficiency-module-2": 1}},
+    "efficiency-module-3": {"time": 60, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"efficiency-module-2": 4, "advanced-circuit": 5, "processing-unit": 5}, "outputs": {"efficiency-module-3": 1}},
+    "electric-engine-unit": {"time": 10, "prod": true, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"engine-unit": 1, "lubricant": 15, "electronic-circuit": 2}, "outputs": {"electric-engine-unit": 1}},
+    "electric-furnace": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 10, "advanced-circuit": 5, "stone-brick": 10}, "outputs": {"electric-furnace": 1}},
+    "electric-mining-drill": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 3, "iron-gear-wheel": 5, "iron-plate": 10}, "outputs": {"electric-mining-drill": 1}},
+    "electronic-circuit": {"time": 0.5, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 1, "copper-cable": 3}, "outputs": {"electronic-circuit": 1}},
+    "empty-crude-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"crude-oil-barrel": 1}, "input_ignored_by_stats": {"crude-oil-barrel": 1}, "outputs": {"crude-oil": 50, "barrel": 1}, "ignored_by_stats": {"crude-oil": 50, "barrel": 1}},
+    "empty-heavy-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"heavy-oil-barrel": 1}, "input_ignored_by_stats": {"heavy-oil-barrel": 1}, "outputs": {"heavy-oil": 50, "barrel": 1}, "ignored_by_stats": {"heavy-oil": 50, "barrel": 1}},
+    "empty-light-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"light-oil-barrel": 1}, "input_ignored_by_stats": {"light-oil-barrel": 1}, "outputs": {"light-oil": 50, "barrel": 1}, "ignored_by_stats": {"light-oil": 50, "barrel": 1}},
+    "empty-lubricant-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"lubricant-barrel": 1}, "input_ignored_by_stats": {"lubricant-barrel": 1}, "outputs": {"lubricant": 50, "barrel": 1}, "ignored_by_stats": {"lubricant": 50, "barrel": 1}},
+    "empty-petroleum-gas-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"petroleum-gas-barrel": 1}, "input_ignored_by_stats": {"petroleum-gas-barrel": 1}, "outputs": {"petroleum-gas": 50, "barrel": 1}, "ignored_by_stats": {"petroleum-gas": 50, "barrel": 1}},
+    "empty-sulfuric-acid-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"sulfuric-acid-barrel": 1}, "input_ignored_by_stats": {"sulfuric-acid-barrel": 1}, "outputs": {"sulfuric-acid": 50, "barrel": 1}, "ignored_by_stats": {"sulfuric-acid": 50, "barrel": 1}},
+    "empty-water-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"water-barrel": 1}, "input_ignored_by_stats": {"water-barrel": 1}, "outputs": {"water": 50, "barrel": 1}, "ignored_by_stats": {"water": 50, "barrel": 1}},
+    "energy-shield-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 5, "steel-plate": 10}, "outputs": {"energy-shield-equipment": 1}},
+    "energy-shield-mk2-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"energy-shield-equipment": 10, "processing-unit": 5, "low-density-structure": 5}, "outputs": {"energy-shield-mk2-equipment": 1}},
+    "engine-unit": {"time": 10, "prod": true, "limit": 3, "categories": ["advanced-crafting"], "inputs": {"steel-plate": 1, "iron-gear-wheel": 1, "pipe": 2}, "outputs": {"engine-unit": 1}},
+    "exoskeleton-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 10, "electric-engine-unit": 30, "steel-plate": 20}, "outputs": {"exoskeleton-equipment": 1}},
+    "explosive-cannon-shell": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 2, "plastic-bar": 2, "explosives": 2}, "outputs": {"explosive-cannon-shell": 1}},
+    "explosive-rocket": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"rocket": 1, "explosives": 2}, "outputs": {"explosive-rocket": 1}},
+    "explosive-uranium-cannon-shell": {"time": 12, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"explosive-cannon-shell": 1, "uranium-238": 1}, "outputs": {"explosive-uranium-cannon-shell": 1}},
+    "explosives": {"time": 4, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"sulfur": 1, "coal": 1, "water": 10}, "outputs": {"explosives": 2}},
+    "express-loader": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "hidden": true, "inputs": {"express-transport-belt": 5, "fast-loader": 1}, "outputs": {"express-loader": 1}},
+    "express-splitter": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"fast-splitter": 1, "iron-gear-wheel": 10, "advanced-circuit": 10, "lubricant": 80}, "outputs": {"express-splitter": 1}},
+    "express-transport-belt": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"iron-gear-wheel": 10, "fast-transport-belt": 1, "lubricant": 20}, "outputs": {"express-transport-belt": 1}},
+    "express-underground-belt": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"iron-gear-wheel": 80, "fast-underground-belt": 2, "lubricant": 40}, "outputs": {"express-underground-belt": 2}},
+    "fast-inserter": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 2, "iron-plate": 2, "inserter": 1}, "outputs": {"fast-inserter": 1}},
+    "fast-loader": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "hidden": true, "inputs": {"fast-transport-belt": 5, "loader": 1}, "outputs": {"fast-loader": 1}},
+    "fast-splitter": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"splitter": 1, "iron-gear-wheel": 10, "electronic-circuit": 10}, "outputs": {"fast-splitter": 1}},
+    "fast-transport-belt": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 5, "transport-belt": 1}, "outputs": {"fast-transport-belt": 1}},
+    "fast-underground-belt": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 40, "underground-belt": 2}, "outputs": {"fast-underground-belt": 2}},
+    "firearm-magazine": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 4}, "outputs": {"firearm-magazine": 1}},
+    "fission-reactor-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 200, "low-density-structure": 50, "uranium-fuel-cell": 4}, "outputs": {"fission-reactor-equipment": 1}},
+    "flamethrower": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 5, "iron-gear-wheel": 10}, "outputs": {"flamethrower": 1}},
+    "flamethrower-ammo": {"time": 6, "prod": false, "limit": 3, "categories": ["chemistry"], "inputs": {"steel-plate": 5, "crude-oil": 100}, "outputs": {"flamethrower-ammo": 1}},
+    "flamethrower-turret": {"time": 20, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 30, "iron-gear-wheel": 15, "pipe": 10, "engine-unit": 5}, "outputs": {"flamethrower-turret": 1}},
+    "fluid-wagon": {"time": 1.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 10, "steel-plate": 16, "pipe": 8, "storage-tank": 1}, "outputs": {"fluid-wagon": 1}},
+    "flying-robot-frame": {"time": 20, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"electric-engine-unit": 1, "battery": 2, "steel-plate": 1, "electronic-circuit": 3}, "outputs": {"flying-robot-frame": 1}},
+    "gate": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"stone-wall": 1, "steel-plate": 2, "electronic-circuit": 2}, "outputs": {"gate": 1}},
+    "grenade": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 5, "coal": 10}, "outputs": {"grenade": 1}},
+    "gun-turret": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 10, "copper-plate": 10, "iron-plate": 20}, "outputs": {"gun-turret": 1}},
+    "hazard-concrete": {"time": 0.25, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"concrete": 10}, "outputs": {"hazard-concrete": 10}},
+    "heat-exchanger": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 10, "copper-plate": 100, "pipe": 10}, "outputs": {"heat-exchanger": 1}},
+    "heat-pipe": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 10, "copper-plate": 20}, "outputs": {"heat-pipe": 1}},
+    "heavy-armor": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"copper-plate": 100, "steel-plate": 50}, "outputs": {"heavy-armor": 1}},
+    "heavy-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"heavy-oil": 50, "barrel": 1}, "input_ignored_by_stats": {"heavy-oil": 50, "barrel": 1}, "outputs": {"heavy-oil-barrel": 1}, "ignored_by_stats": {"heavy-oil-barrel": 1}},
+    "heavy-oil-cracking": {"time": 2, "prod": true, "limit": 3, "categories": ["chemistry"], "main_product": "", "inputs": {"water": 30, "heavy-oil": 40}, "outputs": {"light-oil": 30}},
+    "inserter": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 1, "iron-gear-wheel": 1, "iron-plate": 1}, "outputs": {"inserter": 1}},
+    "iron-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 8}, "outputs": {"iron-chest": 1}},
+    "iron-gear-wheel": {"time": 0.5, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 2}, "outputs": {"iron-gear-wheel": 1}},
+    "iron-plate": {"time": 3.2, "prod": true, "limit": 3, "categories": ["smelting"], "inputs": {"iron-ore": 1}, "outputs": {"iron-plate": 1}},
+    "iron-stick": {"time": 0.5, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 1}, "outputs": {"iron-stick": 2}},
+    "kovarex-enrichment-process": {"time": 60, "prod": true, "limit": 3, "categories": ["centrifuging"], "main_product": "", "inputs": {"uranium-235": 40, "uranium-238": 5}, "input_ignored_by_stats": {"uranium-235": 40, "uranium-238": 2}, "outputs": {"uranium-235": 41, "uranium-238": 2}, "ignored_by_stats": {"uranium-235": 40, "uranium-238": 2}, "ignored_by_productivity": {"uranium-235": 40, "uranium-238": 2}},
+    "lab": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 10, "iron-gear-wheel": 10, "transport-belt": 4}, "outputs": {"lab": 1}},
+    "land-mine": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 1, "explosives": 2}, "outputs": {"land-mine": 4}},
+    "landfill": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"stone": 50}, "outputs": {"landfill": 1}},
+    "laser-turret": {"time": 20, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 20, "electronic-circuit": 20, "battery": 12}, "outputs": {"laser-turret": 1}},
+    "light-armor": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 40}, "outputs": {"light-armor": 1}},
+    "light-oil-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"light-oil": 50, "barrel": 1}, "input_ignored_by_stats": {"light-oil": 50, "barrel": 1}, "outputs": {"light-oil-barrel": 1}, "ignored_by_stats": {"light-oil-barrel": 1}},
+    "light-oil-cracking": {"time": 2, "prod": true, "limit": 3, "categories": ["chemistry"], "main_product": "", "inputs": {"water": 30, "light-oil": 30}, "outputs": {"petroleum-gas": 20}},
+    "loader": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "hidden": true, "inputs": {"inserter": 5, "electronic-circuit": 5, "iron-gear-wheel": 5, "iron-plate": 5, "transport-belt": 5}, "outputs": {"loader": 1}},
+    "locomotive": {"time": 4, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"engine-unit": 20, "electronic-circuit": 10, "steel-plate": 30}, "outputs": {"locomotive": 1}},
+    "logistic-robot": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"flying-robot-frame": 1, "advanced-circuit": 2}, "outputs": {"logistic-robot": 1}},
+    "logistic-science-pack": {"time": 6, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"inserter": 1, "transport-belt": 1}, "outputs": {"logistic-science-pack": 1}},
+    "long-handed-inserter": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 1, "iron-plate": 1, "inserter": 1}, "outputs": {"long-handed-inserter": 1}},
+    "low-density-structure": {"time": 15, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 2, "copper-plate": 20, "plastic-bar": 5}, "outputs": {"low-density-structure": 1}},
+    "lubricant": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"heavy-oil": 10}, "outputs": {"lubricant": 10}},
+    "lubricant-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"lubricant": 50, "barrel": 1}, "input_ignored_by_stats": {"lubricant": 50, "barrel": 1}, "outputs": {"lubricant-barrel": 1}, "ignored_by_stats": {"lubricant-barrel": 1}},
+    "medium-electric-pole": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-stick": 4, "steel-plate": 2, "copper-cable": 2}, "outputs": {"medium-electric-pole": 1}},
+    "military-science-pack": {"time": 10, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"piercing-rounds-magazine": 1, "grenade": 1, "stone-wall": 2}, "outputs": {"military-science-pack": 2}},
+    "modular-armor": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 30, "steel-plate": 50}, "outputs": {"modular-armor": 1}},
+    "night-vision-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 5, "steel-plate": 10}, "outputs": {"night-vision-equipment": 1}},
+    "nuclear-fuel": {"time": 90, "prod": true, "limit": 3, "categories": ["centrifuging"], "inputs": {"uranium-235": 1, "rocket-fuel": 1}, "outputs": {"nuclear-fuel": 1}},
+    "nuclear-fuel-reprocessing": {"time": 60, "prod": true, "limit": 3, "categories": ["centrifuging"], "main_product": "", "inputs": {"depleted-uranium-fuel-cell": 5}, "outputs": {"uranium-238": 3}},
+    "nuclear-reactor": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"concrete": 500, "steel-plate": 500, "advanced-circuit": 500, "copper-plate": 500}, "outputs": {"nuclear-reactor": 1}},
+    "offshore-pump": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"pipe": 3, "iron-gear-wheel": 2}, "outputs": {"offshore-pump": 1}},
+    "oil-refinery": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 15, "iron-gear-wheel": 10, "stone-brick": 10, "electronic-circuit": 10, "pipe": 10}, "outputs": {"oil-refinery": 1}},
+    "parameter-0": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-1": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-2": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-3": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-4": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-5": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-6": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-7": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-8": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "parameter-9": {"time": 0.5, "prod": true, "limit": 3, "categories": ["parameters"], "parameter": true, "inputs": {}, "outputs": {}},
+    "passive-provider-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-chest": 1, "electronic-circuit": 3, "advanced-circuit": 1}, "outputs": {"passive-provider-chest": 1}},
+    "personal-laser-defense-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 20, "low-density-structure": 5, "laser-turret": 5}, "outputs": {"personal-laser-defense-equipment": 1}},
+    "personal-roboport-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 10, "iron-gear-wheel": 40, "steel-plate": 20, "battery": 45}, "outputs": {"personal-roboport-equipment": 1}},
+    "personal-roboport-mk2-equipment": {"time": 20, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"personal-roboport-equipment": 5, "processing-unit": 100, "low-density-structure": 20}, "outputs": {"personal-roboport-mk2-equipment": 1}},
+    "petroleum-gas-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"petroleum-gas": 50, "barrel": 1}, "input_ignored_by_stats": {"petroleum-gas": 50, "barrel": 1}, "outputs": {"petroleum-gas-barrel": 1}, "ignored_by_stats": {"petroleum-gas-barrel": 1}},
+    "piercing-rounds-magazine": {"time": 6, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"firearm-magazine": 2, "steel-plate": 1, "copper-plate": 2}, "outputs": {"piercing-rounds-magazine": 2}},
+    "piercing-shotgun-shell": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"shotgun-shell": 2, "copper-plate": 2, "steel-plate": 1}, "outputs": {"piercing-shotgun-shell": 2}},
+    "pipe": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 1}, "outputs": {"pipe": 1}},
+    "pipe-to-ground": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"pipe": 10, "iron-plate": 5}, "outputs": {"pipe-to-ground": 2}},
+    "pistol": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "hidden": true, "inputs": {"copper-plate": 5, "iron-plate": 5}, "outputs": {"pistol": 1}},
+    "plastic-bar": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"petroleum-gas": 20, "coal": 1}, "outputs": {"plastic-bar": 2}},
+    "poison-capsule": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 3, "electronic-circuit": 3, "coal": 10}, "outputs": {"poison-capsule": 1}},
+    "power-armor": {"time": 20, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"processing-unit": 40, "electric-engine-unit": 20, "steel-plate": 40}, "outputs": {"power-armor": 1}},
+    "power-armor-mk2": {"time": 25, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"efficiency-module-2": 25, "speed-module-2": 25, "processing-unit": 60, "electric-engine-unit": 40, "low-density-structure": 30}, "outputs": {"power-armor-mk2": 1}},
+    "power-switch": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 5, "copper-cable": 5, "electronic-circuit": 2}, "outputs": {"power-switch": 1}},
+    "processing-unit": {"time": 10, "prod": true, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"electronic-circuit": 20, "advanced-circuit": 2, "sulfuric-acid": 5}, "outputs": {"processing-unit": 1}},
+    "production-science-pack": {"time": 21, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"electric-furnace": 1, "productivity-module": 1, "rail": 30}, "outputs": {"production-science-pack": 3}},
+    "productivity-module": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 5, "electronic-circuit": 5}, "outputs": {"productivity-module": 1}},
+    "productivity-module-2": {"time": 30, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"productivity-module": 4, "advanced-circuit": 5, "processing-unit": 5}, "outputs": {"productivity-module-2": 1}},
+    "productivity-module-3": {"time": 60, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"productivity-module-2": 4, "advanced-circuit": 5, "processing-unit": 5}, "outputs": {"productivity-module-3": 1}},
+    "programmable-speaker": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 3, "iron-stick": 4, "copper-cable": 5, "electronic-circuit": 4}, "outputs": {"programmable-speaker": 1}},
+    "pump": {"time": 2, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"engine-unit": 1, "steel-plate": 1, "pipe": 1}, "outputs": {"pump": 1}},
+    "pumpjack": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 5, "iron-gear-wheel": 10, "electronic-circuit": 5, "pipe": 10}, "outputs": {"pumpjack": 1}},
+    "radar": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 5, "iron-gear-wheel": 5, "iron-plate": 10}, "outputs": {"radar": 1}},
+    "rail": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"stone": 1, "iron-stick": 1, "steel-plate": 1}, "outputs": {"rail": 2}},
+    "rail-chain-signal": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 1, "iron-plate": 5}, "outputs": {"rail-chain-signal": 1}},
+    "rail-signal": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 1, "iron-plate": 5}, "outputs": {"rail-signal": 1}},
+    "recipe-unknown": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "hidden": true, "inputs": {}, "outputs": {}},
+    "refined-concrete": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"concrete": 20, "iron-stick": 8, "steel-plate": 1, "water": 100}, "outputs": {"refined-concrete": 10}},
+    "refined-hazard-concrete": {"time": 0.25, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"refined-concrete": 10}, "outputs": {"refined-hazard-concrete": 10}},
+    "repair-pack": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 2, "iron-gear-wheel": 2}, "outputs": {"repair-pack": 1}},
+    "requester-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-chest": 1, "electronic-circuit": 3, "advanced-circuit": 1}, "outputs": {"requester-chest": 1}},
+    "roboport": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 45, "iron-gear-wheel": 45, "advanced-circuit": 45}, "outputs": {"roboport": 1}},
+    "rocket": {"time": 4, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"explosives": 1, "iron-plate": 2}, "outputs": {"rocket": 1}},
+    "rocket-fuel": {"time": 15, "prod": true, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"solid-fuel": 10, "light-oil": 10}, "outputs": {"rocket-fuel": 1}},
+    "rocket-launcher": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 5, "iron-gear-wheel": 5, "electronic-circuit": 5}, "outputs": {"rocket-launcher": 1}},
+    "rocket-part": {"time": 3, "prod": true, "limit": 3, "categories": ["rocket-building"], "inputs": {"processing-unit": 10, "low-density-structure": 10, "rocket-fuel": 10}, "outputs": {"rocket-part": 1}},
+    "rocket-silo": {"time": 30, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 1000, "concrete": 1000, "pipe": 100, "processing-unit": 200, "electric-engine-unit": 200}, "outputs": {"rocket-silo": 1}},
+    "satellite": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"low-density-structure": 100, "solar-panel": 100, "accumulator": 100, "radar": 5, "processing-unit": 100, "rocket-fuel": 50}, "outputs": {"satellite": 1}},
+    "selector-combinator": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 2, "decider-combinator": 5}, "outputs": {"selector-combinator": 1}},
+    "shotgun": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 15, "iron-gear-wheel": 5, "copper-plate": 10, "wood": 5}, "outputs": {"shotgun": 1}},
+    "shotgun-shell": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"copper-plate": 2, "iron-plate": 2}, "outputs": {"shotgun-shell": 1}},
+    "slowdown-capsule": {"time": 8, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 2, "electronic-circuit": 2, "coal": 5}, "outputs": {"slowdown-capsule": 1}},
+    "small-electric-pole": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"wood": 1, "copper-cable": 2}, "outputs": {"small-electric-pole": 2}},
+    "small-lamp": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 1, "copper-cable": 3, "iron-plate": 1}, "outputs": {"small-lamp": 1}},
+    "solar-panel": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 5, "electronic-circuit": 15, "copper-plate": 5}, "outputs": {"solar-panel": 1}},
+    "solar-panel-equipment": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"solar-panel": 1, "advanced-circuit": 2, "steel-plate": 5}, "outputs": {"solar-panel-equipment": 1}},
+    "solid-fuel-from-heavy-oil": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"heavy-oil": 20}, "outputs": {"solid-fuel": 1}},
+    "solid-fuel-from-light-oil": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"light-oil": 10}, "outputs": {"solid-fuel": 1}},
+    "solid-fuel-from-petroleum-gas": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"petroleum-gas": 20}, "outputs": {"solid-fuel": 1}},
+    "speed-module": {"time": 15, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"advanced-circuit": 5, "electronic-circuit": 5}, "outputs": {"speed-module": 1}},
+    "speed-module-2": {"time": 30, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"speed-module": 4, "advanced-circuit": 5, "processing-unit": 5}, "outputs": {"speed-module-2": 1}},
+    "speed-module-3": {"time": 60, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"speed-module-2": 4, "advanced-circuit": 5, "processing-unit": 5}, "outputs": {"speed-module-3": 1}},
+    "spidertron": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"exoskeleton-equipment": 4, "fission-reactor-equipment": 2, "rocket-launcher": 4, "processing-unit": 16, "low-density-structure": 150, "radar": 2, "efficiency-module-3": 2, "raw-fish": 1}, "outputs": {"spidertron": 1}},
+    "splitter": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 5, "iron-plate": 5, "transport-belt": 4}, "outputs": {"splitter": 1}},
+    "steam-engine": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 8, "pipe": 5, "iron-plate": 10}, "outputs": {"steam-engine": 1}},
+    "steam-turbine": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 50, "copper-plate": 50, "pipe": 20}, "outputs": {"steam-turbine": 1}},
+    "steel-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 8}, "outputs": {"steel-chest": 1}},
+    "steel-furnace": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 6, "stone-brick": 10}, "outputs": {"steel-furnace": 1}},
+    "steel-plate": {"time": 16, "prod": true, "limit": 3, "categories": ["smelting"], "inputs": {"iron-plate": 5}, "outputs": {"steel-plate": 1}},
+    "stone-brick": {"time": 3.2, "prod": true, "limit": 3, "categories": ["smelting"], "inputs": {"stone": 2}, "outputs": {"stone-brick": 1}},
+    "stone-furnace": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"stone": 5}, "outputs": {"stone-furnace": 1}},
+    "stone-wall": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"stone-brick": 5}, "outputs": {"stone-wall": 1}},
+    "storage-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-chest": 1, "electronic-circuit": 3, "advanced-circuit": 1}, "outputs": {"storage-chest": 1}},
+    "storage-tank": {"time": 3, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 20, "steel-plate": 5}, "outputs": {"storage-tank": 1}},
+    "submachine-gun": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-gear-wheel": 10, "copper-plate": 5, "iron-plate": 10}, "outputs": {"submachine-gun": 1}},
+    "substation": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"steel-plate": 10, "advanced-circuit": 5, "copper-cable": 6}, "outputs": {"substation": 1}},
+    "sulfur": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"water": 30, "petroleum-gas": 30}, "outputs": {"sulfur": 2}},
+    "sulfuric-acid": {"time": 1, "prod": true, "limit": 3, "categories": ["chemistry"], "inputs": {"sulfur": 5, "iron-plate": 1, "water": 100}, "outputs": {"sulfuric-acid": 50}},
+    "sulfuric-acid-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"sulfuric-acid": 50, "barrel": 1}, "input_ignored_by_stats": {"sulfuric-acid": 50, "barrel": 1}, "outputs": {"sulfuric-acid-barrel": 1}, "ignored_by_stats": {"sulfuric-acid-barrel": 1}},
+    "tank": {"time": 5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"engine-unit": 32, "steel-plate": 50, "iron-gear-wheel": 15, "advanced-circuit": 10}, "outputs": {"tank": 1}},
+    "train-stop": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"electronic-circuit": 5, "iron-plate": 6, "iron-stick": 6, "steel-plate": 3}, "outputs": {"train-stop": 1}},
+    "transport-belt": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 1, "iron-gear-wheel": 1}, "outputs": {"transport-belt": 2}},
+    "underground-belt": {"time": 1, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 10, "transport-belt": 5}, "outputs": {"underground-belt": 2}},
+    "uranium-cannon-shell": {"time": 12, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"cannon-shell": 1, "uranium-238": 1}, "outputs": {"uranium-cannon-shell": 1}},
+    "uranium-fuel-cell": {"time": 10, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"iron-plate": 10, "uranium-235": 1, "uranium-238": 19}, "outputs": {"uranium-fuel-cell": 10}},
+    "uranium-processing": {"time": 12, "prod": true, "limit": 3, "categories": ["centrifuging"], "inputs": {"uranium-ore": 10}, "outputs": {"uranium-235": 1, "uranium-238": 1}, "shared_probability": {"uranium-235": {"min": 0, "max": 0.007000000000000001}, "uranium-238": {"min": 0.007000000000000001, "max": 1}}},
+    "uranium-rounds-magazine": {"time": 10, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"piercing-rounds-magazine": 1, "uranium-238": 1}, "outputs": {"uranium-rounds-magazine": 1}},
+    "utility-science-pack": {"time": 21, "prod": true, "limit": 3, "categories": ["crafting"], "inputs": {"low-density-structure": 3, "processing-unit": 2, "flying-robot-frame": 1}, "outputs": {"utility-science-pack": 3}},
+    "water-barrel": {"time": 0.2, "prod": false, "limit": 3, "categories": ["crafting-with-fluid"], "inputs": {"water": 50, "barrel": 1}, "input_ignored_by_stats": {"water": 50, "barrel": 1}, "outputs": {"water-barrel": 1}, "ignored_by_stats": {"water-barrel": 1}},
+    "wooden-chest": {"time": 0.5, "prod": false, "limit": 3, "categories": ["crafting"], "inputs": {"wood": 2}, "outputs": {"wooden-chest": 1}}
+  }
+}

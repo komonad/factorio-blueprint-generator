@@ -1,80 +1,126 @@
-"""Extract the small deterministic subset of the active Space Age prototypes."""
+"""Read and export numeric production rules from official Factorio prototype dumps."""
+
+from __future__ import annotations
 
 import json
+from fractions import Fraction
+from functools import cache
 from pathlib import Path
 
-from fbg.runtime import RESOURCES, WORK, Lab, write_json
+from fbg.runtime import GAME_DATA, RESOURCES, WORK, Lab
 
-DATA = RESOURCES / "rules.json"
 PACKS = tuple(
     f"{name}-science-pack"
     for name in ("automation", "logistic", "military", "chemical", "production", "utility")
 )
 RAW = ("stone", "coal", "molten-iron", "molten-copper", "water", "crude-oil")
-RECIPES = PACKS + tuple(
-    """
-    casting-iron casting-copper casting-steel casting-pipe casting-iron-gear-wheel
-    casting-iron-stick casting-copper-cable casting-low-density-structure
-    iron-stick copper-cable pipe steel-plate low-density-structure iron-gear-wheel
-    stone-brick stone-wall grenade firearm-magazine piercing-rounds-magazine
-    electronic-circuit advanced-circuit processing-unit productivity-module
-    advanced-oil-processing basic-oil-processing heavy-oil-cracking light-oil-cracking
-    lubricant battery plastic-bar sulfur sulfuric-acid inserter transport-belt
-    engine-unit electric-engine-unit flying-robot-frame rail electric-furnace
-""".split()
-)
-MACHINES = (
-    "assembling-machine-3",
-    "foundry",
-    "electromagnetic-plant",
-    "cryogenic-plant",
-    "electric-furnace",
-    "chemical-plant",
-    "oil-refinery",
-)
+BASE_RAW = ("stone", "coal", "iron-ore", "copper-ore", "water", "crude-oil")
 RESEARCH = ("processing-unit", "low-density-structure", "plastic-bar", "steel-plate")
+DATASETS = {"space-age": "rules.json", "base": "base.json"}
 
 
-def extract(path: Path):
-    raw = json.loads(path.read_text(encoding="utf-8"))
+@cache
+def load_rules(game="space-age"):
+    if game not in DATASETS:
+        raise ValueError(f"unknown game profile {game!r}")
+    return json.loads((RESOURCES / DATASETS[game]).read_bytes(), parse_float=Fraction)
+
+
+def _recipe(r):
+    record = dict(
+        time=r.get("energy_required", 0.5),
+        prod=r.get("allow_productivity", False),
+        limit=r.get("maximum_productivity", 3),
+        categories=r.get("categories", ["crafting"]),
+    )
+    for key in ("parameter", "hidden", "surface_conditions", "main_product"):
+        if key in r:
+            record[key] = r[key]
+    for side, entries in (("inputs", r.get("ingredients", [])), ("outputs", r.get("results", []))):
+        quantities = record[side] = {}
+        for part in entries:
+            name = part["name"]
+            if name in quantities:
+                raise ValueError(f"duplicate {side} for {r['name']}: {name}")
+            quantities[name] = part["amount"]
+            for k, value in part.items():
+                if k in {"type", "name", "amount", "show_details_in_recipe_tooltip"}:
+                    continue
+                key = k if side == "outputs" else "input_" + k
+                record.setdefault(key, {})[name] = value
+    return record
+
+
+def _machine(m):
+    return dict(
+        size=round(m["collision_box"][1][0] * 2 + 0.2),
+        slots=m.get("module_slots", 0),
+        speed=m["crafting_speed"],
+        categories=m["crafting_categories"],
+        prod=m.get("effect_receiver", {}).get("base_effect", {}).get("productivity", 0),
+        surface_conditions=m.get("surface_conditions", []),
+        beacons=m.get("effect_receiver", {}).get("uses_beacon_effects", True),
+        fluid_ports=[
+            [box["production_type"], c["direction"], *c["position"]]
+            for box in m.get("fluid_boxes", [])
+            for c in box["pipe_connections"]
+        ],
+    )
+
+
+def extract(path: Path, game: str, version: str):
+    raw = json.loads(path.read_bytes())
+    properties = {k: v["default_value"] for k, v in raw["surface-property"].items()}
     rules = {
-        "recipes": {},
-        "machines": {},
-        "levels": {},
-        "bonus": {},
-        "fluids": {n: raw["fluid"][n]["default_temperature"] for n in RAW if n in raw["fluid"]},
+        "game": game,
+        "version": version,
+        "surfaces": {
+            k: properties | v.get("surface_properties", {})
+            for k, v in (raw["planet"] | raw.get("surface", {})).items()
+        },
+        "heating": [k for k, p in raw["planet"].items() if p.get("entities_require_heating")],
+        "entity_conditions": {
+            k: entity["surface_conditions"]
+            for kind in (
+                "roboport",
+                "beacon",
+                "inserter",
+                "electric-pole",
+                "transport-belt",
+                "splitter",
+                "underground-belt",
+                "pipe",
+                "pipe-to-ground",
+                "pump",
+                "storage-tank",
+            )
+            for k, entity in raw[kind].items()
+            if entity.get("surface_conditions")
+        },
+        "fluids": {
+            n: f["default_temperature"]
+            for n, f in raw["fluid"].items()
+            if not f.get("parameter") and n != "fluid-unknown"
+        },
+        "spoil_ticks": {
+            n: obj["spoil_ticks"]
+            for group in raw.values()
+            for n, obj in group.items()
+            if isinstance(obj, dict) and obj.get("spoil_ticks")
+        },
+        "machines": {
+            n: _machine(m)
+            for n, m in (raw["assembling-machine"] | raw["furnace"]).items()
+            if m["energy_source"]["type"] == "electric"
+            and m["collision_box"][1][0] == m["collision_box"][1][1]
+        },
+        "bonus": {
+            effect["recipe"]: [key.removesuffix("-productivity"), effect["change"]]
+            for key, tech in raw["technology"].items()
+            for effect in tech.get("effects", [])
+            if effect["type"] == "change-recipe-productivity"
+        },
     }
-    for n in RECIPES:
-        r = raw["recipe"][n]
-        for item in r["ingredients"] + r["results"]:
-            assert item.get("probability", 1) == 1 and "amount" in item
-            assert not item.get("ignored_by_productivity")
-        rules["recipes"][n] = dict(
-            time=r.get("energy_required", 0.5),
-            prod=r.get("allow_productivity", False),
-            limit=r.get("maximum_productivity", 3),
-            categories=r.get("categories", ["crafting"]),
-            inputs={i["name"]: i["amount"] for i in r["ingredients"]},
-            outputs={i["name"]: i["amount"] for i in r["results"]},
-        )
-    for n in MACHINES:
-        m = raw["furnace" if n == "electric-furnace" else "assembling-machine"][n]
-        rules["machines"][n] = dict(
-            size=round(m["collision_box"][1][0] * 2 + 0.2),
-            slots=m["module_slots"],
-            speed=m["crafting_speed"],
-            categories=m["crafting_categories"],
-            prod=m.get("effect_receiver", {}).get("base_effect", {}).get("productivity", 0),
-            fluid_ports=[
-                [box["production_type"], c["direction"], *c["position"]]
-                for box in m.get("fluid_boxes", [])
-                for c in box["pipe_connections"]
-            ],
-        )
-    for n in RESEARCH:
-        for e in raw["technology"][n + "-productivity"]["effects"]:
-            if e["type"] == "change-recipe-productivity" and e["recipe"] in RECIPES:
-                rules["bonus"][e["recipe"]] = [n, e["change"]]
     b = raw["beacon"]["beacon"]
     rules["beacon"] = dict(
         base=b["distribution_effectivity"],
@@ -91,14 +137,28 @@ def extract(path: Path):
         )
         for name in ("turbo", "express", "fast", "")
         for prefix in (name + "-" if name else "",)
+        if prefix + "transport-belt" in raw["transport-belt"]
     }
+    rules["recipes"] = {name: _recipe(r) for name, r in sorted(raw["recipe"].items())}
     return rules
+
+
+def save_rules(path, data):
+    """Keep each recipe on one line so prototype changes have local diffs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = json.dumps({k: v for k, v in data.items() if k != "recipes"}, indent=2).removesuffix("\n}")
+    rows = [f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in data["recipes"].items()]
+    path.write_text(
+        header + ',\n  "recipes": {\n' + ",\n".join(rows) + "\n  }\n}\n", encoding="utf-8", newline="\n"
+    )
 
 
 def bind_sockets(data):
     # A recipe may map two physical openings to the same fluid storage index.
     tasks = []
     for name, r in data["recipes"].items():
+        if not (r["inputs"].keys() | r["outputs"].keys()) & data["fluids"].keys():
+            continue
         for key, m in data["machines"].items():
             if not (m["fluid_ports"] and set(r["categories"]) & set(m["categories"])):
                 continue
@@ -129,14 +189,25 @@ def bind_sockets(data):
             r.setdefault("socket_indices", {})[machine] = mappings
 
 
-if __name__ == "__main__":
-    import sys
+def export(directory, *, refresh=False):
+    version = json.loads((GAME_DATA / "base/info.json").read_bytes())["version"]
+    for game, filename in DATASETS.items():
+        job = "prototypes-" + game
+        path = WORK / job / "script-output/data-raw-dump.json"
+        if refresh or not path.exists():
+            Lab(job, game=game).command("dump", "--dump-data")
+        data = extract(path, game, version)
+        if game == "space-age":
+            bind_sockets(data)
+        save_rules(directory / filename, data)
+        print(game, version, len(data["recipes"]), directory / filename)
 
-    dump = WORK / "raw/script-output/data-raw-dump.json"
-    if not dump.exists() or "--dump" in sys.argv:
-        Lab("raw", game="space-age").command("dump", "--dump-data")
-    data = extract(dump)
-    dest = WORK / "extracted" / "rules.json"
-    print(dest, {n: m["size"] for n, m in data["machines"].items()})
-    bind_sockets(data)
-    write_json(dest, data)
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=WORK / "extracted")
+    parser.add_argument("--dump", action="store_true", help="refresh both official prototype dumps")
+    args = parser.parse_args()
+    export(args.out, refresh=args.dump)
