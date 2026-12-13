@@ -483,7 +483,10 @@ def run(job: Job, out, *, layout_only=False):
 
     require_layout(plan, construction=job.constraints.get("construction") == "connected")
     write_json(out / "request.json", asdict(job))
-    write_json(out / "goals.json", job.goals())
+    requested = job.goals()
+    write_json(out / "goals.json", requested)
+    if job.surface == "auto":
+        job = replace(job, surface=plan.surface)
     from fbg.planning.area import capacity_bound
 
     lower = capacity_bound(plan, Grid.parse(job.power), job.constraints.get("construction") == "connected")
@@ -632,7 +635,7 @@ def run(job: Job, out, *, layout_only=False):
                 job, attempts=1, keep=1, design=asdict(cfg), floor=asdict(f), allocation=asdict(allocation)
             )
             write_json(folder / "replay.json", asdict(frozen))
-            write_json(folder / "goals.json", job.goals())
+            write_json(folder / "goals.json", requested)
             accepted.append(attempt)
             print(
                 name,

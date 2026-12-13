@@ -52,7 +52,10 @@ def doctor(as_json=False):
 
 
 def recipes(args):
-    rules = catalog(args.game, args.surface, args.expected)
+    auto = args.surface == "auto"
+    rules = catalog(args.game, None if auto else args.surface, args.expected)
+    sites = {s: catalog(args.game, s, args.expected) for s in rules.data["surfaces"]} if auto else {}
+    eligible = set().union(*(m.recipes for m in sites.values())) if auto else set(rules.recipes)
     matches = {}
     for name, rec in rules.data["recipes"].items():
         if args.query and args.query not in name:
@@ -61,9 +64,14 @@ def recipes(args):
             continue
         if args.uses and args.uses not in rec["inputs"]:
             continue
-        if name not in rules.recipes and not (args.all or args.query or args.produces or args.uses):
+        if name not in eligible and not (args.all or args.query or args.produces or args.uses):
             continue
         row = matches[name] = dict(rec, machines=rules.options[name], excluded=rules.excluded.get(name, []))
+        if auto:
+            row["sites"] = {s: m.options[name] for s, m in sites.items() if name in m.recipes}
+            row["machines"] = sorted({k for values in row["sites"].values() for k in values})
+            if not row["sites"] and not row["excluded"]:
+                row["excluded"] = ["no common surface for the recipe and a supported machine"]
         if args.expected and ("shared_probability" in rec or "independent_probability" in rec):
             from fbg.planning.catalog import chance
 
@@ -76,7 +84,7 @@ def recipes(args):
         surface=args.surface,
         conditions=rules.properties,
         total=len(rules.data["recipes"]),
-        eligible=len(rules.recipes),
+        eligible=len(eligible),
         matches=len(matches),
         recipes=matches,
     )
@@ -93,6 +101,8 @@ def recipes(args):
     for name, rec in matches.items():
         state = ", ".join(rec["excluded"]) or ", ".join(rec["machines"])
         print(f"{name}  {items(rec['inputs'])} -> {items(rec['outputs'])}  [{state}]")
+        for site, machines in rec.get("sites", {}).items():
+            print(f"  {site}: {', '.join(machines)}")
         if rec.get("mean_outputs"):
             print(f"  mean outputs: {items(rec['mean_outputs'])}")
         if rec.get("ignored_by_productivity"):

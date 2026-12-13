@@ -8,6 +8,7 @@
 
 | 想知道什么 | 安装后运行 | 如何读结果 |
 | --- | --- | --- |
+| 冶金科技包可以在哪里生产 | `fbg recipes --surface auto --produces metallurgic-science-pack` | [检查整座工厂所需的条件](docs/production.md#不知道该选哪个地点时) |
 | 每分钟 1,200 块钢，直接铸造还是先做铁板 | `fbg plan examples/steel.json` | [比较用料、机时和造价](docs/production.md) |
 | 铜板只能供 20 块/秒，如何拉满一条铜线带 | `fbg generate examples/mixed-supply.json -o output/supply` | [分配配方和控制合流](docs/production.md#两条路线怎样合做一条满带) |
 | 冷却液能回收多少，玄冥星上如何防冻 | `fbg generate examples/aquilo.json -o output/ice` | [低温工厂和供热管网](docs/production.md#流体回收和供热) |
@@ -16,7 +17,9 @@
 
 查询配方和计算用量只需要 Python 环境。项目收录 Factorio 2.1.25 纯本体与太空时代两套配方原型。实体生成面向太空时代，使用 Rust 布局和布线。`--layout-only` 可离线导出草图。完整验收还需本机游戏和 Editor Extensions，原料与成品经过永续接口。
 
-单厂支持选择新地星、祝融星、雷神星、句芒星、玄冥星和太空平台。地点决定可用的配方和机器。生成器在玄冥星接入热网，在雷神星布置避雷针。用 `fbg verify <目录> --native` 可以在隔离存档的[原生行星或太空平台上验收](docs/measurement.md#换地表后重新验收)。`raw` 决定工厂边界，所列材料需要基地另行供应。跨地表生成会输出各地蓝图和运输计划，游戏测试用有限库存模拟成批运输。涉及概率分流、额外副产物出口或固体回送时，`plan` 会列出仍需要的结构。可查阅[271 种单步配方在各地的实测结果](docs/measurement.md#单步覆盖能说明什么)，了解能自动布局的范围。
+单厂支持选择新地星、祝融星、雷神星、句芒星、玄冥星和太空平台。还没决定建在哪里时，给 `plan` 或 `generate` 加 `--surface auto`，即可比较整条生产链在各地的可行性。`raw` 列出基地可以供应的材料。跨地表任务会输出各地蓝图和运输计划，游戏测试用有限库存模拟成批运输。
+
+生成器在玄冥星接入热网，在雷神星布置避雷针。用 `fbg verify <目录> --native` 可以在隔离存档的[原生行星或太空平台上验收](docs/measurement.md#换地表后重新验收)。涉及概率分流、额外副产物出口或固体回送时，`plan` 会列出仍需要的结构。可查阅[271 种单步配方在各地的实测结果](docs/measurement.md#单步覆盖能说明什么)，了解能自动布局的范围。
 
 **可以直接导入游戏的示例**有[六色科技包工厂](docs/figures/compact.txt)、[五地科技包蓝图书](docs/figures/science-book.txt)、[跨三地的聚变发电机蓝图书](docs/figures/network.txt)和[生物结晶制硫蓝图书](docs/figures/bioflux.txt)。复制文本文件的全部内容，在游戏内导入。供电与供热使用编辑器设施。跨地运输由[联合测试脚本](docs/network.md#检验整批到货的影响)模拟，书中不含运输设施。
 

@@ -1,7 +1,14 @@
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from math import floor
+from pathlib import Path
 
 from fbg.board import Board
+from fbg.cli import main
+from fbg.config import Job
 from fbg.placement.lightning import ROD, center, check, install
 from fbg.placement.poles import Grid
 from fbg.planning.catalog import catalog
@@ -92,3 +99,75 @@ class NativeSiteTests(unittest.TestCase):
         case = dict(native=True, surface="gleba")
         with self.assertRaisesRegex(ValueError, "statistics"):
             simulate([case, case])
+
+
+class SiteChoiceTests(unittest.TestCase):
+    examples = Path(__file__).resolve().parents[1] / "examples"
+
+    def test_sites_include_the_entire_plan_and_preserve_the_request(self):
+        for name in ("vulcanus", "fulgora", "gleba", "aquilo", "platform"):
+            with self.subTest(name=name):
+                task = Job.read(self.examples / f"{name}.json")
+                job = replace(task, surface="auto")
+                plan, details = job.plan()
+                options = details["surface_options"]
+                self.assertEqual(set(options), set(catalog().data["surfaces"]))
+                self.assertEqual(
+                    {s for s, value in options.items() if "error" not in value}, {task.surface}
+                )
+                self.assertEqual(plan.surface, task.surface)
+                self.assertEqual(plan.inputs, task.plan()[0].inputs)
+                self.assertFalse(options[task.surface]["layout_limitations"])
+                self.assertEqual(job.goals()["surface"], "auto")
+
+    def test_intermediate_recipe_determines_location(self):
+        job = Job(
+            per_min={"water": 600},
+            surface="auto",
+            recipes={"steam": "acid-neutralisation", "water": "steam-condensation"},
+            raw=("calcite", "sulfuric-acid"),
+        )
+        plan, details = job.plan()
+        self.assertEqual(plan.surface, "vulcanus")
+        self.assertIn("acid-neutralisation", details["surface_options"]["nauvis"]["error"])
+        self.assertIn("fluid output", details["surface_options"]["vulcanus"]["layout_limitations"][0])
+
+    def test_products_require_a_common_site(self):
+        a = Job.read(self.examples / "fulgora.json")
+        b = Job.read(self.examples / "vulcanus.json")
+        job = Job(surface="auto", per_min=a.per_min | b.per_min, raw=a.raw + b.raw)
+        with self.assertRaisesRegex(ValueError, "no single surface"):
+            job.plan()
+
+    def test_planning_only_locations_remain_queryable(self):
+        for name, site in (("base", "nauvis"), ("asteroids", "space-platform")):
+            with self.subTest(name=name):
+                job = replace(Job.read(self.examples / f"{name}.json"), surface="auto")
+                plan, details = job.plan()
+                options = details["surface_options"]
+                self.assertEqual(plan.surface, site)
+                self.assertEqual(set(options), set(catalog(job.game).data["surfaces"]))
+                self.assertTrue(options[site]["layout_limitations"])
+
+    def test_equal_costs_keep_catalog_order_and_expose_layout_constraints(self):
+        job = Job.read(self.examples / "steel.json")
+        for planner in ("auto", "milp", "fixed"):
+            with self.subTest(planner=planner):
+                task = replace(
+                    job, planner=planner, surface="auto", constraints={"construction": "connected"}
+                )
+                plan, details = task.plan()
+                options = details["surface_options"]
+                self.assertEqual(plan.surface, "nauvis")
+                self.assertAlmostEqual(options["nauvis"]["value"], options["fulgora"]["value"])
+                self.assertTrue(options["space-platform"]["layout_limitations"])
+                if planner != "fixed":
+                    self.assertAlmostEqual(details["value"], options[plan.surface]["value"])
+
+    def test_recipe_query_lists_compatible_machines_by_site(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            main(["recipes", "--surface", "auto", "--produces", "metallurgic-science-pack", "--json"])
+        row = json.loads(output.getvalue())["recipes"]["metallurgic-science-pack"]
+        self.assertEqual(row["sites"], {"vulcanus": ["foundry"]})
+        self.assertFalse(row["excluded"])

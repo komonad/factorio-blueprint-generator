@@ -17,7 +17,7 @@ from fbg.search import run
 def options(parser):
     parser.add_argument("config", type=Path, nargs="?", help="JSON design constraints")
     parser.add_argument("--game", choices=DATASETS, help="official prototype set")
-    parser.add_argument("--surface", help="planet or space-platform")
+    parser.add_argument("--surface", help="planet, space-platform or auto to compare single-site plans")
     parser.add_argument(
         "--expected",
         action=argparse.BooleanOptionalAction,
@@ -116,7 +116,9 @@ def parser():
     query.add_argument("--produces", help="filter by output material")
     query.add_argument("--uses", help="filter by ingredient")
     query.add_argument("--game", choices=DATASETS, default="space-age")
-    query.add_argument("--surface", default="nauvis")
+    query.add_argument(
+        "--surface", default="nauvis", help="planet, space-platform or auto to list possible sites"
+    )
     query.add_argument(
         "--expected", action="store_true", help="include mean quantities for probabilistic products"
     )

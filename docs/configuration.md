@@ -22,7 +22,7 @@
 | 字段 | 含义 | 默认 |
 | --- | --- | --- |
 | `game` | `space-age` 或 `base`。纯本体可查配方、计算用量 | `space-age` |
-| `surface` | `nauvis`、`vulcanus`、`gleba`、`fulgora`、`aquilo`、`space-platform`。纯本体只用 `nauvis` | `nauvis` |
+| `surface` | `nauvis`、`vulcanus`、`gleba`、`fulgora`、`aquilo`、`space-platform`。用 [`auto`](production.md#不知道该选哪个地点时) 比较各地的单厂方案。纯本体只有 `nauvis` | `nauvis` |
 | `raw` | 允许外供的物品及流体，整个列表替换。设定星球不会自动推断当地原料 | 石头、煤、熔融铁、熔融铜、水、原油。纯本体用铁矿和铜矿替换熔融金属 |
 | `expected` | 允许对概率配方按期望值做物料规划 | `false` |
 | `byproducts` | 允许联产时出现额外的副产物，列入 `surplus_s` | `false` |
@@ -34,6 +34,8 @@
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
 | `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条路线怎样合做一条满带) | 无上限 |
 | `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../fbg/planning/optimizer.py)、[建筑单价](../fbg/reports/metrics.py) |
+
+`surface` 决定在哪里生产，`planner` 决定怎样挑选配方和设备。两者可以独立取 `auto`，例如 `fbg plan examples/steel.json --surface auto --planner auto`。需要给不同地点分配不同的原料、产量或运力时，使用[跨地表任务](network.md)。
 
 例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#多条路线如何选)。
 

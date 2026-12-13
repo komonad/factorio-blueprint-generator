@@ -81,7 +81,7 @@ class Job:
         for key in ("expected", "byproducts"):
             if type(getattr(self, key)) is not bool:
                 raise ValueError(f"{key} must be a boolean")
-        rules = catalog(self.game, self.surface, self.expected)
+        rules = catalog(self.game, None if self.surface == "auto" else self.surface, self.expected)
         for key in (
             "per_min",
             "levels",
@@ -180,8 +180,16 @@ class Job:
                 raise ValueError(f"unknown {obj.__name__} fields {sorted(unknown)}")
         return self
 
+    @property
+    def planning_objective(self):
+        return "area" if self.objective in ("underground", "wiring", "entities") else self.objective
+
     def plan(self):
         self.check()
+        if self.surface == "auto":
+            from fbg.planning.surfaces import select_surface
+
+            return select_surface(self)
         if self.planner in ("milp", "auto"):
             result = choose(
                 self.rates,
@@ -199,9 +207,7 @@ class Job:
                 productivity_modules=self.productivity_modules,
                 oil=self.oil,
                 limits=self.input_limits_s,
-                objective=self.objective
-                if self.objective not in ("underground", "wiring", "entities")
-                else "area",
+                objective=self.planning_objective,
             )
             p = result.plan
             proof = dict(

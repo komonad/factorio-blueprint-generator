@@ -28,6 +28,21 @@ fbg plan examples/vulcanus.json -o output/metallurgy.json
 
 `"game": "base"` 使用纯本体的机器、普通品质和带速计算物料。实体生成依赖太空时代的堆叠带、机器和品质机制。需要在多地协同生产时，参见[跨地表规划](network.md)。
 
+### 不知道该选哪个地点时
+
+先查成品，再检查整条生产链。第一条命令列出能制作冶金科技包的地点和机器。第二条命令沿用示例中的生产目标和原料清单，重新选址。
+
+```shell
+fbg recipes --surface auto --produces metallurgic-science-pack
+fbg plan examples/vulcanus.json --surface auto -o output/locations.json
+```
+
+在 `output/locations.json` 里，`summary.surface` 是选中的祝融星。展开 `solver.surface_options`，其他五处的 `error` 会指出当地条件挡住了哪道工序。对可行地点，`layout_limitations` 列出从物料计划到实体布局还缺的能力。`value` 是规划目标的估值，`input_index` 是外供原料的加权用量。
+
+成品配方可用，也可能在中间工序遇到限制。例如蒸汽冷凝成水可以在多地进行。若蒸汽必须来自硫酸中和，就只能选祝融星。求解器会在每个地点从头计算一次，所有工序必须在同一处完成。每个候选地点沿用同一份 `raw`，它假设外供原料可以送达。若原料只能从指定产地获得，可用[跨地表任务](network.md)一并安排运输。
+
+选址时优先考虑没有已知布局限制的方案，再比较 `value` 和 `input_index`。同分时保持数据集顺序。`generate` 只在选定的地表布线和试车。若想比较建成后的占地和性能，可以把 `--surface` 固定到各个候选地点，分别生成和测量。
+
 ## 把机器、插件和配方一起比较
 
 在同一份原料清单下试三次。下面的目标都是每分钟 1,200 块钢，默认钢材增产科技 6 级。

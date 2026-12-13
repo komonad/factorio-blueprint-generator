@@ -13,7 +13,7 @@ class Setup:
     prod: int
 
 
-def _charge(plan, setup, objective, build_prices):
+def setup_cost(plan, setup, objective, build_prices):
     machine = plan.rules.machines[setup.building]
     if objective == "cost":
         from fbg.reports.metrics import price
@@ -53,7 +53,7 @@ def variants(plan, recipe, towers, objective, build_prices, *, enumerate_all):
                 continue
             key = Setup(recipe, building, n)
             speed = rules.crafts(recipe, towers, building, prod_slots=n)
-            charge = _charge(plan, key, objective, build_prices)
+            charge = setup_cost(plan, key, objective, build_prices)
             factor = rules.factor(recipe, plan.levels, building, n)
             inputs = rules.ingredients(recipe, towers, building, n)
             net = {k: -F(v) for k, v in inputs.items()}
