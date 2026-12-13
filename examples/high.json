@@ -1,0 +1,11 @@
+{
+  "per_min": {"electronic-circuit": 28800},
+  "objective": "machines",
+  "design": {"towers": 8, "pair": true, "share_targets": true, "supplement": true, "lane": 108, "reserve": 0.015, "hand_use": 0.98},
+  "floor": {"rows": 1, "border": 3, "gap": 4, "trim": 3},
+  "allocation": {"margin": 0.02},
+  "job": "ex-high",
+  "attempts": 1,
+  "warmup": 70,
+  "seconds": 120
+}

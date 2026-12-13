@@ -1,0 +1,7 @@
+{
+  "per_min": {"automation-science-pack":7200,"logistic-science-pack":7200},
+  "attempts": 8,
+  "warmup": 120,
+  "seconds": 70,
+  "job": "ex-duo"
+}

@@ -1,0 +1,1234 @@
+{
+  "recipes": {
+    "automation-science-pack": {
+      "time": 5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "copper-plate": 1,
+        "iron-gear-wheel": 1
+      },
+      "outputs": {
+        "automation-science-pack": 1
+      }
+    },
+    "logistic-science-pack": {
+      "time": 6,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "inserter": 1,
+        "transport-belt": 1
+      },
+      "outputs": {
+        "logistic-science-pack": 1
+      }
+    },
+    "military-science-pack": {
+      "time": 10,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "piercing-rounds-magazine": 1,
+        "grenade": 1,
+        "stone-wall": 2
+      },
+      "outputs": {
+        "military-science-pack": 2
+      }
+    },
+    "chemical-science-pack": {
+      "time": 24,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "engine-unit": 2,
+        "advanced-circuit": 3,
+        "sulfur": 1
+      },
+      "outputs": {
+        "chemical-science-pack": 2
+      }
+    },
+    "production-science-pack": {
+      "time": 21,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "electric-furnace": 1,
+        "productivity-module": 1,
+        "rail": 30
+      },
+      "outputs": {
+        "production-science-pack": 3
+      }
+    },
+    "utility-science-pack": {
+      "time": 21,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "low-density-structure": 3,
+        "processing-unit": 2,
+        "flying-robot-frame": 1
+      },
+      "outputs": {
+        "utility-science-pack": 3
+      }
+    },
+    "casting-iron": {
+      "time": 3.2,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-iron": 20
+      },
+      "outputs": {
+        "iron-plate": 2
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-copper": {
+      "time": 3.2,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-copper": 20
+      },
+      "outputs": {
+        "copper-plate": 2
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-steel": {
+      "time": 3.2,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-iron": 30
+      },
+      "outputs": {
+        "steel-plate": 1
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-pipe": {
+      "time": 1,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-iron": 10
+      },
+      "outputs": {
+        "pipe": 1
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-iron-gear-wheel": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-iron": 10
+      },
+      "outputs": {
+        "iron-gear-wheel": 1
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-iron-stick": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-iron": 20
+      },
+      "outputs": {
+        "iron-stick": 4
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-copper-cable": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-copper": 5
+      },
+      "outputs": {
+        "copper-cable": 2
+      },
+      "shared_sockets": {
+        "foundry": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "casting-low-density-structure": {
+      "time": 15,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "metallurgy"
+      ],
+      "inputs": {
+        "molten-iron": 80,
+        "molten-copper": 250,
+        "plastic-bar": 5
+      },
+      "outputs": {
+        "low-density-structure": 1
+      }
+    },
+    "iron-stick": {
+      "time": 0.5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "iron-plate": 1
+      },
+      "outputs": {
+        "iron-stick": 2
+      }
+    },
+    "copper-cable": {
+      "time": 0.5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting",
+        "electromagnetics"
+      ],
+      "inputs": {
+        "copper-plate": 1
+      },
+      "outputs": {
+        "copper-cable": 2
+      }
+    },
+    "pipe": {
+      "time": 0.5,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "iron-plate": 1
+      },
+      "outputs": {
+        "pipe": 1
+      }
+    },
+    "steel-plate": {
+      "time": 16,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "smelting"
+      ],
+      "inputs": {
+        "iron-plate": 5
+      },
+      "outputs": {
+        "steel-plate": 1
+      }
+    },
+    "low-density-structure": {
+      "time": 15,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "steel-plate": 2,
+        "copper-plate": 20,
+        "plastic-bar": 5
+      },
+      "outputs": {
+        "low-density-structure": 1
+      }
+    },
+    "iron-gear-wheel": {
+      "time": 0.5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "iron-plate": 2
+      },
+      "outputs": {
+        "iron-gear-wheel": 1
+      }
+    },
+    "stone-brick": {
+      "time": 3.2,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "smelting"
+      ],
+      "inputs": {
+        "stone": 2
+      },
+      "outputs": {
+        "stone-brick": 1
+      }
+    },
+    "stone-wall": {
+      "time": 0.5,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "stone-brick": 5
+      },
+      "outputs": {
+        "stone-wall": 1
+      }
+    },
+    "grenade": {
+      "time": 8,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "iron-plate": 5,
+        "coal": 10
+      },
+      "outputs": {
+        "grenade": 1
+      }
+    },
+    "firearm-magazine": {
+      "time": 1,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "iron-plate": 4
+      },
+      "outputs": {
+        "firearm-magazine": 1
+      }
+    },
+    "piercing-rounds-magazine": {
+      "time": 6,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "firearm-magazine": 2,
+        "steel-plate": 1,
+        "copper-plate": 2
+      },
+      "outputs": {
+        "piercing-rounds-magazine": 2
+      }
+    },
+    "electronic-circuit": {
+      "time": 0.5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting",
+        "electromagnetics"
+      ],
+      "inputs": {
+        "iron-plate": 1,
+        "copper-cable": 3
+      },
+      "outputs": {
+        "electronic-circuit": 1
+      }
+    },
+    "advanced-circuit": {
+      "time": 6,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting",
+        "electromagnetics"
+      ],
+      "inputs": {
+        "electronic-circuit": 2,
+        "plastic-bar": 2,
+        "copper-cable": 4
+      },
+      "outputs": {
+        "advanced-circuit": 1
+      }
+    },
+    "processing-unit": {
+      "time": 10,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting-with-fluid",
+        "electromagnetics"
+      ],
+      "inputs": {
+        "electronic-circuit": 20,
+        "advanced-circuit": 2,
+        "sulfuric-acid": 5
+      },
+      "outputs": {
+        "processing-unit": 1
+      },
+      "shared_sockets": {
+        "electromagnetic-plant": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "productivity-module": {
+      "time": 15,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting",
+        "electromagnetics"
+      ],
+      "inputs": {
+        "advanced-circuit": 5,
+        "electronic-circuit": 5
+      },
+      "outputs": {
+        "productivity-module": 1
+      }
+    },
+    "advanced-oil-processing": {
+      "time": 5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "oil-processing"
+      ],
+      "inputs": {
+        "water": 50,
+        "crude-oil": 100
+      },
+      "outputs": {
+        "heavy-oil": 25,
+        "light-oil": 45,
+        "petroleum-gas": 55
+      }
+    },
+    "basic-oil-processing": {
+      "time": 5,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "oil-processing"
+      ],
+      "inputs": {
+        "crude-oil": 100
+      },
+      "outputs": {
+        "petroleum-gas": 45
+      },
+      "socket_indices": {
+        "oil-refinery": {
+          "input": [
+            1
+          ],
+          "output": [
+            2
+          ]
+        }
+      }
+    },
+    "heavy-oil-cracking": {
+      "time": 2,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry",
+        "organic"
+      ],
+      "inputs": {
+        "water": 30,
+        "heavy-oil": 40
+      },
+      "outputs": {
+        "light-oil": 30
+      },
+      "shared_sockets": {
+        "chemical-plant": {
+          "output": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "light-oil-cracking": {
+      "time": 2,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry",
+        "organic"
+      ],
+      "inputs": {
+        "water": 30,
+        "light-oil": 30
+      },
+      "outputs": {
+        "petroleum-gas": 20
+      },
+      "shared_sockets": {
+        "chemical-plant": {
+          "output": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "lubricant": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry"
+      ],
+      "inputs": {
+        "heavy-oil": 10
+      },
+      "outputs": {
+        "lubricant": 10
+      },
+      "shared_sockets": {
+        "chemical-plant": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ],
+          "output": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "battery": {
+      "time": 4,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry",
+        "cryogenics"
+      ],
+      "inputs": {
+        "sulfuric-acid": 20,
+        "iron-plate": 1,
+        "copper-plate": 1
+      },
+      "outputs": {
+        "battery": 1
+      },
+      "shared_sockets": {
+        "cryogenic-plant": {
+          "input": [
+            [
+              0,
+              1,
+              2
+            ]
+          ]
+        },
+        "chemical-plant": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "plastic-bar": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry",
+        "cryogenics"
+      ],
+      "inputs": {
+        "petroleum-gas": 20,
+        "coal": 1
+      },
+      "outputs": {
+        "plastic-bar": 2
+      },
+      "shared_sockets": {
+        "cryogenic-plant": {
+          "input": [
+            [
+              0,
+              1,
+              2
+            ]
+          ]
+        },
+        "chemical-plant": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "sulfur": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry",
+        "cryogenics"
+      ],
+      "inputs": {
+        "water": 30,
+        "petroleum-gas": 30
+      },
+      "outputs": {
+        "sulfur": 2
+      },
+      "shared_sockets": {
+        "cryogenic-plant": {
+          "input": [
+            [
+              0,
+              1
+            ],
+            [
+              2
+            ]
+          ]
+        }
+      },
+      "socket_indices": {
+        "cryogenic-plant": {
+          "input": [
+            0,
+            2
+          ]
+        }
+      }
+    },
+    "sulfuric-acid": {
+      "time": 1,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "chemistry",
+        "cryogenics"
+      ],
+      "inputs": {
+        "sulfur": 5,
+        "iron-plate": 1,
+        "water": 100
+      },
+      "outputs": {
+        "sulfuric-acid": 50
+      },
+      "shared_sockets": {
+        "cryogenic-plant": {
+          "input": [
+            [
+              0,
+              1,
+              2
+            ]
+          ],
+          "output": [
+            [
+              0,
+              1,
+              2
+            ]
+          ]
+        },
+        "chemical-plant": {
+          "input": [
+            [
+              0,
+              1
+            ]
+          ],
+          "output": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "inserter": {
+      "time": 0.5,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "electronic-circuit": 1,
+        "iron-gear-wheel": 1,
+        "iron-plate": 1
+      },
+      "outputs": {
+        "inserter": 1
+      }
+    },
+    "transport-belt": {
+      "time": 0.5,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting",
+        "metallurgy"
+      ],
+      "inputs": {
+        "iron-plate": 1,
+        "iron-gear-wheel": 1
+      },
+      "outputs": {
+        "transport-belt": 2
+      }
+    },
+    "engine-unit": {
+      "time": 10,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "advanced-crafting"
+      ],
+      "inputs": {
+        "steel-plate": 1,
+        "iron-gear-wheel": 1,
+        "pipe": 2
+      },
+      "outputs": {
+        "engine-unit": 1
+      }
+    },
+    "electric-engine-unit": {
+      "time": 10,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting-with-fluid"
+      ],
+      "inputs": {
+        "engine-unit": 1,
+        "lubricant": 15,
+        "electronic-circuit": 2
+      },
+      "outputs": {
+        "electric-engine-unit": 1
+      }
+    },
+    "flying-robot-frame": {
+      "time": 20,
+      "prod": true,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "electric-engine-unit": 1,
+        "battery": 2,
+        "steel-plate": 1,
+        "electronic-circuit": 3
+      },
+      "outputs": {
+        "flying-robot-frame": 1
+      }
+    },
+    "rail": {
+      "time": 0.5,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "stone": 1,
+        "iron-stick": 1,
+        "steel-plate": 1
+      },
+      "outputs": {
+        "rail": 2
+      }
+    },
+    "electric-furnace": {
+      "time": 5,
+      "prod": false,
+      "limit": 3,
+      "categories": [
+        "crafting"
+      ],
+      "inputs": {
+        "steel-plate": 10,
+        "advanced-circuit": 5,
+        "stone-brick": 10
+      },
+      "outputs": {
+        "electric-furnace": 1
+      }
+    }
+  },
+  "machines": {
+    "assembling-machine-3": {
+      "size": 3,
+      "slots": 4,
+      "speed": 1.25,
+      "categories": [
+        "crafting",
+        "advanced-crafting",
+        "crafting-with-fluid"
+      ],
+      "prod": 0,
+      "fluid_ports": [
+        [
+          "input",
+          0,
+          0,
+          -1
+        ],
+        [
+          "output",
+          8,
+          0,
+          1
+        ]
+      ]
+    },
+    "foundry": {
+      "size": 5,
+      "slots": 4,
+      "speed": 4,
+      "categories": [
+        "metallurgy"
+      ],
+      "prod": 0.5,
+      "fluid_ports": [
+        [
+          "input",
+          8,
+          -1,
+          2
+        ],
+        [
+          "input",
+          8,
+          1,
+          2
+        ],
+        [
+          "output",
+          0,
+          -1,
+          -2
+        ],
+        [
+          "output",
+          0,
+          1,
+          -2
+        ]
+      ]
+    },
+    "electromagnetic-plant": {
+      "size": 4,
+      "slots": 5,
+      "speed": 2,
+      "categories": [
+        "electromagnetics"
+      ],
+      "prod": 0.5,
+      "fluid_ports": [
+        [
+          "input",
+          12,
+          -1.5,
+          0.5
+        ],
+        [
+          "input",
+          4,
+          1.5,
+          -0.5
+        ],
+        [
+          "output",
+          8,
+          0.5,
+          1.5
+        ],
+        [
+          "output",
+          0,
+          -0.5,
+          -1.5
+        ]
+      ]
+    },
+    "cryogenic-plant": {
+      "size": 5,
+      "slots": 8,
+      "speed": 2,
+      "categories": [
+        "cryogenics"
+      ],
+      "prod": 0,
+      "fluid_ports": [
+        [
+          "input",
+          8,
+          -2,
+          2
+        ],
+        [
+          "input",
+          8,
+          0,
+          2
+        ],
+        [
+          "input",
+          8,
+          2,
+          2
+        ],
+        [
+          "output",
+          0,
+          -2,
+          -2
+        ],
+        [
+          "output",
+          0,
+          0,
+          -2
+        ],
+        [
+          "output",
+          0,
+          2,
+          -2
+        ]
+      ]
+    },
+    "electric-furnace": {
+      "size": 3,
+      "slots": 2,
+      "speed": 2,
+      "categories": [
+        "smelting"
+      ],
+      "prod": 0,
+      "fluid_ports": []
+    },
+    "chemical-plant": {
+      "size": 3,
+      "slots": 3,
+      "speed": 1,
+      "categories": [
+        "chemistry"
+      ],
+      "prod": 0,
+      "fluid_ports": [
+        [
+          "input",
+          0,
+          -1,
+          -1
+        ],
+        [
+          "input",
+          0,
+          1,
+          -1
+        ],
+        [
+          "output",
+          8,
+          -1,
+          1
+        ],
+        [
+          "output",
+          8,
+          1,
+          1
+        ]
+      ]
+    },
+    "oil-refinery": {
+      "size": 5,
+      "slots": 3,
+      "speed": 1,
+      "categories": [
+        "oil-processing"
+      ],
+      "prod": 0,
+      "fluid_ports": [
+        [
+          "input",
+          8,
+          -1,
+          2
+        ],
+        [
+          "input",
+          8,
+          1,
+          2
+        ],
+        [
+          "output",
+          0,
+          -2,
+          -2
+        ],
+        [
+          "output",
+          0,
+          0,
+          -2
+        ],
+        [
+          "output",
+          0,
+          2,
+          -2
+        ]
+      ]
+    }
+  },
+  "levels": {
+    "normal": 0,
+    "uncommon": 1,
+    "rare": 2,
+    "epic": 3,
+    "legendary": 5
+  },
+  "bonus": {
+    "processing-unit": [
+      "processing-unit",
+      0.1
+    ],
+    "low-density-structure": [
+      "low-density-structure",
+      0.1
+    ],
+    "casting-low-density-structure": [
+      "low-density-structure",
+      0.1
+    ],
+    "plastic-bar": [
+      "plastic-bar",
+      0.1
+    ],
+    "steel-plate": [
+      "steel-plate",
+      0.1
+    ],
+    "casting-steel": [
+      "steel-plate",
+      0.1
+    ]
+  },
+  "fluids": {
+    "molten-iron": 1500,
+    "molten-copper": 1100,
+    "water": 15,
+    "crude-oil": 25
+  },
+  "beacon": {
+    "base": 1.5,
+    "per_quality": 0.2,
+    "profile": [
+      1,
+      0.7071,
+      0.5773,
+      0.5,
+      0.4472,
+      0.4082,
+      0.3779,
+      0.3535,
+      0.3333,
+      0.3162,
+      0.3015,
+      0.2886,
+      0.2773,
+      0.2672,
+      0.2581,
+      0.25,
+      0.2425,
+      0.2357,
+      0.2294,
+      0.2236,
+      0.2182,
+      0.2132,
+      0.2085,
+      0.2041
+    ],
+    "slots": 2
+  },
+  "modules": {
+    "productivity-module-3": {
+      "productivity": 0.1,
+      "consumption": 0.8,
+      "pollution": 0.1,
+      "speed": -0.15
+    },
+    "speed-module-3": {
+      "speed": 0.5,
+      "consumption": 0.7,
+      "quality": -0.025
+    }
+  },
+  "belts": {
+    "turbo": {
+      "speed": 0.125,
+      "reach": 11
+    },
+    "express": {
+      "speed": 0.09375,
+      "reach": 9
+    }
+  }
+}

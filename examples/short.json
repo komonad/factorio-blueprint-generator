@@ -1,0 +1,34 @@
+{
+  "per_min": {
+    "automation-science-pack": 14400,
+    "logistic-science-pack": 14400,
+    "military-science-pack": 14400,
+    "chemical-science-pack": 14400,
+    "production-science-pack": 14400,
+    "utility-science-pack": 14400
+  },
+  "objective": "arms",
+  "seed": 104,
+  "attempts": 1,
+  "design": {},
+  "floor": {
+    "rows": 8,
+    "aspect": 1.7,
+    "crop": [
+      0,
+      0,
+      0,
+      2
+    ]
+  },
+  "allocation": {
+    "pre_seconds": 25,
+    "post_seconds": 25,
+    "legalize": true,
+    "nodes": 1,
+    "pipe_passes": 3
+  },
+  "job": "ex-short",
+  "warmup": 345,
+  "seconds": 120
+}

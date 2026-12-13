@@ -1,0 +1,110 @@
+{
+  "substation": {
+    "normal": {
+      "supply": 9,
+      "reach": 18,
+      "size": 2
+    },
+    "uncommon": {
+      "supply": 10,
+      "reach": 20,
+      "size": 2
+    },
+    "rare": {
+      "supply": 11,
+      "reach": 22,
+      "size": 2
+    },
+    "epic": {
+      "supply": 12,
+      "reach": 24,
+      "size": 2
+    },
+    "legendary": {
+      "supply": 14,
+      "reach": 28,
+      "size": 2
+    }
+  },
+  "small-electric-pole": {
+    "normal": {
+      "supply": 2.5,
+      "reach": 7.5,
+      "size": 1
+    },
+    "uncommon": {
+      "supply": 3.5,
+      "reach": 9.5,
+      "size": 1
+    },
+    "rare": {
+      "supply": 4.5,
+      "reach": 11.5,
+      "size": 1
+    },
+    "epic": {
+      "supply": 5.5,
+      "reach": 13.5,
+      "size": 1
+    },
+    "legendary": {
+      "supply": 7.5,
+      "reach": 17.5,
+      "size": 1
+    }
+  },
+  "medium-electric-pole": {
+    "normal": {
+      "supply": 3.5,
+      "reach": 9,
+      "size": 1
+    },
+    "uncommon": {
+      "supply": 4.5,
+      "reach": 11,
+      "size": 1
+    },
+    "rare": {
+      "supply": 5.5,
+      "reach": 13,
+      "size": 1
+    },
+    "epic": {
+      "supply": 6.5,
+      "reach": 15,
+      "size": 1
+    },
+    "legendary": {
+      "supply": 8.5,
+      "reach": 19,
+      "size": 1
+    }
+  },
+  "big-electric-pole": {
+    "normal": {
+      "supply": 2,
+      "reach": 32,
+      "size": 2
+    },
+    "uncommon": {
+      "supply": 3,
+      "reach": 34,
+      "size": 2
+    },
+    "rare": {
+      "supply": 4,
+      "reach": 36,
+      "size": 2
+    },
+    "epic": {
+      "supply": 5,
+      "reach": 38,
+      "size": 2
+    },
+    "legendary": {
+      "supply": 7,
+      "reach": 42,
+      "size": 2
+    }
+  }
+}

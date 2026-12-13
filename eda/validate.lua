@@ -1,0 +1,602 @@
+local cfg = helpers.json_to_table(require("cases"))
+local contexts = {}
+local statuses = {}
+for name,id in pairs(defines.entity_status) do statuses[id]=name end
+local force
+
+local function fail(c,msg)
+  if not c.seen[msg] then c.errors[#c.errors+1]=msg c.seen[msg]=true end
+end
+local function qname(q) return type(q)=="string" and q or (q and q.name) or "normal" end
+local function coord(c,e)
+  return {x=e.position.x-c.dx,y=e.position.y-c.dy}
+end
+local function detail(c,e)
+  local p=coord(c,e)
+  return e.name.." ("..p.x..","..p.y..")"
+end
+local function is_machine(e)
+  return e and (e.type=="assembling-machine" or e.type=="furnace")
+end
+
+-- find_entity with a prototype name defaults to normal quality.
+local function placed(surface,name,pos)
+  return surface.find_entities_filtered{name=name,position=pos,limit=1}[1]
+end
+
+local function commission(i,spec)
+  local c={spec=spec,errors={},seen={},sinks={},sources={},machines={},power={},arms={},
+           solved=0,modules=0,revived=0,direct=0,underground=0,samples={},totals={},counts={},meaning={}}
+  local surface=game.create_surface("factory-"..i,{
+    default_enable_all_autoplace_controls=false,
+    autoplace_settings={entity={treat_missing_as_default=false}}})
+  c.surface=surface
+  surface.request_to_generate_chunks({0,0},math.ceil(math.max(spec.width,spec.height)/64)+1)
+  surface.force_generate_chunk_requests()
+  local inv=game.create_inventory(1)
+  local bp=inv[1]
+  bp.set_stack({name="blueprint"})
+  assert(bp.import_stack(spec.text)==0,"exchange import failed")
+  local entries=bp.get_blueprint_entities()
+  if #entries~=spec.entities then fail(c,"lost blueprint entries") end
+  bp.build_blueprint{surface=surface,force=force,position={0,0},build_mode=defines.build_mode.forced}
+  for _,g in pairs(surface.find_entities_filtered{type="entity-ghost"}) do
+    if g.valid then
+      local label=g.ghost_name.." "..g.position.x..","..g.position.y
+      local _,e=g.revive{raise_revive=true}
+      if e then c.revived=c.revived+1 else fail(c,"revive "..label) end
+    end
+  end
+  if c.revived~=spec.entities then fail(c,"revived "..c.revived.."/"..spec.entities) end
+  for _,proxy in pairs(surface.find_entities_filtered{type="item-request-proxy"}) do
+    if proxy.valid then
+      local target=assert(proxy.proxy_target)
+      for _,req in pairs(proxy.insert_plan) do
+        for _,pos in pairs(req.items.in_inventory or {}) do
+          local dest=assert(target.get_inventory(pos.inventory))[pos.stack+1]
+          assert(not dest.valid_for_read)
+          assert(dest.set_stack{name=req.id.name,quality=qname(req.id.quality),count=pos.count or 1})
+          c.modules=c.modules+(pos.count or 1)
+        end
+      end
+      proxy.destroy()
+    end
+  end
+  if c.modules~=spec.modules then fail(c,"module requests "..c.modules.."/"..spec.modules) end
+  local entities=surface.find_entities_filtered{force=force}
+  local left,top,right=1e6,1e6,-1e6
+  for _,e in pairs(entities) do
+    if e.name~="ee-infinity-loader-chest" then
+      left=math.min(left,e.position.x)
+      right=math.max(right,e.position.x)
+      top=math.min(top,e.position.y)
+    end
+  end
+  c.dx,c.dy=left-spec.min_x,top-spec.min_y
+  c.equipment={}
+  c.intake={}
+  local ns=0
+  for _,e in pairs(entities) do
+    if e.name~="ee-infinity-loader-chest" then
+      ns=ns+1
+      local q=qname(e.quality)
+      local special=is_machine(e) or e.type=="beacon" or e.type=="inserter"
+      local expected=special and "legendary" or "normal"
+      if e.type=="electric-pole" then
+        if e.name~=spec.power.pole then fail(c,"power pole mismatch") end
+        expected=spec.power.quality
+      end
+      if q~=expected then fail(c,"quality "..detail(c,e).." "..q) end
+      c.equipment[q]=(c.equipment[q] or 0)+1
+      c.counts[e.name]=(c.counts[e.name] or 0)+1
+      if spec.clean_edges then
+        local half=e.prototype.tile_width/2
+        if e.direction==4 or e.direction==12 then half=e.prototype.tile_height/2 end
+        local x=e.position.x-c.dx
+        if x+half>spec.left+spec.width-1 and
+            (e.name~="ee-infinity-loader" or e.loader_type~="input") then
+          fail(c,"obstructed outlet "..detail(c,e))
+        end
+        if x-half<spec.left+1 and e.name~="ee-infinity-pipe" and
+            (e.name~="ee-infinity-loader" or e.loader_type~="output") then
+          fail(c,"obstructed inlet "..detail(c,e))
+        end
+      end
+      if is_machine(e) then c.machines[#c.machines+1]={e=e} end
+      if is_machine(e) or e.type=="beacon" or e.type=="inserter" or e.type=="pump" or
+          e.type=="decider-combinator" or e.type=="arithmetic-combinator" or e.type=="roboport" then
+        c.power[#c.power+1]=e
+      end
+      if e.type=="inserter" then c.arms[#c.arms+1]=e end
+      if e.type=="underground-belt" then
+        local n=e.underground_belt_neighbour
+        if not n or n.direction~=e.direction or n.belt_to_ground_type==e.belt_to_ground_type then
+          fail(c,"underground "..detail(c,e))
+        elseif e.belt_to_ground_type=="input" then c.underground=c.underground+1 end
+      end
+      if e.name=="ee-infinity-loader" then
+        local a,b=e.get_filter(1),e.get_filter(2)
+        if e.loader_type=="input" then
+          if a or b then fail(c,"filtered output") end
+          if e.position.x~=right or e.direction~=4 then fail(c,"output location "..detail(c,e)) end
+          local belt=placed(surface,"turbo-transport-belt",{e.position.x-1,e.position.y})
+          assert(belt and belt.direction==4,"missing final straight belt")
+          c.sinks[#c.sinks+1]={e=e,belt=belt,lines={belt.get_transport_line(1),belt.get_transport_line(2)},
+            last={},total=0,lanes={0,0},lane_short={0,0},lane_now={0,0},second=0,series={},misses=0,peak=0}
+        else
+          if e.position.x~=left or e.direction~=4 then fail(c,"input location "..detail(c,e)) end
+          if not a or not b then fail(c,"incomplete input filters") end
+          local source={position=coord(c,e),kind="item",a=a and a.name,b=b and b.name}
+          c.sources[#c.sources+1]=source
+          if cfg.activity then
+            source.lanes={0,0}
+            c.intake[#c.intake+1]={row=source,lines={e.get_transport_line(1),e.get_transport_line(2)},last={}}
+          end
+        end
+      elseif e.name=="ee-infinity-pipe" then
+        local filter=e.get_infinity_pipe_filter()
+        if not filter or e.position.x~=left then fail(c,"fluid source "..detail(c,e)) end
+        c.sources[#c.sources+1]={position=coord(c,e),kind="fluid",filter=filter}
+      elseif e.name:sub(1,3)=="ee-" and e.name~="ee-infinity-accumulator-primary-output" then
+        fail(c,"unknown boundary "..e.name)
+      end
+    end
+  end
+  if ns~=spec.entities then fail(c,"physical entities "..ns.."/"..spec.entities) end
+  if c.counts["ee-infinity-accumulator-primary-output"]~=1 then fail(c,"power source count") end
+  assert(#c.sinks==#spec.sinks,"wrong sink count")
+  table.sort(c.sinks,function(a,b) return a.e.position.y<b.e.position.y end)
+  for k,t in ipairs(c.sinks) do
+    t.name=spec.sinks[k].name
+    t.target=spec.sinks[k].rate
+    if t.lines[1].line_length~=1 then fail(c,"meter not straight") end
+  end
+  c.guards={}
+  for _,g in ipairs(spec.guards or {}) do
+    local bins={}
+    for _,p in ipairs(g.bins) do
+      local e=assert(placed(surface,"steel-chest",{c.dx+p[1],c.dy+p[2]}))
+      bins[#bins+1]=e.get_inventory(defines.inventory.chest)
+    end
+    local machine=nil
+    for _,ref in ipairs(c.machines) do
+      local p=coord(c,ref.e)
+      if p.x==g.consumer[1] and p.y==g.consumer[2] then machine=ref.e end
+    end
+    assert(machine,"missing buffer consumer")
+    local report={recipe=machine.get_recipe().name,consumer=g.consumer,minimum={},maximum={},
+                  empty_ticks={},lack_ticks={},shortage_ticks=0,ticks=0}
+    local need={}
+    for _,it in pairs(machine.get_recipe().ingredients) do need[it.name]=it.amount end
+    for _,k in ipairs(g.items) do
+      report.minimum[k]=1e9
+      report.maximum[k]=0
+      report.empty_ticks[k]=0
+      report.lack_ticks[k]=0
+      assert(need[k],"mismatched switching product")
+    end
+    c.guards[#c.guards+1]={bins=bins,machine=machine,input=machine.get_inventory(defines.inventory.crafter_input),
+                           need=need,items=g.items,report=report}
+  end
+  if cfg.surface_activity then
+    c.surface_lanes={}
+    c.belts={}
+    c.snapshots=0
+    for _,e in pairs(entities) do
+      if e.type=="transport-belt" then
+        local p=coord(c,e)
+        local counts={p.x,p.y,0,0,0,0}
+        c.surface_lanes[#c.surface_lanes+1]=counts
+        c.belts[#c.belts+1]={e.get_transport_line(1),e.get_transport_line(2),counts}
+      end
+    end
+  end
+  c.probes={}
+  if cfg.activity then
+    for _,m in ipairs(spec.meters or {}) do
+      local p={m.tile[1]+c.dx+.5,m.tile[2]+c.dy+.5}
+      local e=assert(placed(surface,m.belt,p))
+      m.samples=0
+      m.seen={0,0}
+      m.items={0,0}
+      m.materials={{},{}}
+      c.probes[#c.probes+1]={meter=m,lines={e.get_transport_line(1),e.get_transport_line(2)}}
+    end
+  end
+  c.stats=force.get_item_production_statistics(surface)
+  c.fluid_stats=force.get_fluid_production_statistics(surface)
+  inv.destroy()
+  return c
+end
+
+local function counters(c)
+  local flows={}
+  for _,name in ipairs(cfg.materials) do
+    if prototypes.item[name] then
+      flows[name]={produced=c.stats.get_input_count{name=name},used=c.stats.get_output_count{name=name}}
+    else
+      flows[name]={produced=c.fluid_stats.get_input_count(name),used=c.fluid_stats.get_output_count(name)}
+    end
+  end
+  return flows
+end
+
+local function inspect(c,at_start)
+  if at_start then
+    c.initial_flow=counters(c)
+    c.switches={}
+  end
+  if at_start and cfg.arm_activity then
+    c.hands={}
+    for _,arm in ipairs(c.arms) do
+      local source,sink=arm.pickup_target,arm.drop_target
+      local stack=arm.held_stack
+      local row={position=coord(c,arm),name=arm.name,quality=qname(arm.quality),
+                 source=source and coord(c,source),destination=sink and coord(c,sink),
+                 source_name=source and source.name,destination_name=sink and sink.name,
+                 items={},moved=0,occupied_ticks=0,transfers=0,peak=0}
+      c.hands[#c.hands+1]={stack=stack,row=row,amount=stack.valid_for_read and stack.count or 0,
+                           held=stack.valid_for_read and stack.name or nil}
+    end
+  end
+  local machines={}
+  for _,ref in ipairs(c.machines) do
+    local e=ref.e
+    if at_start then
+      ref.start=e.products_finished
+      ref.states={}
+      ref.run_ticks={}
+      ref.completions={}
+      ref.count=ref.start
+      ref.set_recipe=e.type=="assembling-machine" and e.get_control_behavior() and
+        e.get_control_behavior().circuit_set_recipe or false
+      ref.automatic=e.type=="furnace"
+      if ref.set_recipe or ref.automatic then
+        local recipe=e.get_recipe()
+        ref.prev=recipe and recipe.name
+        c.switches[#c.switches+1]=ref
+      end
+      ref.changes=0
+    else
+      local recipe=e.get_recipe()
+      -- An idle furnace can forget its active recipe before the final snapshot.
+      local recipe_name=recipe and recipe.name
+      if ref.automatic then
+        recipe_name=recipe_name or ref.prev
+        if e.products_finished>ref.start and not recipe_name then fail(c,"missing furnace recipe "..detail(c,e)) end
+        if ref.changes>0 then fail(c,"multiple furnace recipes "..detail(c,e)) end
+      end
+      local bins=e.get_inventory(defines.inventory.crafter_input)
+      local seg={}
+      for j=1,e.fluids_count do seg[j]=e.has_fluid_segment(j) and e.get_fluid_segment_id(j) or 0 end
+      local towers={}
+      for _,b in pairs(e.get_beacons()) do
+        local pos=coord(c,b)
+        towers[#towers+1]={pos.x,pos.y}
+      end
+      machines[#machines+1]={name=e.name,recipe=recipe_name,position=coord(c,e),
+        status=statuses[e.status],beacons=#towers,towers=towers,speed=e.crafting_speed,prod=e.productivity_bonus,
+        crafts=e.products_finished-(ref.start or 0),lifetime=e.products_finished,fluids=e.get_fluid_contents(),
+        states=ref.states,run_ticks=ref.run_ticks,completions=ref.completions,
+        set_recipe=ref.set_recipe,changes=ref.changes,
+        inputs=bins and bins.get_contents(),segments=seg}
+    end
+  end
+  for _,t in ipairs(c.sinks) do
+    local produced=c.stats.get_input_count{name=t.name,quality="normal"}
+    if at_start then t.initial=produced else t.produced=produced-t.initial end
+  end
+  return machines
+end
+
+local function stocks(c)
+  for _,pair in ipairs(c.guards) do
+    local r=pair.report
+    r.ticks=r.ticks+1
+    local starved=(pair.machine.status==defines.entity_status.item_ingredient_shortage)
+    if starved then r.shortage_ticks=r.shortage_ticks+1 end
+    for _,k in ipairs(pair.items) do
+      local stock=0
+      for _,inv in ipairs(pair.bins) do stock=stock+inv.get_item_count(k) end
+      if stock<r.minimum[k] then r.minimum[k]=stock end
+      if stock>r.maximum[k] then r.maximum[k]=stock end
+      if stock==0 then r.empty_ticks[k]=r.empty_ticks[k]+1 end
+      if starved and pair.input.get_item_count(k)<pair.need[k] then
+        r.lack_ticks[k]=r.lack_ticks[k]+1
+      end
+    end
+  end
+end
+
+local function occupancy(c)
+  if c.belts then
+    c.snapshots=c.snapshots+1
+    for _,t in ipairs(c.belts) do
+      local a,b,row=t[1].get_item_count(),t[2].get_item_count(),t[3]
+      if a>0 then row[3]=row[3]+1 end
+      if b>0 then row[4]=row[4]+1 end
+      row[5],row[6]=row[5]+a,row[6]+b
+    end
+  end
+  for _,ref in ipairs(c.probes) do
+    local m=ref.meter
+    m.samples=m.samples+1
+    for k,line in ipairs(ref.lines) do
+      local n=line.get_item_count()
+      if n>0 then
+        m.seen[k]=m.seen[k]+1
+        if m.seen[k]==1 or m.samples%17==0 then
+          for _,e in pairs(line.get_detailed_contents()) do
+            m.materials[k][e.stack.name]=true
+          end
+        end
+      end
+      m.items[k]=m.items[k]+n
+    end
+  end
+end
+
+local function track_hands(c)
+  for _,ref in ipairs(c.hands) do
+    local row,stack=ref.row,ref.stack
+    local amount=stack.valid_for_read and stack.count or 0
+    if ref.amount>amount then
+      local n=ref.amount-amount
+      row.moved=row.moved+n
+      row.items[ref.held]=(row.items[ref.held] or 0)+n
+      if amount==0 then row.transfers=row.transfers+1 end
+    elseif amount>ref.amount then
+      ref.held=stack.name
+    end
+    if amount>0 then
+      row.occupied_ticks=row.occupied_ticks+1
+      if amount>row.peak then row.peak=amount end
+    end
+    ref.amount=amount
+  end
+end
+
+local function track(c)
+  -- Recipe transitions are required for exact per-item counts even in a short commissioning pass.
+  for _,ref in ipairs(cfg.activity and c.machines or c.switches) do
+    local code=ref.e.status
+    local state=statuses[code] or "unclassified"
+    ref.states[state]=(ref.states[state] or 0)+1
+    if ref.set_recipe or ref.automatic then
+      local recipe=ref.e.get_recipe()
+      local done=ref.e.products_finished
+      local active=recipe and recipe.name or ref.prev
+      if active and done>ref.count then
+        ref.completions[active]=(ref.completions[active] or 0)+done-ref.count
+      end
+      ref.count=done
+      if recipe then
+        local name=recipe.name
+        if ref.prev and ref.prev~=name then ref.changes=ref.changes+1 end
+        ref.prev=name
+        if code==defines.entity_status.working then
+          ref.run_ticks[name]=(ref.run_ticks[name] or 0)+1
+        end
+      end
+    end
+  end
+end
+
+local function track_input(c,first)
+  for _,sample in ipairs(c.intake) do
+    local current={}
+    for lane,line in ipairs(sample.lines) do
+      for _,item in ipairs(line.get_detailed_contents()) do
+        local id=item.unique_id
+        if not first and not sample.last[id] then
+          sample.row.lanes[lane]=sample.row.lanes[lane]+item.stack.count
+          if item.stack.name~=sample.row.a or item.stack.quality.name~="normal" then
+            fail(c,"invalid input contents "..item.stack.name)
+          end
+        end
+        current[id]=true
+      end
+    end
+    sample.last=current
+  end
+end
+
+-- A side load at the last tile can spend less than four ticks on the line.
+-- Transport IDs distinguish consecutive stacks when the loader drains every tick.
+local function measure(c,elapsed)
+  local seconds=elapsed/60
+  for _,t in ipairs(c.sinks) do
+    local current={}
+    local n=0
+    for lane,l in ipairs(t.lines) do
+      for _,item in ipairs(l.get_detailed_contents()) do
+        local id=item.unique_id
+        if current[id] then fail(c,"duplicate transport id") end
+        current[id]=true
+        if item.stack.name~=t.name or item.stack.quality.name~="normal" then
+          fail(c,"mixed output "..t.name.." got "..item.stack.name)
+        end
+        if not t.last[id] then
+          n=n+item.stack.count
+          t.lane_now[lane]=t.lane_now[lane]+item.stack.count
+        end
+      end
+    end
+    t.last=current
+    t.second=t.second+n
+    if elapsed%60==0 then
+      t.series[#t.series+1]=t.second
+      if seconds>cfg.warmup then
+        t.total=t.total+t.second
+        if t.second<t.target then t.misses=t.misses+1 end
+        for lane=1,2 do
+          t.lanes[lane]=t.lanes[lane]+t.lane_now[lane]
+          if t.lane_now[lane]<t.target/2 then t.lane_short[lane]=t.lane_short[lane]+1 end
+        end
+      end
+      t.peak=math.max(t.peak,t.second)
+      t.second=0
+      t.lane_now[1],t.lane_now[2]=0,0
+    end
+  end
+end
+
+local function construction(c)
+  if not c.counts.roboport then return nil end
+  local count=0
+  local network=nil
+  for _,e in ipairs(c.power) do
+    if e.type=="roboport" then
+      local cell=e.logistic_cell
+      if not cell or not cell.logistic_network then fail(c,"inactive "..detail(c,e)) return nil end
+      if network and network~=cell.logistic_network then fail(c,"separate robot networks") end
+      network=cell.logistic_network
+      count=count+1
+    end
+  end
+  if count~=c.counts.roboport then fail(c,"robot port count") return nil end
+  local uncovered=0
+  for i=0,c.spec.width-1 do
+    for j=0,c.spec.height-1 do
+      local p={c.dx+c.spec.left+i+.5,c.dy+c.spec.top+j+.5}
+      local found=false
+      for _,other in pairs(c.surface.find_logistic_networks_by_construction_area(p,force)) do
+        if other==network then found=true break end
+      end
+      if not found then uncovered=uncovered+1 end
+    end
+  end
+  if uncovered>0 then fail(c,"uncovered construction area "..uncovered) end
+  return {ports=count,tiles=c.spec.width*c.spec.height,missing=uncovered}
+end
+
+local function finish(c)
+  local machines=inspect(c,false)
+  local networks={}
+  for _,t in ipairs(c.spec.pipes or {}) do
+    local p={x=t[1]+c.dx+.5,y=t[2]+c.dy+.5}
+    local e=placed(c.surface,"pipe",p) or placed(c.surface,"ee-infinity-pipe",p)
+    if e and e.has_fluid_segment(1) then
+      local id=tostring(e.get_fluid_segment_id(1))
+      if networks[id] and networks[id]~=t[3] then
+        fail(c,"fluid contact "..networks[id].." and "..t[3])
+      end
+      networks[id]=t[3]
+    else
+      fail(c,"missing pipe segment "..t[1]..","..t[2])
+    end
+  end
+  local buffer_checks={}
+  for _,pair in ipairs(c.guards) do
+    local r=pair.report
+    buffer_checks[#buffer_checks+1]=r
+    if r.ticks~=cfg.seconds*60 then fail(c,"missing buffer samples") end
+    for _,k in ipairs(pair.items) do
+      if r.empty_ticks[k]>0 or r.lack_ticks[k]>0 then
+        fail(c,"batch shortage "..k.." at "..detail(c,pair.machine))
+      end
+    end
+  end
+  local network=nil
+  local installed=0
+  local module_grades={}
+  for _,e in ipairs(c.power) do
+    if not e.electric_network_id or e.energy==0 then fail(c,"no power "..detail(c,e)) end
+    if network and network~=e.electric_network_id then fail(c,"separate power networks") end
+    network=e.electric_network_id
+    if is_machine(e) or e.type=="beacon" then
+      local inv=e.get_module_inventory()
+      if inv then
+        for _,s in pairs(inv.get_contents()) do
+          installed=installed+s.count
+          local q=qname(s.quality)
+          module_grades[q]=(module_grades[q] or 0)+s.count
+        end
+      end
+    end
+  end
+  if installed~=c.modules then fail(c,"missing modules") end
+  local idle=0
+  for _,e in ipairs(c.arms) do
+    local a,b=e.pickup_target,e.drop_target
+    if is_machine(a) and is_machine(b) then c.direct=c.direct+1 end
+    if not a or not b then idle=idle+1 end
+  end
+  local results={}
+  for _,t in ipairs(c.sinks) do
+    results[#results+1]={name=t.name,position=coord(c,t.e),target=t.target,series=t.series,
+      total=t.total,rate=t.total/cfg.seconds,produced=t.produced,misses=t.misses,peak=t.peak,
+      lanes=t.lanes,lane_short=t.lane_short}
+  end
+  local flows=counters(c)
+  for name,count in pairs(flows) do
+    count.produced=count.produced-c.initial_flow[name].produced
+    count.used=count.used-c.initial_flow[name].used
+  end
+  if idle>0 then fail(c,"unconnected arms "..idle) end
+  if #c.surface.find_entities_filtered{type="item-entity"}>0 then fail(c,"items on ground") end
+  local hands=nil
+  if c.hands then
+    hands={}
+    for _,ref in ipairs(c.hands) do hands[#hands+1]=ref.row end
+  end
+  local reach=construction(c)
+  return {id=c.spec.id,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
+    buffer_checks=buffer_checks,counts=c.counts,inputs=c.sources,outputs=results,arms=#c.arms,direct=c.direct,fluid_segments=networks,
+    equipment=c.equipment,module_qualities=module_grades,
+    lanes=cfg.activity and c.spec.meters or nil,surface_lanes=c.surface_lanes,snapshots=c.snapshots,
+    no_target=idle,machines=machines,underground_pairs=c.underground,flows=flows}
+end
+
+script.on_event(defines.events.on_tick,function(event)
+  if event.tick==1 then
+    force=game.forces.player
+    force.research_all_technologies()
+    for item,level in pairs(cfg.levels) do
+      local tech=force.technologies[item.."-productivity"]
+      tech.level=level+1
+      assert(math.abs(force.recipes[item].productivity_bonus-level*.1)<.00001)
+    end
+    assert(force.belt_stack_size_bonus==3 and force.bulk_inserter_capacity_bonus==11)
+    for i,spec in ipairs(cfg.cases) do contexts[i]=commission(i,spec) end
+  end
+  if cfg.timing then
+    -- Keep probes out of the timed ticks. Both counter snapshots bracket the window.
+    if event.tick==60*cfg.warmup then
+      for _,c in ipairs(contexts) do c.baseline=counters(c) end
+    elseif event.tick==60*(cfg.warmup+cfg.seconds)+1 then
+      local rates={}
+      for index,c in ipairs(contexts) do
+        local flow=counters(c)
+        rates[index]={}
+        for _,t in ipairs(c.sinks) do
+          rates[index][t.name]=(flow[t.name].produced-c.baseline[t.name].produced)*60/(60*cfg.seconds+1)
+        end
+      end
+      helpers.write_file("timing.json",helpers.table_to_json({rates=rates,version=script.active_mods}),false)
+    end
+    return
+  end
+  if event.tick>cfg.warmup*60 and event.tick<=60*(cfg.warmup+cfg.seconds) then
+    for _,c in ipairs(contexts) do
+      track(c)
+      if cfg.arm_activity then track_hands(c) end
+      if (cfg.activity or cfg.surface_activity) and event.tick%53==0 then occupancy(c) end
+      if #c.guards>0 then stocks(c) end
+    end
+  end
+  if event.tick>(cfg.warmup+cfg.seconds)*60 then return end
+  for _,c in ipairs(contexts) do
+    if cfg.stall and (event.tick==cfg.stall[1]*60 or event.tick==cfg.stall[2]*60) then
+      for _,t in ipairs(c.sinks) do t.e.disabled_by_script=(event.tick==cfg.stall[1]*60) end
+    end
+    if cfg.activity and event.tick>=60*cfg.warmup then track_input(c,event.tick==60*cfg.warmup) end
+    measure(c,event.tick)
+    if event.tick==60*cfg.warmup then inspect(c,true) end
+  end
+  if event.tick==60*(cfg.warmup+cfg.seconds) then
+    local out={version=script.active_mods,levels=cfg.levels,warmup=cfg.warmup,seconds=cfg.seconds,cases={}}
+    for i,c in ipairs(contexts) do out.cases[i]=finish(c) end
+    helpers.write_file("results.json",helpers.table_to_json(out),false)
+  end
+end)

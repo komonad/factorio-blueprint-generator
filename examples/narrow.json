@@ -1,0 +1,26 @@
+{
+  "per_min": {
+    "automation-science-pack": 14400,
+    "logistic-science-pack": 14400,
+    "military-science-pack": 14400,
+    "chemical-science-pack": 14400,
+    "production-science-pack": 14400,
+    "utility-science-pack": 14400
+  },
+  "objective": "area",
+  "seed": 104,
+  "attempts": 1,
+  "design": {
+    "objective": "arms"
+  },
+  "floor": {
+    "rows": 8,
+    "aspect": 1.7
+  },
+  "allocation": {
+    "pre_seconds": 25,
+    "post_seconds": 25,
+    "nodes": 1
+  },
+  "job": "ex-narrow"
+}

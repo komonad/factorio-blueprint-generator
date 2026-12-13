@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Science EDA · 方案比较</title>
+<style>
+:root{color-scheme:dark;--ink:#e3f0f7;--dim:#9cb3c1;--mint:#85e6c4;--bg:#0c151e;--line:#263c49;--pad:clamp(12px,3vw,44px);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+header,main,footer{max-width:1540px;margin:auto;padding-inline:var(--pad)}
+header,.bar,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+header{padding-block:22px 18px;border-bottom:1px solid var(--line);justify-content:space-between}
+h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:.02em}h1 span{font-weight:400;color:var(--dim)}
+h2{font-size:18px;font-weight:600}h3{font-size:15px;font-weight:500}
+p,footer,small{color:var(--dim)}small{font-size:13px}
+header p{color:#b5d2dc}.bar{justify-content:space-between;padding:18px 0 12px}
+.links{gap:8px}a,button{color:var(--mint);font:inherit;cursor:pointer;text-decoration:none;background:none;border:none}
+button{padding:4px 0}button:hover,a:hover{color:#fff}
+.links a{padding:6px 10px;border-radius:5px;border:1px solid #344f5e;color:var(--ink)}
+.links a:first-child{color:#11282c;background:var(--mint);font-weight:600;border-color:var(--mint)}
+.links a:hover{filter:brightness(1.12);border-color:#85e6c4}
+.table{overflow:auto;max-width:100%}table{border-spacing:0;border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{font-weight:400;text-align:right;padding:7px 12px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-size:13px}
+td:first-child,th:first-child{text-align:left;padding-left:10px}
+th button{color:inherit}
+td[data-best]{color:var(--mint);font-weight:600}
+tbody tr[data-link]{cursor:pointer}tbody tr[data-link]:hover{background:#162834}
+tbody tr[aria-current=true]{background:#18313b;box-shadow:inset 3px 0 var(--mint)}
+tbody tr[aria-current=true] button{color:white;font-weight:600}
+tr.ref{color:var(--dim);background:#101c26}
+#preview{display:block;background:#0d1922;width:100%;border:1px solid var(--line);border-radius:5px}
+img{display:block;width:100%;height:auto;border-radius:5px}
+#description{padding:10px 0 0;line-height:1.8}
+#detail{margin:4px 0 8px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+#detail>*{min-width:0}
+#detail p{margin-top:10px}
+details{padding-block:12px 16px;border-block:1px solid var(--line)}
+summary{cursor:pointer;color:var(--mint)}
+footer{padding-block:18px 36px;font-size:13px;line-height:1.9}
+@media(max-width:880px){#detail{grid-template-columns:1fr;gap:0}th,td{padding:6px 9px}.links{gap:6px}.links a{padding:6px 8px}.bar{padding-top:12px}header{gap:4px}h1{font-size:18px}}
+</style>
+</head>
+<body>
+<header><h1>Science EDA <span> / 方案比较</span></h1><p id="targets"></p></header>
+<main>
+<div class="bar"><h2 id="title"></h2><small>点选方案查看布局 · 点表头排序 · X 为进深，Y 为接口边长</small></div>
+<div class="table"><table aria-label="实测方案"><thead id="columns"></thead><tbody id="list"></tbody></table></div>
+<div class="bar"><h2 id="chosen"></h2><div class="links">
+<a id="view">交互装配图</a><a id="bp">蓝图串</a><a id="machines">机器负载</a><a id="inserters">逐爪明细</a><a id="replay">生成参数</a></div></div>
+<a id="preview" aria-label="打开交互装配图"><img id="layout" alt=""></a>
+<p id="description" aria-live="polite"></p>
+<div id="detail">
+<section><div class="bar"><h3>插件塔的有效覆盖</h3></div>
+<div class="table"><table><thead id="refhead"></thead><tbody id="beacons"></tbody></table></div><p id="effects"></p></section>
+<section><div class="bar"><h3>外部输入量 / 秒</h3></div>
+<div class="table"><table><thead><tr><th>物料</th><th>配方平衡</th><th>采样期消耗</th></tr></thead><tbody id="inputs"></tbody></table></div>
+<p id="sample"></p></section>
+</div>
+<details>
+<summary>按配方核对机器数量、负载和覆盖次数</summary>
+<div class="table"><table><thead id="groupsHead"></thead><tbody id="groups"></tbody></table></div>
+</details>
+</main>
+<footer id="notes"></footer>
+<script type="application/json" id="data">@DATA@</script>
+<script>
+"use strict";
+const {report,paths,labels}=JSON.parse(document.getElementById("data").textContent);
+const {environment:env,candidates,reference:ref}=report;
+const el=s=>document.getElementById(s);
+const fmt=(v,n=0)=>v==null?"—":v.toLocaleString("zh-CN",{minimumFractionDigits:n,maximumFractionDigits:n});
+const signed=v=>v==null?"—":(v>0?"+":"")+fmt(v,1);
+const pct=v=>v==null?"—":fmt(100*v,1)+"%";
+const named=k=>labels[k]||k;
+const row=(root,values,heading=false)=>{
+ const tr=document.createElement("tr");
+ for(const v of values){
+  const cell=document.createElement(heading?"th":"td");
+  if(v instanceof Node)cell.append(v);else cell.textContent=v;
+  tr.append(cell)
+ }
+ root.append(tr);return tr
+};
+const columns=[["name","方案"],["depth","X"],["interface_width","Y"],["area","面积"],["machines","机器"],
+ ["beacons","塔"],["arms","爪"],["direct","直插",true],["underground_pairs","地下带对"],
+ ["entities","实体"],["cost_index","造价指数"],["tick_us","µs/tick",false,2]]
+ .filter(([k])=>k==="name"||candidates.some(c=>k in c.metrics));
+let selected=report.selected,sort="area",ascending=true;
+const demand=Object.entries(env.targets_s);
+const equal=demand.every(([,v])=>v===demand[0][1]);
+el("targets").textContent=equal?demand.map(([k])=>named(k)).join(" · ")+"　各 "+fmt(demand[0][1]*60)+"/min":
+ demand.map(([k,v])=>named(k)+" "+fmt(v*60)+"/min").join(" · ");
+el("title").textContent=candidates.length+" 张已验证蓝图";
+const best=columns.map(([k,t,max])=>(max?Math.max:Math.min)(...candidates.map(c=>c.metrics[k]).filter(Number.isFinite)));
+function drawTable(){
+ const header=el("columns"),body=el("list");
+ header.replaceChildren();body.replaceChildren();
+ const tr=row(header,columns.map(([k,label,max])=>{
+  const b=document.createElement("button");
+  b.textContent=label+(k===sort?(ascending?" ↑":" ↓"):"");
+  b.onclick=()=>{ascending=sort===k?!ascending:!max;sort=k;drawTable()};
+  return b
+ }),true);
+ tr.children[columns.findIndex(t=>t[0]===sort)].setAttribute("aria-sort",ascending?"ascending":"descending");
+ const order=candidates.slice().sort((a,b)=>(sort==="name"?a.name.localeCompare(b.name):a.metrics[sort]-b.metrics[sort])*(ascending?1:-1));
+ function values(c,label){return columns.map(([k,s,h,n])=>k==="name"?label:fmt(c.metrics[k],n))}
+ for(const c of order){
+  const b=document.createElement("button");b.textContent=c.name;
+  const tr=row(body,values(c,b));
+  tr.dataset.link=c.name;tr.setAttribute("aria-current",String(c.name===selected));
+  tr.onclick=()=>pick(c);
+  for(let i=1;i<columns.length;i++)if(c.metrics[columns[i][0]]===best[i])tr.children[i].dataset.best="";
+ }
+ if(ref)row(body,values(ref,ref.name+" · 结构参考")).className="ref"
+}
+function pick(c){
+ const m=c.metrics,base=paths[c.name]+"/";
+ selected=c.name;
+ for(const tr of el("list").children)tr.setAttribute("aria-current",String(tr.dataset.link===selected));
+ for(const [id,file] of Object.entries({preview:"view.html",view:"view.html",bp:"blueprint.txt",machines:"machines.csv",inserters:"inserters.csv",replay:"replay.json"}))el(id).href=base+file;
+ el("inserters").hidden=!m.hand_activity;
+ el("chosen").textContent=c.name+"　"+m.depth+" × "+m.interface_width;
+ el("layout").src=base+"layout.png";el("layout").alt=c.name+" 实体布置与地下连接";
+ const t=m.surface_usage;
+ const status=["预热 "+c.warmup+" 秒，采样 "+c.seconds+" 秒","直插 "+m.direct+" 个","切配方 "+m.switches+" 台","带缓存的出口爪 "+m.buffered_hands+" 个"];
+ if(t)status.push("地面带单侧见货 "+fmt(t.one_lane)+" / "+fmt(t.tiles)+" 格（"+pct(t.one_lane/t.tiles)+"）");
+ el("description").textContent=status.join("　·　");
+ for(const id of ["inputs","refhead","beacons","groupsHead","groups"])el(id).replaceChildren();
+ row(el("refhead"),["指标",c.name,...(ref?[ref.name]:[])],true);
+ for(const [key,name,n]of [["contacts","机器与塔的覆盖次数"],["towers_per_machine","平均每台机器覆盖塔数",2],
+   ["coverage_per_beacon","平均每座塔覆盖机器数",2],["shared","覆盖至少两台机器的塔"],["across_rows","同时覆盖上下两排的塔"],["parallel_columns","并排塔重叠长度"]])
+   row(el("beacons"),[name,fmt(m[key],n),...(ref?[fmt(ref.metrics[key],n)]:[])]);
+ const f=c.beacon_delta;
+ el("effects").textContent=f?"相对 "+ref.name+" 的塔数差按对数平均分解。机器数变化折合 "+signed(f.machines)+" 座，单机塔数变化 "+signed(f.towers_per_machine)+" 座，单塔覆盖变化 "+signed(f.coverage_per_beacon)+" 座。":"";
+ for(const [key,v]of Object.entries(c.inputs_s).sort((a,b)=>b[1]-a[1]))row(el("inputs"),[named(key),fmt(v,2),fmt(m.observed_inputs_s[key],2)]);
+ el("sample").textContent="采样期内的中间品和管网库存变化会影响短期消耗。输入指数按配方平衡值加权计算。";
+ row(el("groupsHead"),["配方","机器数","覆盖次数","最低负载","平均负载","最高负载",...(ref?[ref.name+" 机器",ref.name+" 覆盖次数"]:[])],true);
+ for(const key of [...new Set(Object.keys(c.groups).concat(Object.keys(ref?.groups||{})))].sort()){
+   const u=c.groups[key],v=ref?.groups[key];
+   row(el("groups"),[named(key),fmt(u?.machines),fmt(u?.contacts),pct(u?.minimum_load),pct(u?.mean_load),pct(u?.maximum_load),...(ref?[fmt(v?.machines),fmt(v?.contacts)]:[])])
+ }
+}
+drawTable();pick(candidates.find(c=>c.name===selected));
+el("notes").textContent="Factorio "+env.version.base+" · Editor Extensions "+env.version.EditorExtensions+"。造价采用相对单价。"+
+ (ref?"参考图按几何关系统计，物流边界不同，未纳入候选排名。":"")+
+ (columns.some(c=>c[0]==="tick_us")?"耗时为单图独立运行的多轮中位数，较小差异可能落在波动范围内。":"")
+</script>
+</body>
+</html>

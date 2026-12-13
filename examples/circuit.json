@@ -1,0 +1,11 @@
+{
+  "per_min": {
+    "electronic-circuit": 14400
+  },
+  "design": {"share_targets": false},
+  "attempts": 3,
+  "warmup": 75,
+  "sample": 40,
+  "seconds": 65,
+  "job": "ex-circuit"
+}

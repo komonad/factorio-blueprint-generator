@@ -1,0 +1,47 @@
+{
+  "per_min": {
+    "automation-science-pack": 14400,
+    "logistic-science-pack": 14400,
+    "military-science-pack": 14400,
+    "chemical-science-pack": 14400,
+    "production-science-pack": 14400,
+    "utility-science-pack": 14400
+  },
+  "objective": "area",
+  "seed": 34,
+  "attempts": 1,
+  "design": {
+    "objective": "arms",
+    "fan_pitch": 12,
+    "split_feeds": true,
+    "casters": 0
+  },
+  "floor": {
+    "rows": 7,
+    "gap": 4,
+    "aspect": 1.7,
+    "bundle": 24,
+    "source_capacity": 210,
+    "source_saving": 10,
+    "crop": [
+      0,
+      0,
+      6,
+      3
+    ],
+    "compact_sinks": true
+  },
+  "allocation": {
+    "margin": 0.017,
+    "price": 630,
+    "pre_seconds": 25,
+    "post_seconds": 25,
+    "share": 0.41,
+    "legalize": true,
+    "nodes": 1,
+    "pipe_passes": 4
+  },
+  "job": "ex-coast",
+  "warmup": 345,
+  "seconds": 120
+}
