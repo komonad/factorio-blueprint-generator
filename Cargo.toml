@@ -1,0 +1,13 @@
+[package]
+name = "factorio-blueprint-generator"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "anneal"
+path = "fbg/native/anneal.rs"
+
+[[bin]]
+name = "router"
+path = "fbg/native/router.rs"

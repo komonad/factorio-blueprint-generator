@@ -1,1 +1,1 @@
-"""Discrete Space Age blueprint synthesis, layout and commissioning."""
+"""Factorio Blueprint Generator for Space Age production lines."""
