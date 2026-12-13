@@ -446,7 +446,7 @@ def _verify(args):
     if copies < 1:
         raise ValueError("copies must be positive")
     if copies > 1:
-        from fbg.validation.replicas import retest
+        from fbg.validation.replicas import retest, summary
 
         retest(
             Job(
@@ -460,6 +460,8 @@ def _verify(args):
             md,
             report,
         )
+        if "replicas" in report:
+            print(summary(report["replicas"]["validation"]))
     if args.out:
         write_json(args.out, report)
     if not report["cases"][0]["passed"]:

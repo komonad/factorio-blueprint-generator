@@ -10,6 +10,17 @@ from fbg.runtime import Lab, write_json
 from fbg.solver.diagnose import plots
 
 
+def summary(validation):
+    """Keep single-layout outlet rates distinct from replica minima."""
+    ranges = ", ".join(
+        f"{k} {v}..{validation['maximum'][k]}/s" for k, v in sorted(validation["minimum"].items())
+    )
+    return (
+        f"{validation['copies']} copies, {validation['outputs']} outlets, "
+        f"{validation['samples']} samples, {validation['failures']} misses | {ranges}"
+    )
+
+
 def settings(copies, specimen, strict=False):
     columns = next(n for n in range(min(4, copies), 0, -1) if copies % n == 0)
     return dict(

@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 from fbg.board import Board, encode
 from fbg.config import Job
-from fbg.placement.heating import PIPE, SOURCE, check, conflicts, install, reserve
+from fbg.placement.beacons import Demand, capacities, release_quantum, solve
+from fbg.placement.heating import PIPE, SOURCE, check, conflicts, install, reserve, verify_record
 from fbg.planning.catalog import catalog
 from fbg.search import settings
 from fbg.solver.discharge import prepare
@@ -50,6 +51,20 @@ class HeatingTests(unittest.TestCase):
         self.assertEqual({p for p in b.occ if p[0] in (0, 8)}, {(0, 0), (8, 0)})
         self.assertLessEqual(b.metrics()["height"], 2)
 
+    def test_evidence_binds_the_planet_load_and_duration(self):
+        expected = dict(consumers=7, watts=70000)
+        evidence = dict(planet="aquilo", watts=70000, freezable=8, checked_ticks=3600, frozen_ticks=0)
+        verify_record("aquilo", expected, evidence, 60)
+        for key, value in (
+            ("planet", "nauvis"),
+            ("watts", 700),
+            ("freezable", 6),
+            ("checked_ticks", 3599),
+            ("frozen_ticks", 1),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "heating evidence"):
+                verify_record("aquilo", expected, evidence | {key: value}, 60)
+
     def test_conflict_cut_avoids_fixed_tiles(self):
         b = Board()
         for y in range(3):
@@ -78,6 +93,32 @@ class HeatingTests(unittest.TestCase):
         self.assertCountEqual(rows, ["fluoroketone-cooling", "cryogenic-science-pack"])
         self.assertEqual(p.inputs["fluoroketone-cold"], 20)
         self.assertEqual(p.runs["fluoroketone-cooling"], 2)
+
+    def test_independent_arms_cannot_pool_partial_stacks(self):
+        job = Job(
+            per_min={"cryogenic-science-pack": 1200},
+            surface="aquilo",
+            raw=("lithium-plate", "ice", "fluoroketone-cold"),
+            strict=True,
+        )
+        p, _ = job.plan()
+        g = Graph(p, settings(job, 0, p)[0], strict=job.strict).lower()
+        cell = next(c for c in g.cells if c.kind == "row")
+        recipe, q, units = cell.needs[0]
+        quantum = release_quantum(g, cell, recipe)
+        self.assertAlmostEqual(quantum, 4 / 3)
+        group = Demand(recipe, float(q), units, fixed=(4, 4), packet=quantum)
+        sites = {(i * 3, 0): [(0, i % 2)] for i in range(9)}
+        (balanced,) = capacities([group], sites, [(0, 0), (3, 0), (6, 0)], 0.05)
+        self.assertGreater(balanced["slack"], 0)
+        self.assertEqual((balanced["whole_packets"], balanced["required_packets"]), (4, 5))
+        selected, _ = solve([group], sites, 0.05)
+        (result,) = capacities([group], sites, selected, 0.05)
+        self.assertEqual(result["whole_packets"], 5)
+        self.assertEqual(len(selected), 3)
+        self.assertGreater(result["slack"], 0)
+        g.strict = False
+        self.assertEqual(release_quantum(g, cell, recipe), 0)
 
     def test_small_outlet_releases_whole_stacks_without_limiting_full_belts(self):
         p = SimpleNamespace(targets={"iron-plate": 20, "steel-plate": 240}, rules=catalog())

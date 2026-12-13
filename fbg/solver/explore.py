@@ -213,7 +213,7 @@ class Explorer:
 
     def graph(self, cfg):
         if cfg not in self.memo:
-            graph = Graph(self.plan, cfg).lower()
+            graph = Graph(self.plan, cfg, strict=self.job.strict).lower()
             if self.job.discharge == "adaptive":
                 prepare(graph)
             self.memo[cfg] = graph

@@ -21,6 +21,10 @@ class Demand:
     recipes: tuple = ()
     weights: tuple = ()
     pools: tuple = ()
+    packet: float = 0.0
+
+    def required_packets(self):
+        return ceil(self.rate / self.packet - 1e-9)
 
     def stages(self):
         for producer, consumers, scale in self.coupled:
@@ -41,6 +45,17 @@ class Demand:
         return self.fixed[j] if self.fixed else 0
 
 
+def release_quantum(g, cell, recipe):
+    """Return the base crafts represented by one stack at a strict partial outlet."""
+    item = cell.details.get("item")
+    if not getattr(g, "strict", False) or item not in g.p.targets:
+        return 0.0
+    if item not in g.p.rules.recipes[recipe]["outputs"] or g.p.targets[item] >= g.p.rules.belt_rate(item):
+        return 0.0
+    stack = min(g.p.rules.max_stack, g.p.rules.data["stack_sizes"].get(item, g.p.rules.max_stack))
+    return float(stack / g.p.output(recipe, item))
+
+
 def demands(g, b):
     result = []
     fixed = [(e["position"]["x"], e["position"]["y"]) for e in b.entities if e["name"] == "beacon"]
@@ -58,7 +73,9 @@ def demands(g, b):
                 )
                 for e in machines
             )
-            result.append(Demand(recipe, float(q), machines, c.index, counts))
+            result.append(
+                Demand(recipe, float(q), machines, c.index, counts, packet=release_quantum(g, c, recipe))
+            )
             for k, (rate, ids) in enumerate(c.details.get("subsets", ())):
                 weights = tuple(c.details["shares"][k]) if "shares" in c.details else ()
                 result.append(
@@ -277,6 +294,12 @@ def capacities(groups, coverage, positions, margin=0):
             for j, (t, e) in enumerate(zip(towers, d.machines))
         ]
         rate = d.total(work)
+        batches = {}
+        if d.packet:
+            whole = sum(floor(v / d.packet + 1e-9) for v in work)
+            batches = dict(
+                packet_crafts=d.packet, whole_packets=whole, required_packets=d.required_packets()
+            )
         result.append(
             dict(
                 cell=d.cell,
@@ -286,6 +309,7 @@ def capacities(groups, coverage, positions, margin=0):
                 ratio=rate / d.rate,
                 beacons=towers,
                 slack=rate - d.rate * (1 + margin),
+                **batches,
             )
         )
     return result
@@ -405,7 +429,7 @@ def solve(
         limits = []
         for j, m in enumerate(d.machines):
             incident = incidents[i, j]
-            if len(d.machines) == 1:
+            if len(d.machines) == 1 and not d.packet:
                 minimum = max(
                     0,
                     next(
@@ -454,6 +478,17 @@ def solve(
                 base += constant
                 terms.extend(pieces)
         else:
+            # Leftover product fractions on separate arms cannot form a shared stack.
+            if d.packet:
+                count = d.required_packets()
+                packets = []
+                for constant, pieces in limits:
+                    whole = var(0, integer=1, upper=count)
+                    le([(whole, d.packet)] + pieces, constant)
+                    packets.append((whole, -1))
+                # This is a phase-risk estimate. Simulated outlets decide acceptance.
+                missing = var(50, upper=count)
+                le(packets + [(missing, -1)], -count)
             # Direct insertion couples each shared producer to its own consumers.
             # Excess capacity can move between blocks only as finished product.
             for group in d.stages():

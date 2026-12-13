@@ -81,7 +81,8 @@ def chemistry(p, r, count, cfg):
 
 
 class Graph:
-    def __init__(self, plan: Plan, cfg: Settings):
+    def __init__(self, plan: Plan, cfg: Settings, *, strict=False):
+        self.strict = strict
         self.p = plan
         self.cfg = cfg
         self.cells = []

@@ -375,10 +375,12 @@ def commission(job, name, b, g):
             continue
         if r["passed"] and job.copies > 1:
             from fbg.validation.replicas import qualify
+            from fbg.validation.replicas import summary as replica_summary
 
             check, problem, snapshot = qualify(job, g, md, r)
             report["replicas"] = check
             record["replicas"] = check["validation"]
+            print(name, replica_summary(check["validation"]), flush=True)
             if problem is not None:
                 record.update(passed=False, single_passed=True, diagnosis=problem)
                 record["replica_evidence"] = check["evidence"]

@@ -189,7 +189,7 @@ def plots(g, report, reference, *, strict=False):
     """Relate full-window production counts to sampled machine states for failed copies."""
     from statistics import mean
 
-    from fbg.benchmarks.array import failures
+    from fbg.validation.throughput import failures
 
     locations = {location(m["position"]): m for m in reference["machines"]}
     seconds = report["elapsed"] / 60
@@ -199,7 +199,8 @@ def plots(g, report, reference, *, strict=False):
                 name=t["item"],
                 target=t["target"],
                 rate=mean(t["samples"]),
-                passed=not failures(t["samples"], t["target"], strict),
+                minimum=min(t["samples"]),
+                passed=not failures(t["samples"], t["target"], strict, item=t["item"]),
             )
             for t in plot["outputs"]
         ]
@@ -212,7 +213,12 @@ def plots(g, report, reference, *, strict=False):
             ref = locations[location(m["position"])]
             if ref.get("set_recipe"):
                 continue
-            entry = dict(m, name=ref["name"], recipe=m.get("recipe") or ref.get("recipe"))
+            entry = dict(
+                m,
+                name=ref["name"],
+                recipe=m.get("recipe") or ref.get("recipe"),
+                productivity_modules=ref.get("productivity_modules"),
+            )
             if entry.get("recipe") in REC:
                 entry["lacking"] = dict(ingredient_waits(entry, entry["recipe"]))
                 entry["states"] = {k: v for k, v in entry["states"].items() if k != "no_ingredients"}
