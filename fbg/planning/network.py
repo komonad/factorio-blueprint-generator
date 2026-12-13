@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction as F
-from math import inf
+from math import ceil, inf
 
 from fbg.config import Job
 from fbg.planning.balance import (
@@ -132,7 +132,7 @@ def _routes(data, plans):
             if arc in cargo:
                 raise ValueError(f"duplicate cargo {k} from {a} to {b}")
             life = plans[a].rules.data["spoil_ticks"].get(k)
-            if life and duration * 60 >= life:
+            if life and ceil(duration * 60) >= life:
                 raise ValueError(f"{k} spoils before arrival on {b} even at full freshness")
             cargo[arc] = None if a == "space-platform" else payload(k)
     return cargo, limits, times
@@ -366,13 +366,14 @@ def _report(jobs, plans, objective, routes, columns, rates):
             destination=b,
             item=k,
             travel_s=float(routes.times[a, b]),
+            travel_ticks=ceil(60 * routes.times[a, b]),
             per_min=float(rates[j] * 60),
             exact_per_min=str(rates[j] * 60),
             per_launch=n,
             launches_per_min=float(launch * 60),
         )
         if lifetime := plans[a].rules.data["spoil_ticks"].get(k):
-            row["max_remaining_freshness"] = float(1 - 60 * routes.times[a, b] / lifetime)
+            row["max_remaining_freshness"] = 1 - row["travel_ticks"] / lifetime
         loads.append(row)
     sites = {}
     for site, p in plans.items():

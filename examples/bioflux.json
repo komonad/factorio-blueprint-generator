@@ -1,0 +1,9 @@
+{
+  "sites": {
+    "gleba": {"raw": ["jelly", "yumako-mash", "nutrients"]},
+    "nauvis": {"per_min": {"sulfur": 3000}, "raw": ["spoilage", "nutrients"]}
+  },
+  "routes": [
+    {"from": "gleba", "to": "nauvis", "items": ["bioflux"], "travel_s": 40}
+  ]
+}

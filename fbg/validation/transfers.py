@@ -31,8 +31,7 @@ def contracts(network):
             or k in dst["demand_s"]
         ):
             issues.append(f"{a} to {b}: {k} needs a shared or transshipment port")
-        if k in catalog().data["spoil_ticks"]:
-            issues.append(f"{a} to {b}: {k} needs a freshness-preserving cargo buffer")
+        lifetime = catalog().data["spoil_ticks"].get(k)
         batch = r["per_launch"] or catalog().data["cargo"][k]["stack"]
         period = F(3600 * batch) / F(r["exact_per_min"])
         requests.append(
@@ -42,7 +41,8 @@ def contracts(network):
                 item=k,
                 batch=batch,
                 period=float(period),
-                delay=ceil(r["travel_s"] * 60),
+                delay=r.get("travel_ticks", ceil(r["travel_s"] * 60)),
+                **({"lifetime": lifetime} if lifetime else {}),
             )
         )
     return requests, issues
@@ -66,10 +66,13 @@ def check_inventory(snapshot):
     """Reconcile in-flight cargo and finite buffers against the game production counters."""
     dispatched, arrived = Counter(), Counter()
     for r in snapshot["shipments"]:
+        rejected = r.get("rejected", 0)
         if not (
             r["batch"] > 0
             and r["departures"] >= r["arrivals"] >= 0
-            and r["departures"] * r["batch"] == r["dispatched"] == r["arrived"] + r["in_transit"]
+            and rejected >= 0
+            and rejected % r["batch"] == 0
+            and r["departures"] * r["batch"] == r["dispatched"] == r["arrived"] + r["in_transit"] + rejected
             and r["arrivals"] * r["batch"] == r["arrived"]
             and 0 <= r["in_transit"] <= r["batch"] * r["flight_limit"]
         ):
@@ -80,14 +83,16 @@ def check_inventory(snapshot):
         raise ValueError("cargo ports differ from routes")
     for key, port in snapshot["sources"].items():
         if not (
-            port["waiting"] >= 0
-            and dispatched[key] + port["waiting"] == port["withdrawn"] <= port["produced"]
+            min(port["waiting"], port.get("expired", 0)) >= 0
+            and dispatched[key] + port["waiting"] + port.get("expired", 0)
+            == port["withdrawn"]
+            <= port["produced"]
         ):
             raise ValueError(f"cargo exceeds output at {key}")
     for key, port in snapshot["destinations"].items():
         if (
-            min(port["inserted"], port["waiting"], port["used"], port["stored"]) < 0
-            or arrived[key] != port["inserted"] + port["waiting"]
+            min(port["inserted"], port["waiting"], port["used"], port["stored"], port.get("expired", 0)) < 0
+            or arrived[key] != port["inserted"] + port["waiting"] + port.get("expired", 0)
             or port["inserted"] < port["used"] + port["stored"]
         ):
             raise ValueError(f"cargo supply mismatch at {key}")
@@ -108,6 +113,7 @@ def assess(network, report):
             or a["batch"] != b["batch"]
             or b["batch"] != spec["batch"]
             or a["flight_limit"] != b["flight_limit"]
+            or a.get("rejected", 0) > b.get("rejected", 0)
             or any(b[k] < a[k] for k in ("departures", "arrivals"))
         ):
             raise ValueError("cargo contract mismatch")
@@ -117,6 +123,22 @@ def assess(network, report):
         required = F(r["exact_per_min"]) * report["seconds"] // (60 * b["batch"])
         deliveries = b["arrivals"] - a["arrivals"]
         complete = deliveries >= max(1, required)
+        freshness = {}
+        if lifetime := catalog().data["spoil_ticks"].get(r["item"]):
+            if spec.get("lifetime") != lifetime:
+                raise ValueError("cargo lifetime differs from prototype")
+            remaining = b.get("minimum_remaining")
+            if b["arrivals"] and not (remaining is not None and 0 < remaining <= lifetime - spec["delay"]):
+                raise ValueError(f"invalid freshness at arrival for {r['item']}")
+            origin = final["sources"][f"{r['origin']}/{r['item']}"]
+            destination = final["destinations"][f"{r['destination']}/{r['item']}"]
+            freshness = dict(
+                minimum_arrival_freshness=remaining / lifetime if remaining else None,
+                expired_at_origin=origin["expired"],
+                expired_at_destination=destination["expired"],
+                rejected=b["rejected"],
+            )
+            complete &= not (origin["expired"] or destination["expired"] or b["rejected"])
         passed &= complete
         loads.append(
             dict(
@@ -129,6 +151,7 @@ def assess(network, report):
                 received=received,
                 target_s=r["per_min"] / 60,
                 received_s=received / report["seconds"],
+                **freshness,
             )
         )
     outputs = []

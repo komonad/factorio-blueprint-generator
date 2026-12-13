@@ -98,6 +98,7 @@ class NetworkTests(unittest.TestCase):
             {"from": "aquilo"},
             {"launches_per_min": -1},
             {"items": ["agricultural-science-pack"], "travel_s": 3600},
+            {"items": ["agricultural-science-pack"], "travel_s": 3599.999},
         ):
             config = deepcopy(data)
             config["routes"][0].update(change)
@@ -106,6 +107,70 @@ class NetworkTests(unittest.TestCase):
         data["routes"].pop()
         with self.assertRaisesRegex(ValueError, "route"):
             solve(data)
+
+    def test_freshness_accounts_for_time_in_flight_and_inventories(self):
+        plan = solve(example("bioflux"))
+        requests, issues = contracts(plan)
+        self.assertFalse(issues)
+        (spec,) = requests
+        self.assertEqual(spec["lifetime"], 7200 * 60)
+        self.assertEqual(spec["delay"], 40 * 60)
+        self.assertAlmostEqual(plan["shipments"][0]["max_remaining_freshness"], 1 - 40 / 7200)
+
+        def inventory(loads, rejected):
+            q = 1000 * loads
+            r = dict(
+                origin="gleba",
+                destination="nauvis",
+                item="bioflux",
+                batch=1000,
+                flight_limit=2,
+                arrivals=loads,
+                departures=loads + rejected,
+                dispatched=q + 1000 * rejected,
+                arrived=q,
+                rejected=1000 * rejected,
+                in_transit=0,
+                first_departure=600,
+                first_arrival=3000,
+                minimum_remaining=400000,
+            )
+            return dict(
+                sources={
+                    "gleba/bioflux": dict(
+                        withdrawn=r["dispatched"], waiting=0, produced=r["dispatched"], expired=0
+                    )
+                },
+                destinations={"nauvis/bioflux": dict(waiting=0, inserted=q, used=q, stored=0, expired=0)},
+                shipments=[r],
+            )
+
+        report = dict(
+            contracts=requests,
+            seconds=100,
+            cases=[
+                dict(id="gleba", errors=[]),
+                dict(
+                    id="nauvis",
+                    errors=[],
+                    outputs=[dict(name="sulfur", target=50, passed=True, total=5000, rate=50)],
+                    flows={"sulfur": dict(produced=5000, used=0)},
+                ),
+            ],
+            cargo=dict(initial=inventory(1, 0), final=inventory(2, 0)),
+        )
+        result = assess(plan, report)
+        self.assertEqual(result["status"], "verified")
+        self.assertAlmostEqual(result["deliveries"][0]["minimum_arrival_freshness"], 400000 / 432000)
+        report["cargo"]["final"] = inventory(2, 1)
+        self.assertEqual(assess(plan, report)["status"], "failed")
+        report["cargo"]["final"]["shipments"][0]["minimum_remaining"] = spec["lifetime"]
+        with self.assertRaisesRegex(ValueError, "freshness"):
+            assess(plan, report)
+        expired = inventory(1, 0)
+        expired["destinations"]["nauvis/bioflux"]["expired"] = 4
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            check_inventory(expired)
 
     def test_orbital_drop_has_no_rocket_charge(self):
         s = solve(
