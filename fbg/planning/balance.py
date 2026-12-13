@@ -237,34 +237,14 @@ def eliminate(equations, keys, approximate=None):
     return result
 
 
-def reconstruct(plan, model, *, approximate=None, inputs=None, limits=None, exports=()):
-    eq = [
-        (terms, plan.targets.get(k, 0))
-        for k, terms in model.balances.items()
-        if k not in model.raw and k not in exports
-    ]
-    if approximate is not None:
-        # Retain tight bounds when a numerical solution mixes several suppliers.
-        for k in model.raw:
-            if k in exports:
-                continue
-            if inputs[k] < 1e-9:
-                eq.append((model.balances[k], 0))
-            elif k in (limits or {}) and abs(inputs[k] - float(limits[k])) < 1e-8:
-                eq.append((model.balances[k], -F(str(limits[k]))))
-    keys = model.columns.keys() if approximate is None else approximate.keys()
-    runs = eliminate(eq, keys, approximate)
+def reconstruct(plan, model):
+    """Solve a fully determined material system without invoking a numerical solver."""
+    eq = [(terms, plan.targets.get(k, 0)) for k, terms in model.balances.items() if k not in model.raw]
+    runs = eliminate(eq, model.columns.keys())
     if runs is None:
         return False
     external = {}
-    for k in exports:
-        surplus = sum(q * runs.get(r, 0) for r, q in model.balances[k].items()) - plan.targets.get(k, 0)
-        if surplus <= 0:
-            raise ArithmeticError(f"inconsistent surplus flow for {k}")
-        plan.surplus[k] = surplus
     for k in model.raw:
-        if k in exports:
-            continue
         amount = -sum((q * runs.get(r, 0) for r, q in model.balances[k].items()), F())
         if amount < 0:
             raise ValueError(f"unconsumed co-product {k}: {-amount}/s")

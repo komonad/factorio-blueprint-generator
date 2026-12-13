@@ -28,7 +28,7 @@ def _charge(plan, setup, objective, build_prices):
         return machine["size"] * (machine["size"] + 7)
     if objective == "arms":
         return 1 + len(plan.rules.recipes[setup.recipe]["inputs"])
-    return 1e-5 if objective == "inputs" else 1
+    return 1
 
 
 def variants(plan, recipe, towers, objective, build_prices, *, enumerate_all):

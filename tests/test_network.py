@@ -40,6 +40,17 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(p.summary()["operations"], s["production"]["operations"])
             self.assertFalse(s["layout_limitations"])
 
+    def test_unit_conversion_preserves_shipping_and_input_limits(self):
+        data = example("limited-route")
+        data["sites"]["fulgora"]["input_prices"] = {"iron-ore": 1}
+        baseline = solve(data)
+        for site in data["sites"].values():
+            for item, cost in site.get("input_prices", {}).items():
+                site["input_prices"][item] = cost * 1e-10
+        scaled = solve(data)
+        self.assertEqual(baseline["shipments"], scaled["shipments"])
+        self.assertAlmostEqual(baseline["value"], scaled["value"] * 1e10)
+
     def test_binding_launch_cap_changes_origin(self):
         data = example("limited-route")
         for limit, first, second in [(1, 480, 0), (0.24, 240, 240), (0, 0, 480)]:

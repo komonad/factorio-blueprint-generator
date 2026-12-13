@@ -13,7 +13,6 @@ from fbg.planning.balance import (
     _remove_inverse_pairs,
     _viable,
     allowed_columns,
-    eliminate,
 )
 from fbg.planning.catalog import catalog
 from fbg.planning.equipment import variants
@@ -181,39 +180,6 @@ def _active(plans, cargo, demands):
     return {key: col for key, col in columns.items() if key in selected}
 
 
-def _rates(program, solution):
-    """Reconstruct the active basis, including binding shared launch capacities."""
-    nonzero = {i: v for i, v in enumerate(solution.x) if v > 1e-9}
-    equations = []
-    for terms, lo, hi in program.rows:
-        if lo == hi:
-            equations.append((terms, lo))
-        elif hi < inf and abs(sum(float(q) * solution.x[i] for i, q in terms.items()) - float(hi)) < 1e-8:
-            equations.append((terms, hi))
-    for i, v in nonzero.items():
-        if abs(float(program.upper[i]) - v) < 1e-9:
-            equations.append(({i: 1}, program.upper[i]))
-    exact = eliminate(equations, nonzero.keys(), nonzero)
-    rates = [exact.get(i, F()) for i in range(len(solution.x))]
-    if any(v > cap for v, cap in zip(rates, program.upper, strict=True)):
-        raise ArithmeticError("operating input limit violated")
-    for terms, lo, hi in program.rows:
-        value = sum(q * rates[i] for i, q in terms.items())
-        if not lo <= value <= hi:
-            raise ArithmeticError("inconsistent transfer or local material balance")
-    return rates
-
-
-def _minimize(program, groups, primary):
-    """Minimize the selected cost first, then break ties at its exact value."""
-    if primary:
-        costs = [float(primary.get(i, 0)) for i in range(len(program.costs))]
-        values = _rates(program, program.solve(groups.values(), costs))
-        optimum = sum(q * values[i] for i, q in primary.items())
-        program.rows.append((primary, optimum, optimum))
-    return _rates(program, program.solve(groups.values()))
-
-
 @dataclass
 class Allocation:
     """Columns used to reconstruct per-site production and cargo from solver values."""
@@ -299,7 +265,7 @@ def solve(data):
     for key, terms in capacity.items():
         if routes.limits[key] is not None:
             program.rows.append((terms, 0, routes.limits[key]))
-    rates = _minimize(program, groups, columns.primary)
+    rates, _, _ = program.minimize(groups.values(), columns.primary)
     return _report(jobs, plans, objective, routes, columns, rates)
 
 

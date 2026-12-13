@@ -93,10 +93,9 @@ def optimize(
 ):
     """Use the same signed material rows for continuous and discrete planning."""
     from collections import defaultdict
+    from fractions import Fraction as F
+    from math import ceil, inf
 
-    import numpy as np
-
-    from fbg.planning.balance import System, reconstruct
     from fbg.planning.equipment import variants
     from fbg.planning.linear import Program
 
@@ -105,32 +104,37 @@ def optimize(
         raise ValueError("utilization must be in (0, 1]")
     if any(v < 0 for v in rates.values()):
         raise ValueError("expected nonnegative prices")
+    utilization = F(str(utilization))
     limits = limits or {}
     program = Program()
-    rows, var = program.rows, program.variable
-    runs, inputs, machines, columns = {}, {}, {}, {}
+    runs, inputs, machines, primary = {}, {}, {}, {}
     groups = defaultdict(list)
     balances = defaultdict(dict)
 
     for k in model.raw:
-        c = rates.get(k, 1)
-        inputs[k] = var(c if objective == "inputs" else 1e-6 * c, cap=limits.get(k, np.inf))
-        balances[k][inputs[k]] = 1
+        price = F(str(rates.get(k, 1)))
+        cap = F(str(limits[k])) if k in limits else inf
+        j = inputs[k] = program.variable(price if objective != "inputs" else 0, cap=cap)
+        balances[k][j] = 1
+        if objective == "inputs":
+            primary[j] = price
     for recipe in sorted(model.columns):
         for v, net, speed, price in variants(
             plan, recipe, towers, objective, build_prices or {}, enumerate_all=automatic
         ):
-            columns[v] = net
-            craft_price = 1e-9 if integer else 1e-5
-            if automatic:
-                craft_price = price / (float(speed) * utilization) + 1e-9
-            runs[v] = var(craft_price)
-            groups[recipe].append(runs[v])
+            capacity = speed * utilization
+            j = runs[v] = program.variable(1 / capacity if objective == "inputs" and not integer else 1e-6)
+            groups[recipe].append(j)
             for item, qty in net.items():
-                balances[item][runs[v]] = float(qty)
+                balances[item][j] = qty
             if integer:
-                machines[v] = var(price, discrete=True)
-                rows.append(({runs[v]: 1, machines[v]: -float(speed) * utilization}, -np.inf, 0))
+                n = machines[v] = program.variable(1, discrete=True)
+                program.rows.append(({j: 1, n: -capacity}, -inf, 0))
+                if objective != "inputs":
+                    primary[n] = F(str(price))
+            elif objective != "inputs":
+                primary[j] = F(str(price)) / capacity
+
     exports = {}
     if plan.byproducts:
         joint = {
@@ -140,53 +144,29 @@ def optimize(
             for k in plan.rules.recipes[r]["outputs"]
         }
         for k in sorted(joint & balances.keys()):
-            exports[k] = var(1e-8)
+            exports[k] = program.variable(1e-6)
             balances[k][exports[k]] = -1
     for item, terms in balances.items():
-        target = float(plan.targets.get(item, 0))
-        rows.append((terms, target, target))
-    result = program.solve(groups.values())
-    values = result.x
-    used = {v.recipe: v for v, k in runs.items() if values[k] > 1e-9}
+        target = plan.targets.get(item, 0)
+        program.rows.append((terms, target, target))
+
+    values, value, bound = program.minimize(groups.values(), primary)
+    used = {v.recipe: v for v, k in runs.items() if values[k]}
     plan.buildings = plan.buildings | {r: v.building for r, v in used.items()}
     plan.productivity_modules = plan.productivity_modules | {r: v.prod for r, v in used.items()}
-    selected = {r: columns[used[r]] for r in model.columns if r in used}
-    exact = defaultdict(dict)
-    for r, col in selected.items():
-        for item, value in col.items():
-            exact[item][r] = value
-    positive = {r: values[runs[v]] for r, v in used.items()}
-    purchased = {item: values[j] for item, j in inputs.items()}
-    reconstruct(
-        plan,
-        System(selected, exact, model.raw),
-        approximate=positive,
-        inputs=purchased,
-        limits=limits,
-        exports=[k for k, j in exports.items() if values[j] > 1e-9],
+    plan.surplus.update({k: values[j] for k, j in exports.items() if values[j]})
+    plan.install(
+        {r: values[runs[used[r]]] for r in model.columns if r in used},
+        {k: values[j] for k, j in inputs.items() if values[j]},
     )
-    for item, quantity in purchased.items():
-        if abs(float(plan.inputs.get(item, 0)) - quantity) > 1e-5:
-            raise ArithmeticError(f"inconsistent raw flow for {item}")
-    counts = {r: round(values[machines[used[r]]]) for r in plan.runs} if integer else {}
-    if automatic:
-        from fractions import Fraction
-        from math import ceil
-
-        counts = {
-            r: ceil(rate / plan.capacity(r, towers) / Fraction(str(utilization)))
-            for r, rate in plan.runs.items()
-        }
+    plan.check()
+    counts = {}
+    if integer:
+        counts = {r: int(values[machines[v]]) for r, v in used.items()}
+    elif automatic:
+        counts = {r: ceil(q / plan.capacity(r, towers) / utilization) for r, q in plan.runs.items()}
     for r, n in counts.items():
-        if float(plan.runs[r]) > n * float(plan.capacity(r, towers)) * utilization + 1e-7:
+        if plan.runs[r] > n * plan.capacity(r, towers) * utilization:
             raise ArithmeticError(f"inconsistent machine capacity for {r}")
     plan.engine = "HiGHS MILP" if integer else "HiGHS LP"
-    bound = getattr(result, "mip_dual_bound", None)
-    return Choice(
-        plan,
-        float(result.fun),
-        float(result.fun if bound is None else bound),
-        counts,
-        plan.engine,
-        len(columns),
-    )
+    return Choice(plan, float(value), float(bound), counts, plan.engine, len(runs))

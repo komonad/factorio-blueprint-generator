@@ -1,4 +1,5 @@
 import unittest
+from fractions import Fraction
 
 from fbg.board import Board
 from fbg.config import Job
@@ -19,6 +20,32 @@ class EquipmentTests(unittest.TestCase):
             }
             self.assertEqual([slots[i] for i in range(4)], [PROD] * n + [SPEED] * (4 - n))
             self.assertTrue(all(v["id"]["quality"] == "legendary" for v in e["items"]))
+
+    def test_price_units_do_not_override_primary_material_savings(self):
+        for auto in (False, True):
+            for price in (1e3, 0.1, 1e-6, 1e-12):
+                with self.subTest(auto=auto, price=price):
+                    result = choose(
+                        {"steel-plate": 20},
+                        raw=("molten-iron",),
+                        prices={"molten-iron": price},
+                        objective="inputs",
+                        automatic=auto,
+                    )
+                    self.assertEqual(result.plan.inputs["molten-iron"], Fraction(4000, 21))
+                    self.assertAlmostEqual(result.value / price, 4000 / 21)
+                    self.assertAlmostEqual(result.bound / price, 4000 / 21)
+
+    def test_zero_priced_inputs_leave_a_machine_tiebreak(self):
+        result = choose(
+            {"steel-plate": 20},
+            raw=("molten-iron",),
+            prices={"molten-iron": 0},
+            objective="inputs",
+            automatic=True,
+        )
+        self.assertEqual((result.value, result.bound), (0, 0))
+        self.assertEqual(set(result.plan.runs), {"casting-steel"})
 
     def test_speed_is_economical_without_beacons(self):
         counts = []

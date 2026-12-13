@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction as F
 from math import inf
 
 
@@ -17,6 +18,57 @@ class Program:
         self.integral.append(int(discrete))
         self.upper.append(cap)
         return len(self.costs) - 1
+
+    def _recover(self, solution):
+        """Reconstruct active material flows and verify bounds in rational arithmetic."""
+        from fbg.planning.balance import eliminate
+
+        active = {i: v for i, v in enumerate(solution.x) if v > 1e-9}
+        equations = [(terms, lo) for terms, lo, hi in self.rows if lo == hi]
+        boundaries = []
+        for i, v in active.items():
+            if self.integral[i]:
+                equations.append(({i: 1}, round(v)))
+            elif abs(float(self.upper[i]) - v) < 1e-9:
+                boundaries.append(({i: 1}, self.upper[i]))
+        exact = eliminate(equations, active.keys())
+        if exact is None:
+            for terms, lo, hi in self.rows:
+                if lo == hi or hi == inf:
+                    continue
+                value = sum(float(q) * solution.x[i] for i, q in terms.items())
+                if abs(value - float(hi)) < 1e-8:
+                    boundaries.append((terms, hi))
+            exact = eliminate(equations + boundaries, active.keys(), active)
+        rates = [exact.get(i, F()) for i in range(len(solution.x))]
+        if any(v > cap for v, cap in zip(rates, self.upper, strict=True)):
+            raise ArithmeticError("operating input limit violated")
+        for terms, lo, hi in self.rows:
+            value = sum(q * rates[i] for i, q in terms.items())
+            if not lo <= value <= hi:
+                raise ArithmeticError("inconsistent material balance or capacity")
+        return rates
+
+    def minimize(self, groups, primary):
+        """Lock the primary optimum before resolving ties using variable costs."""
+        groups = tuple(groups)
+        scale = max(map(abs, primary.values()), default=0)
+        if not scale:
+            return self._recover(self.solve(groups)), F(), F()
+        # Scaling a currency or a rate unit must preserve the tradeoff between setups.
+        unit = {j: F(q) / scale for j, q in primary.items() if q}
+        costs = [float(unit.get(i, 0)) for i in range(len(self.costs))]
+        first = self.solve(groups, costs)
+        values = self._recover(first)
+        optimum = sum(q * values[i] for i, q in unit.items())
+        bound = getattr(first, "mip_dual_bound", None)
+        self.rows.append((unit, optimum, optimum))
+        try:
+            rates = self._recover(self.solve(groups))
+        finally:
+            self.rows.pop()
+        value = optimum * scale
+        return rates, value, value if bound is None else bound * float(scale)
 
     def solve(self, groups, costs=None):
         from scipy.optimize import LinearConstraint
