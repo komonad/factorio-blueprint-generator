@@ -191,15 +191,42 @@ class Graph:
         return True
 
     def _partition(self, t, root=False):
-        q = t.rate
-        limit = self.p.rules.belt_rate(t.item) / 2
-        if not t.full and q <= (limit if root else min(limit, self.cfg.lane)) and self._row(t.item, q):
+        """Find a feasible row count by bisection before building the join tree."""
+        item = t.item
+        limit = self.p.rules.belt_rate(item) / 2
+        if (
+            not t.full
+            and t.rate <= (limit if root else min(limit, self.cfg.lane))
+            and self._row(item, t.rate)
+        ):
             return [t]
-        if q < F(1, 1024):
-            raise Infeasible(f"cannot subdivide {t}")
-        j = self.add(merge(t.item, [q / 2, q / 2], side_ports=self.cfg.side_ports), False)
-        self.connect(j.outputs[0], t)
-        return [s for part in j.inputs for s in self._partition(part)]
+
+        # A full belt divides demand equally between its two lanes.
+        lanes = 2 if t.full else 1
+        q = t.rate / lanes
+        hi = max(1, ceil(q / min(limit, self.cfg.lane)))
+        lo = hi - 1
+        while not self._row(item, q / hi):
+            if q / hi < F(1, 1024):
+                raise Infeasible(f"cannot subdivide {t}")
+            lo, hi = hi, 2 * hi
+        while lo + 1 < hi:
+            count = (lo + hi) // 2
+            if self._row(item, q / count):
+                hi = count
+            else:
+                lo = count
+
+        def divide(port, n):
+            if n == 1:
+                return [port]
+            left = n // 2
+            rates = [port.rate * k / n for k in (left, n - left)]
+            joint = self.add(merge(item, rates, side_ports=self.cfg.side_ports), False)
+            self.connect(joint.outputs[0], port)
+            return divide(joint.inputs[0], left) + divide(joint.inputs[1], n - left)
+
+        return divide(t, hi * lanes)
 
     def _groups(self, ports, item):
         # Best-fit decreasing exploits small compatible taps without exceeding the tested row capacity.

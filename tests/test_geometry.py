@@ -208,6 +208,15 @@ class TowerTests(unittest.TestCase):
         self.assertEqual(geom["tower_usage"], {0: 1, 2: 2})
         self.assertTrue(list(overlaps([(0, 0), (3, 0), (6, 0), (1, 4), (4, 4), (7, 4)])))
 
+    def test_no_candidate_tower_has_a_continuous_bound(self):
+        r = "automation-science-pack"
+        group = Demand(r, float(crafts(r, 1)), [Board().machine(0, 0, r)])
+        chosen, proof = solve([group], {})
+        self.assertEqual(chosen, [])
+        self.assertTrue(proof["optimal"])
+        self.assertGreater(proof["value"], 0)
+        self.assertEqual(proof["value"], proof["lower_bound"])
+
     def test_one_beacon_serves_two_machines(self):
         recipe = "automation-science-pack"
         b = Board()

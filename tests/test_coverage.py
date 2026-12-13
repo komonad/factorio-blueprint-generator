@@ -10,7 +10,7 @@ from fbg.planning.model import MACH, MACHINE, belt_rate
 from fbg.reports.render import marks
 from fbg.runtime import write_json
 from fbg.search import deliver, settings
-from fbg.synthesis.cells import Settings, hand_candidates, tracks
+from fbg.synthesis.cells import Settings, cost_cell, hand_candidates, row_candidates, tracks
 from fbg.synthesis.graph import Graph
 from fbg.validation.simulation import replay, spec
 from fbg.validation.throughput import failures, passed
@@ -30,6 +30,26 @@ class CoverageTests(unittest.TestCase):
                 Graph(plan, settings(job, 0, plan)[0]).lower().audit()
         self.assertGreater(len(recipes), 200)
         self.assertEqual(surfaces, set(catalog().data["surfaces"]))
+
+    def test_surface_scope_includes_shared_and_restricted_recipes(self):
+        home = dict(examples("nauvis"))
+        foundry = dict(examples("vulcanus"))
+        self.assertTrue(home.keys() & foundry.keys())
+        self.assertIn("metallurgic-science-pack", foundry)
+        self.assertNotIn("metallurgic-science-pack", home)
+        self.assertEqual({j.surface for j in foundry.values()}, {"vulcanus"})
+
+    def test_equal_cost_tracks_prefer_pickup_reserve(self):
+        job = dict(examples())["space-platform-foundation"]
+        p, _ = job.plan()
+        cfg = settings(job, 0, p)[0]
+        item, rate = next(iter(job.rates.items()))
+        options = list(row_candidates(p, item, rate, cfg))
+        mixed = next(c for c in options if len(c.details["tracks"]) == 1)
+        separated = next(c for c in options if len(c.details["tracks"]) == 2)
+        self.assertEqual(cost_cell(mixed, cfg)[0], cost_cell(separated, cfg)[0])
+        self.assertGreater(cost_cell(mixed, cfg)[1], 0)
+        self.assertEqual(cost_cell(separated, cfg)[1], 0)
 
     def test_three_sided_intake_keeps_each_terminal_unique(self):
         job = dict(examples())["oil-refinery"]

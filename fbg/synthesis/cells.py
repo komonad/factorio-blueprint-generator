@@ -128,6 +128,18 @@ def arm_data():
         }
 
 
+def hand_load(mode, kind, rate, cfg, mixed, loads):
+    """Fractional hand count including extra swings for items with small stacks."""
+    speed = arm_data()[kind, QUALITY][mode] * cfg.hand_use * (0.76 if mixed else 1)
+    payload = {STACK: 16, BULK: 12}.get(kind, 3)
+    effort = float(rate)
+    for item, amount in loads:
+        limit = RULES["stack_sizes"].get(item, payload)
+        if limit < payload:
+            effort += float(amount) * (payload / limit - 1)
+    return effort / speed
+
+
 def hand_candidates(mode, rate, available, cfg, *, mixed=False, loads=()):
     """A hand carrying mixed inputs must be able to release a partial stack."""
     if available < 1:
@@ -135,19 +147,10 @@ def hand_candidates(mode, rate, available, cfg, *, mixed=False, loads=()):
     kinds = [STACK] if mode == "extract" else [BULK, STACK, "fast-inserter", "inserter"]
     if mixed:
         kinds.remove(STACK)
-    use = cfg.hand_use * (0.76 if mixed else 1)
     choices = []
     for k in kinds:
-        speed = arm_data()[k, QUALITY][mode] * use
-        # A machine inventory cannot contribute more than one item stack per swing.
-        # Weight the extra trips by each ingredient's share of a mixed stream.
-        payload = {STACK: 16, BULK: 12}.get(k, 3)
-        effort = float(rate)
-        for item, amount in loads:
-            limit = RULES["stack_sizes"].get(item, payload)
-            if limit < payload:
-                effort += float(amount) * (payload / limit - 1)
-        count = max(1, ceil(effort / speed - 1e-12))
+        speed = arm_data()[k, QUALITY][mode]
+        count = max(1, ceil(hand_load(mode, k, rate, cfg, mixed, loads) - 1e-12))
         if count > available:
             continue
         price = {"inserter": 1, "fast-inserter": 2, BULK: 4, STACK: 9}[k]
@@ -458,10 +461,14 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     narrow = cfg.shared and (not direct or (len(groups) == 1 and len(groups[0].items) == 1))
     hand_rates = [sum(flows[k] for k in t.items) / n for t in groups]
     loads = [tuple((k, flows[k] / n) for k in t.items) for t in groups]
-    counts = [
-        hand_candidates("feed", q, size, cfg, mixed=len(stream) > 1, loads=stream)[-1]
-        for q, stream in zip(hand_rates, loads)
-    ]
+    counts = []
+    peak = 0.0
+    for q, stream in zip(hand_rates, loads, strict=True):
+        mixed = len(stream) > 1
+        kind, _, hands = hand_candidates("feed", q, size, cfg, mixed=mixed, loads=stream)
+        counts.append(hands)
+        peak = max(peak, hand_load("feed", kind, q, cfg, mixed, stream) / hands)
+    c.details["pickup_utilization"] = peak
     windows = [(i * pitch, i * pitch + size - 1, *counts) for i in range(n)]
     exposed = input_tracks(
         c,
@@ -554,7 +561,9 @@ def cost_cell(c, cfg):
         "inputs": m["area"] + extra * 55,
         "balanced": m["area"] + m["arms"] * 14 + extra * 70,
     }
-    return score[cfg.objective]
+    # With equal construction scores prefer enough pickup capacity for the planned reserve.
+    risk = max(0.0, c.details["pickup_utilization"] * (1 + cfg.reserve) - 1)
+    return score[cfg.objective], risk
 
 
 def select_row(p, item, rate, cfg):

@@ -13,11 +13,24 @@ from fbg.routing.matching import match_pairs, pair_sources, reset
 from fbg.routing.redistribute import assignment
 from fbg.routing.router import RoutingError
 from fbg.solver.allocation import pivot
-from fbg.synthesis.cells import Cell, Pin, Settings, hand_candidates
+from fbg.synthesis.cells import Cell, Pin, Port, Settings, hand_candidates
 from fbg.synthesis.graph import Graph, split
 
 
 class MatchingTests(unittest.TestCase):
+    def test_equal_rate_partition_can_have_three_rows_or_two_equal_lanes(self):
+        p = SimpleNamespace(rules=SimpleNamespace(belt_rate=lambda item: 240))
+        for full, count in ((False, 3), (True, 4)):
+            with self.subTest(full=full):
+                graph = Graph(p, Settings())
+                graph._row = lambda item, q: q <= 3
+                sink = Port("iron-plate", Fraction(9), Pin(1, 0), full=full)
+                inputs = graph._partition(sink)
+                self.assertEqual(len(graph.cells), count - 1)
+                self.assertEqual([v.rate for v in inputs], [Fraction(9, count)] * count)
+                for cell in graph.cells:
+                    self.assertEqual(sum(t.rate for t in cell.inputs), cell.outputs[0].rate)
+
     def test_optimal_disjoint_matching(self):
         pairs = match_pairs(4, [(0, 1, 10), (0, 2, 6), (1, 3, 7)])
         self.assertEqual(set(pairs), {(0, 2), (1, 3)})

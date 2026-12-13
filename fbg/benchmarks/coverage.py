@@ -19,11 +19,11 @@ from fbg.synthesis.eligibility import limitations
 from fbg.validation.simulation import replay, test
 
 
-def examples():
+def examples(surface=None):
     """One local crafting step per recipe, with bounded belt demand for each material."""
     seen = set()
-    for surface in catalog().data["surfaces"]:
-        model = Plan(surface=surface)
+    for site in (surface,) if surface else catalog().data["surfaces"]:
+        model = Plan(surface=site)
         rules = model.rules
         for name, recipe in rules.recipes.items():
             if name in seen or len(recipe["outputs"]) != 1:
@@ -45,7 +45,7 @@ def examples():
                 name,
                 Job.from_dict(
                     dict(
-                        surface=surface,
+                        surface=site,
                         per_min={item: str(rate)},
                         raw=list(inputs),
                         recipes={item: name},
@@ -54,13 +54,14 @@ def examples():
             )
 
 
-def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False):
+def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False, surface=None):
     if min(batch, warmup, seconds, attempts) < 1:
         raise ValueError("positive windows, attempts and batch size required")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError("use a new or empty output directory")
     out.mkdir(parents=True, exist_ok=True)
     rows, pending, jobs = {}, [], {}
+    lab = f"recipe-coverage-{surface}" if surface else "recipe-coverage"
 
     def checkpoint():
         counts = dict(Counter(row["status"] for row in rows.values()))
@@ -75,7 +76,7 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False)
     def measure():
         if not pending:
             return
-        result = test(pending, warmup, seconds, job="recipe-coverage", quiet=True, activity=True)
+        result = test(pending, warmup, seconds, job=lab, quiet=True, activity=True)
         write_json(out / "measurements" / f"{len(rows)}.json", result)
         for case in result["cases"]:
             row = rows[case["id"]]
@@ -88,14 +89,14 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False)
             )
         pending.clear()
 
-    for name, task in examples():
+    for name, task in examples(surface):
         job = jobs[name] = replace(
             task,
             attempts=attempts,
             warmup=warmup,
             seconds=seconds,
             sample=min(48, seconds),
-            job="recipe-coverage",
+            job=lab,
         )
         row = rows[name] = dict(
             surface=job.surface,
@@ -117,7 +118,7 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False)
         row.update(status="draft", area=selected["metrics"]["area"])
         if not offline:
             pending.append(md)
-        if md.get("heating") or len(pending) == batch or (offline and len(rows) % batch == 0):
+        if len(pending) == batch or (pending and md.get("heating")) or len(rows) % batch == 0:
             measure()
             checkpoint()
     measure()
@@ -154,6 +155,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-o", "--out", type=Path, required=True)
     parser.add_argument("--offline", action="store_true", help="only synthesize and reload the drafts")
+    parser.add_argument(
+        "--surface",
+        choices=tuple(catalog().data["surfaces"]),
+        help="test every eligible recipe on this surface, including those available elsewhere",
+    )
     parser.add_argument("--attempts", type=int, default=8)
     parser.add_argument("--warmup", type=int, default=90)
     parser.add_argument("--seconds", type=int, default=60)

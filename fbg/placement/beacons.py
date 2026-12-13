@@ -572,13 +572,16 @@ def solve(
         raise ValueError(f"beacon allocation: {result.message}")
     positions = [p for k, p in enumerate(coverage) if result.x[k] > 0.5]
     pads_used = [p for p, k in stations.items() if result.x[k] > 0.5] if power else []
+    # With no free pads only continuous slack variables remain. HiGHS omits MIP statistics.
+    optimal = result.status == 0 and (result.mip_gap is None or result.mip_gap < 1e-8)
+    bound = result.mip_dual_bound
     return positions, dict(
         station_sites=pads_used,
-        optimal=result.status == 0 and result.mip_gap < 1e-8,
-        nodes=int(result.mip_node_count),
-        gap=float(result.mip_gap),
+        optimal=optimal,
+        nodes=int(result.mip_node_count or 0),
+        gap=float(result.mip_gap or 0),
         value=float(result.fun),
-        lower_bound=float(result.mip_dual_bound or 0),
+        lower_bound=float(result.fun if bound is None and optimal else bound or 0),
     )
 
 
