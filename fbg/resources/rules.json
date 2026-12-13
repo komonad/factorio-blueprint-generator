@@ -774,6 +774,9 @@
       0.1
     ]
   },
+  "lightning": {
+    "fulgora": 15
+  },
   "rocket": {
     "weight": 1000000,
     "slots": 20

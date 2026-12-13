@@ -42,12 +42,18 @@ def spec(name, text, sinks, *, surface="nauvis"):
         from fbg.placement.heating import check
 
         heating = check(entities, env.data["heat_watts"])
+    lightning = None
+    if radius := env.data.get("lightning", {}).get(surface):
+        from fbg.placement.lightning import check as check_rods
+
+        lightning = check_rods(entities, radius)
     x, y, u, v = footprint(occupied)
     return dict(
         id=name,
         surface=surface,
         properties=RULES["surfaces"][surface],
         heating=heating,
+        lightning=lightning,
         bonuses={k: [tech, float(bonus)] for k, (tech, bonus) in RULES["bonus"].items()},
         text=text,
         width=u - x,
@@ -62,6 +68,35 @@ def spec(name, text, sinks, *, surface="nauvis"):
         min_y=min(e["position"]["y"] for e in entities),
         sinks=[dict(name=k, rate=float(v)) for k, v in sinks],
     )
+
+
+def native_site(case):
+    return (
+        case.get("surface") if case.get("native") or case.get("heating") or case.get("lightning") else None
+    )
+
+
+def check_environment(case, measured):
+    """Bind the evidence to the actual planet or platform, including unassignable hazards."""
+    site = native_site(case)
+    if not site:
+        return
+    observed = measured.get("environment")
+    if not observed and case.get("heating") and not case.get("native"):
+        # Archived cold-planet runs identify the surface in their freeze observations.
+        if (measured.get("heating") or {}).get("planet") == site:
+            return
+    expected = (
+        dict(kind="platform", orbit="nauvis")
+        if site == "space-platform"
+        else dict(kind="planet", name=site)
+    )
+    if (
+        not observed
+        or any(observed.get(k) != v for k, v in expected.items())
+        or measured.get("properties") != case["properties"]
+    ):
+        raise ValueError(f"missing native surface measurement for {site}")
 
 
 def probes(case):
@@ -128,9 +163,9 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
         raise ValueError("stall must end before sampling")
     if min(warmup, seconds) < 1:
         raise ValueError("positive windows required")
-    planets = [case["surface"] for case in cases if case.get("heating")]
+    planets = [site for case in cases if (site := native_site(case)) and site != "space-platform"]
     if len(planets) != len(set(planets)):
-        raise ValueError("each cold planet needs its own set of production statistics")
+        raise ValueError("each native planet needs its own set of production statistics")
     lab = Lab(job)
     materials = sorted({item for rec in REC.values() for k in ("inputs", "outputs") for item in rec[k]})
     cfg = dict(
@@ -163,8 +198,9 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
             "properties", {}
         ):
             raise ValueError("surface properties differ from the planned environment")
-        if case.get("heating") and r.get("heating", {}).get("planet") != case["surface"]:
-            raise ValueError("missing cold planet measurement")
+        check_environment(case, r)
+        if case.get("lightning"):
+            r["lightning"] = case["lightning"]
         r["errors"] = list(r["errors"])
         r["inputs"] = list(r["inputs"])
         try:

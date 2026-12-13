@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fbg.benchmarks.coverage import examples
+from fbg.benchmarks.coverage import evaluate, examples
 from fbg.board import Board, encode
 from fbg.config import Job
 from fbg.planning.catalog import catalog
@@ -17,6 +17,11 @@ from fbg.validation.throughput import failures, passed
 
 
 class CoverageTests(unittest.TestCase):
+    def test_native_coverage_needs_a_running_game(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "require the game"):
+                evaluate(Path(folder), native=True, offline=True)
+
     def test_each_eligible_single_step_builds_a_balanced_graph(self):
         recipes = set()
         surfaces = set()
@@ -102,6 +107,7 @@ class CoverageTests(unittest.TestCase):
         board.source(0, 0, "iron-plate")
         board.path((1, 0), (4, 0))
         board.sink(4, 0, "iron-plate")
+        board.add("lightning-rod", 2, 1)
         md = spec("draft", encode(board.blueprint("Draft")), [("iron-plate", 20)], surface="fulgora")
         md["meters"] = [dict(item="iron-plate", tile=[1, 0])]
         with tempfile.TemporaryDirectory() as folder:

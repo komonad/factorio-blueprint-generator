@@ -77,6 +77,7 @@ const id=n=>document.getElementById(n),canvas=id("map"),g=canvas.getContext("2d"
 const D=[[0,-1],[1,0],[0,1],[-1,0]],display=r=>labels[r]||r;
 let zoom=1,ox=0,oy=0,W,H,base=1,drag,hot,queued=false;
 if(summary.heating) id("mode").add(new Option("供热","heat"));
+if(summary.lightning) id("mode").add(new Option("防雷","lightning"));
 const key=(x,y)=>Math.floor(x)+Math.floor(y)*width;
 for(const e of entities){
  const [x,y,w,h,d,name,r]=e;
@@ -108,6 +109,7 @@ for(const e of entities){
  if(at(x+dx*n,y+dy*n)?.[10]&&at(x-dx*n,y-dy*n)?.[10])direct.add(e);
 }
 const robots=entities.filter(e=>e[5]==="roboport");
+const rods=entities.filter(e=>e[5]==="lightning-rod");
 const isPole=n=>n==="substation"||n.endsWith("-electric-pole");
 const mode=()=>id("mode").value;
 let active=-1;
@@ -146,11 +148,18 @@ function legend(){
   const lengths=new Map();
   for(const k of fluidAt.values())lengths.set(k,(lengths.get(k)||0)+1);
   for(const [k,c] of Object.entries(fluidColors))text(display(k)+" × "+lengths.get(k),c);
+ }else if(mode()==="lightning"){
+  const {radius,farthest}=summary.lightning;
+  text(rods.length+" 根避雷针","#d8acff");
+  text("保护半径 "+radius+" 格","#9bd8e9");
+  text("最远实体距最近的针 "+farthest.toFixed(2)+" 格");
+  if(rods.length>1)text("悬停避雷针查看单根范围");
  }else if(mode()==="heat"){
   const heat=summary.heating;
   text(entities.filter(e=>e[5]==="heat-interface").length+" 个热源","#ef5841");
   text(entities.filter(e=>e[5]==="heat-pipe").length+" 段热管","#ee9137");
   text("需供热 "+(heat.watts/1e6).toFixed(3)+" MW","#a8c7ed");
+  if(heat.longest_path!=null)text("最长热路 "+heat.longest_path+" 格");
   text("冻结 "+heat.frozen_ticks+" 次 · 观测 "+heat.checked_ticks.toLocaleString()+" 刻",heat.frozen_ticks?"#ff9462":"#98e8bf");
  }else if(mode()==="network"){
   const stations=entities.filter(e=>isPole(e[5]));
@@ -256,6 +265,17 @@ function draw(){
  const step=z>9?1:16;
  for(let x=0;x<=width;x+=step)line(x,0,x,height,"#233849",.75/z);
  for(let y=0;y<=height;y+=step)line(0,y,width,y,"#233849",.75/z);
+ if(layer==="lightning"){
+  const selected=hot?.[5]==="lightning-rod"?[hot]:rods;
+  g.save();g.beginPath();g.rect(0,0,width,height);g.clip();
+  g.fillStyle="#45242a";g.fillRect(0,0,width,height);
+  g.fillStyle="#183b4e";g.lineWidth=1.2/z;g.strokeStyle="#9bd8e9";
+  g.beginPath();
+  for(const [x,y] of selected){
+   g.moveTo(x+summary.lightning.radius,y);g.arc(x,y,summary.lightning.radius,0,2*Math.PI)
+  }
+  g.fill();g.stroke();g.restore()
+ }
  if(layer==="construction"){
   const selected=hot?.[5]==="roboport"?[hot]:robots;
   g.save();g.beginPath();g.rect(0,0,width,height);g.clip();
@@ -304,7 +324,8 @@ function draw(){
   }else if(layer==="heat"){
     focus=n==="heat-pipe"||n==="heat-interface"||!!summary.heating.demand[n];
     if(summary.heating.demand[n])fill="#a8c7ed";
-  }else if(layer==="construction")focus=n==="roboport";
+  }else if(layer==="lightning")focus=n==="lightning-rod";
+  else if(layer==="construction")focus=n==="roboport";
   else if(layer==="network")focus=isPole(n)||n.includes("accumulator");
   else if(layer==="lanes")focus=meters.has(e);
   else if(layer==="logic")focus=r==="recipe-switch"||n.includes("chest")||n.includes("combinator")||stops.some(a=>a[0]===x&&a[1]===y);
@@ -376,6 +397,7 @@ function hit(evt){
    if(s[6].length)info.push(s[6].map(display).join(" ⇄ ")+" · 切换 "+s[5]+" 次")
  }
  if(fluidAt.has(hot)&&!ports.has(hot))info.push(display(fluidAt.get(hot)));
+ if(summary.lightning)info.push("距最近避雷针 "+Math.min(...rods.map(([x,y])=>Math.hypot(a-x,b-y))).toFixed(2)+" 格");
  if(summary.heating?.demand[n]) info.push("需供热 "+summary.heating.demand[n]/1000+" kW");
  if(n==="beacon")info.push("覆盖 "+(towerMap.get(hot)?.length||0)+" 台",dual(hot)?"上下共用":"");
  const hand=handsByTile.get(hot),row=samples.get(hot);

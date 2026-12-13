@@ -125,6 +125,7 @@ def extract(path: Path, game: str, version: str):
             k: entity["surface_conditions"]
             for kind in (
                 "roboport",
+                "lightning-attractor",
                 "beacon",
                 "inserter",
                 "electric-pole",
@@ -136,7 +137,7 @@ def extract(path: Path, game: str, version: str):
                 "pump",
                 "storage-tank",
             )
-            for k, entity in raw[kind].items()
+            for k, entity in raw.get(kind, {}).items()
             if entity.get("surface_conditions")
         },
         "fluids": {
@@ -170,6 +171,11 @@ def extract(path: Path, game: str, version: str):
         },
     }
     if game == "space-age":
+        rules["lightning"] = {
+            name: raw["lightning-attractor"]["lightning-rod"]["range_elongation"]
+            for name, planet in raw["planet"].items()
+            if planet.get("lightning_properties", {}).get("lightnings_per_chunk_per_tick")
+        }
         rules["rocket"] = {
             "weight": raw["utility-constants"]["default"]["default_rocket_lift_weight"],
             "slots": raw["rocket-silo-rocket"]["rocket-silo-rocket"]["inventory_size"],

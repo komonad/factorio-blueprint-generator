@@ -16,7 +16,7 @@ from fbg.reports.audit import audited
 from fbg.runtime import write_json
 from fbg.search import NoLayoutError, run
 from fbg.synthesis.eligibility import limitations
-from fbg.validation.simulation import replay, test
+from fbg.validation.simulation import native_site, replay, test
 
 
 def examples(surface=None):
@@ -54,7 +54,11 @@ def examples(surface=None):
             )
 
 
-def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False, surface=None):
+def evaluate(
+    out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False, surface=None, native=False
+):
+    if offline and native:
+        raise ValueError("native surface tests require the game")
     if min(batch, warmup, seconds, attempts) < 1:
         raise ValueError("positive windows, attempts and batch size required")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
@@ -68,7 +72,13 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False,
         write_json(
             out / "coverage.json",
             dict(
-                game=catalog().data["version"], warmup=warmup, seconds=seconds, counts=counts, recipes=rows
+                game=catalog().data["version"],
+                warmup=warmup,
+                seconds=seconds,
+                native=native,
+                attempts=attempts,
+                counts=counts,
+                recipes=rows,
             ),
         )
         print(len(rows), counts, flush=True)
@@ -82,6 +92,7 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False,
             row = rows[case["id"]]
             row.update(
                 status="passed" if case["passed"] else "shortfall" if not case["errors"] else "invalid",
+                environment=case["environment"],
                 mean_s=case["outputs"][0]["rate"],
                 minimum=case["outputs"][0]["minimum"],
                 errors=case["errors"],
@@ -116,9 +127,11 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False,
                 continue
         md, _ = replay(path / "layout", name)
         row.update(status="draft", area=selected["metrics"]["area"])
+        if native:
+            md["native"] = True
         if not offline:
             pending.append(md)
-        if len(pending) == batch or (pending and md.get("heating")) or len(rows) % batch == 0:
+        if len(pending) == batch or (pending and native_site(md)) or len(rows) % batch == 0:
             measure()
             checkpoint()
     measure()
@@ -134,7 +147,14 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False,
             except NoLayoutError:
                 continue
         audit = audited(folder / "verified")
-        _, verified = replay(folder / "verified")
+        specimen, verified = replay(folder / "verified", name)
+        if native and not native_site(specimen):
+            verified = test(
+                [specimen | {"native": True}], warmup, seconds, job=lab, quiet=True, activity=True
+            )
+            write_json(folder / "native.json", verified)
+            if not verified["cases"][0]["passed"]:
+                continue
         outlet = verified["cases"][0]["outputs"][0]
         row["draft"] = {
             key: row[key] for key in ("blueprint_sha256", "mean_s", "minimum", "area", "errors")
@@ -142,6 +162,7 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False,
         row.update(
             status="recovered",
             blueprint_sha256=audit["sha256"],
+            environment=verified["cases"][0]["environment"],
             mean_s=outlet["rate"],
             minimum=outlet["minimum"],
             area=audit["metrics"]["area"],
@@ -154,6 +175,9 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-o", "--out", type=Path, required=True)
+    parser.add_argument(
+        "--native", action="store_true", help="test each layout on its actual planet or orbital platform"
+    )
     parser.add_argument("--offline", action="store_true", help="only synthesize and reload the drafts")
     parser.add_argument(
         "--surface",

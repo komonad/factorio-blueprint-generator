@@ -147,6 +147,11 @@ def parser():
     replay = commands.add_parser("verify", help="retest a draft, a verified blueprint or a linked network")
     replay.add_argument("folder", type=Path)
     replay.add_argument("--copies", type=int)
+    replay.add_argument(
+        "--native",
+        action="store_true",
+        help="build on the actual planet or an orbital platform in the test save",
+    )
     replay.add_argument("--warmup", type=int)
     replay.add_argument("--seconds", type=int)
     replay.add_argument(
@@ -403,6 +408,7 @@ def _verify_network(args, path):
         stall=args.stall,
         hands=args.hands,
         surface_activity=args.surface_activity,
+        native=args.native,
     )
     print(json.dumps(linked, ensure_ascii=False, indent=2))
     return 0 if linked["status"] == "verified" else 1
@@ -417,6 +423,8 @@ def _verify(args):
     from fbg.validation.simulation import test
 
     md, prev = verification_case(args.folder)
+    if args.native:
+        md["native"] = True
     stall = args.stall or prev.get("stall")
     flags = {"stall": stall} if stall else {}
     flags["activity"] = prev.get("activity", False)

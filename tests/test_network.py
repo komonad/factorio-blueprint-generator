@@ -283,6 +283,9 @@ class NetworkTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["warmup"], 120)
                 self.assertEqual(run.call_args.kwargs["seconds"], 200)
                 self.assertIsNone(run.call_args.kwargs["out"])
+                self.assertFalse(run.call_args.kwargs["native"])
+                self.assertEqual(main(["verify", td, "--native"]), 0)
+                self.assertTrue(run.call_args.kwargs["native"])
                 run.return_value = {"status": "failed"}
                 self.assertEqual(main(["verify", td, "--seconds", "600"]), 1)
                 self.assertEqual(run.call_args.kwargs["seconds"], 600)

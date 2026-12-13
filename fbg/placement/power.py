@@ -16,6 +16,7 @@ def electrical(e):
             "beacon",
             "pump",
             "roboport",
+            "lightning-rod",
             "decider-combinator",
             "arithmetic-combinator",
             "selector-combinator",

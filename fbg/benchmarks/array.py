@@ -13,7 +13,7 @@ from fbg.benchmarks.timing import statistics
 from fbg.board import decode
 from fbg.routing.interface import check_edge
 from fbg.runtime import Lab, digest, write_json
-from fbg.validation.simulation import CONTROL, spec
+from fbg.validation.simulation import CONTROL, check_environment, spec
 from fbg.validation.throughput import buffer_failures, failures
 
 
@@ -71,6 +71,7 @@ def evaluate(report, settings, specimen):
     for i, p in enumerate(report["plots"]):
         if p["errors"] or p["entities"] != specimen["entities"] or p["modules"] != specimen["modules"]:
             raise ValueError(f"invalid plot {i}: {p['errors']}")
+        check_environment(specimen, p)
         if specimen.get("heating"):
             from fbg.placement.heating import verify_record
 

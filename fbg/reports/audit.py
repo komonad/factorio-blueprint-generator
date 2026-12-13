@@ -84,13 +84,13 @@ def audited(folder):
         not isclose(v, float(plan.targets[k])) for k, v in demand.items()
     ):
         raise ValueError("plan and simulated targets differ")
+    from fbg.validation.simulation import check_environment, spec
+
+    specimen = spec(p.name, text, [(t["name"], t["target"]) for t in case["outputs"]], surface=job.surface)
+    check_environment(specimen, case)
     if job.copies > 1:
         from fbg.validation.replicas import verify
-        from fbg.validation.simulation import spec
 
-        specimen = spec(
-            p.name, text, [(t["name"], t["target"]) for t in case["outputs"]], surface=job.surface
-        )
         specimen["guards"] = case.get("buffer_assignments", [])
         verify(job, report.get("replicas"), specimen, checksum)
     b = restore(text)
@@ -98,11 +98,12 @@ def audited(folder):
     from fbg.placement.poles import Grid
 
     check_quality(b.entities, case, grid=Grid.parse(job.power))
-    if job.surface in plan.rules.data["heating"]:
-        from fbg.placement.heating import check, verify_record
+    if specimen["heating"]:
+        from fbg.placement.heating import verify_record
 
-        thermal = check(b.entities, plan.rules.data["heat_watts"])
-        verify_record(job.surface, thermal, case.get("heating"), seconds)
+        verify_record(job.surface, specimen["heating"], case.get("heating"), seconds)
+    if specimen["lightning"] != case.get("lightning"):
+        raise ValueError("lightning coverage differs from validation")
     left = check_edge(b.entities)
     right = b.bounds()[2] - 1
     for e in b.entities:

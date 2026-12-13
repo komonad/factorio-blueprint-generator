@@ -134,6 +134,8 @@ def settings(job, i, plan=None):
         if i >= 3 and i % 3 != 0:
             cfg["hand_use"] = 0.76 if i % 3 == 1 else 0.64
         crowded = contacts > 4 or (contacts >= 3 and i >= 3)
+        if contacts >= 3 and plan.surface in plan.rules.data["heating"] and i % 3 == 2:
+            cfg["feed_mode"] = "counter"
         if crowded and i % 3 == 1:
             cfg["feed_mode"] = "perimeter"
         if crowded and i % 3:
@@ -313,6 +315,10 @@ def finish_geometry(b, power, plan=None):
     else:
         b.tags["regularity"] = regularize(b, power)
         b.tags["surface"] = open_spans(b)
+    if plan and (radius := plan.rules.data.get("lightning", {}).get(plan.surface)):
+        from fbg.placement.lightning import install as install_rods
+
+        install_rods(b, radius)
 
 
 def commission(job, name, b, g):
@@ -579,8 +585,9 @@ def run(job: Job, out, *, layout_only=False):
                         flush=True,
                     )
                     continue
-            if "heating" in b.tags:
-                paths["heating"] = b.tags["heating"]
+            for key in ("heating", "lightning"):
+                if key in b.tags:
+                    paths[key] = b.tags[key]
             paths["surface"] = b.tags.get("surface", {})
             paths["regularity"] = b.tags.get("regularity", {})
             metrics = physical(b, plan, job.build_prices, job.input_prices)

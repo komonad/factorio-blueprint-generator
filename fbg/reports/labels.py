@@ -57,6 +57,7 @@ LABELS = dict(zip(PACKS, ("红瓶", "绿瓶", "军用", "蓝瓶", "紫瓶", "黄
     "petroleum-gas": "石油气",
     "heat-interface": "热源",
     "heat-pipe": "热管",
+    "lightning-rod": "避雷针",
     "heavy-oil-cracking": "重裂",
     "holmium-plate": "钬板",
     "holmium-solution": "钬溶液",

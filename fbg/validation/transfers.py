@@ -195,6 +195,7 @@ def verify(
     stall=None,
     hands=None,
     surface_activity=None,
+    native=False,
 ):
     requests, issues = contracts(network)
     if not requests:
@@ -221,6 +222,8 @@ def verify(
             or any(abs(actual[k] - v) > 1e-7 for k, v in expected.items())
         ):
             raise ValueError(f"factory does not match the network plan at {name}")
+        if native:
+            md["native"] = True
         cases.append(md)
     defaults = Job()
     warmup = defaults.warmup if warmup is None else warmup

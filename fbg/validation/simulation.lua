@@ -28,34 +28,73 @@ end
 
 local array_surface
 local function prepare_surface(i,size,spec)
-  local surface
-  if spec and spec.heating then
-    -- Freezing is a planet rule, independent of surface property overrides.
-    surface=game.planets[spec.surface].create_surface()
-  else
-    surface=game.create_surface("factory-"..i,{
-      default_enable_all_autoplace_controls=false,
-      autoplace_settings={entity={treat_missing_as_default=false}}})
-  end
-  if spec and not spec.heating then
-    for name,value in pairs(spec.properties or {}) do
-      surface.set_property(name,value)
+  if spec and (spec.native or spec.heating or spec.lightning) then
+    if spec.surface=="space-platform" then
+      local platform=assert(force.create_space_platform{
+        planet="nauvis",starter_pack="space-platform-starter-pack"})
+      assert(platform.apply_starter_pack(true))
+      return platform.surface
     end
+    local surface=game.planets[spec.surface].create_surface()
+    -- Validate production on cleared land. Weather and freezing remain active.
+    surface.no_enemies_mode=true
+    return surface
   end
+  local surface=game.create_surface("factory-"..i,{
+    default_enable_all_autoplace_controls=false,
+    autoplace_settings={entity={treat_missing_as_default=false}}})
+  for name,value in pairs(spec and spec.properties or {}) do surface.set_property(name,value) end
   surface.request_to_generate_chunks({0,0},math.ceil(size/64)+1)
   surface.force_generate_chunk_requests()
-  if spec and spec.heating then
-    local half=math.ceil(size/2)+4
-    for _,e in pairs(surface.find_entities_filtered{area={{-half,-half},{half,half}},force="neutral"}) do
+  return surface
+end
+
+-- Only prepare the test plot. The starter hub and neighbouring plots have separate inventories.
+local function prepare_plot(surface,spec,position)
+  local w,h=math.ceil(spec.width/2)+4,math.ceil(spec.height/2)+4
+  if surface.platform and math.abs(position[1])<w+8 and math.abs(position[2])<h+8 then
+    position[1]=w+12
+  end
+  local cx,cy=position[1],position[2]
+  local area={{cx-w,cy-h},{cx+w,cy+h}}
+  if surface.platform then
+    -- The foundation must join the starter hub across generated chunks.
+    for x=0,cx,cx<0 and -32 or 32 do surface.request_to_generate_chunks({x,0},1) end
+    for y=0,cy,cy<0 and -32 or 32 do surface.request_to_generate_chunks({cx,y},1) end
+  end
+  surface.request_to_generate_chunks(position,math.ceil(math.max(w,h)/32)+1)
+  surface.force_generate_chunk_requests()
+  local tiles={}
+  if surface.platform then
+    local function foundation(x,y)
+      if surface.get_tile(x,y).name~="space-platform-foundation" then
+        tiles[#tiles+1]={name="space-platform-foundation",position={x,y}}
+      end
+    end
+    for x=0,cx,cx<0 and -1 or 1 do foundation(x,0) end
+    for y=0,cy,cy<0 and -1 or 1 do foundation(cx,y) end
+    for y=cy-h,cy+h do
+      for x=cx-w,cx+w do foundation(x,y) end
+    end
+  else
+    for _,e in pairs(surface.find_entities_filtered{area=area}) do
       if e.valid then e.destroy() end
     end
-    for y=-half,half do
-      local row={}
-      for x=-half,half do row[#row+1]={name="concrete",position={x,y}} end
-      surface.set_tiles(row,true,true,true)
+    for y=cy-h,cy+h do
+      for x=cx-w,cx+w do tiles[#tiles+1]={name="concrete",position={x,y}} end
     end
   end
-  return surface
+  surface.set_tiles(tiles,true,true,true)
+  return area
+end
+
+local function environment(surface)
+  if surface.platform then
+    return {kind="platform",orbit=surface.platform.space_location.name}
+  elseif surface.planet then
+    return {kind="planet",name=surface.planet.name,no_enemies=surface.no_enemies_mode}
+  end
+  return {kind="lab"}
 end
 
 local function commission(i,spec)
@@ -80,6 +119,9 @@ local function commission(i,spec)
     area={{x,y},{x+a.dx,y+a.dy}}
     position={x+a.dx/2,y+a.dy/2}
   end
+  c.environment=environment(surface)
+  if surface.planet or surface.platform then area=prepare_plot(surface,spec,position) end
+  c.area=area
   local inv=game.create_inventory(1)
   local bp=inv[1]
   bp.set_stack({name="blueprint"})
@@ -649,7 +691,7 @@ local function finish(c)
     count.used=count.used-c.initial_flow[name].used
   end
   if idle>0 then fail(c,"unconnected arms "..idle) end
-  if #c.surface.find_entities_filtered{type="item-entity"}>0 then fail(c,"items on ground") end
+  if #c.surface.find_entities_filtered{type="item-entity",area=c.area}>0 then fail(c,"items on ground") end
   local hands=nil
   if c.hands then
     hands={}
@@ -659,7 +701,7 @@ local function finish(c)
     if c.heating.checked_ticks~=60*cfg.seconds then fail(c,"incomplete heating record") end
   end
   local reach=construction(c)
-  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,heating=c.heating,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
+  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,environment=c.environment,heating=c.heating,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
     buffer_checks=buffer_checks,counts=c.counts,inputs=c.sources,outputs=results,arms=#c.arms,direct=c.direct,fluid_segments=networks,
     equipment=c.equipment,module_qualities=module_grades,
     lanes=cfg.activity and c.spec.meters or nil,surface_lanes=c.surface_lanes,snapshots=c.snapshots,
@@ -695,7 +737,7 @@ local function array_tick(tick)
   if elapsed==a.rounds*period+a.check then
     local out={version=script.active_mods,plots={},flows={},elapsed=elapsed}
     for i,c in ipairs(contexts) do
-      local plot={errors=c.errors,heating=c.heating,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
+      local plot={errors=c.errors,environment=c.environment,properties=c.properties,heating=c.heating,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
       for _,sink in ipairs(c.sinks) do
         plot.outputs[#plot.outputs+1]={item=sink.name,target=sink.target,samples=sink.series}
       end
@@ -723,6 +765,16 @@ local function array_tick(tick)
     helpers.write_file("array.json",helpers.table_to_json(out),false)
   end
 end
+
+script.on_event(defines.events.on_entity_died,function(event)
+  local entity=event.entity
+  if entity.force==force then
+    local pos=entity.position
+    local cause=event.cause and event.cause.valid and event.cause.name or "world"
+    error(string.format("lost %s on %s at (%g, %g), tick %d, cause %s",entity.name,
+          entity.surface.name,pos.x,pos.y,event.tick,cause))
+  end
+end)
 
 script.on_event(defines.events.on_tick,function(event)
   if event.tick==1 then

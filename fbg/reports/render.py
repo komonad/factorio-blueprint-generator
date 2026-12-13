@@ -38,6 +38,7 @@ LEGEND = (
     ("管道", "#62b6e8"),
     ("热管", "#ee9137"),
     ("热源", "#ef5841"),
+    ("避雷针", "#d8acff"),
     ("堆叠爪", "#f4c25e"),
     ("其他爪", "#a1d8b2"),
     ("分流器", "#94f7c9"),
@@ -80,6 +81,8 @@ def marks(text, machines=()):
             color = "#fb86cf"
         elif name.endswith("inserter"):
             color = "#f4c25e" if name == "stack-inserter" else "#a1d8b2"
+        elif name == "lightning-rod":
+            color = "#d8acff"
         elif name in ("heat-interface", "heat-pipe"):
             color = "#ef5841" if name == "heat-interface" else "#ee9137"
         elif "pipe" in name or "valve" in name:
@@ -427,6 +430,8 @@ def viewer(directory):
     )
     left = bp["entities"][0]["position"]["x"] - entities[0][0]
     top = bp["entities"][0]["position"]["y"] - entities[0][1]
+    if protection := case.get("lightning"):
+        summary["lightning"] = protection
     if heat := case.get("heating"):
         present = {e[5] for e in entities}
         summary["heating"] = heat | {
