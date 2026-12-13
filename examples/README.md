@@ -26,6 +26,7 @@
 | --- | --- |
 | [network.json](network.json) | 让求解器决定祝融星和雷神星分别运什么，才能让玄冥星生产聚变发电机 |
 | [limited-route.json](limited-route.json) | 一条航线运力有限，如何由另一处补足铁板 |
+| [iron-imports.json](iron-imports.json) | 祝融星的铁板只够三分之一，雷神星怎样一边接收整批到货、一边用本地电炉补足需求 |
 | [bioflux.json](bioflux.json) | 生物结晶凑满一批再运输，到货时还剩多少新鲜度 |
 
 ## 只计算物料

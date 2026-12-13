@@ -15,8 +15,6 @@ def limitations(plan, *, construction=False):
         yield f"fluid output ports needed for {', '.join(sorted(liquids))}"
     if blocked := plan.startup():
         yield f"startup inventory needed for the first craft: {blocked}"
-    for item in plan.inputs.keys() & plan.providers.keys() - fluids:
-        yield f"mixed local and imported supply of {item}"
     if plan.surplus:
         yield f"by-product outlets needed for {', '.join(sorted(plan.surplus))}"
     dependencies = TopologicalSorter()

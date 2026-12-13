@@ -13,6 +13,7 @@
 | 铜板只能供 20 块/秒，如何拉满一条铜线带 | `fbg generate examples/mixed-supply.json -o output/supply` | [分配配方和控制合流](docs/production.md#两条路线怎样合做一条满带) |
 | 冷却液能回收多少，玄冥星上如何防冻 | `fbg generate examples/aquilo.json -o output/ice` | [低温工厂和供热管网](docs/production.md#流体回收和供热) |
 | 祝融星、雷神星每分钟各要发几次货 | `fbg network examples/network.json` | [分配生产与整批运输](docs/network.md) |
+| 铁板每 25 秒才到一批，怎样和本地生产合流 | `fbg network examples/iron-imports.json` | [从需求到两地蓝图书](docs/network.md#一部分自己炼一部分从外地运) |
 | 六条科技包生产线挤在一起，出口能否同时跑满 | `fbg generate examples/science.json -o output/science` | [从物料流到蓝图的求解流程](docs/architecture.md) |
 
 查询配方和计算用量只需要 Python 环境。项目收录 Factorio 2.1.25 纯本体与太空时代两套配方原型。实体生成面向太空时代，使用 Rust 布局和布线。`--layout-only` 可离线导出草图。完整验收还需本机游戏和 Editor Extensions，原料与成品经过永续接口。

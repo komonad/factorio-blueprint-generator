@@ -39,6 +39,8 @@
 
 例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#多条路线如何选)。
 
+同一种物料既能外供也能在本地生产时，把它同时列入 `raw` 和 `recipes`。例如允许铁矿和铁板输入，指定 `"recipes": {"iron-plate": "iron-plate"}`，并设置 `"input_limits_s": {"iron-plate": 40}`。用 `"planner": "auto"` 求解时，本地电炉可以补足超过每秒 40 块的需求。把外供改为定期到货的情况见[两地铁箱工厂](network.md#一部分自己炼一部分从外地运)。
+
 `summary.materials` 将每项外部输入拆到消耗它的配方。分数 `exact` 用于核算，`rate_s` 用于显示。默认六色 14,400/min 使用低温工厂，每秒约消耗 707.49 煤和 1,933.33 石头。按每带每秒 240 件向上取整，分别需要 3 带和 9 带。更改科技、机器或配方后重新计算。
 
 ## 2. 规定哪些布局可行

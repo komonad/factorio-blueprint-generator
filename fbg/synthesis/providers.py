@@ -28,7 +28,8 @@ def assign(ports, supplies, join):
     """Keep exact producer quotas. Divide a full belt into equal lanes before mixing."""
     if any(q <= 0 for q in supplies.values()) or sum(t.rate for t in ports) != sum(supplies.values()):
         raise ValueError("solid supply differs from total pickup demand")
-    providers = sorted(supplies)
+    # None denotes an external port. Keep tied local choices in recipe order.
+    providers = sorted(supplies, key=lambda r: (r is None, r))
     result = defaultdict(list)
     ordered = sorted(ports, key=lambda t: -t.rate)
     whole = _whole(ordered, tuple(supplies[r] for r in providers))

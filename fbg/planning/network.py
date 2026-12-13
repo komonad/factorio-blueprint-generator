@@ -151,6 +151,7 @@ def _routes(data, plans):
 def _active(plans, cargo, demands):
     """Trace demand through both local conversions and permitted routes."""
     raw = {(site, k) for site, p in plans.items() for k in p.raw}
+    terminals = {(site, k) for site, p in plans.items() for k in p.raw_terminals()}
     columns = {
         (site, r): {(site, k): q for k, q in col.items()}
         for site, p in plans.items()
@@ -174,7 +175,7 @@ def _active(plans, cargo, demands):
         if not supply[item] and item not in raw:
             raise ValueError(f"no local or shipping route for {item[1]} on {item[0]}")
         for key in supply[item]:
-            if key in active or (item in raw and not isinstance(key, Shipment)):
+            if key in active or (item in terminals and not isinstance(key, Shipment)):
                 continue
             active.add(key)
             todo.extend(k for k, q in columns[key].items() if q < 0)
@@ -186,7 +187,7 @@ def _active(plans, cargo, demands):
             continue
         selected[key] = columns[key]
         for k, q in columns[key].items():
-            if q < 0 and k not in raw:
+            if q < 0 and k not in terminals:
                 extra.extend(supply[k])
     return {key: col for key, col in columns.items() if key in selected}
 
@@ -298,7 +299,7 @@ def _site_job(plan):
         productivity_modules={r: plan.modules(r) for r in plan.runs},
         recipes={k: v[0] for k, v in plan.providers.items() if len(v) == 1},
     )
-    if any(len(names) > 1 for item, names in plan.providers.items() if item not in plan.rules.fluids):
+    if any(plan.mixed_solid(item) for item in plan.providers):
         # Rebuild the split from exact local supply budgets, including imports.
         job.planner = "auto"
         job.objective = "inputs"

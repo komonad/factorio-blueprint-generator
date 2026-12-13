@@ -193,7 +193,8 @@ function M.snapshot()
   for name,t in pairs(receivers) do
     local stored=0
     for _,inv in ipairs(t.ports) do stored=stored+inv.get_item_count(t.item) end
-    out.destinations[name]={inserted=t.inserted,waiting=t.stock,expired=t.expired,stored=stored,used=t.stats.get_output_count{name=t.item}}
+    out.destinations[name]={inserted=t.inserted,waiting=t.stock,expired=t.expired,stored=stored,
+                            produced=t.stats.get_input_count{name=t.item},used=t.stats.get_output_count{name=t.item}}
   end
   for _,f in ipairs(flights) do
     local row={}

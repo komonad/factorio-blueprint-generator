@@ -5,7 +5,7 @@ from itertools import combinations
 from math import dist
 
 from fbg.board import E, S, belt_tier, move, opposite, tiles
-from fbg.routing.peephole import ahead, contacts, fed, ground
+from fbg.routing.peephole import ahead, contacts, fed, ground, sidefeed
 
 CREDIT = dict(type="virtual", name="signal-T")
 # A pulse can contain two stacks. Leave room for delayed pulses and the credit cap in int32.
@@ -95,6 +95,36 @@ def _preferred_lane(board, p, hands):
                 return (ahead(arm) - d) % 16
 
 
+def _gate_contacts(board, position, hands):
+    """Trace a serial run back to a controllable tile without crossing another transfer."""
+    visited = set()
+    while position not in visited and position not in hands:
+        visited.add(position)
+        belt = board.occ.get(position)
+        if not belt or "control_behavior" in belt:
+            return
+        direction = ahead(belt)
+        if ground(belt):
+            yield position, belt
+        elif belt["name"].endswith("underground-belt"):
+            if sidefeed(board, position, direction):
+                return
+            if belt.get("type") == "output":
+                key = (*position, direction % 8, belt_tier(belt["name"]))
+                if key not in board.jumps:
+                    return
+                position = board.jumps[key][0]
+                continue
+        else:
+            return
+        inbound = [
+            d for d in (direction, (direction + 4) % 16, (direction - 4) % 16) if fed(board, position, d)
+        ]
+        if len(inbound) != 1:
+            return
+        position = move(position, inbound[0], -1)
+
+
 def _inlets(board, cell, hands):
     out = cell.outputs[0].pin
     p = out.at(cell.x, cell.y)
@@ -104,10 +134,11 @@ def _inlets(board, cell, hands):
         # Fixed junctions include the final bend. Pivoting junctions have one tile.
         contact = move(entry, t.pin.d, -1 if p == entry else 1)
         belt = board.occ.get(contact)
-        if not ground(belt) or "control_behavior" in belt or move(contact, ahead(belt)) != p:
+        if not belt or move(contact, ahead(belt)) != p:
             continue
         if lane is None or (ahead(belt) - out.d) % 16 == lane:
-            yield t, contact, belt
+            for point, candidate in _gate_contacts(board, contact, hands):
+                yield t, point, candidate
 
 
 def install(board, graph, grid):

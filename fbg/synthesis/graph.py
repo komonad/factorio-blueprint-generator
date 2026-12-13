@@ -124,7 +124,7 @@ class Graph:
         order = []
 
         def process(item):
-            if item in visited or item in self.p.raw or item in FLUIDS:
+            if item in visited or item in FLUIDS or item not in self.p.providers:
                 return
             visited.add(item)
             for recipe in self.p.providers[item]:
@@ -231,6 +231,7 @@ class Graph:
         return divide(t, hi * lanes)
 
     def _groups(self, ports, item, lookup=None):
+        external = lookup is None and item in self.p.raw
         lookup = lookup or self._row
         # Best-fit decreasing exploits small compatible taps without exceeding the tested row capacity.
         if self.cfg.individual and self.cfg.shared and self.cfg.pair and self.p.single_source(item):
@@ -245,7 +246,7 @@ class Graph:
             best = -1
             for i, (total, ts) in enumerate(bins):
                 if total > best and len(ts) < self.cfg.max_taps and total + t.rate <= limit:
-                    if item in self.p.raw or lookup(item, total + t.rate):
+                    if external or lookup(item, total + t.rate):
                         chosen = i
                         best = total
             if chosen is None:
@@ -360,14 +361,19 @@ class Graph:
                 pair_bus(self, item)
             requests = self.pending.pop(item, [])
             providers = p.providers.get(item, ())
-            if len(providers) < 2:
+            if not p.mixed_solid(item):
                 self._supply_rows(item, requests)
                 continue
             from fbg.synthesis.providers import assign
 
             amounts = {r: p.runs[r] * p.output(r, item) for r in providers}
+            if item in p.inputs:
+                amounts[None] = p.inputs[item]
             for recipe, consumers in assign(requests, amounts, self._join_supplies).items():
-                self._supply_rows(item, consumers, recipe)
+                if recipe is None:
+                    self.pending[item].extend(consumers)
+                else:
+                    self._supply_rows(item, consumers, recipe)
         self.cfg = cfg = global_settings
         for item, ports_in in self.pending.items():
             if item not in p.raw:
@@ -413,7 +419,7 @@ class Graph:
                 if target[id(t)] != 1:
                     raise ValueError(f"unconnected or multiply-connected consumer {t}")
         for item, providers in self.p.providers.items():
-            if len(providers) < 2 or item in FLUIDS:
+            if not self.p.mixed_solid(item):
                 continue
             for recipe in providers:
                 work = sum(q for c in self.cells for r, q, _ in c.needs if r == recipe)

@@ -96,9 +96,48 @@ def check_inventory(snapshot):
         if (
             min(port["inserted"], port["waiting"], port["used"], port["stored"], port.get("expired", 0)) < 0
             or arrived[key] != port["inserted"] + port["waiting"] + port.get("expired", 0)
-            or port["inserted"] < port["used"] + port["stored"]
+            or port["inserted"] < port["stored"]
+            or port.get("produced", 0) < 0
+            or port["inserted"] + port.get("produced", 0) < port["used"] + port["stored"]
         ):
             raise ValueError(f"cargo supply mismatch at {key}")
+
+
+def receiving_flows(network, report):
+    """Separate locally made ingredients from cargo injected at a shared consumer."""
+    before = report["cargo"]["initial"]["destinations"]
+    after = report["cargo"]["final"]["destinations"]
+    if before.keys() != after.keys():
+        raise ValueError("cargo destinations changed during sampling")
+    cases = {case["id"]: case for case in report["cases"]}
+    mixes = []
+    for key, end in after.items():
+        surface, item = key.split("/", 1)
+        supply = network["sites"][surface]["production"]["materials"][item]
+        start = before[key]
+        if "produced" not in start and "produced" not in end and not supply.get("internal_supply_s"):
+            continue
+        if "produced" not in start or "produced" not in end:
+            raise ValueError(f"missing local production counts at {key}")
+        observed = {k: end[k] - start[k] for k in ("produced", "used", "inserted")}
+        flow = cases[surface]["flows"].get(item, {})
+        if min(observed.values()) < 0 or any(observed[k] != flow.get(k) for k in ("used", "produced")):
+            raise ValueError(f"inconsistent production counters at {key}")
+        if not supply.get("internal_supply_s"):
+            if end["produced"]:
+                raise ValueError(f"unexpected local production at {key}")
+            continue
+        mixes.append(
+            dict(
+                surface=surface,
+                item=item,
+                local_target_s=sum(supply["internal_supply_s"].values()),
+                import_target_s=supply["rate_s"],
+                **observed,
+                inventory_change=observed["inserted"] + observed["produced"] - observed["used"],
+            )
+        )
+    return mixes
 
 
 def assess(network, report):
@@ -184,7 +223,12 @@ def assess(network, report):
                     rate_s=sum(t["rate"] for t in sinks),
                 )
             )
-    return dict(status="verified" if passed and outputs else "failed", outputs=outputs, deliveries=loads)
+    return dict(
+        status="verified" if passed and outputs else "failed",
+        outputs=outputs,
+        deliveries=loads,
+        mixed_inputs=receiving_flows(network, report),
+    )
 
 
 def verify(

@@ -58,6 +58,21 @@ fbg network examples/network.json -o output/planets-plan
 
 如果两条路线的运力相加仍不够，求解器会报告无解。若要把两地的上游能力也限住，可以在各自站点用 `input_limits_s` 限制原料每秒供应量。
 
+### 一部分自己炼，一部分从外地运
+
+[铁箱工厂](../examples/iron-imports.json)在雷神星每分钟需要交付 900 个铁箱。每个箱子消耗 8 块铁板，折合每秒 120 块。祝融星的铁板便宜，但每分钟最多发 2.4 批，一批 1,000 块，平均只能供 40 块/秒。剩下的 80 块/秒由雷神星的电炉供应。
+
+```shell
+fbg network examples/iron-imports.json --generate --warmup 240 --seconds 250 -o output/iron
+fbg verify output/iron --native --warmup 240 --seconds 250 --out output/iron/native.json
+```
+
+[![雷神星的左上入口向三台电炉供铁矿，左下接收祝融星的铁板。两路铁板在右侧合流后供给铁箱组装机。](figures/iron-imports.png)](figures/iron-imports.txt)
+
+上图中，左下的铁板每 25 秒到货一批。收货缓存把它们送入传送带，靠近合流处的两个运算器按每秒 40 块[控制这条支路](architecture.md#怎样让两种配方按份额合流)。点击图片可打开两地的蓝图书。
+
+在原生地表预热 240 秒后观察 250 秒，`native.json` 的 `linked.mixed_inputs` 记录了三笔铁板收支。接口装入 10,000 块，本地生产 23,203 块，组装机消耗 33,200 块。相差的 3 块留在厂内。铁箱同期完成 4,150 个，实际交付 4,148 个。此处每秒 15 个铁箱是平均交付下限。原料永续接口允许电炉在有空位时继续生产，实际本地产量因此可以超过规划值。
+
 ## 分工是怎么算出来的
 
 [联合规划器](../fbg/planning/network.py)沿用单厂物料守恒式，把物料的标识换成“地表和物料”。每个可选的机器配置只改变本地的收支。运输一件货物，在发货地那一行减一，在收货地对应的一行加一。这种表达参考了 [Metatorio 的多地生产模型](https://github.com/cyx2015s/metatorio-calc/blob/master/docs/universe-factory.md)。
@@ -72,7 +87,7 @@ fbg network examples/network.json -o output/planets-plan
 
 默认目标 `launches` 最小化发射频率，也可选 `inputs`、`machines`、`area` 或 `cost`。后三者在此阶段按名义工时估算，未包含物流设施。求解器先最小化主目标，再固定这个值，比较用料、运输和机时等次要成本。它用分数重建流量，逐地检查收支，并尝试把各地的生产任务单独再算一遍。只有能复现的任务才写入 `jobs/`。`layout_limitations` 会列出阻碍生成的条件。
 
-如果同一固体由两种本地配方供应，站点任务会保留联合规划选择的机器和插件。外购和到货的合计量按分数写入 `input_limits_s`，本地规划器在这个预算内重新分配产量。每道配方的执行速率、外供总量都与联合解一致时，才会进入[支路分配](architecture.md#一种物品由多条路线生产)。同一种固体一部分在本地生产、一部分从外部输入，还需要单独的入口计量结构。
+一种固体由多种配方供应、或同时依赖进口与本地生产时，站点任务会保留联合规划选择的机器和插件。外购和到货的合计量按分数写入 `input_limits_s`，本地规划器在这个预算内重新分配产量。每道配方的执行速率、外供总量都与联合解一致时，才会进入[支路分配](architecture.md#一种物品由多条路线生产)。
 
 科技等级 `levels`、单位造价 `build_prices`、`expected` 和 `byproducts` 在顶层共享。各地可独立指定 `recipes`、`buildings`、`productivity_modules` 和原料价格。需求与运力用每分钟，原料上限用每秒，`travel_s` 用游戏秒，省略时为零。
 

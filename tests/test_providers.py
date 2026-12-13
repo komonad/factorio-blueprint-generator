@@ -13,7 +13,7 @@ from fbg.placement.poles import Grid
 from fbg.planning.network import solve
 from fbg.planning.recipes import PACKS
 from fbg.search import settings
-from fbg.solver.metering import _preferred_lane, clock, install, probes
+from fbg.solver.metering import _gate_contacts, _preferred_lane, clock, install, probes
 from fbg.synthesis.cells import Pin, Port
 from fbg.synthesis.eligibility import limitations
 from fbg.synthesis.graph import Graph, merge
@@ -66,6 +66,45 @@ class ProviderTests(unittest.TestCase):
         cell.needs[0] = (r, rate + 1, machines)
         with self.assertRaisesRegex(ValueError, "incorrect supply"):
             g.audit()
+
+    def test_capped_imports_share_one_demand_with_the_local_recipe(self):
+        example = json.loads(EXAMPLE.with_name("iron-imports.json").read_bytes())
+        local = solve(example)["sites"]["fulgora"]
+        self.assertFalse(local["layout_limitations"])
+        job = Job.from_dict(local["job"])
+        graph = lower(job)
+        self.assertTrue(graph.p.mixed_solid("iron-plate"))
+        self.assertEqual(graph.p.inputs["iron-plate"], 40)
+        self.assertEqual(sum(t.rate for t in graph.external if t.item == "iron-plate"), 40)
+        self.assertEqual(graph.p.summary()["operations"], local["production"]["operations"])
+        self.assertTrue(any(c.details.get("mix") for c in graph.cells))
+        sample = dict(
+            machines=[dict(recipe="iron-plate", crafts=4800)],
+            inputs=[dict(kind="item", a="iron-plate", lanes=[1200, 1200])],
+        )
+        row = supply_mix(sample, graph.p, 60)["iron-plate"]
+        self.assertEqual({k: v["observed_s"] for k, v in row.items()}, {"external": 40, "iron-plate": 80})
+        self.assertTrue(all(v["difference_items"] == 0 for v in row.values()))
+        job.recipes.pop("iron-plate")
+        with self.assertRaisesRegex(ValueError, "feasible"):
+            job.plan()
+
+    def test_site_and_network_agree_on_a_capped_raw_material_with_a_local_recipe(self):
+        options = dict(
+            raw=["iron-plate", "iron-ore"],
+            recipes={"iron-plate": "iron-plate"},
+            per_min={"iron-chest": 900},
+            input_limits_s={"iron-plate": 40},
+            input_prices={"iron-plate": 0.01},
+        )
+        local, _ = Job(surface="fulgora", objective="inputs", planner="auto", **options).plan()
+        joint = solve(dict(sites={"fulgora": options}, routes=[], objective="inputs"))
+        site = joint["sites"]["fulgora"]
+        self.assertFalse(site["layout_limitations"])
+        graph = lower(Job.from_dict(site["job"]))
+        self.assertEqual(graph.p.inputs, {"iron-plate": 40, "iron-ore": F(160, 3)})
+        self.assertEqual(graph.p.inputs, local.inputs)
+        self.assertEqual(graph.p.runs, local.runs)
 
     def test_full_output_also_checks_recipe_shares(self):
         plan, _ = Job.read(EXAMPLE).plan()
@@ -130,6 +169,16 @@ class ProviderTests(unittest.TestCase):
                 self.assertIsNone(_preferred_lane(b, (3, 2), {}))
                 b.belt(8, 2 * y - 2, opposite(turn))
                 self.assertEqual(_preferred_lane(b, (3, 2), {}), lane)
+
+    def test_gate_can_move_across_a_tunnel_but_not_another_transfer(self):
+        b = Board()
+        b.belt(0, 1)
+        b.belt(1, 1)
+        b.tunnel((2, 1), (7, 1))
+        self.assertEqual([p for p, _ in _gate_contacts(b, (7, 1), {})], [(1, 1), (0, 1)])
+        self.assertFalse(list(_gate_contacts(b, (7, 1), {(2, 1): [object()]})))
+        b.belt(2, 0, S)
+        self.assertFalse(list(_gate_contacts(b, (7, 1), {})))
 
     def test_mixed_sink_has_a_straight_after_the_last_side_load(self):
         cell = merge("iron-gear-wheel", [120, 120], final=True)

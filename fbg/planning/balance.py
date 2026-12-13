@@ -155,14 +155,14 @@ def system(plan, *, fixed, oil=None):
 
     selected = {}
     pending = list(reversed(plan.targets))
-    seen = set(plan.raw)
+    seen = plan.raw_terminals()
     while pending:
         item = pending.pop()
         if item in seen:
             continue
         seen.add(item)
         options = supply[item]
-        if not options:
+        if not options and item not in plan.raw:
             raise ValueError(_explain(plan, item))
         if fixed:
             primary = [r for r in options if r.startswith("casting-") or r == item]

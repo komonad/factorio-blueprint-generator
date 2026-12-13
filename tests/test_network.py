@@ -10,7 +10,7 @@ from unittest.mock import patch
 from fbg.cli import main
 from fbg.config import Job
 from fbg.planning.network import payload, solve
-from fbg.validation.transfers import assess, check_inventory, contracts, sample_duration
+from fbg.validation.transfers import assess, check_inventory, contracts, receiving_flows, sample_duration
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -234,6 +234,24 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(s["shipments"][0]["per_min"], 480)
         self.assertIsNone(s["shipments"][0]["per_launch"])
         self.assertIsNone(s["sites"]["space-platform"]["job"])
+
+    def test_receiving_counts_separate_local_production_from_unloaded_cargo(self):
+        plan = solve(example("iron-imports"))
+        self.assertFalse(contracts(plan)[1])
+        key = "fulgora/iron-plate"
+        report = dict(
+            cases=[dict(id="fulgora", flows={"iron-plate": dict(produced=20000, used=29996)})],
+            cargo=dict(
+                initial=dict(destinations={key: dict(produced=8000, used=11500, inserted=4000)}),
+                final=dict(destinations={key: dict(produced=28000, used=41496, inserted=14000)}),
+            ),
+        )
+        (row,) = receiving_flows(plan, report)
+        self.assertEqual((row["local_target_s"], row["import_target_s"]), (80, 40))
+        self.assertEqual((row["produced"], row["used"], row["inventory_change"]), (20000, 29996, 4))
+        report["cargo"]["final"]["destinations"][key]["produced"] += 1
+        with self.assertRaisesRegex(ValueError, "production counters"):
+            receiving_flows(plan, report)
 
     def test_inventory_detects_untracked_creation(self):
         report = dict(

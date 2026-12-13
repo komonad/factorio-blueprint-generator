@@ -105,9 +105,18 @@ class Plan:
     def output(self, r, item):
         return product_amount(self.rules.recipes[r], item, self.factor(r))
 
+    def raw_terminals(self):
+        """External materials without a competing local recipe end the demand trace."""
+        return set(self.raw) - self.alternatives.keys()
+
     def single_source(self, item):
         """Whether a cell can embed the entire local supply without splitting recipe quotas."""
         return item not in self.raw and len(self.providers.get(item, ())) < 2
+
+    def mixed_solid(self, item):
+        return (
+            item not in self.rules.fluids and len(self.providers.get(item, ())) + (item in self.inputs) > 1
+        )
 
     def recipe(self, item):
         routes = self.providers.get(item)

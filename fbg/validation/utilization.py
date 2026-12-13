@@ -61,9 +61,19 @@ def supply_mix(case, plan, seconds):
     """Compare production counters with the assigned shares of mixed solid supplies."""
     rows = {}
     for item, providers in plan.providers.items():
-        if len(providers) < 2 or item in plan.rules.fluids:
+        if not plan.mixed_solid(item):
             continue
         by_recipe = rows[item] = {}
+        if item in plan.inputs:
+            ports = [t for t in case.get("inputs", ()) if t.get("kind") == "item" and t.get("a") == item]
+            if ports and all("lanes" in t for t in ports):
+                count = sum(sum(port["lanes"]) for port in ports)
+                target = plan.inputs[item]
+                by_recipe["external"] = dict(
+                    planned_s=float(target),
+                    observed_s=float(count / seconds),
+                    difference_items=float(count - seconds * target),
+                )
         for r in providers:
             workers = [m for m in case["machines"] if m.get("recipe") == r]
             # Mixed recipe rows have dedicated machines. products_finished includes bonus crafts.
