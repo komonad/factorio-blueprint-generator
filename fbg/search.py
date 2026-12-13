@@ -138,6 +138,9 @@ def settings(job, i, plan=None):
             cfg["feed_mode"] = "counter"
         if crowded and i % 3 == 1:
             cfg["feed_mode"] = "perimeter"
+            # Face contacts, splitter approaches and heat pipes compete for the same cells.
+            if i >= 3:
+                cfg["max_taps"] = 1
         if crowded and i % 3:
             clearance = contacts + (i // 3) % 3
             floor.update(
@@ -152,7 +155,9 @@ def settings(job, i, plan=None):
         )
     if not large and i % 3 == 0 and count <= 12:
         cfg["share_targets"] = True
-        if any(v > plan.rules.belt_rate(k) for k, v in plan.targets.items()):
+        if any(
+            v > plan.rules.belt_rate(k) for k, v in plan.outlets().items() if k not in plan.rules.fluids
+        ):
             cfg.update(supplement=True, hand_use=0.98, towers=8, reserve=0.015, lane=108)
             allocation["margin"] = 0.02
             floor.update(gap=4, trim=3)
@@ -239,8 +244,9 @@ def specimen(name, b, g):
 
     check_edge(b.entities)
     doc = b.blueprint(label(p), desc)
+    rates, counts = p.outlets(), p.outlet_counts()
     targets = [
-        (item, p.targets[item] / ceil(p.targets[item] / p.rules.belt_rate(item)))
+        (item, rates[item] / counts[item])
         for _, item in sorted(b.sinks.items(), key=lambda entry: entry[0][1])
     ]
     md = spec(name, encode(doc), targets, surface=p.surface)

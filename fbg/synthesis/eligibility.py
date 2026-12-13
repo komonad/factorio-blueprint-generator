@@ -11,17 +11,17 @@ def limitations(plan, *, construction=False):
     if construction and not plan.rules.allows("roboport"):
         yield f"roboports cannot be built on {plan.surface}"
     fluids = plan.rules.fluids
-    if liquids := plan.targets.keys() & fluids:
-        yield f"fluid output ports needed for {', '.join(sorted(liquids))}"
+    liquids = plan.outlets().keys() & fluids
     if blocked := plan.startup():
         yield f"startup inventory needed for the first craft: {blocked}"
-    if plan.surplus:
-        yield f"by-product outlets needed for {', '.join(sorted(plan.surplus))}"
+
     dependencies = TopologicalSorter()
     for r in plan.runs:
         rec = plan.rules.recipes[r]
         incoming = plan.ingredients(r).keys()
         machine = plan.rules.machines[plan.building(r)]
+        for item in sorted(liquids & incoming):
+            yield f"shared fluid outlet needs a priority tap for {item} consumed by {r}"
         if "independent_probability" in rec or "shared_probability" in rec:
             yield f"{r} has probabilistic outputs, expected rates only"
         if machine.get("planning_only"):

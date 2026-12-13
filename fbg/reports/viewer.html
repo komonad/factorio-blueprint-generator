@@ -234,15 +234,24 @@ if(perf){
 reading("本体占地率",(100*summary.used/(bodyX*bodyY)).toFixed(1)+"%");
 reading("空地",count(bodyX*bodyY-summary.used)+" 格");
 id("test").textContent=summary.test;
-for(const [r,c,q] of results){
- const btn=document.createElement("button");btn.textContent=display(r)+" "+q+"/s";btn.style.color=c;
- btn.onclick=()=>filter(r,true);id("outputs").appendChild(btn);
+const outputGroups=new Map(),outletAt=new Map();
+for(const [i,out] of results.entries()){
+ const key="outlet/"+i, name=display(out.item);
+ const producers=out.producers.map(p=>at(...p)), port=at(...out.position);
+ const text=name+" · 出口 "+(i+1)+" · "+producers.length+" 台";
+ outputGroups.set(key,{text,entities:new Set([port,...producers])});
+ const info=name+" · 目标 "+Number(out.target.toFixed(3))+"/s · 均值 "+out.rate+"/s · 最低 "+out.minimum+"/s";
+ outletAt.set(port,{key,info});
+ id("recipes").add(new Option(text,key));
+ const btn=document.createElement("button");btn.textContent=name+" "+out.rate+"/s";btn.style.color=out.color;
+ btn.title=info;btn.onclick=()=>filter(key,true);id("outputs").appendChild(btn);
 }
 function filter(r,center){
  id("recipes").value=r;
- id("selected").textContent=r?display(r)+" × "+counts.get(r):"";
+ const group=outputGroups.get(r);
+ id("selected").textContent=group?group.text:r?display(r)+" × "+counts.get(r):"";
  if(center && r){
-  const sel=entities.filter(e=>e[6]===r);if(!sel.length)return;
+  const sel=group?[...group.entities]:entities.filter(e=>e[6]===r);if(!sel.length)return;
   const xs=sel.map(e=>e[0]),ys=sel.map(e=>e[1]);
   fit(Math.min(...xs)-6,Math.min(...ys)-6,Math.max(...xs)+6,Math.max(...ys)+6);
  }else redraw();
@@ -311,7 +320,7 @@ function draw(){
   const [x,y,w,h,d,n,r,color,kind]=e;
   if(x*z+ox<-3*z||x*z+ox>W+3*z||y*z+oy<-3*z||y*z+oy>H+3*z)continue;
   if(n==="beacon"&&!towers||n.includes("pipe")&&n!=="heat-pipe"&&!pipes||n.includes("belt")&&!belts)continue;
-  const matched=sel&&sel===r;
+  const matched=sel&&(outputGroups.get(sel)?.entities.has(e)??sel===r);
   const load=e[10]?.[3],light=linked.includes(e)||hot===e;
   let fill=color,focus=true;
   if(layer==="load"){
@@ -414,7 +423,8 @@ function hit(evt){
   const gate=gates.get(hot);
   info.push(gateLabel(gate)+" · 共 "+count(gate.items)+" 件")
  }
- if(fluidAt.has(hot)&&!ports.has(hot))info.push(display(fluidAt.get(hot)));
+ if(outletAt.has(hot))info.push(outletAt.get(hot).info);
+ else if(fluidAt.has(hot)&&!ports.has(hot))info.push(display(fluidAt.get(hot)));
  if(summary.lightning)info.push("距最近避雷针 "+Math.min(...rods.map(([x,y])=>Math.hypot(a-x,b-y))).toFixed(2)+" 格");
  if(summary.heating?.demand[n]) info.push("需供热 "+summary.heating.demand[n]/1000+" kW");
  if(n==="beacon")info.push("覆盖 "+(towerMap.get(hot)?.length||0)+" 台",dual(hot)?"上下共用":"");
@@ -436,7 +446,7 @@ canvas.addEventListener("wheel",e=>{e.preventDefault();magnify(Math.exp(-e.delta
 canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,ox,oy];canvas.setPointerCapture(e.pointerId)};
 canvas.onpointermove=e=>{if(drag){ox=drag[2]+e.clientX-drag[0];oy=drag[3]+e.clientY-drag[1]}else hit(e);redraw()};
 canvas.onpointerup=e=>{
- if(drag&&Math.abs(e.clientX-drag[0])+Math.abs(e.clientY-drag[1])<5){hit(e);filter(hot?.[6]||"",false)}
+ if(drag&&Math.abs(e.clientX-drag[0])+Math.abs(e.clientY-drag[1])<5){hit(e);filter(outletAt.get(hot)?.key||hot?.[6]||"",false)}
  drag=null
 };
 canvas.onpointercancel=()=>drag=null;

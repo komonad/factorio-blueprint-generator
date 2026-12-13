@@ -14,7 +14,7 @@ from fbg.board import decode
 from fbg.routing.interface import check_edge
 from fbg.runtime import Lab, digest, write_json
 from fbg.validation.simulation import CONTROL, check_environment, spec
-from fbg.validation.throughput import buffer_failures, failures, meter_failures
+from fbg.validation.throughput import buffer_failures, failures, meter_failures, valid_samples
 
 
 def load(folder):
@@ -88,7 +88,7 @@ def evaluate(report, settings, specimen):
             raise ValueError("missing array outlet")
         for row in p["outputs"]:
             data = row["samples"]
-            if len(data) != sample_count or any(type(v) is not int or v < 0 for v in data):
+            if not valid_samples(row["item"], data, sample_count):
                 raise ValueError("incomplete throughput samples")
             item = row["item"]
             target = row["target"]

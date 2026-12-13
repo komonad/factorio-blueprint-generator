@@ -135,6 +135,10 @@ def assign_sinks(g, goals, height):
         starts[z.owner].append((a, z))
 
     def sources(i):
+        for item in g.cells[i].fluids:
+            for c in g.cells:
+                if c.kind != "goal":
+                    yield from (y + c.y for _, y in c.fluids.get(item, ()))
         for a, z in starts[i]:
             if g.cells[a.owner].kind in ("join", "fork"):
                 yield from sources(a.owner)
@@ -188,7 +192,7 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
     length = sum(sizes[c.index][0] + f.gap for c in shelves)
     pitch = max(sizes[c.index][1] for c in shelves) + f.aisle
     rows = max(1, min(len(shelves), f.rows or round(sqrt(length / (f.aspect * pitch)))))
-    raw_fluids = {k for c in g.cells for k in c.fluids if k in g.p.raw}
+    raw_fluids = {k for c in g.cells for k in c.fluids if k in g.p.inputs}
     inlet_height = len(g.external) + 2 * len(raw_fluids) + 1
     height = max(rows * pitch - f.aisle + 2 * f.border, len(goals) * 4 + 4, inlet_height)
     consumers = defaultdict(list)
@@ -319,7 +323,7 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
         goal_y = assign_sinks(g, goals, height)
     for c in goals:
         cy = max(2, min(height - 3, int(goal_y[c.index])))
-        c.x, c.y = width - 5, cy
+        c.x, c.y = width - (1 if c.fluids else 5), cy
         coords[c.index] = (c.x, cy)
     if f.rematch:
         assign(g)
@@ -369,7 +373,7 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
         if dest.kind == "goal" and len(dest.inputs) == 2 and g.cells[source.owner].details.get("mix"):
             dest.details["settle"] = True
     for c in goals:
-        if f.compact_sinks:
+        if f.compact_sinks and not c.fluids:
             fold_sink(c, width)
         append(b, c, c.x, c.y)
     avoid = set(b.reserved)
@@ -441,7 +445,7 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
             fluids[k].extend((x + c.x, y + c.y) for x, y in ps)
     from fbg.routing.interface import bank_positions
 
-    raw_pipes = {k: pts for k, pts in fluids.items() if k in g.p.raw}
+    raw_pipes = {k: pts for k, pts in fluids.items() if k in g.p.inputs}
     items = [(t.item, real(g, t).at()) for t in g.external]
     from fbg.routing.manifold import fits, ordered
     from fbg.routing.manifold import place as source_network

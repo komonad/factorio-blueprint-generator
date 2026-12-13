@@ -15,7 +15,7 @@ from fbg.synthesis.cells import (
 
 
 def shape(g, item, rate):
-    if item in g.p.targets:
+    if item in g.p.outlets():
         return
     p = g.p
     r = p.recipe(item)

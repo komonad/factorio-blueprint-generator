@@ -59,6 +59,12 @@ def dimensions(name, d):
     return (SIZE.get(name, 1),) * 2
 
 
+def is_outlet(e):
+    if e["name"] == FLUID:
+        return e.get("infinity_settings", {}).get("mode") == "at-most"
+    return e["name"] == LOAD and e.get("type") == "input"
+
+
 def tiles(e):
     w, h = dimensions(e["name"], e.get("direction", N))
     x = e["position"]["x"] - w / 2
@@ -317,14 +323,19 @@ class Board:
                     self.pipe(*p, material)
         self.pipe(*pts[-1], material)
 
-    def fluid(self, x, y, material):
+    def fluid(self, x, y, material, *, outlet=False):
         self.net[x, y] = material
+        if outlet:
+            self.sinks[x, y] = material
         return self.add(
             FLUID,
             x,
             y,
             infinity_settings=dict(
-                name=material, percentage=1, temperature=RULES["fluids"].get(material, 25), mode="at-least"
+                name=material,
+                percentage=0 if outlet else 1,
+                temperature=RULES["fluids"].get(material, 25),
+                mode="at-most" if outlet else "at-least",
             ),
         )
 
@@ -366,7 +377,10 @@ class Board:
 
     def blueprint(self, label, description=""):
         icons = [
-            {"index": i + 1, "signal": {"type": "item", "name": item}}
+            {
+                "index": i + 1,
+                "signal": {"type": "fluid" if item in RULES["fluids"] else "item", "name": item},
+            }
             for i, item in enumerate(list(dict.fromkeys(self.sinks.values()))[:4])
         ]
         return {

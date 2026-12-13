@@ -87,6 +87,49 @@ class OutletTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_window(total, cfg, [("a", 240)], 10, 4)
 
+    def test_fluid_streams_keep_fractions_and_orbit_across_chunks(self):
+        spec = dict(
+            entities=4,
+            modules=1,
+            sinks=[dict(name="water", rate=240)],
+            surface="space-platform",
+            native=True,
+            orbit="gleba",
+            properties={"gravity": 0},
+        )
+        cfg = dict(rows=1, cols=1, strict=True)
+        outlet = dict(item="water", target=240, samples=[240 - 1e-8, 271.5])
+        env = dict(kind="platform", orbit="gleba")
+        plot = dict(
+            x=0,
+            y=0,
+            entities=4,
+            modules=1,
+            properties=spec["properties"],
+            environment=env,
+            outputs=[outlet],
+            errors=[],
+        )
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "samples"
+
+            def read():
+                path.write_text(json.dumps(dict(second=32, plots=[plot], version={"base": "1"})) + "\n")
+                return read_chunks(path, spec, cfg, 30, 32)
+
+            data, end, _ = read()
+            q = window(data, 30, 30, end, strict=True)
+            self.assertTrue(q["passed"])
+            self.assertEqual(q["items"]["water"]["maximum"], 271.5)
+            verify_window(q, cfg, [("water", 240)], 30, 2)
+            env["orbit"] = "nauvis"
+            with self.assertRaisesRegex(ValueError, "native surface"):
+                read()
+            env["orbit"] = "gleba"
+            outlet["samples"] = [240, float("nan")]
+            with self.assertRaisesRegex(ValueError, "invalid outlet"):
+                read()
+
     def test_outlet_samples_cannot_be_reused(self):
         spec = dict(entities=5, modules=1, sinks=[dict(name="a", rate=240)])
         cfg = dict(cols=1, rows=1, check=60, rounds=1, consecutive_s=4)

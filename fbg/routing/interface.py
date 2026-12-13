@@ -3,7 +3,7 @@
 from collections import defaultdict
 from statistics import median
 
-from fbg.board import FLUID, LOAD, tiles
+from fbg.board import FLUID, LOAD, is_outlet, tiles
 
 
 def bank_positions(items, fluids, height, *, spread=1.0, penalties=None):
@@ -79,11 +79,11 @@ def check_edge(entities):
 
     left, _, stop, _ = footprint(pt for e in entities for pt in tiles(e))
     right = stop - 1
-    has_sinks = any(e["name"] == LOAD and e.get("type") == "input" for e in entities)
+    has_sinks = any(is_outlet(e) for e in entities)
     for e in entities:
         xs = {x for x, y in tiles(e)}
-        output = e["name"] == LOAD and e.get("type") == "input"
-        source = e["name"] == FLUID or (e["name"] == LOAD and e.get("type") == "output")
+        output = is_outlet(e)
+        source = (e["name"] == FLUID and not output) or (e["name"] == LOAD and e.get("type") == "output")
         if (left in xs) != source:
             raise ValueError(f"invalid inlet edge: {e['name']} at {e['position']}")
         if has_sinks and (right in xs) != output:

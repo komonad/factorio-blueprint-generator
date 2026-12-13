@@ -27,12 +27,14 @@ local function placed(surface,name,pos)
 end
 
 local array_surface
+local isolated={}
 local function prepare_surface(i,size,spec)
   if spec and (spec.native or spec.heating or spec.lightning) then
     if spec.surface=="space-platform" then
       local platform=assert(force.create_space_platform{
-        planet="nauvis",starter_pack="space-platform-starter-pack"})
+        planet=spec.orbit or "nauvis",starter_pack="space-platform-starter-pack"})
       assert(platform.apply_starter_pack(true))
+      if spec.clear_asteroids then isolated[platform.surface.index]={removed=0} end
       return platform.surface
     end
     local surface=game.planets[spec.surface].create_surface()
@@ -90,7 +92,7 @@ end
 
 local function environment(surface)
   if surface.platform then
-    return {kind="platform",orbit=surface.platform.space_location.name}
+    return {kind="platform",orbit=surface.platform.space_location.name,clearance=isolated[surface.index]}
   elseif surface.planet then
     return {kind="planet",name=surface.planet.name,no_enemies=surface.no_enemies_mode}
   end
@@ -183,7 +185,7 @@ local function commission(i,spec)
         local half=e.prototype.tile_width/2
         if e.direction==4 or e.direction==12 then half=e.prototype.tile_height/2 end
         local x=e.position.x-c.dx
-        if x+half>spec.left+spec.width-1 and
+        if x+half>spec.left+spec.width-1 and e.name~="ee-infinity-pipe" and
             (e.name~="ee-infinity-loader" or e.loader_type~="input") then
           fail(c,"obstructed outlet "..detail(c,e))
         end
@@ -225,8 +227,14 @@ local function commission(i,spec)
         end
       elseif e.name=="ee-infinity-pipe" then
         local filter=e.get_infinity_pipe_filter()
-        if not filter or e.position.x~=left then fail(c,"fluid source "..detail(c,e)) end
-        c.sources[#c.sources+1]={position=coord(c,e),kind="fluid",filter=filter}
+        if filter and filter.mode=="at-most" then
+          if e.position.x~=right or filter.percentage~=0 then fail(c,"fluid outlet "..detail(c,e)) end
+          c.sinks[#c.sinks+1]={e=e,fluid=filter.name,total=0,lanes={},lane_short={},second=0,series={},
+            inventory={},previous=0,misses=0,peak=0}
+        else
+          if not filter or e.position.x~=left then fail(c,"fluid source "..detail(c,e)) end
+          c.sources[#c.sources+1]={position=coord(c,e),kind="fluid",filter=filter}
+        end
       elseif e.name:sub(1,3)=="ee-" and e.name~="ee-infinity-accumulator-primary-output" then
         fail(c,"unknown boundary "..e.name)
       end
@@ -239,7 +247,18 @@ local function commission(i,spec)
   for k,t in ipairs(c.sinks) do
     t.name=spec.sinks[k].name
     t.target=spec.sinks[k].rate
-    if t.lines[1].line_length~=1 then fail(c,"meter not straight") end
+    if t.fluid then
+      assert(t.name==t.fluid and spec.sinks[k].fluid_products,"unexpected fluid outlet")
+      t.producers={}
+      for _,ref in ipairs(c.machines) do
+        local recipe=ref.e.get_recipe()
+        local product=recipe and spec.sinks[k].fluid_products[recipe.name]
+        if product then
+          t.producers[#t.producers+1]={ref=ref,product=product,recipe=recipe}
+        end
+      end
+      if #t.producers==0 then fail(c,"missing fluid producer "..t.name) end
+    elseif t.lines[1].line_length~=1 then fail(c,"meter not straight") end
   end
   c.regulators={}
   for _,m in ipairs(spec.regulators or {}) do
@@ -322,6 +341,42 @@ local function counters(c)
   return flows
 end
 
+-- With a fixed productivity bonus, the two partial bars determine how many
+-- ordinary and bonus crafts are included in products_finished.
+local function ordinary_crafts(c,e,recipe,limit)
+  local finished=e.products_finished
+  local ratio=math.min(limit,e.productivity_bonus+recipe.productivity_bonus)
+  local base=(finished+e.bonus_progress-ratio*e.crafting_progress)/(1+ratio)
+  local ordinary=math.floor(base+0.5)
+  if math.abs(base-ordinary)>0.25 or ordinary<0 or ordinary>finished then
+    fail(c,"ambiguous productivity counter for "..detail(c,e))
+  end
+  return ordinary
+end
+
+-- Whole-surface counters omit returned materials such as barrels. Time the
+-- factory between snapshots so reading each producer adds no probe cost to a tick.
+local function production(c)
+  local totals=counters(c)
+  if not c.spec.hidden_products or not next(c.spec.hidden_products) then return totals end
+  for _,plot in ipairs(contexts) do
+    if plot.surface==c.surface then
+      for _,ref in ipairs(plot.machines) do
+        local recipe=ref.e.get_recipe()
+        local hidden=recipe and plot.spec.hidden_products[recipe.name]
+        if hidden then
+          local limit=plot.spec.catalyst_limits[recipe.name]
+          local n=limit and ordinary_crafts(plot,ref.e,recipe,limit) or ref.e.products_finished
+          for name,quantity in pairs(hidden) do
+            if totals[name] then totals[name].produced=totals[name].produced+n*quantity end
+          end
+        end
+      end
+    end
+  end
+  return totals
+end
+
 local function inspect(c,at_start)
   if at_start then
     c.initial_flow=counters(c)
@@ -361,6 +416,11 @@ local function inspect(c,at_start)
       ref.quantities={}
       ref.input=e.get_inventory(defines.inventory.crafter_input)
       local fixed=e.get_recipe()
+      ref.catalyst_limit=fixed and c.spec.catalyst_limits and c.spec.catalyst_limits[fixed.name]
+      if ref.catalyst_limit then
+        if ref.set_recipe then fail(c,"changed recipe with catalyst counters") end
+        ref.base_start=ordinary_crafts(c,e,fixed,ref.catalyst_limit)
+      end
       if not ref.set_recipe and fixed and ref.input then
         for _,ingredient in pairs(fixed.ingredients) do
           if ingredient.type=="item" then
@@ -383,6 +443,7 @@ local function inspect(c,at_start)
         if e.products_finished>ref.start and not recipe_name then fail(c,"missing furnace recipe "..detail(c,e)) end
         if ref.changes>0 then fail(c,"multiple furnace recipes "..detail(c,e)) end
       end
+      local ordinary=ref.catalyst_limit and ordinary_crafts(c,e,recipe,ref.catalyst_limit)
       local bins=e.get_inventory(defines.inventory.crafter_input)
       local seg={}
       for j=1,e.fluids_count do seg[j]=e.has_fluid_segment(j) and e.get_fluid_segment_id(j) or 0 end
@@ -400,14 +461,23 @@ local function inspect(c,at_start)
         consumption_bonus=e.consumption_bonus,
         status=statuses[e.status],beacons=#towers,towers=towers,speed=e.crafting_speed,prod=e.productivity_bonus,
         crafts=e.products_finished-(ref.start or 0),lifetime=e.products_finished,fluids=e.get_fluid_contents(),
+        ordinary_lifetime=ordinary,ordinary_crafts=ordinary and ordinary-ref.base_start,
         states=ref.states,lacking=ref.lacking,run_ticks=ref.run_ticks,completions=ref.completions,
         set_recipe=ref.set_recipe,changes=ref.changes,
         inputs=bins and bins.get_contents(),segments=seg}
     end
   end
   for _,t in ipairs(c.sinks) do
-    local produced=c.stats.get_input_count{name=t.name,quality="normal"}
-    if at_start then t.initial=produced else t.produced=produced-t.initial end
+    local produced=t.fluid and c.fluid_stats.get_input_count(t.name) or
+      c.stats.get_input_count{name=t.name,quality="normal"}
+    if at_start then
+      t.initial=produced
+    elseif t.fluid then
+      t.reported=produced-t.initial
+      t.produced=t.made-t.initial_made
+    else
+      t.produced=produced-t.initial
+    end
   end
   return machines
 end
@@ -566,40 +636,94 @@ end
 
 -- A side load at the last tile can spend less than four ticks on the line.
 -- Transport IDs distinguish consecutive stacks when the loader drains every tick.
-local function measure(c,elapsed)
-  local seconds=elapsed/60
-  for _,t in ipairs(c.sinks) do
-    local current={}
-    local n=0
-    for lane,l in ipairs(t.lines) do
-      for _,item in ipairs(l.get_detailed_contents()) do
-        local id=item.unique_id
-        if current[id] then fail(c,"duplicate transport id") end
-        current[id]=true
-        if item.stack.name~=t.name or item.stack.quality.name~="normal" then
-          fail(c,"mixed output "..t.name.." got "..item.stack.name)
-        end
-        if not t.last[id] then
-          n=n+item.stack.count
-          t.lane_now[lane]=t.lane_now[lane]+item.stack.count
+local function count_belt(c,t)
+  local current={}
+  local n=0
+  for lane,l in ipairs(t.lines) do
+    for _,item in ipairs(l.get_detailed_contents()) do
+      local id=item.unique_id
+      if current[id] then fail(c,"duplicate transport id") end
+      current[id]=true
+      if item.stack.name~=t.name or item.stack.quality.name~="normal" then
+        fail(c,"mixed output "..t.name.." got "..item.stack.name)
+      end
+      if not t.last[id] then
+        n=n+item.stack.count
+        t.lane_now[lane]=t.lane_now[lane]+item.stack.count
+      end
+    end
+  end
+  t.last=current
+  return n
+end
+
+-- A terminal fluid has one drain, no other consumers and one pipe segment.
+-- Count local craft completions so replicas on the same surface stay independent.
+local function count_fluid(c,t,elapsed)
+  local segment=t.e.get_fluid_segment_fluid(1)
+  local drain_id=t.e.get_fluid_segment_id(1)
+  if segment and segment.name~=t.name then fail(c,"mixed fluid at "..t.name) end
+  local stored=segment and segment.amount or 0
+  local made=0
+  for _,producer in ipairs(t.producers) do
+    local ref,p=producer.ref,producer.product
+    local e=ref.e
+    local finished=e.products_finished
+    made=made+finished*p.amount
+    if p.exempt>0 then
+      local ordinary=ordinary_crafts(c,e,producer.recipe,p.limit)
+      made=made-(finished-ordinary)*p.exempt
+    end
+    -- A flow-through box already contributes its share to the pipe segment.
+    for i=1,e.fluids_count do
+      local box=e.get_fluid(i)
+      if box and box.name==t.name then
+        if not e.has_fluid_segment(i) then
+          stored=stored+box.amount
+        elseif e.get_fluid_segment_id(i)~=drain_id then
+          fail(c,"disconnected fluid output at "..detail(c,e))
         end
       end
     end
-    t.last=current
-    t.second=t.second+n
+  end
+  local delivered=made-stored
+  local n=delivered-t.previous
+  t.previous=delivered
+  t.made=made
+  if elapsed==cfg.warmup*60 then
+    t.inventory.start=stored
+    t.initial_made=made
+  end
+  t.inventory["end"]=stored
+  if elapsed==0 then return 0 end
+  if n < -0.000001 then fail(c,"negative fluid delivery for "..t.name) end
+  if cfg.stall and elapsed>cfg.stall[1]*60 and elapsed<=cfg.stall[2]*60 and n>0.00001 then
+    fail(c,"delivery through closed fluid outlet for "..t.name)
+  end
+  return math.max(0,n)
+end
+
+local function measure(c,elapsed)
+  local seconds=elapsed/60
+  for _,t in ipairs(c.sinks) do
+    if t.fluid then
+      if elapsed%60==0 then t.second=count_fluid(c,t,elapsed) end
+    else
+      t.second=t.second+count_belt(c,t)
+    end
     if elapsed%60==0 then
       t.series[#t.series+1]=t.second
       if seconds>cfg.warmup then
         t.total=t.total+t.second
-        if t.second<t.target then t.misses=t.misses+1 end
-        for lane=1,2 do
+        if t.second+(t.fluid and 0.000001 or 0)<t.target then t.misses=t.misses+1 end
+        for lane=1,#t.lanes do
           t.lanes[lane]=t.lanes[lane]+t.lane_now[lane]
           if t.lane_now[lane]<t.target/2 then t.lane_short[lane]=t.lane_short[lane]+1 end
         end
       end
       t.peak=math.max(t.peak,t.second)
       t.second=0
-      t.lane_now[1],t.lane_now[2]=0,0
+      if t.lane_now then t.lane_now[1],t.lane_now[2]=0,0 end
     end
   end
 end
@@ -642,6 +766,11 @@ local function finish(c)
             or placed(c.surface,"pipe-to-ground",p)
     if e and e.has_fluid_segment(1) then
       local id=tostring(e.get_fluid_segment_id(1))
+      for _,sink in ipairs(c.sinks) do
+        if sink.fluid==t[3] and tostring(sink.e.get_fluid_segment_id(1))~=id then
+          fail(c,"disconnected outlet for "..sink.name)
+        end
+      end
       if networks[id] and networks[id]~=t[3] then
         fail(c,"fluid contact "..networks[id].." and "..t[3])
       end
@@ -695,7 +824,7 @@ local function finish(c)
   for _,t in ipairs(c.sinks) do
     results[#results+1]={name=t.name,position=coord(c,t.e),target=t.target,series=t.series,
       total=t.total,rate=t.total/cfg.seconds,produced=t.produced,misses=t.misses,peak=t.peak,
-      lanes=t.lanes,lane_short=t.lane_short}
+      lanes=t.lanes,lane_short=t.lane_short,inventory=t.inventory,reported=t.reported}
   end
   local flows=counters(c)
   for name,count in pairs(flows) do
@@ -736,7 +865,7 @@ local function array_tick(tick)
       for _,sink in ipairs(c.sinks) do sink.series[#sink.series]=nil end
     end
     if elapsed==0 and contexts[1] then
-      contexts[1].baseline=counters(contexts[1])
+      contexts[1].baseline=production(contexts[1])
       if a.diagnose then
         for _,c in ipairs(contexts) do inspect(c,true) end
       end
@@ -773,7 +902,7 @@ local function array_tick(tick)
     end
     if contexts[1] then
       local c=contexts[1]
-      local flow=counters(c)
+      local flow=production(c)
       for _,s in ipairs(c.sinks) do
         out.flows[s.name]=(flow[s.name].produced-c.baseline[s.name].produced)*60/elapsed
       end
@@ -787,8 +916,9 @@ script.on_event(defines.events.on_entity_died,function(event)
   if entity.force==force then
     local pos=entity.position
     local cause=event.cause and event.cause.valid and event.cause.name or "world"
-    error(string.format("lost %s on %s at (%g, %g), tick %d, cause %s",entity.name,
-          entity.surface.name,pos.x,pos.y,event.tick,cause))
+    local site=entity.surface.platform and entity.surface.platform.space_location.name.." orbit" or entity.surface.name
+    error(string.format("FBG_INTERRUPTED: lost %s on %s at (%g, %g), tick %d, cause %s",entity.name,
+          site,pos.x,pos.y,event.tick,cause))
   end
 end)
 
@@ -820,6 +950,13 @@ script.on_event(defines.events.on_tick,function(event)
       if transfer then transfer.connect(contexts,cfg.shipments) end
     end
   end
+  if event.tick%60==0 then
+    for index,log in pairs(isolated) do
+      for _,body in ipairs(game.surfaces[index].find_entities_filtered{type="asteroid"}) do
+        if body.valid and body.destroy() then log.removed=log.removed+1 end
+      end
+    end
+  end
   if cfg.array then array_tick(event.tick) return end
   if transfer then
     transfer.tick(event.tick)
@@ -828,12 +965,12 @@ script.on_event(defines.events.on_tick,function(event)
   if cfg.timing then
     -- Keep probes out of the timed ticks. Both counter snapshots bracket the window.
     if event.tick==60*cfg.warmup then
-      for _,c in ipairs(contexts) do c.baseline=counters(c) end
+      for _,c in ipairs(contexts) do c.baseline=production(c) end
     elseif event.tick==60*(cfg.warmup+cfg.seconds)+1 then
       local rates,errors={},{}
       for index,c in ipairs(contexts) do
         errors[index]=c.errors
-        local flow=counters(c)
+        local flow=production(c)
         rates[index]={}
         for _,t in ipairs(c.sinks) do
           rates[index][t.name]=(flow[t.name].produced-c.baseline[t.name].produced)*60/(60*cfg.seconds+1)

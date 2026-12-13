@@ -226,6 +226,22 @@ class Plan:
             if not self.ingredients(r).keys() <= have
         }
 
+    def outlets(self):
+        """Every net co-product must leave the factory to sustain the planned rates."""
+        if not self.surplus:
+            return self.targets
+        result = self.targets.copy()
+        for item, amount in self.surplus.items():
+            result[item] = result.get(item, 0) + amount
+        return result
+
+    def outlet_counts(self):
+        """One drain per terminal fluid network and one loader per belt of solids."""
+        return {
+            k: 1 if k in self.rules.fluids else math.ceil(q / self.rules.belt_rate(k))
+            for k, q in self.outlets().items()
+        }
+
     def belt_needs(self):
         return {
             k: math.ceil(q / self.rules.belt_rate(k))

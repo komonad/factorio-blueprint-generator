@@ -37,14 +37,13 @@ def capacity_bound(plan, grid, connected):
         value, count = min(choices)
         by_recipe[name] = dict(area=float(value), beacons=count)
         production += value
-    # Source and sink columns remain exclusive. A full destination has at
-    # least one belt tile to its left, even with opposing lane entrances.
+    # Only solid outlets require a belt tile before the exclusive interface column.
     sources = sum(plan.belt_needs().values()) + sum(
         k in rules.fluids and v > 0 for k, v in plan.inputs.items()
     )
-    sinks = sum(ceil(v / rules.belt_rate(k)) for k, v in plan.targets.items())
-    low = max(sources, sinks, 1)
-    core = ceil(production) + grid.size**2 + sinks
+    sinks = plan.outlet_counts()
+    low = max(sources, sum(sinks.values()), 1)
+    core = ceil(production) + grid.size**2 + sum(n for k, n in sinks.items() if k not in rules.fluids)
     best = None
     for height in range(low, max(low, core) + 1):
         if best is not None and height >= best:

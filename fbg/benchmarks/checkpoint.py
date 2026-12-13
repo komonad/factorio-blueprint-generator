@@ -163,7 +163,7 @@ def run(stage_info, *, seconds=120, profile=None):
         return log
     (md,) = cfg["cases"]
     streams, stop, version = read_chunks(evidence, md, cfg["array"], warmup, warmup + seconds)
-    quality = window(streams, warmup, warmup, stop)
+    quality = window(streams, warmup, warmup, stop, strict=cfg["array"].get("strict", False))
     proof = json.loads((lab.root / "snapshot.json").read_text(encoding="utf8"))
     proof.update(version=version, validation=quality)
     write_json(lab.root / "production.json", proof)

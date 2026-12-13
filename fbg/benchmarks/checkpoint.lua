@@ -11,9 +11,18 @@ local function save_meters(tick)
   storage.meters={}
   storage.stage=tick
   for i,c in ipairs(contexts) do
-    local m={x=c.dx,y=c.dy,errors=c.errors,revived=c.revived,modules=c.modules,sinks={}}
+    local m={x=c.dx,y=c.dy,errors=c.errors,revived=c.revived,modules=c.modules,sinks={},
+             environment=c.environment,properties=c.properties}
     for _,s in ipairs(c.sinks) do
-      m.sinks[#m.sinks+1]={name=s.name,target=s.target,belt=s.belt}
+      local port={name=s.name,target=s.target,belt=s.belt}
+      if s.fluid then
+        port.drain=s.e
+        port.producers={}
+        for _,producer in ipairs(s.producers) do
+          port.producers[#port.producers+1]={e=producer.ref.e,product=producer.product}
+        end
+      end
+      m.sinks[#m.sinks+1]=port
     end
     storage.meters[i]=m
   end
@@ -24,13 +33,26 @@ end
 local function restore_meters(tick)
   assert(#storage.meters==cfg.array.cols*cfg.array.rows)
   for i,m in ipairs(storage.meters) do
-    local c={dx=m.x,dy=m.y,errors=m.errors,seen={},revived=m.revived,modules=m.modules,sinks={}}
+    local c={dx=m.x,dy=m.y,errors=m.errors,seen={},revived=m.revived,modules=m.modules,sinks={},
+             environment=m.environment,properties=m.properties}
     for _,s in ipairs(m.sinks) do
-      local belt=s.belt
-      assert(belt.valid)
-      c.sinks[#c.sinks+1]={name=s.name,target=s.target,
-        lines={belt.get_transport_line(1),belt.get_transport_line(2)},
-        last={},total=0,lanes={0,0},lane_short={0,0},lane_now={0,0},second=0,series={},misses=0,peak=0}
+      local port={name=s.name,target=s.target,total=0,second=0,series={},misses=0,peak=0}
+      if s.drain then
+        assert(s.drain.valid)
+        port.e,port.fluid,port.previous=s.drain,s.name,0
+        port.inventory,port.lanes,port.lane_short,port.producers={},{},{},{}
+        for _,producer in ipairs(s.producers) do
+          assert(producer.e.valid)
+          port.producers[#port.producers+1]={
+            ref={e=producer.e},recipe=producer.e.get_recipe(),product=producer.product}
+        end
+      else
+        local belt=s.belt
+        assert(belt.valid)
+        port.lines={belt.get_transport_line(1),belt.get_transport_line(2)}
+        port.last,port.lanes,port.lane_short,port.lane_now={},{0,0},{0,0},{0,0}
+      end
+      c.sinks[#c.sinks+1]=port
     end
     contexts[i]=c
   end

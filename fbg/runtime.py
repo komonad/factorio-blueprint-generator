@@ -101,6 +101,9 @@ class Lab:
             )
         text = log.read_text(encoding="utf-8", errors="replace")
         if run.returncode:
+            if "FBG_INTERRUPTED: " in text:
+                reason = text.split("FBG_INTERRUPTED: ", 1)[1].splitlines()[0]
+                raise RuntimeError(f"environment interrupted the measurement: {reason} (log {log})")
             raise RuntimeError(f"{phase} failed ({run.returncode})\n{text[-2600:]}")
         return text
 

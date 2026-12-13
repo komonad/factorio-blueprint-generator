@@ -49,9 +49,12 @@ class Demand:
 def release_quantum(g, cell, recipe):
     """Return the base crafts represented by one stack at a strict partial outlet."""
     item = cell.details.get("item")
-    if not getattr(g, "strict", False) or item not in g.p.targets:
+    if not getattr(g, "strict", False) or item in g.p.rules.fluids:
         return 0.0
-    if item not in g.p.rules.recipes[recipe]["outputs"] or g.p.targets[item] >= g.p.rules.belt_rate(item):
+    target = g.p.outlets().get(item)
+    if target is None:
+        return 0.0
+    if item not in g.p.rules.recipes[recipe]["outputs"] or target >= g.p.rules.belt_rate(item):
         return 0.0
     stack = min(g.p.rules.max_stack, g.p.rules.data["stack_sizes"].get(item, g.p.rules.max_stack))
     return float(stack / g.p.output(recipe, item))

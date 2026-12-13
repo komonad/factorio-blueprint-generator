@@ -3,7 +3,7 @@
 import csv
 from collections import Counter
 
-from fbg.planning.model import REC, crafts, yield_factor
+from fbg.planning.model import FLUIDS, REC, crafts, yield_factor
 
 
 def utilization(m, levels, seconds):
@@ -39,8 +39,62 @@ def utilization(m, levels, seconds):
     return load
 
 
+def unreported(machines, item, *, consumed=False, lifetime=False):
+    """Completed transfers excluded from the game's item and fluid statistics."""
+    field = "input_ignored_by_stats" if consumed else "ignored_by_stats"
+    total = 0
+    for m in machines:
+        rec = REC.get(m.get("recipe"), {})
+        hidden = rec.get(field, {}).get(item, 0)
+        if not hidden:
+            continue
+        finished = m["lifetime" if lifetime else "crafts"]
+        ordinary = (
+            m.get("ordinary_lifetime" if lifetime else "ordinary_crafts") if rec["prod"] else finished
+        )
+        if m.get("set_recipe") or type(ordinary) is not int or not 0 <= ordinary <= finished:
+            raise ValueError(f"ordinary craft counts needed for {m['recipe']} / {item}")
+        total += hidden * ordinary
+    return total
+
+
+def flow_adjustments(case):
+    """Amounts omitted from production statistics, keyed by material and counter."""
+    adjustments = {}
+    machines = case["machines"]
+    for consumed, key, field in (
+        (False, "ignored_by_stats", "produced"),
+        (True, "input_ignored_by_stats", "used"),
+    ):
+        items = {k for m in machines for k in REC.get(m.get("recipe"), {}).get(key, {})}
+        for item in sorted(items & case["flows"].keys()):
+            adjustments.setdefault(item, {})[field] = unreported(machines, item, consumed=consumed)
+    return adjustments
+
+
+def physical_flows(case):
+    """Include returned catalysts and packaging in the sampled material balance."""
+    flows = {k: flow.copy() for k, flow in case["flows"].items()}
+    for item, amounts in flow_adjustments(case).items():
+        for key, amount in amounts.items():
+            flows[item][key] += amount
+    return flows
+
+
+def record_hidden_outputs(case):
+    corrections = case["flow_adjustments"] = flow_adjustments(case)
+    for out in case["outputs"]:
+        item = out["name"]
+        if item not in FLUIDS and (extra := corrections.get(item, {}).get("produced")):
+            out["produced"] = out.setdefault("reported", out["produced"]) + extra
+
+
 def reconcile(case, levels, seconds):
+    if "flow_adjustments" in case and case["flow_adjustments"] != flow_adjustments(case):
+        raise ValueError("production adjustments disagree with completed crafts")
     totals = Counter()
+    liquids = {o["name"] for o in case.get("outputs", ())} & FLUIDS
+    delivered = Counter()
     for m in case["machines"]:
         m["utilization"] = utilization(m, levels, seconds)
         if m["utilization"] is None:
@@ -50,6 +104,26 @@ def reconcile(case, levels, seconds):
             for name, q in REC[recipe]["outputs"].items():
                 invisible = REC[recipe].get("ignored_by_stats", {}).get(name, 0)
                 totals[name] += n * (q - invisible)
+                if name in liquids:
+                    exempt = REC[recipe].get("ignored_by_productivity", {}).get(name, 0)
+                    base = m.get("ordinary_crafts") if exempt else n
+                    if type(base) is not int or not 0 <= base <= n:
+                        raise ValueError(f"missing ordinary crafting count for {recipe}")
+                    delivered[name] += n * q - (n - base) * exempt
+    for out in case.get("outputs", ()):
+        name = out["name"]
+        if name in liquids:
+            flow = case["flows"][name]
+            if (
+                flow["used"]
+                or flow["produced"] != out.get("reported")
+                or delivered[name] != out["produced"]
+            ):
+                raise ValueError(f"fluid counters disagree with outlet for {name}")
+        elif "reported" in out:
+            raw = case["flows"][name]["produced"]
+            if out["reported"] != raw or out["produced"] != raw + unreported(case["machines"], name):
+                raise ValueError(f"item counters disagree with outlet for {name}")
     return {
         name: float(q - case["flows"][name]["produced"])
         for name, q in totals.items()

@@ -1,0 +1,9 @@
+{
+  "surface": "space-platform",
+  "per_min": {"thruster-fuel": 36000, "thruster-oxidizer": 36000},
+  "raw": ["ice", "carbon", "iron-ore"],
+  "strict": true,
+  "copies": 4,
+  "warmup": 90,
+  "seconds": 60
+}

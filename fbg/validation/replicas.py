@@ -13,7 +13,7 @@ from fbg.solver.diagnose import plots
 def summary(validation):
     """Keep single-layout outlet rates distinct from replica minima."""
     ranges = ", ".join(
-        f"{k} {v}..{validation['maximum'][k]}/s" for k, v in sorted(validation["minimum"].items())
+        f"{k} {v:.6g}..{validation['maximum'][k]:.6g}/s" for k, v in sorted(validation["minimum"].items())
     )
     buffers = ""
     if n := validation.get("guarded_consumers"):

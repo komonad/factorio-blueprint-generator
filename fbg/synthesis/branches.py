@@ -16,7 +16,7 @@ def distribute(g, c, taps, allow_extra=False):
     recipe, total, machines = c.needs[0]
     port = c.outputs[0]
     item = port.item
-    if port.pin.d != E or item in g.p.targets or len(taps) > 6:
+    if port.pin.d != E or item in g.p.outlets() or len(taps) > 6:
         return
     b = c.board
     y = port.pin.y
@@ -135,7 +135,7 @@ def independent(g, c, taps):
     if c.kind != "row" or len(c.outputs) != 1 or len(c.needs) != 1 or c.board.wires:
         return
     item = c.outputs[0].item
-    if item in g.p.targets:
+    if item in g.p.outlets():
         return
     cells = [g._row(item, t.rate) for t in taps]
     if not all(cells) or any(t.full for r in cells for t in r.inputs):

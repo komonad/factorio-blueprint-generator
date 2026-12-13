@@ -21,7 +21,7 @@ def prepare(g):
         if (
             c.index in editable
             and c.kind == "row"
-            and c.details.get("item") in g.p.targets
+            and c.details.get("item") in g.p.outlets()
             and not c.details.get("buffer")
             and c.details.get("count", 0) > 1
         ):

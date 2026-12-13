@@ -1,14 +1,51 @@
-"""Commission exact exchange strings and meter the final belts in the headless game."""
+"""Commission exact exchange strings and meter product deliveries in the headless game."""
 
 import hashlib
 from pathlib import Path
 
-from fbg.board import Board, check_quality, decode, encode, footprint, tiles
-from fbg.planning.model import LEVELS, PROD, REC, RULES, SPEED, belt_rate
+from fbg.board import FLUID, Board, check_quality, decode, encode, footprint, is_outlet, tiles
+from fbg.planning.model import FLUIDS, LEVELS, PROD, REC, RULES, SPEED, belt_rate
 from fbg.runtime import Lab, digest, write_json
-from fbg.validation.throughput import passed
+from fbg.validation.throughput import check_totals, passed
 
 CONTROL = Path(__file__).with_suffix(".lua")
+
+
+def _outlets(entities, rates, rules):
+    ports = [dict(name=k, rate=float(v)) for k, v in rates]
+    liquids = {t["name"] for t in ports} & rules.fluids
+    if not liquids and not any(e["name"] == FLUID and is_outlet(e) for e in entities):
+        return ports
+    outlets = sorted((e for e in entities if is_outlet(e)), key=lambda e: e["position"]["y"])
+    if any(
+        e["name"] == FLUID and not is_outlet(e) and e.get("infinity_settings", {}).get("name") in liquids
+        for e in entities
+    ):
+        raise ValueError("a terminal fluid cannot also have an external source")
+    recipes = {e["recipe"] for e in entities if e.get("recipe") in rules.recipes}
+    for port, entity in zip(ports, outlets, strict=True):
+        item = port["name"]
+        if entity["name"] != FLUID and item not in rules.fluids:
+            continue
+        settings = entity.get("infinity_settings", {})
+        if settings.get("name") != item or settings.get("percentage") != 0 or item not in liquids:
+            raise ValueError(f"invalid or repeated fluid outlet for {item}")
+        liquids.remove(item)
+        products = {}
+        for name in sorted(recipes):
+            rec = rules.recipes[name]
+            if item in rec["inputs"]:
+                raise ValueError(f"fluid outlet requires a separate balance for {item}")
+            if item in rec["outputs"]:
+                products[name] = dict(
+                    amount=float(rec["outputs"][item]),
+                    exempt=float(rec.get("ignored_by_productivity", {}).get(item, 0)),
+                    limit=float(rec["limit"]),
+                )
+        if not products:
+            raise ValueError(f"fluid outlet has no local producer for {item}")
+        port["fluid_products"] = products
+    return ports
 
 
 def spec(name, text, sinks, *, surface="nauvis"):
@@ -51,6 +88,7 @@ def spec(name, text, sinks, *, surface="nauvis"):
 
         lightning = check_rods(entities, radius)
     x, y, u, v = footprint(occupied)
+    active = {e["recipe"] for e in entities if e.get("recipe") in env.recipes}
     return dict(
         id=name,
         surface=surface,
@@ -58,6 +96,18 @@ def spec(name, text, sinks, *, surface="nauvis"):
         properties=RULES["surfaces"][surface],
         heating=heating,
         lightning=lightning,
+        catalyst_limits={
+            k: float(rec["limit"])
+            for k, rec in env.recipes.items()
+            if k in active
+            and rec["prod"]
+            and (rec.get("input_ignored_by_stats") or rec.get("ignored_by_stats"))
+        },
+        hidden_products={
+            k: env.recipes[k]["ignored_by_stats"]
+            for k in sorted(active)
+            if env.recipes[k].get("ignored_by_stats")
+        },
         bonuses={k: [tech, float(bonus)] for k, (tech, bonus) in RULES["bonus"].items()},
         text=text,
         width=u - x,
@@ -70,7 +120,7 @@ def spec(name, text, sinks, *, surface="nauvis"):
         power=grid.summary(),
         min_x=min(e["position"]["x"] for e in entities),
         min_y=min(e["position"]["y"] for e in entities),
-        sinks=[dict(name=k, rate=float(v)) for k, v in sinks],
+        sinks=_outlets(entities, sinks, env),
     )
 
 
@@ -78,6 +128,23 @@ def native_site(case):
     return (
         case.get("surface") if case.get("native") or case.get("heating") or case.get("lightning") else None
     )
+
+
+def set_environment(cases, *, native=False, orbit=None, clear_asteroids=False):
+    """Select native test locations independently of the recipe surface constraints."""
+    platforms = [c for c in cases if c["surface"] == "space-platform"]
+    if orbit is not None or clear_asteroids:
+        if orbit is not None and (orbit == "space-platform" or orbit not in RULES["surfaces"]):
+            raise ValueError(f"expected a planet for the platform orbit, got {orbit}")
+        if not platforms:
+            raise ValueError("orbit options require a space-platform layout")
+        for case in platforms:
+            case["orbit"] = orbit or "nauvis"
+            case["clear_asteroids"] = clear_asteroids
+        native = True
+    if native:
+        for case in cases:
+            case["native"] = True
 
 
 def check_environment(case, measured):
@@ -90,8 +157,16 @@ def check_environment(case, measured):
         # Archived cold-planet runs identify the surface in their freeze observations.
         if (measured.get("heating") or {}).get("planet") == site:
             return
+    if site == "space-platform":
+        clearance = (observed or {}).get("clearance")
+        if case.get("clear_asteroids"):
+            removed = clearance.get("removed") if isinstance(clearance, dict) else None
+            if type(removed) is not int or removed < 0:
+                raise ValueError("missing asteroid clearance record")
+        elif clearance is not None:
+            raise ValueError("unexpected asteroid clearance on a native platform")
     expected = (
-        dict(kind="platform", orbit="nauvis")
+        dict(kind="platform", orbit=case.get("orbit", "nauvis"))
         if site == "space-platform"
         else dict(kind="planet", name=site)
     )
@@ -264,18 +339,21 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
                 m["busy_fraction"] = m["states"].get("working", 0) / (seconds * 60)
         r["blueprint_sha256"] = hashlib.sha256(case["text"].encode("utf-8")).hexdigest()
         for out in r["outputs"]:
-            data = out["series"][warmup:]
-            if len(data) != seconds or sum(data) != out["total"] or sum(out["lanes"]) != out["total"]:
-                raise ValueError("inconsistent measurement counters")
-            exact = strict or out["target"] >= belt_rate(out["name"])
+            if out["name"] in FLUIDS:
+                out["lanes"] = list(out["lanes"])
+                out["lane_short"] = list(out["lane_short"])
+            data = check_totals(out, warmup, seconds)
+            exact = strict or (out["name"] not in FLUIDS and out["target"] >= belt_rate(out["name"]))
             out["criterion"] = "per-second" if exact else "mean"
             out["passed"] = passed(data, out["lanes"], out["target"], strict, item=out["name"])
             out["minimum"], out["maximum"] = min(data), max(data)
+            tolerance = 1e-6 if out["name"] in FLUIDS else 0
             out["full_after_s"] = max(
-                (i + 1 for i, v in enumerate(out["series"]) if v < out["target"]), default=0
+                (i + 1 for i, v in enumerate(out["series"]) if v + tolerance < out["target"]), default=0
             )
-        from fbg.validation.utilization import fuel_usage, reconcile
+        from fbg.validation.utilization import fuel_usage, reconcile, record_hidden_outputs
 
+        record_hidden_outputs(r)
         r["counter_residual"] = reconcile(r, report["levels"], seconds)
         r["fuel_s"] = fuel_usage(r, seconds)
         if r["counter_residual"]:
@@ -301,7 +379,7 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
             data = out["series"][warmup:]
             if not quiet:
                 print(
-                    f"  {out['name']}   mean {out['rate']:.3f} min {min(data)} max {max(data)}  "
+                    f"  {out['name']}   mean {out['rate']:.3f} min {min(data):.6g} max {max(data):.6g}  "
                     f"short {out['misses']}/{seconds}  produced {out['produced'] / seconds:.2f}/s"
                 )
     write_json(lab.root / "report.json", report)

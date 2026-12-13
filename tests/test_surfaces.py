@@ -12,7 +12,7 @@ from fbg.config import Job
 from fbg.placement.lightning import ROD, center, check, install
 from fbg.placement.poles import Grid
 from fbg.planning.catalog import catalog
-from fbg.validation.simulation import check_environment, native_site
+from fbg.validation.simulation import check_environment, native_site, set_environment
 from fbg.validation.simulation import test as simulate
 
 
@@ -95,6 +95,37 @@ class NativeSiteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "native surface"):
             check_environment(case, observed | dict(environment=dict(kind="lab")))
 
+    def test_orbit_is_verified_separately_from_platform_recipe_properties(self):
+        platform = dict(surface="space-platform", properties={"gravity": 0})
+        planet = dict(surface="aquilo")
+        for invalid in ("space-platform", "unknown"):
+            with self.assertRaisesRegex(ValueError, "planet"):
+                set_environment([platform], orbit=invalid)
+        with self.assertRaisesRegex(ValueError, "space-platform"):
+            set_environment([planet], orbit="aquilo")
+        set_environment([planet, platform], orbit="aquilo")
+        self.assertEqual(native_site(planet), "aquilo")
+        self.assertNotIn("orbit", planet)
+        observed = dict(
+            environment=dict(kind="platform", orbit="aquilo"), properties=platform["properties"]
+        )
+        check_environment(platform, observed)
+        observed["environment"]["orbit"] = "nauvis"
+        with self.assertRaisesRegex(ValueError, "native surface"):
+            check_environment(platform, observed)
+
+    def test_clearance_record_distinguishes_isolated_orbits(self):
+        case = dict(surface="space-platform", properties={}, native=True)
+        env = dict(kind="platform", orbit="nauvis", clearance={"removed": 3})
+        observed = dict(environment=env, properties={})
+        with self.assertRaisesRegex(ValueError, "clearance"):
+            check_environment(case, observed)
+        set_environment([case], clear_asteroids=True)
+        check_environment(case, observed)
+        for wrong in (None, {"removed": -1}, {}):
+            with self.assertRaisesRegex(ValueError, "clearance"):
+                check_environment(case, observed | dict(environment=env | {"clearance": wrong}))
+
     def test_independent_cases_cannot_share_planet_counters(self):
         case = dict(native=True, surface="gleba")
         with self.assertRaisesRegex(ValueError, "statistics"):
@@ -130,7 +161,7 @@ class SiteChoiceTests(unittest.TestCase):
         plan, details = job.plan()
         self.assertEqual(plan.surface, "vulcanus")
         self.assertIn("acid-neutralisation", details["surface_options"]["nauvis"]["error"])
-        self.assertIn("fluid output", details["surface_options"]["vulcanus"]["layout_limitations"][0])
+        self.assertFalse(details["surface_options"]["vulcanus"]["layout_limitations"])
 
     def test_products_require_a_common_site(self):
         a = Job.read(self.examples / "fulgora.json")

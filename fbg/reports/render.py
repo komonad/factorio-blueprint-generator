@@ -5,8 +5,19 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fbg.board import FLUID, LOAD, POWER, V, decode, dimensions, footprint, tiles, underground_pairs
-from fbg.planning.model import MACH, RULES
+from fbg.board import (
+    FLUID,
+    LOAD,
+    POWER,
+    V,
+    decode,
+    dimensions,
+    footprint,
+    is_outlet,
+    tiles,
+    underground_pairs,
+)
+from fbg.planning.model import MACH, REC, RULES
 from fbg.planning.recipes import PACKS
 from fbg.reports.labels import LABELS, SURFACES, caption
 
@@ -94,7 +105,20 @@ def marks(text, machines=()):
             color = "#94f7c9"
         else:
             color = "#479386"
-        data.append([cx, cy, w, h, d, name, recipe, color, e.get("type", ""), e.get("quality", "normal")])
+        data.append(
+            [
+                cx,
+                cy,
+                w,
+                h,
+                d,
+                name,
+                recipe,
+                color,
+                "input" if is_outlet(e) else e.get("type", ""),
+                e.get("quality", "normal"),
+            ]
+        )
     return r - x, b - y, data, links
 
 
@@ -309,7 +333,7 @@ def draw(directory, scale=9):
             d.rectangle(rect, fill=color)
     outputs = sorted(case["outputs"], key=lambda out: out["position"]["y"])
     ends = sorted(
-        pt(x, y)[1] for x, y, w, h, di, n, r, col, kd, q in entities if n == LOAD and kd == "input"
+        pt(x, y)[1] for x, y, w, h, di, n, r, col, kd, q in entities if n in (LOAD, FLUID) and kd == "input"
     )
     if len(outputs) != len(ends):
         raise ValueError("output count differs from measurement")
@@ -525,6 +549,12 @@ def viewer(directory):
             ]
         )
     pipes, colors = fluids(case, bp)
+    producers = {}
+    for (x, y), machine in machines.items():
+        recipes = machine.get("completions") or (machine.get("recipe"),)
+        products = {k for recipe in recipes for k in REC.get(recipe, {}).get("outputs", {})}
+        for product in products:
+            producers.setdefault(product, []).append([x - left, y - top])
     data = dict(
         pipeMap=[[x - left + 0.5, y - top + 0.5, k] for (x, y), k in pipes.items()],
         fluidColors=colors,
@@ -538,7 +568,16 @@ def viewer(directory):
         wires=wires,
         summary=summary,
         results=[
-            [o["name"], COLORS.get(o["name"], "#adcecc"), round(o["rate"], 2)] for o in case["outputs"]
+            dict(
+                item=o["name"],
+                color=COLORS.get(o["name"], "#adcecc"),
+                rate=round(o["rate"], 2),
+                target=o["target"],
+                minimum=round(o["minimum"], 3),
+                position=[o["position"]["x"] - left, o["position"]["y"] - top],
+                producers=producers.get(o["name"], []),
+            )
+            for o in case["outputs"]
         ],
         blueprint=txt,
         labels=LABELS,

@@ -1,9 +1,73 @@
 """One criterion for individual outlets, replica arrays and continuous samples."""
 
-from fbg.planning.model import belt_rate
+from math import isclose, isfinite
+
+from fbg.planning.model import FLUIDS, belt_rate
+
+
+def valid_samples(item, data, count):
+    if len(data) != count:
+        return False
+    if item in FLUIDS:
+        return all(type(v) in (int, float) and isfinite(v) and v >= 0 for v in data)
+    return all(type(v) is int and v >= 0 for v in data)
+
+
+def check_totals(out, warmup, seconds):
+    data = out["series"][warmup:]
+    item = out.get("name")
+    total = out["total"]
+    if not valid_samples(item, data, seconds):
+        raise ValueError("inconsistent measurement samples")
+    if item in FLUIDS:
+        stock = out.get("inventory", {})
+        start, end = stock.get("start"), stock.get("end")
+        if (
+            out["lanes"]
+            or not valid_samples(item, [start, end, out.get("produced")], 3)
+            or not isclose(sum(data), total, rel_tol=1e-10, abs_tol=1e-5)
+            or not isclose(out["produced"] + start - end, total, rel_tol=1e-10, abs_tol=1e-5)
+        ):
+            raise ValueError("inconsistent fluid delivery and inventory")
+    elif sum(data) != total or not valid_samples(item, out["lanes"], 2) or sum(out["lanes"]) != total:
+        raise ValueError("inconsistent measurement counters")
+    return data
+
+
+def continuity(series, target, item):
+    """Storage needed for a steady draw at one-second boundaries with a full initial buffer."""
+    if not series or not valid_samples(item, series, len(series)) or not isfinite(target) or target <= 0:
+        raise ValueError("invalid continuity samples or target")
+    tolerance = 1e-6 if item in FLUIDS else 0
+    gap = longest = short = 0
+    drawdown = peak = 0.0
+    for value in series:
+        short += value + tolerance < target
+        gap = gap + 1 if value <= tolerance else 0
+        longest = max(gap, longest)
+        # Excess supply can refill the buffer only up to its capacity.
+        drawdown = max(0.0, drawdown + target - value)
+        peak = max(peak, drawdown)
+    return dict(
+        minimum_s=min(series),
+        maximum_s=max(series),
+        short_seconds=short,
+        longest_zero_s=longest,
+        buffer_units=peak,
+    )
 
 
 def failures(data, target, strict=False, *, item=None):
+    if item in FLUIDS:
+        if not valid_samples(item, data, len(data)):
+            raise ValueError("invalid fluid sample")
+        if not data or not isfinite(target) or target <= 0:
+            raise ValueError("fluid outlet samples require a positive target")
+        return (
+            sum(v + 1e-6 < target for v in data)
+            if strict
+            else int(sum(data) + 1e-6 * len(data) < target * len(data))
+        )
     capacity = belt_rate(item)
     if not data or not 0 < target <= capacity:
         raise ValueError(f"outlet samples require a positive target up to {capacity}/s")
@@ -16,7 +80,7 @@ def failures(data, target, strict=False, *, item=None):
 
 def passed(data, lanes, target, strict=False, *, item=None):
     return failures(data, target, strict, item=item) == 0 and (
-        target != belt_rate(item) or list(lanes) == [target * len(data) / 2] * 2
+        item in FLUIDS or target != belt_rate(item) or list(lanes) == [target * len(data) / 2] * 2
     )
 
 

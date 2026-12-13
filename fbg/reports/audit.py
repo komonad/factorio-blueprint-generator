@@ -6,7 +6,20 @@ from hashlib import sha256
 from math import isclose, log
 from pathlib import Path
 
-from fbg.board import FLUID, LOAD, Board, E, N, decode, direction, move, segment, tiles, underground_pairs
+from fbg.board import (
+    FLUID,
+    LOAD,
+    Board,
+    E,
+    N,
+    decode,
+    direction,
+    is_outlet,
+    move,
+    segment,
+    tiles,
+    underground_pairs,
+)
 from fbg.config import Job
 from fbg.planning.model import pareto
 from fbg.reports.metrics import axes, observed, physical, select
@@ -24,8 +37,8 @@ def restore(text):
             if pt in b.occ:
                 raise ValueError(f"overlapping entities at {pt}")
             b.occ[pt] = e
-        if e["name"] == LOAD and e.get("type") == "input":
-            b.sinks[pt] = None
+        if is_outlet(e):
+            b.sinks[pt] = e.get("infinity_settings", {}).get("name")
     for a, z, tier in underground_pairs(b.entities):
         d = direction(a, z)
         for pos, _ in segment(a, move(z, d)):
@@ -37,14 +50,12 @@ def restore(text):
 
 
 def check_output(out, warmup, seconds, strict):
-    series = out["series"][warmup:]
+    from fbg.validation.throughput import check_totals, passed
+
+    series = check_totals(out, warmup, seconds)
     target = out["target"]
-    total = sum(series)
-    if len(series) != seconds or total != out["total"] or sum(out["lanes"]) != total:
-        raise ValueError("inconsistent output counters")
-    if not isclose(total / seconds, out["rate"]) or total < target * seconds - 1e-8:
-        raise ValueError("output below target")
-    from fbg.validation.throughput import passed
+    if not isclose(out["total"] / seconds, out["rate"]):
+        raise ValueError("inconsistent output rate")
 
     if not out["passed"] or not passed(series, out["lanes"], target, strict, item=out.get("name")):
         raise ValueError("output failed its sampling criterion")
@@ -80,9 +91,8 @@ def audited(folder):
     for out in case["outputs"]:
         check_output(out, report["warmup"], seconds, job.strict)
         demand[out["name"]] += out["target"]
-    if demand.keys() != plan.targets.keys() or any(
-        not isclose(v, float(plan.targets[k])) for k, v in demand.items()
-    ):
+    outlets = plan.outlets()
+    if demand.keys() != outlets.keys() or any(not isclose(v, float(outlets[k])) for k, v in demand.items()):
         raise ValueError("plan and simulated targets differ")
     from fbg.validation.simulation import check_environment, spec
 
@@ -109,7 +119,7 @@ def audited(folder):
     for e in b.entities:
         if e["name"] not in (LOAD, FLUID):
             continue
-        output = e["name"] == LOAD and e.get("type") == "input"
+        output = is_outlet(e)
         if next(tiles(e))[0] != (right if output else left):
             raise ValueError(f"interface away from the perimeter at {e['position']}")
         if e["name"] == LOAD and e.get("direction", N) != E:
@@ -403,9 +413,10 @@ def rank(
         plan, _ = policy.plan()
         if (
             policy.game != environment["game"]
-            or policy.surface != environment["surface"]
+            or plan.surface != environment["surface"]
             or policy.levels != environment["levels"]
-            or dict(plan.targets) != environment["targets_s"]
+            or plan.outlets().keys() != environment["targets_s"].keys()
+            or any(not isclose(float(q), environment["targets_s"][k]) for k, q in plan.outlets().items())
             or policy.build_prices != environment["build_prices"]
             or policy.input_prices != environment["input_prices"]
         ):

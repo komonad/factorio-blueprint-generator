@@ -1,5 +1,4 @@
 import unittest
-from types import SimpleNamespace
 
 from fbg.board import Board, encode
 from fbg.config import Job
@@ -152,7 +151,7 @@ class HeatingTests(unittest.TestCase):
         self.assertEqual(release_quantum(g, cell, recipe), 0)
 
     def test_small_outlet_releases_whole_stacks_without_limiting_full_belts(self):
-        p = SimpleNamespace(targets={"iron-plate": 20, "steel-plate": 240}, rules=catalog())
+        p, _ = Job(per_min={"iron-plate": 1200, "steel-plate": 14400}).plan()
         cfg = Settings()
         self.assertEqual(release_settings(p, "iron-plate", 10, cfg), {"override_stack_size": 4})
         self.assertEqual(release_settings(p, "iron-plate", 20, cfg), {"override_stack_size": 4})

@@ -54,7 +54,8 @@ class ProductionTests(unittest.TestCase):
         p, _ = job.plan()
         self.assertEqual(p.surplus, {"stone": F(16, 5)})
         self.assertEqual(p.inputs["lava"], 64)
-        self.assertTrue(list(limitations(p)))
+        self.assertEqual(p.outlets(), {"iron-plate": 20, "stone": F(16, 5)})
+        self.assertFalse(list(limitations(p)))
         p.check()
 
     def test_burner_power_at_zero_and_four_beacons(self):

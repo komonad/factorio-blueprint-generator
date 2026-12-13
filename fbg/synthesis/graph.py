@@ -309,11 +309,16 @@ class Graph:
 
         p, cfg = self.p, self.cfg
         require_layout(p)
-        for item, qty in p.targets.items():
+        counts = p.outlet_counts()
+        for item, qty in p.outlets().items():
             if item in FLUIDS:
-                raise ValueError("final output requires an item")
+                outlet = Cell("goal")
+                outlet.board.fluid(0, 0, item, outlet=True)
+                outlet.fluids[item].append((0, 0))
+                self.add(outlet, False)
+                continue
             capacity = p.rules.belt_rate(item)
-            count = ceil(qty / capacity)
+            count = counts[item]
             for _ in range(count):
                 rate = qty / count
                 local = policy(cfg, item)

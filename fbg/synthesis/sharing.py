@@ -10,7 +10,7 @@ from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_p
 def form(p, item, cfg):
     r = p.recipe(item)
     m = p.building(r)
-    if item in FLUIDS or (item in p.targets and not cfg.share_targets):
+    if item in FLUIDS or (item in p.outlets() and not cfg.share_targets):
         return
     solid = [k for k in p.ingredients(r) if k not in FLUIDS]
     liquid = set(p.ingredients(r)) & FLUIDS

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from fbg.board import FLUID, LOAD, POWER, move, tiles
+from fbg.board import FLUID, LOAD, POWER, is_outlet, move, tiles
 from fbg.placement.poles import POLES
 from fbg.planning.model import MACH, REC
 from fbg.planning.optimizer import RAW_WEIGHTS
@@ -347,19 +347,22 @@ def physical(b, p, prices=None, weights=None, *, include_interfaces=False):
         )
     )
     m["input_belts"] = sum(m["inlets"].values())
-    m["ports"] = m["input_belts"] + m["frame"]["counts"].get(FLUID, 0)
+    m["ports"] = m["input_belts"] + sum(e["name"] == FLUID and not is_outlet(e) for e in b.entities)
     return m
 
 
 def observed(case, seconds, p, weights=None):
+    from fbg.validation.utilization import physical_flows, supply_mix
+
     towers = case["counts"].get("beacon", 0)
     incidence = sum(m["beacons"] for m in case["machines"])
-    flows = case["flows"]
-    inputs = {k: flows[k]["used"] / seconds for k in p.inputs}
+    # Archived runs have only the game's aggregate counters for recycled fluids.
+    net = "flow_adjustments" in case or any("reported" in t for t in case["outputs"])
+    flows = physical_flows(case) if net else case["flows"]
+    inputs = {k: (flows[k]["used"] - (flows[k]["produced"] if net else 0)) / seconds for k in p.inputs}
     drift = {
-        k: t["produced"] - t["used"] for k, t in flows.items() if k not in p.inputs and k not in p.targets
+        k: t["produced"] - t["used"] for k, t in flows.items() if k not in p.inputs and k not in p.outlets()
     }
-    from fbg.validation.utilization import supply_mix
 
     topology = {}
     if mix := supply_mix(case, p, seconds):

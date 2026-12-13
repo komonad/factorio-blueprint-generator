@@ -308,7 +308,7 @@ def ports(recipe, building, d, *, all_openings=False):
 
 def release_settings(plan, item, rate, cfg):
     """Bound batch latency without reducing belt stack height."""
-    target = plan.targets.get(item)
+    target = plan.outlets().get(item)
     stack = plan.rules.max_stack
     limit = plan.rules.data["stack_sizes"].get(item, 16)
     if target is None:
@@ -461,12 +461,15 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     )
     b = c.board
     b.tags["side_ports"] = cfg.side_ports
-    input_fluids = [k for k in p.ingredients(r) if k in FLUIDS]
     output_fluid = item in FLUIDS
-    if direct and (input_fluids or output_fluid or n > 1):
+    # A solid co-product needs the south face even when the recipe takes no fluid.
+    header = p.ingredients(r).keys() & FLUIDS
+    if not header and not output_fluid:
+        header = REC[r]["outputs"].keys() & FLUIDS
+    if direct and (header or output_fluid or n > 1):
         raise Infeasible("outer face occupied")
     cold = p.surface in p.rules.data["heating"]
-    gap = 3 if input_fluids and groups else int(cold)
+    gap = 3 if header and groups else int(cold)
     if direct:
         gap = 0
     pitch = size + gap
@@ -479,10 +482,14 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     c.details.update(centers=centers, shared=cfg.shared)
     machines = []
     d = N
-    if input_fluids:
+    if header:
         # Reserve the north face for solid pickups. Fluid-only rows can use it for the header.
-        incoming = next(side for fluid, _, side in ports(r, build, N) if fluid in input_fluids)
-        d = ((W if groups else N) - incoming) % 16
+        port_side = next(side for fluid, _, side in ports(r, build, N) if fluid in header)
+        d = ((W if groups else N) - port_side) % 16
+    elif groups and output_fluid:
+        port_side = next(side for _, _, side in ports(r, build, N))
+        if port_side == N:
+            d = S
     for cx in centers:
         cy = top + size // 2
         machines.append(b.machine(cx, cy, r, d, build, plan=p))

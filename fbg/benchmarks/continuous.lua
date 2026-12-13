@@ -39,17 +39,17 @@ array_tick=function(tick)
   for _,c in ipairs(contexts) do
     measure(c,tick)
     if tick==cfg.start*60 then
-      -- The first observation only primes the IDs of stacks on the belt.
+      -- Prime belt identities and the fluid inventory at the window boundary.
       for _,sink in ipairs(c.sinks) do sink.series={} end
     end
   end
-  if tick%60~=0 then return end
+  if tick<=cfg.start*60 or tick%60~=0 then return end
   local second=tick/60
   if #cfg.traces>0 then snapshot(second) end
   if second%30==0 or second==cfg.stop then
     local chunk={second=second,plots={}}
     for i,c in ipairs(contexts) do
-      local plot={errors=c.errors,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
+      local plot={errors=c.errors,environment=c.environment,properties=c.properties,entities=c.revived,modules=c.modules,outputs={},x=c.dx,y=c.dy}
       for _,sink in ipairs(c.sinks) do
         plot.outputs[#plot.outputs+1]={item=sink.name,target=sink.target,samples=sink.series}
         sink.series={}
