@@ -6,9 +6,9 @@ from hashlib import sha256
 from math import isclose, log
 from pathlib import Path
 
-from fbg.board import FLUID, LOAD, Board, E, N, belt_tier, decode, move, opposite, segment, tiles
+from fbg.board import FLUID, LOAD, Board, E, N, decode, direction, move, segment, tiles, underground_pairs
 from fbg.config import Job
-from fbg.planning.model import RULES, pareto
+from fbg.planning.model import pareto
 from fbg.reports.metrics import axes, observed, physical, select
 from fbg.routing.interface import check_banks, check_edge
 from fbg.validation.utilization import reconcile
@@ -19,7 +19,6 @@ def restore(text):
     b = Board()
     b.entities = doc["entities"]
     b.wires = doc.get("wires", [])
-    terminals = set()
     for e in b.entities:
         for pt in tiles(e):
             if pt in b.occ:
@@ -27,39 +26,10 @@ def restore(text):
             b.occ[pt] = e
         if e["name"] == LOAD and e.get("type") == "input":
             b.sinks[pt] = None
-        if e["name"].endswith("underground-belt") or e["name"] == "pipe-to-ground":
-            terminals.add(pt)
-
-    # The open end of a pipe-to-ground faces away from its underground connection.
-    while terminals:
-        p = terminals.pop()
-        e = b.occ[p]
-        pipe = e["name"] == "pipe-to-ground"
-        tier = "pipe" if pipe else belt_tier(e["name"])
-        d = e.get("direction", N)
-        reach = 10 if pipe else RULES["belts"][tier]["reach"]
-        back = pipe or e["type"] == "output"
-        step = opposite(d) if back else d
-        for length in range(1, reach + 1):
-            q = move(p, step, length)
-            z = b.occ.get(q)
-            if not z or z["name"] != e["name"]:
-                continue
-            if pipe:
-                match = z.get("direction", N) == step
-            else:
-                match = z.get("direction", N) == d and z["type"] != e["type"]
-            if match:
-                if q not in terminals:
-                    raise ValueError(f"multiple underground partners for {q}")
-                terminals.remove(q)
-                break
-        else:
-            raise ValueError(f"no underground partner for {p}")
-        a, z = (q, p) if back and not pipe else (p, q)
-        direction = step if pipe else d
-        for pos, _ in segment(a, move(z, direction)):
-            key = (*pos, direction % 8, tier)
+    for a, z, tier in underground_pairs(b.entities):
+        d = direction(a, z)
+        for pos, _ in segment(a, move(z, d)):
+            key = (*pos, d % 8, tier)
             if key in b.jumps:
                 raise ValueError(f"overlapping underground runs at {pos}")
             b.jumps[key] = (a, z)
@@ -127,6 +97,11 @@ def audited(folder):
     from fbg.placement.poles import Grid
 
     check_quality(b.entities, case, grid=Grid.parse(job.power))
+    if job.surface in plan.rules.data["heating"]:
+        from fbg.placement.heating import check, verify_record
+
+        thermal = check(b.entities, plan.rules.data["heat_watts"])
+        verify_record(job.surface, thermal, case.get("heating"), seconds)
     left = check_edge(b.entities)
     right = b.bounds()[2] - 1
     for e in b.entities:

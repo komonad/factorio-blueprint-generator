@@ -72,10 +72,11 @@ footer{min-height:52px}
 <script id="data" type="application/json">@DATA@</script>
 <script>
 "use strict";
-const {entities,links,wires,width,height,summary,results,blueprint,labels,towerLinks,circuits,stops,probes,banks,surface,hands}=JSON.parse(document.getElementById('data').textContent);
+const {entities,links,wires,pipeMap,fluidColors,width,height,summary,results,blueprint,labels,towerLinks,circuits,stops,probes,banks,surface,hands}=JSON.parse(document.getElementById('data').textContent);
 const id=n=>document.getElementById(n),canvas=id("map"),g=canvas.getContext("2d"),look=new Map(),counts=new Map();
 const D=[[0,-1],[1,0],[0,1],[-1,0]],display=r=>labels[r]||r;
 let zoom=1,ox=0,oy=0,W,H,base=1,drag,hot,queued=false;
+if(summary.heating) id("mode").add(new Option("供热","heat"));
 const key=(x,y)=>Math.floor(x)+Math.floor(y)*width;
 for(const e of entities){
  const [x,y,w,h,d,name,r]=e;
@@ -83,6 +84,8 @@ for(const e of entities){
  if(r) counts.set(r,(counts.get(r)||0)+1)
 }
 const at=(x,y)=>look.get(key(x,y)), towerMap=new Map(), machineMap=new Map(), direct=new Set();
+const fluidAt=new Map(pipeMap.map(([x,y,k])=>[at(x,y),k]));
+if(pipeMap.length)id("mode").add(new Option("流体管网","fluids"));
 const ports=new Map(banks.map(([x,y,item])=>[at(x,y),item]));
 const meters=new Map(probes.map(r=>[at(r[0],r[1]),r]));
 const samples=new Map(surface.map(r=>[at(r[0],r[1]),r]));
@@ -139,6 +142,16 @@ function legend(){
   const single=probes.filter(t=>Math.min(...t[5])===0&&Math.max(...t[5])>0).length;
   text("单侧有货 "+single,"#ffb961");text("双侧有货 "+probes.filter(t=>Math.min(...t[5])>0).length,"#72dfc1");
   text(probes.length?"直带采样点 "+probes.length+" · 每 53 tick 取样，悬停查看明细":"此图未记录带侧采样")
+ }else if(mode()==="fluids"){
+  const lengths=new Map();
+  for(const k of fluidAt.values())lengths.set(k,(lengths.get(k)||0)+1);
+  for(const [k,c] of Object.entries(fluidColors))text(display(k)+" × "+lengths.get(k),c);
+ }else if(mode()==="heat"){
+  const heat=summary.heating;
+  text(entities.filter(e=>e[5]==="heat-interface").length+" 个热源","#ef5841");
+  text(entities.filter(e=>e[5]==="heat-pipe").length+" 段热管","#ee9137");
+  text("需供热 "+(heat.watts/1e6).toFixed(3)+" MW","#a8c7ed");
+  text("冻结 "+heat.frozen_ticks+" 次 · 观测 "+heat.checked_ticks.toLocaleString()+" 刻",heat.frozen_ticks?"#ff9462":"#98e8bf");
  }else if(mode()==="network"){
   const stations=entities.filter(e=>isPole(e[5]));
   text(stations.length+" "+display(stations[0]?.[5]||"")+" · "+new Set(stations.map(e=>e[1])).size+" 行 · "+new Set(stations.map(e=>e[0])).size+" 列","#ffd37b");
@@ -173,7 +186,7 @@ id("mode").onchange=()=>{
 legend();
 for(const [name,n] of [...counts].sort())id("recipes").add(new Option(display(name)+" · "+n,name));
 const [bodyX,bodyY,bodyCount]=summary.body;
-id("stats").textContent="本体 "+bodyX+" × "+bodyY+"  ·  "+(bodyX*bodyY).toLocaleString()+" 格  ·  "+bodyCount.toLocaleString()+" 实体";
+id("stats").textContent=summary.surface+" · 本体 "+bodyX+" × "+bodyY+"  ·  "+(bodyX*bodyY).toLocaleString()+" 格  ·  "+bodyCount.toLocaleString()+" 实体";
 id("stats").title="含测试接口 "+width+" × "+height+"  ·  "+entities.length.toLocaleString()+" 实体";
 const original=summary.performance, strip=id("performance");
 const perf=original?.trial?{...original,...original.trial,net_per_copy_us:null}:original;
@@ -254,15 +267,19 @@ function draw(){
   }
   g.restore()
  }
- if(id("tunnels").checked&&layer==="base"){
+ if(id("tunnels").checked&&(layer==="base"||layer==="fluids")){
   g.setLineDash([.44,.34]);
-  for(const [x,y,u,v,p] of links)if(p?pipes:belts)line(x,y,u,v,p?"#427a9e":"#397068",Math.max(.15,.75/z));
+  for(const [x,y,u,v,p] of links){
+    if((p&&!pipes)||(!p&&(!belts||layer==="fluids")))continue;
+    const shade=layer==="fluids"?fluidColors[fluidAt.get(at(x,y))]:null;
+    line(x,y,u,v,shade||(p?"#427a9e":"#397068"),Math.max(.15,.75/z))
+  }
   g.setLineDash([]);
  }
  for (const e of entities){
   const [x,y,w,h,d,n,r,color,kind]=e;
   if(x*z+ox<-3*z||x*z+ox>W+3*z||y*z+oy<-3*z||y*z+oy>H+3*z)continue;
-  if(n==="beacon"&&!towers||n.includes("pipe")&&!pipes||n.includes("belt")&&!belts)continue;
+  if(n==="beacon"&&!towers||n.includes("pipe")&&n!=="heat-pipe"&&!pipes||n.includes("belt")&&!belts)continue;
   const matched=sel&&sel===r;
   const load=e[10]?.[3],light=linked.includes(e)||hot===e;
   let fill=color,focus=true;
@@ -280,6 +297,13 @@ function draw(){
   }else if(layer==="arms"){
     const arm=handsByTile.get(e);focus=!!arm;
     if(arm)fill=!arm[2]?"#869cb2":arm[2]<5?"#76a8d9":arm[2]<30?"#72dfc1":arm[2]<60?"#ffcd73":"#ff8b74";
+  }else if(layer==="fluids"){
+    const fluid=fluidAt.get(e);
+    focus=fluid!=null;
+    if(focus)fill=fluidColors[fluid]
+  }else if(layer==="heat"){
+    focus=n==="heat-pipe"||n==="heat-interface"||!!summary.heating.demand[n];
+    if(summary.heating.demand[n])fill="#a8c7ed";
   }else if(layer==="construction")focus=n==="roboport";
   else if(layer==="network")focus=isPole(n)||n.includes("accumulator");
   else if(layer==="lanes")focus=meters.has(e);
@@ -348,8 +372,11 @@ function hit(evt){
    info.push(s[0]+" 塔 · 速度 "+s[1]+" · 产能 +"+s[2]+"%");
    if(s[3]!=null)info.push("负载 "+s[3]+"%");
    if(s[4]!=null)info.push("工作 "+s[4]+"%");
+   if(s[7])info.push(display(s[7][0])+" "+s[7][1]+" /s");
    if(s[6].length)info.push(s[6].map(display).join(" ⇄ ")+" · 切换 "+s[5]+" 次")
  }
+ if(fluidAt.has(hot)&&!ports.has(hot))info.push(display(fluidAt.get(hot)));
+ if(summary.heating?.demand[n]) info.push("需供热 "+summary.heating.demand[n]/1000+" kW");
  if(n==="beacon")info.push("覆盖 "+(towerMap.get(hot)?.length||0)+" 台",dual(hot)?"上下共用":"");
  const hand=handsByTile.get(hot),row=samples.get(hot);
  if(hand){

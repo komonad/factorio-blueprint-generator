@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fbg.board import FLUID, LOAD, POWER, V, decode, dimensions, footprint, tiles
-from fbg.planning.model import MACH
+from fbg.board import FLUID, LOAD, POWER, V, decode, dimensions, footprint, tiles, underground_pairs
+from fbg.planning.model import MACH, RULES
 from fbg.planning.recipes import PACKS
+from fbg.reports.labels import LABELS, SURFACES, caption
 
 COLORS = dict(zip(PACKS, ("#ff686b", "#7cde83", "#ccdae4", "#49b5ff", "#cd89ff", "#ffde60")))
-LABELS = dict(zip(PACKS, ("红瓶", "绿瓶", "军用", "蓝瓶", "紫瓶", "黄瓶")))
 BY_TYPE = {
     "foundry": "#d78350",
     "assembling-machine-3": "#abc2ca",
@@ -22,37 +22,26 @@ BY_TYPE = {
     "chemical-plant": "#9094e3",
     "oil-refinery": "#9094e3",
 }
-ABBR = dict(zip(PACKS, ("R", "G", "M", "B", "P", "Y"))) | {
-    "recipe-switch": "A/B",
-    "casting-iron": "Fe",
-    "casting-copper": "Cu",
-    "casting-steel": "St",
-    "casting-copper-cable": "CuW",
-    "casting-iron-gear-wheel": "Gr",
-    "casting-pipe": "Pi",
-    "casting-low-density-structure": "LD",
-    "casting-iron-stick": "Rod",
-    "electronic-circuit": "EC",
-    "advanced-circuit": "AC",
-    "processing-unit": "PU",
-    "plastic-bar": "Pl",
-    "electric-furnace": "Ef",
-    "productivity-module": "Pr",
-    "stone-brick": "Br",
-    "rail": "Ra",
-    "battery": "Ba",
-    "sulfur": "S",
-    "sulfuric-acid": "Ac",
-    "engine-unit": "En",
-    "electric-engine-unit": "EE",
-    "flying-robot-frame": "Fr",
-    "inserter": "In",
-    "transport-belt": "Tb",
-    "grenade": "Gr",
-    "stone-wall": "W",
-    "piercing-rounds-magazine": "Pm",
-    "firearm-magazine": "Fm",
-}
+LEGEND = (
+    ("组装机", "#abc2ca"),
+    ("铸造厂", "#d78350"),
+    ("电磁工厂", "#5fc6a9"),
+    ("低温工厂", "#9cebf6"),
+    ("生物室", "#cee188"),
+    ("电炉", "#aa8997"),
+    ("化工炼油", "#9094e3"),
+    ("切配方", "#ee94bc"),
+    ("插件塔", "#3b5063"),
+    ("机器人平台", "#a993ff"),
+    ("供电", "#fdc05c"),
+    ("传送带", "#479386"),
+    ("管道", "#62b6e8"),
+    ("热管", "#ee9137"),
+    ("热源", "#ef5841"),
+    ("堆叠爪", "#f4c25e"),
+    ("其他爪", "#a1d8b2"),
+    ("分流器", "#94f7c9"),
+)
 
 
 def marks(text, machines=()):
@@ -60,8 +49,10 @@ def marks(text, machines=()):
     entities = decode(text)["blueprint"]["entities"]
     x, y, r, b = footprint({pt for e in entities for pt in tiles(e)})
     data = []
-    links = []
-    by_tile = {(int(e["position"]["x"]), int(e["position"]["y"])): e for e in entities}
+    links = [
+        [a - x + 0.5, b0 - y + 0.5, u - x + 0.5, v - y + 0.5, int(tier == "pipe")]
+        for (a, b0), (u, v), tier in underground_pairs(entities)
+    ]
     for e in entities:
         name = e["name"]
         d = e.get("direction", 0)
@@ -79,7 +70,7 @@ def marks(text, machines=()):
             color = "#a993ff"
         elif name == "beacon":
             color = "#3b5063"
-        elif name == "substation" or name == POWER:
+        elif name in ("substation", POWER) or name.endswith("-electric-pole"):
             color = "#fdc05c"
         elif name in (FLUID, LOAD):
             color = "#ffffff"
@@ -99,18 +90,6 @@ def marks(text, machines=()):
             color = "#94f7c9"
         else:
             color = "#479386"
-        if (
-            (name.endswith("underground-belt") and e["type"] == "input")
-            or name == "pipe-to-ground"
-            and d in (0, 12)
-        ):
-            pipe = name == "pipe-to-ground"
-            dx, dy = V[(d + 8) % 16 if pipe else d]
-            for i in range(2, 12):
-                end = by_tile.get((int(cx + x) + i * dx, int(cy + y) + i * dy))
-                if end and end["name"] == name and end.get("direction", 0) == ((d + 8) % 16 if pipe else d):
-                    links.append([cx, cy, cx + i * dx, cy + i * dy, int(pipe)])
-                    break
         data.append([cx, cy, w, h, d, name, recipe, color, e.get("type", ""), e.get("quality", "normal")])
     return r - x, b - y, data, links
 
@@ -125,6 +104,62 @@ def body_size(entities):
     ]
     left, top, right, bottom = zip(*bounds)
     return int(max(right) - min(left)), int(max(bottom) - min(top)), len(bounds)
+
+
+def spaced(centers, start, end, step):
+    """Least-squares displacement with ordered, non-overlapping edge labels."""
+    groups = []
+    for i, cy in enumerate(centers):
+        groups.append((cy - i * step, 1))
+        while len(groups) > 1 and groups[-2][0] > groups[-1][0]:
+            a, n = groups.pop()
+            b, m = groups.pop()
+            groups.append(((n * a + m * b) / (n + m), n + m))
+    maximum = end - (len(centers) - 1) * step
+    return [
+        round(max(start, min(y, maximum)) + i * step)
+        for i, y in enumerate(y for y, n in groups for _ in range(n))
+    ]
+
+
+def inlet_groups(inputs):
+    """Coalesce adjacent identical lanes without obscuring separate feed points."""
+    banks = []
+    for port in sorted(inputs, key=lambda p: p["position"]["y"]):
+        y = port["position"]["y"]
+        if port["kind"] == "item":
+            items = tuple(dict.fromkeys((port["a"], port["b"])))
+        else:
+            items = (port["filter"]["name"],)
+        if banks and banks[-1][2] == items and banks[-1][1] + 1 == y:
+            banks[-1][1] = y
+        else:
+            banks.append([y, y, items])
+
+    def title(items, n):
+        name = " + ".join(LABELS.get(k, k) for k in items)
+        return name if n == 1 else f"{name} × {n}"
+
+    return [(a, b, title(items, int(b - a) + 1)) for a, b, items in banks]
+
+
+def fluids(case, bp):
+    from fbg.routing.pipes import complete
+
+    palette = (
+        "#5dc6ff",
+        "#e18ed5",
+        "#8ce2be",
+        "#ffc38b",
+        "#a3a5ff",
+        "#d3e888",
+        "#ec9168",
+        "#e98b9e",
+        "#a1ddea",
+    )
+    assignments = complete(bp["entities"], case.get("pipe_assignments", []))
+    colors = {k: palette[i % len(palette)] for i, k in enumerate(sorted(set(assignments.values())))}
+    return assignments, colors
 
 
 def draw(directory, scale=9):
@@ -151,25 +186,45 @@ def draw(directory, scale=9):
     report = json.loads((p / "validation.json").read_text(encoding="utf-8"))
     case = report["cases"][0]
     width, height, entities, links = marks(txt, case["machines"])
-    s = max(scale, round(1300 / width), -(-len(case["outputs"]) * 66 // height))
-    left, top = 86, 158
+    bp = decode(txt)["blueprint"]
+    pos = bp["entities"][0]["position"]
+    xmin, ymin = pos["x"] - entities[0][0], pos["y"] - entities[0][1]
+    banks = inlet_groups(case["inputs"])
+    pipes, colors = fluids(case, bp)
+    if len(colors) > 4:
+        colors = {}
+    s = max(
+        scale, round(1300 / width), -(-len(case["outputs"]) * 66 // height), -(-len(banks) * 36 // height)
+    )
+    left = 104 + max((round(font(21, True).getlength(t)) for _, _, t in banks), default=0)
+    top = 158
     right = left + width * s
     floor = top + height * s
     bg = "#0d1721"
-    im = Image.new("RGB", (right + 232, floor + 102), bg)
+    used_colors = {e[7] for e in entities}
+    legend = [(t, c) for t, c in LEGEND if c in used_colors]
+    if colors:
+        legend = [(t, c) for t, c in legend if c != "#62b6e8"]
+        legend.extend((LABELS.get(k, k), v) for k, v in colors.items())
+    col_width = max([140] + [52 + round(font(21).getlength(t)) for t, c in legend])
+    columns = max(1, min(len(legend), width * s // col_width))
+    rows = (len(legend) + columns - 1) // columns
+    if rows > 1:
+        columns = (len(legend) + rows - 1) // rows
+    products = {o["name"] for o in case["outputs"]}
+    margin = max(232, 96 + max(round(font(23, True).getlength(LABELS.get(k, k))) for k in products))
+    im = Image.new("RGB", (right + margin, floor + 58 + 44 * rows), bg)
     d = ImageDraw.Draw(im)
 
     def label(x, y, t, n, fill="#e7f0f6", anchor="lm", bold=False):
         d.text((x, y), t, font=font(n, bold), anchor=anchor, fill=fill)
 
-    label(
-        left,
-        47,
-        "装配图   /   "
-        + ("六色科技包" if {o["name"] for o in case["outputs"]} == set(PACKS) else "自动化生产线"),
-        37,
-        bold=True,
-    )
+    surface = case.get("surface", "nauvis")
+    title = "六色科技包" if products == set(PACKS) else "自动化生产线"
+    if len(products) == 1:
+        product = next(iter(products))
+        title = LABELS.get(product, product)
+    label(left, 47, f"{SURFACES.get(surface, surface)}   /   {title}", 37, bold=True)
     w, h, n = body_size(entities)
     label(
         left,
@@ -189,12 +244,13 @@ def draw(directory, scale=9):
         x, _ = pt(i, 0)
         d.line((x, top, x, floor), fill="#223648", width=1)
         label(x, top - 20, str(i), 16, "#8caabb", "mm")
-    for i in range(0, height, 16):
+    for i in range(16, height, 16):
         _, y = pt(0, i)
         d.line((left, y, right, y), fill="#223648", width=1)
-        label(left - 22, y, str(i), 16, "#8caabb", "rm")
+        label(left - 8, y - 12, str(i), 15, "#8caabb", "rm")
     for x, y, u, v, ispipe in links:
-        d.line([pt(x, y), pt(u, v)], fill="#2b5873" if ispipe else "#275051", width=max(1, s // 6))
+        ink = colors.get(pipes.get((int(x + xmin), int(y + ymin))), "#2b5873") if ispipe else "#275051"
+        d.line([pt(x, y), pt(u, v)], fill=ink, width=max(1, s // 7))
     for x, y, w, h, dir, name, recipe, color, kind, q in entities:
         cx, cy = pt(x, y)
         x1, y1 = pt(x - w / 2, y - h / 2)
@@ -203,16 +259,14 @@ def draw(directory, scale=9):
         dx, dy = V[dir]
         if name in MACH:
             d.rounded_rectangle(rect, radius=s // 2, fill=color)
-            if recipe in ABBR:
-                label(
-                    cx,
-                    cy - 1,
-                    ABBR[recipe],
-                    max(10, round(s * (1.47 if recipe in COLORS else 1.1))),
-                    bg,
-                    "mm",
-                    True,
-                )
+            if recipe:
+                size = max(10, round(s * (1.47 if recipe in COLORS else 1.1)))
+                text = caption(recipe, compact=s < 18)
+                if font(12, True).getlength(text) > w * s - 6:
+                    text = caption(recipe, compact=True)
+                while size > 8 and font(size, True).getlength(text) > w * s - max(4, s // 2):
+                    size -= 1
+                label(cx, cy - 1, text, size, bg, "mm", True)
         elif name == "roboport":
             d.rounded_rectangle(rect, radius=s // 2, fill=color)
             label(cx, cy, "RP", max(s, 10), fill="#201940", anchor="mm", bold=True)
@@ -243,7 +297,9 @@ def draw(directory, scale=9):
             )
             if "underground" in name:
                 d.rectangle(rect, outline="#ccf4e6", width=1)
-        elif "pipe" in name:
+        elif "pipe" in name or name.endswith("-valve"):
+            if name != FLUID:
+                color = colors.get(pipes.get((int(x + xmin), int(y + ymin))), color)
             d.ellipse(rect, fill=color)
         else:
             d.rectangle(rect, fill=color)
@@ -253,40 +309,26 @@ def draw(directory, scale=9):
     )
     if len(outputs) != len(ends):
         raise ValueError("output count differs from measurement")
-    # Fit the labels in monotone order, reserving enough height for each line of text.
-    groups = []
-    step = 63
-    for i, cy in enumerate(ends):
-        groups.append((cy - i * step, 1))
-        while len(groups) > 1 and groups[-2][0] > groups[-1][0]:
-            a, n = groups.pop()
-            b, m = groups.pop()
-            groups.append(((n * a + m * b) / (n + m), n + m))
-    levels = [
-        max(top + 25, min(y, floor - 32 - (len(ends) - 1) * step)) for y, n in groups for _ in range(n)
-    ]
-    for i, (out, cy, y) in enumerate(zip(outputs, ends, levels, strict=True)):
+    mids = [pt(0, (a + b) / 2 - ymin)[1] for a, b, _ in banks]
+    targets = spaced(mids, top + 16, floor - 16, 34)
+    for (a, b, title), cy, ty in zip(banks, mids, targets, strict=True):
+        ink = "#add8ed"
+        if a != b:
+            d.line((left - 7, pt(0, a - ymin)[1], left - 7, pt(0, b - ymin)[1]), fill=ink, width=2)
+        d.line((left - 1, cy, left - 8, cy, left - 45, ty, left - 54, ty), fill=ink, width=2)
+        label(left - 64, ty, title, 21, ink, "rm", True)
+    levels = spaced(ends, top + 25, floor - 32, 63)
+    for out, cy, ty in zip(outputs, ends, levels, strict=True):
         k = out["name"]
-        ty = round(y + i * step)
         col = COLORS.get(k, "#80dfcf")
         d.line((right - 1, cy, right + 8, cy, right + 46, ty, right + 54, ty), fill=col, width=3)
-        label(right + 64, ty - 12, LABELS.get(k, k[:10]), 23, col, bold=True)
+        label(right + 64, ty - 12, LABELS.get(k, k), 23, col, bold=True)
         label(right + 64, ty + 16, f"{out['rate']:.1f} /s", 20)
-    for i, (t, col) in enumerate(
-        [
-            ("组装", "#abc2ca"),
-            ("铸造", "#d78350"),
-            ("电磁", "#5fc6a9"),
-            ("低温", "#9cebf6"),
-            ("插件塔", "#516d84"),
-            ("传送带", "#479386"),
-            ("管道", "#62b6e8"),
-            ("堆叠爪", "#f4c25e"),
-        ]
-    ):
-        x = left + i * max(131, min(210, width * s // 8))
-        d.rectangle((x, floor + 44, x + 21, floor + 65), fill=col)
-        label(x + 32, floor + 54, t, 21)
+    for i, (t, col) in enumerate(legend):
+        x = left + i % columns * (width * s // columns)
+        y = floor + 44 + i // columns * 44
+        d.rectangle((x, y, x + 21, y + 21), fill=col)
+        label(x + 32, y + 10, t, 21)
     im.save(p / "layout.png")
     print(p / "layout.png", im.size)
 
@@ -368,6 +410,7 @@ def viewer(directory):
                     None if busy is None else round(100 * busy, 1),
                     m.get("changes", 0),
                     sorted(m.get("run_ticks", {})),
+                    [m["fuel"], round(m["fuel_used"] / report["seconds"], 3)] if m.get("fuel") else None,
                 ]
             )
             dx = e["position"]["x"] - pt[0]
@@ -376,122 +419,19 @@ def viewer(directory):
                 tower_links.append([x - dx, y - dy, pt[0], pt[1]])
     wires = [coords[a] + coords[b] for a, i, b, j in bp.get("wires", []) if i == 5]
     circuits = [coords[a] + coords[b] + [i % 2] for a, i, b, j in bp.get("wires", []) if i != 5]
-    labels = (
-        LABELS
-        | {"recipe-switch": "切配方", "steel-chest": "缓存箱", "decider-combinator": "判断运算器"}
-        | dict(
-            zip(
-                (
-                    "casting-iron",
-                    "casting-copper",
-                    "casting-steel",
-                    "casting-copper-cable",
-                    "casting-iron-gear-wheel",
-                    "casting-pipe",
-                    "casting-iron-stick",
-                    "casting-low-density-structure",
-                    "electronic-circuit",
-                    "advanced-circuit",
-                    "processing-unit",
-                    "plastic-bar",
-                    "electric-furnace",
-                    "productivity-module",
-                    "stone-brick",
-                    "rail",
-                    "battery",
-                    "sulfur",
-                    "sulfuric-acid",
-                    "engine-unit",
-                    "electric-engine-unit",
-                    "flying-robot-frame",
-                    "inserter",
-                    "transport-belt",
-                    "grenade",
-                    "stone-wall",
-                    "piercing-rounds-magazine",
-                    "firearm-magazine",
-                    "advanced-oil-processing",
-                    "heavy-oil-cracking",
-                    "light-oil-cracking",
-                    "lubricant",
-                    "basic-oil-processing",
-                    "copper-cable",
-                    "iron-stick",
-                    "pipe",
-                    "low-density-structure",
-                ),
-                (
-                    "铁板",
-                    "铜板",
-                    "钢材",
-                    "铜线",
-                    "齿轮",
-                    "铸管",
-                    "铁棒",
-                    "轻质",
-                    "绿板",
-                    "红板",
-                    "蓝板",
-                    "塑料",
-                    "电炉",
-                    "产能",
-                    "砖",
-                    "轨",
-                    "电池",
-                    "硫",
-                    "硫酸",
-                    "引擎",
-                    "电机",
-                    "框架",
-                    "机械臂",
-                    "黄带",
-                    "手雷",
-                    "墙",
-                    "红弹",
-                    "黄弹",
-                    "高炼",
-                    "重裂",
-                    "轻裂",
-                    "润滑",
-                    "初炼",
-                    "拉丝",
-                    "铁棒",
-                    "管",
-                    "轻质",
-                ),
-            )
-        )
-    )
+    surface_name = case.get("surface", "nauvis")
     summary = dict(
+        surface=SURFACES.get(surface_name, surface_name),
         arms=case["arms"],
         test=f"Factorio {report['version']['base']} · 预热 {report['warmup']} 秒 · 测量 {report['seconds']} 秒",
     )
     left = bp["entities"][0]["position"]["x"] - entities[0][0]
     top = bp["entities"][0]["position"]["y"] - entities[0][1]
-    labels.update(
-        {
-            "stone": "石头",
-            "coal": "煤",
-            "crude-oil": "原油",
-            "water": "水",
-            "molten-iron": "熔融铁",
-            "molten-copper": "熔融铜",
-            "iron-plate": "铁板",
-            "copper-plate": "铜板",
-            "steel-plate": "钢材",
-            "iron-gear-wheel": "齿轮",
-            "beacon": "插件塔",
-            "roboport": "机器人平台",
-            "substation": "变电站",
-            "medium-electric-pole": "中型电线杆",
-            "small-electric-pole": "小型电线杆",
-            "big-electric-pole": "大型电线杆",
-            "stack-inserter": "堆叠爪",
-            "bulk-inserter": "集装爪",
-            "ee-infinity-loader": "永续带",
-            "ee-infinity-pipe": "永续管",
+    if heat := case.get("heating"):
+        present = {e[5] for e in entities}
+        summary["heating"] = heat | {
+            "demand": {k: v for k, v in RULES["heat_watts"].items() if k in present and v}
         }
-    )
     summary["passed"] = bool(case["passed"])
     perf = p / "performance.json"
     if perf.is_file():
@@ -564,7 +504,10 @@ def viewer(directory):
                 [[u - left, v - top] for u, v in assigned["bins"]],
             ]
         )
+    pipes, colors = fluids(case, bp)
     data = dict(
+        pipeMap=[[x - left + 0.5, y - top + 0.5, k] for (x, y), k in pipes.items()],
+        fluidColors=colors,
         towerLinks=tower_links,
         circuits=circuits,
         stops=stops,
@@ -578,7 +521,7 @@ def viewer(directory):
             [o["name"], COLORS.get(o["name"], "#adcecc"), round(o["rate"], 2)] for o in case["outputs"]
         ],
         blueprint=txt,
-        labels=labels,
+        labels=LABELS,
         banks=banks,
         probes=probes,
         surface=surface,

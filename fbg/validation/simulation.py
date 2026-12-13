@@ -112,7 +112,17 @@ def setup(name, board: Board, rate=240):
     )
 
 
+def pipe_probes(case):
+    if not case.get("pipes"):
+        return case
+    from fbg.routing.pipes import meters
+
+    entities = decode(case["text"])["blueprint"]["entities"]
+    return case | {"pipes": meters(entities, case["pipes"])}
+
+
 def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quiet=False, **options):
+    cases = [pipe_probes(c) for c in cases]
     strict = options.pop("strict", False)
     if "stall" in options and not 0 < options["stall"][0] < options["stall"][1] < warmup:
         raise ValueError("stall must end before sampling")

@@ -115,6 +115,46 @@ def segment(a, b):
         p = move(p, d)
 
 
+def underground_reach(tier):
+    return 10 if tier == "pipe" else RULES["belts"][tier]["reach"]
+
+
+def underground_pairs(entities):
+    """Reconstruct every underground run from its two serialized endpoints."""
+    ends = {
+        next(tiles(e)): e
+        for e in entities
+        if e["name"] == "pipe-to-ground" or e["name"].endswith("underground-belt")
+    }
+    paired = set()
+    for p, e in ends.items():
+        pipe = e["name"] == "pipe-to-ground"
+        d = e.get("direction", N)
+        # Pipe directions face the surface connection. Belts face downstream.
+        if (pipe and d not in (W, N)) or (not pipe and e["type"] != "input"):
+            continue
+        step = opposite(d) if pipe else d
+        tier = "pipe" if pipe else belt_tier(e["name"])
+        for n in range(1, underground_reach(tier) + 1):
+            q = move(p, step, n)
+            other = ends.get(q)
+            if not other or other["name"] != e["name"]:
+                continue
+            if other.get("direction", N) != (step if pipe else d) or (
+                not pipe and other["type"] != "output"
+            ):
+                continue
+            if q in paired:
+                raise ValueError(f"multiple underground partners for {q}")
+            paired.update((p, q))
+            yield p, q, tier
+            break
+        else:
+            raise ValueError(f"no underground partner for {p}")
+    if len(paired) != len(ends):
+        raise ValueError(f"no underground partner for {min(ends.keys() - paired)}")
+
+
 def footprint(occupied):
     xs, ys = zip(*occupied)
     return min(xs), min(ys), max(xs) + 1, max(ys) + 1
@@ -246,7 +286,7 @@ class Board:
     def tunnel(self, a, b, tier="turbo"):
         d = direction(a, b)
         length = abs(a[0] - b[0]) + abs(a[1] - b[1])
-        reach = 10 if tier == "pipe" else RULES["belts"][tier]["reach"]
+        reach = underground_reach(tier)
         if not 2 <= length <= reach:
             raise ValueError((tier, a, b, length))
         cells = [(*p, d % 8, tier) for p, _ in segment(a, move(b, d))]

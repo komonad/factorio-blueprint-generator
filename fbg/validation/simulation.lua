@@ -250,6 +250,7 @@ local function commission(i,spec)
       c.probes[#c.probes+1]={meter=m,lines={e.get_transport_line(1),e.get_transport_line(2)}}
     end
   end
+  if c.heating then c.heating.freezable=#c.freezable end
   c.stats=force.get_item_production_statistics(surface)
   c.fluid_stats=force.get_fluid_production_statistics(surface)
   inv.destroy()
@@ -578,10 +579,14 @@ local function finish(c)
   for _,t in ipairs(c.spec.pipes or {}) do
     local p={x=t[1]+c.dx+.5,y=t[2]+c.dy+.5}
     local e=placed(c.surface,"pipe",p) or placed(c.surface,"ee-infinity-pipe",p)
+            or placed(c.surface,"pipe-to-ground",p)
     if e and e.has_fluid_segment(1) then
       local id=tostring(e.get_fluid_segment_id(1))
       if networks[id] and networks[id]~=t[3] then
         fail(c,"fluid contact "..networks[id].." and "..t[3])
+      end
+      for material,amount in pairs(e.get_fluid_contents()) do
+        if amount>0 and material~=t[3] then fail(c,"wrong fluid "..material.." at "..t[1]..","..t[2]) end
       end
       networks[id]=t[3]
     else
@@ -645,7 +650,6 @@ local function finish(c)
     for _,ref in ipairs(c.hands) do hands[#hands+1]=ref.row end
   end
   if c.heating then
-    c.heating.freezable=#c.freezable
     if c.heating.checked_ticks~=60*cfg.seconds then fail(c,"incomplete heating record") end
   end
   local reach=construction(c)

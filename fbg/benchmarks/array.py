@@ -69,6 +69,10 @@ def evaluate(report, settings, specimen):
     for i, p in enumerate(report["plots"]):
         if p["errors"] or p["entities"] != specimen["entities"] or p["modules"] != specimen["modules"]:
             raise ValueError(f"invalid plot {i}: {p['errors']}")
+        if specimen.get("heating"):
+            from fbg.placement.heating import verify_record
+
+            verify_record(specimen["surface"], specimen["heating"], p.get("heating"), sample_count)
         positions.add((p["x"], p["y"]))
         if Counter((o["item"], o["target"]) for o in p["outputs"]) != targets:
             raise ValueError("missing array outlet")

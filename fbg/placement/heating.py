@@ -70,6 +70,19 @@ def check(entities, watts):
     )
 
 
+def verify_record(surface, expected, measured, seconds):
+    """Cross-check the built heat load and the game observation window."""
+    if (
+        not measured
+        or measured.get("planet") != surface
+        or measured.get("watts") != expected["watts"]
+        or measured.get("freezable", -1) < expected["consumers"]
+        or measured.get("checked_ticks") != 60 * seconds
+        or measured.get("frozen_ticks") != 0
+    ):
+        raise ValueError(f"invalid heating evidence on {surface}")
+
+
 def conflicts(b, watts):
     """Return options to free at least one heater site per blocked device."""
     left, _, right, _ = b.bounds()
