@@ -22,6 +22,7 @@ class Demand:
     weights: tuple = ()
     pools: tuple = ()
     packet: float = 0.0
+    upstream: tuple[int, ...] = ()
 
     def required_packets(self):
         return ceil(self.rate / self.packet - 1e-9)
@@ -142,7 +143,30 @@ def demands(g, b):
                     c.details["recipe"], target, units, c.index, tuple(base), tuple(coupled), tuple(recipes)
                 )
             )
+    match_dedicated_feeds(g, result)
     return result
+
+
+def match_dedicated_feeds(graph, groups):
+    """Link a guarded consumer to the production group that drains its sole outlet."""
+    main = {}
+    for i, group in enumerate(groups):
+        main.setdefault(group.cell, i)
+    cells = {c.index: c for c in graph.cells}
+    for src, dst in getattr(graph, "edges", ()):
+        if src.owner not in main or dst.owner not in main:
+            continue
+        producer, consumer = cells[src.owner], cells[dst.owner]
+        if not producer.details.get("switch") or len(producer.outputs) != 1:
+            continue
+        if sum(p.item == src.item for p in consumer.inputs) != 1:
+            continue
+        i = main[src.owner]
+        supply, drain = groups[i], groups[main[dst.owner]]
+        if len(supply.machines) != 1 or src.item not in graph.p.ingredients(drain.recipe):
+            continue
+        # The common edge rate cancels when both sides are divided by their planned craft rates.
+        drain.upstream += (i,)
 
 
 def zone(x, y):
@@ -312,6 +336,10 @@ def capacities(groups, coverage, positions, margin=0):
                 **batches,
             )
         )
+    for d, row in zip(groups, result, strict=True):
+        if d.upstream:
+            row["feed_ratio"] = max(result[i]["ratio"] for i in d.upstream)
+            row["backpressure"] = row["feed_ratio"] > row["ratio"] + 1e-8
     return result
 
 
@@ -374,6 +402,31 @@ def solve(
             coeff.append(v)
         rhs.append(high)
 
+    def match_feed(upstream, sink, pieces, base):
+        # An upper bound on the producer's speed would let the solver hide oversupply.
+        # Select its actual beacon count, including coverage shared with other groups.
+        from fbg.planning.model import RULES
+
+        source = groups[upstream]
+        m = source.machines[0]
+        incident = incidents[upstream, 0]
+        fixed = source.existing(0)
+        maximum = min(len(RULES["beacon"]["profile"]) - fixed, len(incident))
+        speed = [
+            sink.rate * float(installed_rate(source.recipe, fixed + n, m)) / source.rate
+            for n in range(maximum + 1)
+        ]
+        tiers = [var(0, integer=1) for _ in range(maximum)]
+        if tiers:
+            le([(k, 1) for k in tiers], 1)
+            balance = [(k, n) for n, k in enumerate(tiers, 1)] + [(k, -1) for k in incident]
+            le(balance, 0)
+            le([(k, -v) for k, v in balance], 0)
+        # Allow a blocked outlet when matching would cost two or more additional towers.
+        blocked = var(2, integer=1)
+        feed = [(k, speed[n] - speed[0]) for n, k in enumerate(tiers, 1)]
+        le(feed + pieces + [(blocked, -max(speed))], base - speed[0])
+
     incidents = defaultdict(list)
     tiles = defaultdict(list)
     for center, units in coverage.items():
@@ -429,7 +482,7 @@ def solve(
         limits = []
         for j, m in enumerate(d.machines):
             incident = incidents[i, j]
-            if len(d.machines) == 1 and not d.packet:
+            if len(d.machines) == 1 and not d.packet and not d.upstream:
                 minimum = max(
                     0,
                     next(
@@ -498,6 +551,8 @@ def solve(
                     effects = [term for j in ids for term in limits[j][1]]
                     le([(output, 1 / mult)] + effects, sum(limits[j][0] for j in ids))
             le(terms, base - target)
+            for upstream in d.upstream:
+                match_feed(upstream, d, terms[1:], base)
             if service:
                 le(terms[1:] + [(deficit, -d.rate)], base - d.rate)
     if not values:

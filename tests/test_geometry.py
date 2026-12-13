@@ -218,6 +218,32 @@ class TowerTests(unittest.TestCase):
         self.assertEqual(chosen, [(0, 5)])
         self.assertTrue(all(d["ratio"] >= 1 for d in capacities(groups, cover, chosen)))
 
+    def test_shared_supply_and_independent_drain_have_matching_headroom(self):
+        r = "automation-science-pack"
+        b = Board()
+        units = [b.machine(0, y, r) for y in (0, 10, 20)]
+        demand = float(crafts(r, 6))
+        supplier = Demand(r, demand, units[:1], fixed=(6,))
+        drain = Demand(r, 2 * demand, units[1:], fixed=(6, 6), upstream=(0,))
+        # A neighboring load forces the first tower, which also speeds up the supplier.
+        neighbor = Demand(r, float(crafts(r, 7)), [b.machine(10, 0, r)], fixed=(6,))
+        groups = [supplier, drain, neighbor]
+        shared = (5, 0)
+        dedicated = (0, 15)
+        cover = {shared: [(0, 0), (2, 0)], dedicated: [(1, 0), (1, 1)]}
+        self.assertTrue(capacities(groups, cover, [shared])[1]["backpressure"])
+        chosen, _ = solve(groups, cover)
+        self.assertEqual(set(chosen), {shared, dedicated})
+        self.assertFalse(capacities(groups, cover, chosen)[1]["backpressure"])
+        # A blocked outlet remains an observable risk when the board has no spare pad.
+        del cover[dedicated]
+        chosen, _ = solve(groups, cover)
+        self.assertEqual(chosen, [shared])
+        drain.upstream = ()
+        cover[dedicated] = [(1, 0), (1, 1)]
+        chosen, _ = solve(groups, cover)
+        self.assertEqual(chosen, [shared])
+
     def test_direct_service_is_local(self):
         r = "automation-science-pack"
         machines = [Board().machine(0, 0, r) for _ in range(4)]
