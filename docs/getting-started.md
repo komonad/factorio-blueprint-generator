@@ -39,7 +39,7 @@ py -3.12 -m venv .venv
 
 ### 让终端找到 fbg
 
-Linux 和 macOS 使用 `source .venv/bin/activate`，PowerShell 使用 `.\.venv\Scripts\Activate.ps1`。激活后执行 `fbg --help`，再用 `fbg doctor` 查看本机找到的 Rust 编译器、游戏、数据和模组目录。游戏缺少时仍可使用 `recipes` 和 `plan`。如果终端限制激活脚本，可以直接调用 `.venv/bin/python -m fbg` 或 `.\.venv\Scripts\python.exe -m fbg`，后面的参数完全一样。
+Linux 和 macOS 使用 `source .venv/bin/activate`，PowerShell 使用 `.\.venv\Scripts\Activate.ps1`。激活后执行 `fbg --help`，再用 `fbg doctor` 查看本机找到的 Rust 编译器、游戏、数据和模组目录。没有游戏时也可以查配方、计算单厂用量和规划跨地表运输。如果终端限制激活脚本，可以直接调用 `.venv/bin/python -m fbg` 或 `.\.venv\Scripts\python.exe -m fbg`，后面的参数完全一样。
 
 ## 第一步，先决定要供什么料
 
@@ -93,8 +93,10 @@ FBG 在当前运行目录下的 `.work/fbg/` 中创建隔离配置和测试存�
 | 想换产量或限制接口边长 | 复制 `goals.json`，参照[配置速查](configuration.md)修改 |
 | 想按同一组详细参数重新生成 | 复制 `replay.json`，作为一次新生成的输入 |
 
-如果只想验证手上这张图，不必重新搜索。运行 `fbg verify output/duo --out output/recheck.json` 即可。关于预热、逐秒采样和多份计时的区别，见[验收与计时](measurement.md)。
+要单独复测已交付的图，运行 `fbg verify output/duo --out output/recheck.json`。要单独检查离线草图，把第一个目录换成 `output/draft`。它保留了测点，但还没有根据实测修复过。这个例子里，直接出货的草图会少送几叠，完整生成会在两处出货口增加短带。[前后对照](architecture.md#同一张草图加两个落料缓存会怎样)解释了如何定位缺口。关于预热、逐秒采样和多份计时的区别，见[验收与计时](measurement.md)。
 
 ## 下一步
 
-把 [duo.json](../examples/duo.json) 的两个目标换成 [science.json](../examples/science.json) 里的六色目标，再看一遍物料计划。输入带数变化后，原来能放下的排布可能不再适用。这时再决定优先限制接口边、总面积还是原料成本。
+- 想换产品时，先用 `fbg recipes --produces steel-plate` 查钢材的来源。再用[物料规划](production.md)中的三个命令比较不同设备、配方和插件。
+- 想换星球时，用 `fbg plan examples/aquilo.json` 查看回收的冷却液能抵掉多少外供。若一座厂要接收其他星球的货物，参见[跨地表规划](network.md)。
+- 想扩大产量时，运行 `fbg plan examples/science.json` 查看六色工厂的原料带数。大图需要的试排次数更多，可以先用 `--layout-only` 检查候选。仿真中的秒数都是游戏时间。

@@ -1,16 +1,53 @@
 # 选择示例
 
-从下面选一份 JSON 修改产量即可。运行方式和安装说明见[项目首页](../README.md)。
+每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `fbg plan examples/duo.json` 看供料量，再用 `fbg generate examples/duo.json -o output/duo` 生成和实测。没有本机游戏时用 `--layout-only` 生成离线草图。安装步骤见[入门](../docs/getting-started.md)。
 
-| 想做什么 | 起点 |
+## 先做一座工厂
+
+| 配置 | 适合检查的内容 |
 | --- | --- |
-| 只生成绿板 | [circuit.json](circuit.json) |
-| 先用小图完成一次实测 | [duo.json](duo.json) |
-| 六色科技包各 14,400/min | [science.json](science.json) |
-| 限制接口边并做多份测试 | [slender.json](slender.json) |
-| 优先面积，不限制长宽比 | [minimum.json](minimum.json) |
-| 尝试更接近正方形的外框 | [square.json](square.json) |
-| 让电网随工厂布局选取行列 | [adaptive.json](adaptive.json) |
-| 约束电杆对齐 | [aligned.json](aligned.json) |
+| [duo.json](duo.json) | 以红绿瓶各 7,200 个/分为例，跟着[求解流程](../docs/architecture.md)从配方看到实测 |
+| [circuit.json](circuit.json) | 把一条绿板出口填满，比较直插与传送带供料 |
+| [steel.json](steel.json) | 在每分钟 1,200 块钢的需求下，按设备成本选择配方与插件 |
+| [mixed-supply.json](mixed-supply.json) | 限制铜板供应，以两种配方合做一条满带铜线，检查[受控支路](../docs/production.md#两条路线怎样合做一条满带) |
+| [vulcanus.json](vulcanus.json) | 祝融星的冶金科技包，检查气压与钨制品用量 |
+| [fulgora.json](fulgora.json) | 雷神星的电磁科技包，检查两种流体的管道 |
+| [gleba.json](gleba.json) | 句芒星的农业科技包，另计生物室的营养物消耗 |
+| [aquilo.json](aquilo.json) | 玄冥星的低温科技包，回收氟酮并给设备供热 |
+| [platform.json](platform.json) | 太空平台的太空科技包，按零重力筛选配方 |
 
-其余配置包含单项实验的设备与布局参数。自行定义问题时优先使用[约束和优化目标](../docs/configuration.md)。
+最后五份配置都以 1,200 包/分为目标，逐秒检查出口。可直接导入[五地科技包蓝图书](../docs/figures/science-book.txt)，对照[各地的测量条件与结果](../docs/measurement.md#换地表后重新验收)。
+
+## 在多个地点之间分工
+
+跨地表输入使用 `fbg network examples/network.json`。附加 `--generate -o output/chain` 还能生成各地工厂和蓝图书，验证整批运输。参见[跨地表规划](../docs/network.md)。
+
+| 配置 | 需要做出的决定 |
+| --- | --- |
+| [network.json](network.json) | 祝融星和雷神星如何给玄冥星的聚变发电机供料 |
+| [limited-route.json](limited-route.json) | 一条航线运力有限，如何由另一处补足铁板 |
+| [bioflux.json](bioflux.json) | 生物结晶凑满一批再运输，到货时还剩多少新鲜度 |
+
+## 只计算物料
+
+下面四个例子用于查看 `fbg plan` 的收支和 `layout_limitations`。相应的实体结构还需要额外处理。[生产模型](../docs/production.md)给出了计算过程。
+
+| 配置 | 要检查的数值 |
+| --- | --- |
+| [base.json](base.json) | 纯本体的设备与传送带运力 |
+| [asteroids.json](asteroids.json) | 金属星块粉碎后随机返还的期望数量 |
+| [scrap.json](scrap.json) | 从废料取得钬矿时，每秒还要处理多少其他产物 |
+| [kovarex.json](kovarex.json) | 铀浓缩的净产量、催化剂返还和首批启动库存 |
+
+## 在同一六色目标下比较布局
+
+这些配置都把每种科技包的目标设为每分钟 14,400 个。`constraints` 规定可接受的范围，`optimize` 给出比较顺序。产量和科技保持一致时，单独改变一项约束更容易读懂结果。各字段见[配置速查](../docs/configuration.md)。
+
+| 配置 | 主要取舍 |
+| --- | --- |
+| [science.json](science.json) | 先看面积，在接近的候选之间比较接口边长和物流 |
+| [slender.json](slender.json) | 接口边最多 78 格，铺 32 份测量更新耗时 |
+| [minimum.json](minimum.json) | 先找面积最小的候选，不限长宽比 |
+| [square.json](square.json) | 长宽比不超过 2.2 |
+| [adaptive.json](adaptive.json) | 利用空位对齐电杆，减少斜线 |
+| [aligned.json](aligned.json) | 把矩形电网设为硬约束 |

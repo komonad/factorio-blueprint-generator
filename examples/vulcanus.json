@@ -1,0 +1,9 @@
+{
+  "surface": "vulcanus",
+  "per_min": {"metallurgic-science-pack": 1200},
+  "raw": ["tungsten-carbide", "tungsten-plate", "molten-copper"],
+  "strict": true,
+  "copies": 4,
+  "warmup": 90,
+  "seconds": 60
+}

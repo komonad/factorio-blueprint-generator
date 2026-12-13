@@ -1,0 +1,4 @@
+{
+  "raw": ["uranium-238"],
+  "per_min": {"uranium-235": 60}
+}

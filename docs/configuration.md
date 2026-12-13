@@ -1,6 +1,6 @@
 # 配置速查
 
-[入门](../README.md) · [示例目录](../examples/README.md)
+[入门](getting-started.md) · [示例目录](../examples/README.md) · [跨地表配置](network.md)
 
 把生产问题写成 JSON，先用 `fbg plan 目标.json` 检查物料，再用 `fbg generate 目标.json -o output/run01` 搜索。日常只需要调整产量、硬约束和排序。没有给出的字段采用 [Job](../fbg/config.py) 的默认值。
 
@@ -17,18 +17,25 @@
 }
 ```
 
-物品使用游戏内部名称。[配方表](../fbg/resources/rules.json) 中的 `recipes` 给出支持的输入和产物。物料规划可行后，还需要生成器能合成对应设备和物流的物理布局。
+物品使用游戏内部名称。`fbg recipes --produces iron-plate` 查来源，`--uses iron-plate` 查去向。`fbg plan --target iron-plate=1200` 还可重复加 `--target` 指定其他目标，等效于写一组 `per_min`。数量可用数字或 `"100/3"` 这样的分数。命令行指定目标时整组替换文件中的目标。
 
 | 字段 | 含义 | 默认 |
 | --- | --- | --- |
-| `raw` | 允许外供的物品及流体 | 石头、煤、熔融铁、熔融铜、水、原油 |
-| `levels` | 产能科技等级，未列的沿用默认值 | 蓝板 1、轻质框架 1、塑料 0、钢材 6 |
-| `planner` | `fixed` 使用指定配方和分数运算，`milp` 搜索离散配方与机器组合 | `fixed` |
+| `game` | `space-age` 或 `base`。纯本体可查配方、计算用量 | `space-age` |
+| `surface` | `nauvis`、`vulcanus`、`gleba`、`fulgora`、`aquilo`、`space-platform`。纯本体只用 `nauvis` | `nauvis` |
+| `raw` | 允许外供的物品及流体，整个列表替换。设定星球不会自动推断当地原料 | 石头、煤、熔融铁、熔融铜、水、原油。纯本体用铁矿和铜矿替换熔融金属 |
+| `expected` | 允许对概率配方按期望值做物料规划 | `false` |
+| `byproducts` | 允许联产时出现额外的副产物，列入 `surplus_s` | `false` |
+| `levels` | 增产科技等级，按配方表中的科技键覆盖 | 太空时代蓝板 1、轻质框架 1、塑料 0、钢材 6，其余 0 |
+| `planner` | `fixed` 使用配方优先次序，`auto` 联合选配方、机器、插件，`milp` 对固定的设备配置求整数台数 | `fixed` |
 | `recipes` | 物品名到配方名的映射 | 优先使用可用的铸造配方 |
 | `buildings` | 配方名到机器名的映射 | 由配方类别决定，部分化工配方使用低温工厂 |
+| `productivity_modules` | 配方名到产能插件数的映射，余槽用速度插件 | 在允许的工序装满产能插件，`auto` 枚举可用数量 |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
-| `input_limits_s` | 各外部原料的每秒用量上限 | 无上限 |
+| `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条路线怎样合做一条满带) | 无上限 |
 | `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../fbg/planning/optimizer.py)、[建筑单价](../fbg/reports/metrics.py) |
+
+例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#多条路线如何选)。
 
 `summary.materials` 将每项外部输入拆到消耗它的配方。分数 `exact` 用于核算，`rate_s` 用于显示。默认六色 14,400/min 使用低温工厂，每秒约消耗 707.49 煤和 1,933.33 石头。按每带每秒 240 件向上取整，分别需要 3 带和 9 带。更改科技、机器或配方后重新计算。
 
@@ -57,7 +64,7 @@
 | `max_largest_void`、`max_open_area` | 最大空矩形面积、可容纳 4×4 建筑的空地并集面积上限 |
 | `min_direct`、`min_shared_rows` | 直插机械臂数、跨排共享塔数下限 |
 
-`power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。供电半径和线长从[设备数据](../fbg/resources/poles.json)读取。
+`power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。工厂、插件塔、插件和机械臂采用传说品质，传送带、管道、箱子、运算器和机器人平台采用普通品质。供电半径和线长从[设备数据](../fbg/resources/poles.json)读取。
 
 - `free` 允许电杆独立选址。
 - `adaptive` 根据负载和障碍物选取横纵坐标，允许相邻行列的间距不同。
@@ -94,6 +101,7 @@
 | `seconds` | 105 | 单份完整验收秒数 |
 | `copies` | 1 | 同一地表的副本数。多份测试包含额外的仿真开销 |
 | `strict` | `false` | 非满带出口是否也逐秒验收。满带一直逐秒检查 |
+| `discharge` | `adaptive` | `adaptive` 根据仿真结果尝试局部侧入。`straight` 保留直接出货。两者都按出料速率选择抓取量 |
 
 `objective` 选择搜索偏好，`optimize` 明确指定最终取舍。若想优先缩小面积，可同时使用 `"objective": "area"` 和 `"optimize": ["area", "interface_width"]`。
 

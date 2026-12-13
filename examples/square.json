@@ -1,47 +1,7 @@
 {
-  "per_min": {
-    "automation-science-pack": 14400,
-    "logistic-science-pack": 14400,
-    "military-science-pack": 14400,
-    "chemical-science-pack": 14400,
-    "production-science-pack": 14400,
-    "utility-science-pack": 14400
-  },
-  "levels": {
-    "processing-unit": 1,
-    "low-density-structure": 1,
-    "plastic-bar": 0,
-    "steel-plate": 6
-  },
-  "power": {
-    "pole": "substation",
-    "quality": "normal"
-  },
-  "constraints": {
-    "minimum_input_belts": true,
-    "construction": "connected",
-    "max_aspect_ratio": 2.2
-  },
-  "optimize": [
-    {
-      "area": 0.025
-    },
-    {
-      "belt_entities": 0.025
-    },
-    {
-      "turns": 0.04
-    },
-    {
-      "interface_width": 0.03
-    },
-    "arms",
-    "splitters",
-    "beacon_stagger",
-    "inlet_open_area",
-    "pipe_entities",
-    "cost"
-  ],
+  "spm": 14400,
+  "constraints": {"minimum_input_belts": true, "construction": "connected", "max_aspect_ratio": 2.2},
+  "optimize": [{"area": 0.025}, {"belt_entities": 0.025}, {"turns": 0.04}, {"interface_width": 0.03}, "arms", "splitters", "beacon_stagger", "inlet_open_area", "pipe_entities", "cost"],
   "attempts": 24,
   "keep": 3,
   "warmup": 665,

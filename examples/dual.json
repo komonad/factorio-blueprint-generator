@@ -1,9 +1,0 @@
-{
-  "per_min": {"electronic-circuit": 24000},
-  "objective": "arms",
-  "design": {"towers": 8, "pair": true, "share_targets": true, "lane": 108, "reserve": 0.035},
-  "job": "ex-dual",
-  "attempts": 5,
-  "warmup": 60,
-  "seconds": 90
-}

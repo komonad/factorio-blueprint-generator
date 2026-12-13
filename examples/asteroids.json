@@ -1,0 +1,6 @@
+{
+  "surface": "space-platform",
+  "per_min": {"iron-ore": 6000},
+  "raw": ["metallic-asteroid-chunk"],
+  "expected": true
+}

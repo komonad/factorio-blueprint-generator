@@ -1,10 +1,24 @@
 # Factorio Blueprint Generator
 
-在《异星工厂》里，算出每分钟 14,400 个红瓶需要几台组装机，只解决了设计生产线的第一步。把红、绿、军用、蓝、紫、黄六条线放进同一块地，问题很快就变成了**哪些机器应该挨在一起，哪些物料值得拉一条长带，最后六个出口能不能同时跑满**。
+给定一组产品、每分钟的需求和允许从外部送来的原料，Factorio Blueprint Generator（FBG）会计算配方流量，选择机器和插件，排布工厂，连接物流和电网，再把候选蓝图导入《异星工厂》测量。你可以从单个产品开始，也可以让几颗星球共同供应一条生产线。
 
-Factorio Blueprint Generator（FBG）可以试排这样的生产线。给出产品、产量、允许外供的原料和场地限制，它会选择生产设备、放置建筑、连接物流，再把候选蓝图导入游戏测量。你可以拿走蓝图，也可以查看每台机器为什么忙、为什么停。
+[安装并生成第一张蓝图](docs/getting-started.md) · [配置速查](docs/configuration.md) · [示例目录](examples/README.md)
 
-[直接导入这张六色蓝图](docs/figures/compact.txt) · [安装并生成自己的蓝图](docs/getting-started.md) · [配置速查](docs/configuration.md)
+## 从哪个问题开始
+
+| 想知道什么 | 安装后运行 | 如何读结果 |
+| --- | --- | --- |
+| 每分钟 1,200 块钢，直接铸造还是先做铁板 | `fbg plan examples/steel.json` | [比较用料、机时和造价](docs/production.md) |
+| 铜板只能供 20 块/秒，如何拉满一条铜线带 | `fbg generate examples/mixed-supply.json -o output/supply` | [分配配方和控制合流](docs/production.md#两条路线怎样合做一条满带) |
+| 冷却液能回收多少，玄冥星上如何防冻 | `fbg generate examples/aquilo.json -o output/ice` | [低温工厂和供热管网](docs/production.md#流体回收和供热) |
+| 祝融星、雷神星每分钟各要发几次货 | `fbg network examples/network.json` | [分配生产与整批运输](docs/network.md) |
+| 六条科技包生产线挤在一起，出口能否同时跑满 | `fbg generate examples/science.json -o output/science` | [从物料流到蓝图的求解流程](docs/architecture.md) |
+
+查询配方和计算用量只需要 Python 环境。项目收录 Factorio 2.1.25 纯本体与太空时代两套配方原型。实体生成面向太空时代，使用 Rust 布局和布线。`--layout-only` 可离线导出草图。完整验收还需本机游戏和 Editor Extensions，原料与成品经过永续接口。
+
+单厂支持选择新地星、祝融星、雷神星、句芒星、玄冥星和太空平台。地点决定可用的配方和机器。生成器在玄冥星接入热网，在雷神星布置避雷针。用 `fbg verify <目录> --native` 可以在隔离存档的[原生行星或太空平台上验收](docs/measurement.md#换地表后重新验收)。`raw` 决定工厂边界，所列材料需要基地另行供应。跨地表生成会输出各地蓝图和运输计划，游戏测试用有限库存模拟成批运输。涉及概率分流、额外副产物出口或固体回送时，`plan` 会列出仍需要的结构。可查阅[271 种单步配方在各地的实测结果](docs/measurement.md#单步覆盖能说明什么)，了解能自动布局的范围。
+
+**可以直接导入游戏的示例**有[六色科技包工厂](docs/figures/compact.txt)、[五地科技包蓝图书](docs/figures/science-book.txt)、[跨三地的聚变发电机蓝图书](docs/figures/network.txt)和[生物结晶制硫蓝图书](docs/figures/bioflux.txt)。复制文本文件的全部内容，在游戏内导入。供电与供热使用编辑器设施。跨地运输由[联合测试脚本](docs/network.md#检验整批到货的影响)模拟，书中不含运输设施。
 
 ## 每条出口跑满是什么样子
 
@@ -43,15 +57,10 @@ Factorio Blueprint Generator（FBG）可以试排这样的生产线。给出产�
 
 这是一种有预算的搜索。它能比较已经得到的方案，也能指出某次尝试卡在供料、空间还是产能上。上表中的最小面积只代表这批候选的结果。
 
-## 开始使用
+## 检查自己的结果
 
-要在游戏中试用上图，需要太空时代、对应的末期科技和 Editor Extensions 永续接口。要设计自己的生产线，建议先从只做两个产品的小例子开始，确认物料、布局和仿真都能在本机运行。
+先打开 `view.html` 看机器、传送带、电网和流体管网。把鼠标停在机器上可以看到塔数、完工量折算的负载和实际工作时间。`validation.json` 保留逐秒出口计数、机器状态、切配方库存和蓝图摘要。每张图的测量条件和地表都随结果保存。
 
-产品使用游戏中的内部名称。比如用 `fbg plan --target iron-chest=1200` 规划铁箱，或用 `fbg recipes --surface vulcanus --produces metallurgic-science-pack` 查祝融星的冶金科技包。纯本体和太空时代各有一份配方目录。涉及启动库存、额外供热或其他未建模设施时，`plan` 会在 `layout_limitations` 列出原因。
-
-| 想解决的问题 | 从这里开始 |
-| --- | --- |
-| 如何安装、导入和生成第一张图 | [从红绿瓶开始](docs/getting-started.md) |
-| 如何换产品、限制接口、选择占地或造价 | [配置速查](docs/configuration.md) · [可运行示例](examples/README.md) |
-| 为什么理论上够用，游戏里仍有缺口 | [如何排查产量和比较性能](docs/measurement.md) |
-| 如何改进某一类布局或增加设备支持 | [从物料流到蓝图的求解流程](docs/architecture.md) |
+- [验收与计时](docs/measurement.md)说明如何区分预热不足、间歇缺料和性能波动，并列出各地表的测量结果。
+- [求解流程](docs/architecture.md)跟着一张红绿瓶工厂逐步解释生产单元、选塔、布线、仿真诊断和修复。
+- [开发与测试](docs/development.md)列出代码入口、原型数据来源、自动化测试和游戏内回归方法。

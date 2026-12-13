@@ -1,11 +1,6 @@
 {
   "spm": 14400,
-  "power": {"pole": "substation", "quality": "normal"},
-  "constraints": {
-    "max_interface_width": 78,
-    "minimum_input_belts": true,
-    "construction": "connected"
-  },
+  "constraints": {"max_interface_width": 78, "minimum_input_belts": true, "construction": "connected"},
   "objective": "area",
   "optimize": [{"area": 0.02}, "tick_us", "interface_width", "belt_entities", "turns", "beacon_stagger"],
   "copies": 32,

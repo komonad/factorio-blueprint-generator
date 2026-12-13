@@ -1,0 +1,7 @@
+{
+  "surface": "fulgora",
+  "per_min": {"holmium-ore": 60},
+  "raw": ["scrap"],
+  "expected": true,
+  "byproducts": true
+}

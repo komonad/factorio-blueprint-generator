@@ -1,0 +1,9 @@
+{
+  "surface": "aquilo",
+  "per_min": {"cryogenic-science-pack": 1200},
+  "raw": ["ice", "lithium-plate", "fluoroketone-cold"],
+  "strict": true,
+  "copies": 4,
+  "warmup": 90,
+  "seconds": 60
+}

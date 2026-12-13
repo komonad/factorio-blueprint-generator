@@ -1,33 +1,7 @@
 {
-  "per_min": {
-    "automation-science-pack": 14400,
-    "logistic-science-pack": 14400,
-    "military-science-pack": 14400,
-    "chemical-science-pack": 14400,
-    "production-science-pack": 14400,
-    "utility-science-pack": 14400
-  },
-  "levels": {
-    "processing-unit": 1,
-    "low-density-structure": 1,
-    "plastic-bar": 0,
-    "steel-plate": 6
-  },
-  "power": {
-    "pole": "substation",
-    "quality": "normal"
-  },
-  "constraints": {
-    "minimum_input_belts": true,
-    "construction": "connected"
-  },
-  "optimize": [
-    "area",
-    "arms",
-    "turns",
-    "beacon_stagger",
-    "belt_entities"
-  ],
+  "spm": 14400,
+  "constraints": {"minimum_input_belts": true, "construction": "connected"},
+  "optimize": ["area", "arms", "turns", "beacon_stagger", "belt_entities"],
   "attempts": 36,
   "keep": 5,
   "warmup": 665,
