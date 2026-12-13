@@ -6,7 +6,7 @@ from fbg.board import Board, E, S
 from fbg.config import Job
 from fbg.placement.poles import Grid
 from fbg.planning.model import FURNACE, LEVELS, crafts
-from fbg.routing.manifold import Network, place
+from fbg.routing.manifold import Network, compact, networks, place
 from fbg.solver.balance import apply, reprioritize, trim
 from fbg.solver.diagnose import plots, trace
 from fbg.solver.feedback import path
@@ -15,6 +15,17 @@ from fbg.validation.replicas import settings, verify
 
 
 class FeedbackTests(unittest.TestCase):
+    def test_inlet_headroom_includes_the_run_between_splitters(self):
+        rates = (70, 70, 110, 150, 150, 80)
+        plan = networks(rates, 3)[0]
+        self.assertEqual(sum(rates) / 3, 210)
+        self.assertEqual(max(map(abs, plan.transfers)), 140)
+        self.assertEqual(plan.peak(rates), 230)
+        order, plans = compact(rates, 3, 0.05)
+        self.assertEqual(sorted(order), list(range(len(rates))))
+        reordered = [rates[i] for i in order]
+        self.assertLessEqual(plans[0].peak(reordered), 240 * 0.95)
+
     @staticmethod
     def furnace():
         c = Cell("row", index=0)

@@ -17,6 +17,20 @@ class Network:
     columns: tuple
     transfers: tuple
 
+    def peak(self, demand):
+        """Largest source, transfer or between-splitter load in full-stack equivalents."""
+        flux = (0, *self.transfers, 0)
+        columns = (0, *self.columns, 0)
+        peak = max(map(abs, flux))
+        for i, rate in enumerate(demand):
+            source = rate + flux[i + 1] - flux[i]
+            peak = max(peak, source)
+            a, b = columns[i : i + 2]
+            if a and b:
+                midway = source + (flux[i] if a < b else -flux[i + 1])
+                peak = max(peak, midway)
+        return peak
+
     def terminals(self):
         return [max(a, b) for a, b in zip((0, *self.columns), (*self.columns, 0))]
 
@@ -221,8 +235,7 @@ def compact(rates, count, reserve):
     ids = tuple(range(n))
 
     def score(plan, seq):
-        flux = (0, *plan.transfers, 0)
-        peak = max(float(q + flux[i + 1] - flux[i]) for i, q in enumerate(seq))
+        peak = float(plan.peak(seq))
         return (
             round(max(0.0, peak - cap), 4),
             sum(v > 0 for v in plan.columns),
@@ -250,7 +263,7 @@ def compact(rates, count, reserve):
         if seq in seen:
             continue
         seen.add(seq)
-        if len(seen) > min(48, 3 * n + 4):
+        if len(seen) > max(64, 4 * n):
             break
         plans = networks(seq, count)
         if not plans:
@@ -303,6 +316,7 @@ def place(board, item, start, demand, count, *, reverse=False, options=None):
             first_y=plan.first + start,
             origin_y=start,
             count=plan.count,
+            peak_s=float(plan.peak(demand) / scale),
             columns=plan.columns,
             demand_s=[float(v / scale) for v in demand],
             net_transfers_s=[float(v / scale) for v in plan.transfers],
