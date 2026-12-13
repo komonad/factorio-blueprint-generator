@@ -10,6 +10,9 @@
 | [circuit.json](circuit.json) | 把一条绿板出口填满，比较直插与传送带供料 |
 | [steel.json](steel.json) | 在每分钟 1,200 块钢的需求下，按设备成本选择配方与插件 |
 | [mixed-supply.json](mixed-supply.json) | 限制铜板供应，以两种配方合做一条满带铜线，检查[受控支路](../docs/production.md#两条路线怎样合做一条满带) |
+| [condensation.json](condensation.json) | 指定硫酸中和和蒸汽冷凝，由中间配方决定制水地点 |
+| [lava.json](lava.json) | 每秒产出 1,000 单位熔融铁时，给联产的石头留多少带宽 |
+| [propellants.json](propellants.json) | 在太空平台上融冰，分两路制造推进剂，检查两个流体出口 |
 | [vulcanus.json](vulcanus.json) | 祝融星的冶金科技包，检查气压与钨制品用量 |
 | [fulgora.json](fulgora.json) | 雷神星的电磁科技包，检查两种流体的管道 |
 | [gleba.json](gleba.json) | 句芒星的农业科技包，另计生物室的营养物消耗 |
@@ -27,6 +30,8 @@
 | [network.json](network.json) | 让求解器决定祝融星和雷神星分别运什么，才能让玄冥星生产聚变发电机 |
 | [limited-route.json](limited-route.json) | 一条航线运力有限，如何由另一处补足铁板 |
 | [iron-imports.json](iron-imports.json) | 祝融星的铁板只够三分之一，雷神星怎样一边接收整批到货、一边用本地电炉补足需求 |
+| [orbit-fuel.json](orbit-fuel.json) | 地面制碳、平台制推进剂，[估算两批到货之间需要的缓存](../docs/network.md#怎样估算两批到货之间需要的缓存) |
+| [fluid-cargo.json](fluid-cargo.json) | [跨星球运硫酸](../docs/network.md#流体怎样跨星球交付)，自动选择装桶工序并回收空桶 |
 | [bioflux.json](bioflux.json) | 生物结晶凑满一批再运输，到货时还剩多少新鲜度 |
 
 ## 只计算物料

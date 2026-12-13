@@ -48,9 +48,10 @@ fbg network examples/network.json -o output/check-network
 | 验证从生成到复测的基本流程 | `fbg generate examples/duo.json -o output/check-duo` |
 | 验证冷却液回流和供热 | `fbg generate examples/aquilo.json -o output/check-ice` |
 | 核对每个位置的出口、缓存和冻结状态 | `fbg verify output/check-ice --native --copies 32 --warmup 210 --seconds 240 --out output/ice-array.json` |
+| 验证联产出口和液体库存 | `fbg generate examples/lava.json -o output/check-lava` 后运行 `fbg verify output/check-lava --native --stall 30 50 --copies 1` |
 | 验证跨地表连续生产和整批到货 | `fbg network examples/network.json --generate --warmup 180 --seconds 600 -o output/check-chain` |
 
-要系统检查单配方构造器，使用一个空目录执行以下命令。运行脚本会为每道可测试的工序生成草图，再分批导入游戏。`coverage.json` 列出地表、目标、均值、最低秒和蓝图摘要。`passed` 表示首张图通过，`recovered` 表示经过重新搜索后通过，可在 `draft` 中查到首次测量。`environment` 记录游戏实际创建的环境。默认每道配方取第一个可用地表。用 `--surface aquilo` 可以单独测试所有能在玄冥星建造的配方，包括其他地方也能制造的物品。只做离线构造时加 `--offline`。筛选条件和统计口径见[单步覆盖](measurement.md#单步覆盖能说明什么)。
+要系统检查单配方构造器，使用一个空目录执行以下命令。运行脚本会为每道可测试的工序生成草图，再分批导入游戏。`coverage.json` 按配方列出地表和蓝图摘要。`targets_s` 给出每种产物的每秒目标，`outlets` 保存各自的均值与最低秒。`passed` 表示首张图通过，`recovered` 表示经过重新搜索后通过，可在 `draft` 中查到首次测量。`environment` 记录游戏实际创建的环境。默认每道配方取第一个可用地表。用 `--surface aquilo` 可以单独测试所有能在玄冥星建造的配方，包括其他地方也能制造的物品。只做离线构造时加 `--offline`。筛选条件和统计口径见[单步覆盖](measurement.md#单步覆盖能说明什么)。
 
 ```shell
 python -m fbg.benchmarks.coverage -o output/check-recipes
@@ -59,13 +60,13 @@ python -m fbg.benchmarks.coverage --surface fulgora --native -o output/check-ful
 
 `--native` 让测试直接使用行星或平台，和 `--offline` 互斥。每颗行星共用一套生产统计。为了把消耗量和产量归到对应蓝图，原生地表模式每次单独测试一个配方。普通属性测试场可以在同一进程里分批建多个互相独立的地表。检查低于目标的记录时，先看 `measurements/` 的逐秒序列，再对照 `drafts/<配方>/search.log` 和 `retries/<配方>/` 中的重新搜索记录。
 
-要复现[所有原生地表的结果](figures/recipes.csv)，以下命令为每个地表建立子目录，再按配方分批。不同地表有独立的生产统计，所以同一道配方在各地的蓝图可以在同一次仿真里测量。每个地表最多放一份，按地表和配方核对回传计数。一次遍历 1,511 个组合需要启动 271 轮仿真，重新搜索的轮次另计。只检查一处生成改动时，可以先运行上面的单地表命令。
+要复现[所有原生地表的结果](figures/recipes.csv)，以下命令为每个地表建立子目录，再按配方分批。不同地表有独立的生产统计，所以同一道配方在各地的蓝图可以在同一次仿真里测量。每个地表最多放一份，按地表和配方核对回传计数。一次遍历 1,687 个组合需要启动 306 轮仿真，重新搜索的轮次另计。只检查一处生成改动时，可以先运行上面的单地表命令。
 
 ```shell
 python -m fbg.benchmarks.matrix output/matrix --run -o output/recipes.csv
 ```
 
-已有六个地表的测量目录时，去掉 `--run` 即可重新生成 CSV。汇总程序用当前配方表重建应测集合，检查测试时长、科技、地表、蓝图摘要和生产计数，再从逐秒值核对均值与最低值。缺少任何一个组合都会报告错误。
+已有六个地表的测量目录时，去掉 `--run` 即可重新生成 CSV。汇总程序用当前配方表重建应测集合，检查测试时长、科技、地表、蓝图摘要和生产计数，再从逐秒值核对均值与最低值。一种配方有多个产物时，每个产物在 CSV 中独占一行。缺少组合、缺少产物或重复同一出口都会报告错误。
 
 ## 更新游戏数据
 

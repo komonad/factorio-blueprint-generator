@@ -25,7 +25,7 @@
 | `surface` | `nauvis`、`vulcanus`、`gleba`、`fulgora`、`aquilo`、`space-platform`。用 [`auto`](production.md#不知道该选哪个地点时) 比较各地的单厂方案。纯本体只有 `nauvis` | `nauvis` |
 | `raw` | 允许外供的物品及流体，整个列表替换。设定星球不会自动推断当地原料 | 石头、煤、熔融铁、熔融铜、水、原油。纯本体用铁矿和铜矿替换熔融金属 |
 | `expected` | 允许对概率配方按期望值做物料规划 | `false` |
-| `byproducts` | 允许联产时出现额外的副产物，列入 `surplus_s` | `false` |
+| `byproducts` | 允许额外产物，余量列入 `surplus_s`。能布局时为它们[分配出口](production.md#成品通过管道出厂)并一并验收 | `false` |
 | `levels` | 增产科技等级，按配方表中的科技键覆盖 | 太空时代蓝板 1、轻质框架 1、塑料 0、钢材 6，其余 0 |
 | `planner` | `fixed` 使用配方优先次序，`auto` 联合选配方、机器、插件，`milp` 对固定的设备配置求整数台数 | `fixed` |
 | `recipes` | 物品名到配方名的映射 | 优先使用可用的铸造配方 |
@@ -104,7 +104,7 @@
 | `sample` | 48 | 首轮快速检查秒数，上限为 `seconds` |
 | `seconds` | 105 | 单份完整验收秒数 |
 | `copies` | 1 | 同一地表的副本数。多份测试包含额外的仿真开销 |
-| `strict` | `false` | 非满带出口是否也逐秒验收。满带一直逐秒检查 |
+| `strict` | `false` | 非满带和流体出口是否逐秒验收，关闭时看窗口均值。满带始终逐秒验收 |
 | `discharge` | `adaptive` | `adaptive` 根据仿真结果尝试局部侧入。`straight` 保留直接出货。两者都按出料速率选择抓取量 |
 
 `objective` 选择搜索偏好，`optimize` 明确指定最终取舍。若想优先缩小面积，可同时使用 `"objective": "area"` 和 `"optimize": ["area", "interface_width"]`。

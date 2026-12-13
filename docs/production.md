@@ -39,7 +39,7 @@ fbg plan examples/vulcanus.json --surface auto -o output/locations.json
 
 在 `output/locations.json` 里，`summary.surface` 是选中的祝融星。展开 `solver.surface_options`，其他五处的 `error` 会指出当地条件挡住了哪道工序。对可行地点，`layout_limitations` 列出从物料计划到实体布局还缺的能力。`value` 是规划目标的估值，`input_index` 是外供原料的加权用量。
 
-成品配方可用，也可能在中间工序遇到限制。例如蒸汽冷凝成水可以在多地进行。若蒸汽必须来自硫酸中和，就只能选祝融星。求解器会在每个地点从头计算一次，所有工序必须在同一处完成。每个候选地点沿用同一份 `raw`，它假设外供原料可以送达。若原料只能从指定产地获得，可用[跨地表任务](network.md)一并安排运输。
+成品配方可用，也可能在中间工序遇到限制。例如[蒸汽冷凝成水](../examples/condensation.json)可以在多地进行。若蒸汽必须来自硫酸中和，就只能选祝融星。求解器会在每个地点从头计算一次，所有工序必须在同一处完成。每个候选地点沿用同一份 `raw`，它假设外供原料可以送达。若原料只能从指定产地获得，可用[跨地表任务](network.md)一并安排运输。
 
 选址时优先考虑没有已知布局限制的方案，再比较 `value` 和 `input_index`。同分时保持数据集顺序。`generate` 只在选定的地表布线和试车。若想比较建成后的占地和性能，可以把 `--surface` 固定到各个候选地点，分别生成和测量。
 
@@ -99,6 +99,22 @@ fbg plan examples/scrap.json -o output/scrap.json
 [金属星块粉碎](../examples/asteroids.json)启用 `expected`。每次平均产出 30 个铁矿并返还 0.45 个星块。要供应每秒 100 个铁矿，平均每秒粉碎 10/3 次，净消耗 11/6 个星块，也就是每分钟 110 个。短时间内返还次数可能更少。这个数值不保证某一分钟能供够铁矿。
 
 [废料回收](../examples/scrap.json)还启用 `byproducts`。在没有废料增产科技时，平均每秒回收 100 份废料得到 1 个钬矿。其余 11 种产物各自记到 `summary.surplus_s`。没有为这些副产物安排去处，回收机就可能堵住。规划结果保留了这项物流需求。
+
+## 成品通过管道出厂
+
+[推进剂工厂](../examples/propellants.json)有两个目标，推进器燃料和氧化剂各 36,000 单位/分。工厂从左侧接收碳、铁矿石和冰。右侧的化工厂融冰，绿色水管接到另外两台化工厂。两种成品不能混在同一管网内，因而右边各有一只永续管接收成品。图中出口标注的是一份蓝图实际交付的均值。
+
+[![太空平台上的三台化工厂共用一条水管，粉色氧化剂管和蓝色燃料管分别通向右端。](figures/propellants.png)](figures/propellants.png)
+
+```shell
+fbg generate examples/propellants.json -o output/propellants
+fbg generate examples/condensation.json -o output/condensation
+fbg generate examples/lava.json -o output/lava
+```
+
+同一道配方也可能同时产出固体和流体。[熔岩炼铁](../examples/lava.json)只指定每秒 1,000 单位熔融铁。按这座铸造厂的增产计算，一次得到 625 单位熔融铁和 25 块石头。每秒做 1.6 次就够了，但还得每秒送走 40 块石头。开启 `byproducts` 后，求解器将这 40 块记在 `surplus_s`，布局器给石头留出传送带。石头堆满会让熔融铁也停产，所以两个出口都要测。外部供料充足时机器可能超过目标，接入实际基地时还要按峰值预留余量，或控制进料。
+
+[导入这三张蓝图](figures/fluids.txt)后可以对照[逐秒实测](measurement.md#怎样量出流体交付量)。流体出口要求该种流体由本厂生产，并且没有厂内消费者。例如平台能生产多余的水，但直接在供水管上接永续出口会和两台化工厂抢水。这类任务可计算物料，生成前会提示需要优先供给厂内的分支。
 
 ## 流体回收和供热
 

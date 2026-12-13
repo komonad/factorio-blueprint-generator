@@ -11,6 +11,7 @@
 | 冶金科技包可以在哪里生产 | `fbg recipes --surface auto --produces metallurgic-science-pack` | [检查整座工厂所需的条件](docs/production.md#不知道该选哪个地点时) |
 | 每分钟 1,200 块钢，直接铸造还是先做铁板 | `fbg plan examples/steel.json` | [比较用料、机时和造价](docs/production.md) |
 | 铜板只能供 20 块/秒，如何拉满一条铜线带 | `fbg generate examples/mixed-supply.json -o output/supply` | [分配配方和控制合流](docs/production.md#两条路线怎样合做一条满带) |
+| 水要同时供给两种推进剂，怎么共用管网 | `fbg generate examples/propellants.json -o output/propellants` | [太空平台的两个流体出口](docs/production.md#成品通过管道出厂) |
 | 冷却液能回收多少，玄冥星上如何防冻 | `fbg generate examples/aquilo.json -o output/ice` | [低温工厂和供热管网](docs/production.md#流体回收和供热) |
 | 祝融星、雷神星每分钟各要发几次货 | `fbg network examples/network.json` | [分配生产与整批运输](docs/network.md) |
 | 铁板每 25 秒才到一批，怎样和本地生产合流 | `fbg network examples/iron-imports.json` | [从需求到两地蓝图书](docs/network.md#一部分自己炼一部分从外地运) |
@@ -20,9 +21,9 @@
 
 单厂支持选择新地星、祝融星、雷神星、句芒星、玄冥星和太空平台。还没决定建在哪里时，给 `plan` 或 `generate` 加 `--surface auto`，即可比较整条生产链在各地的可行性。`raw` 列出基地可以供应的材料。跨地表任务会输出各地蓝图和运输计划，游戏测试用有限库存模拟成批运输。
 
-生成器在玄冥星接入热网，在雷神星布置避雷针。用 `fbg verify <目录> --native` 可以在隔离存档的[原生行星或太空平台上验收](docs/measurement.md#换地表后重新验收)。涉及概率分流、额外副产物出口或固体回送时，`plan` 会列出仍需要的结构。可查阅[271 种单步配方在各地的实测结果](docs/measurement.md#单步覆盖能说明什么)，了解能自动布局的范围。
+生成器在玄冥星接入热网，在雷神星布置避雷针。用 `fbg verify <目录> --native` 可以在隔离存档的[原生行星或太空平台上验收](docs/measurement.md#换地表后重新验收)。确定产量的联产配方可以把流体和一种固体分别送到右侧。涉及概率分流、多种固体联产或固体回送时，`plan` 会列出仍需要的结构。可查阅[306 种单步配方在各地的实测结果](docs/measurement.md#单步覆盖能说明什么)，了解能自动布局的范围。
 
-**可以直接导入游戏的示例**有[六色科技包工厂](docs/figures/compact.txt)、[五地科技包蓝图书](docs/figures/science-book.txt)、[跨三地的聚变发电机蓝图书](docs/figures/network.txt)和[生物结晶制硫蓝图书](docs/figures/bioflux.txt)。复制文本文件的全部内容，在游戏内导入。供电与供热使用编辑器设施。跨地运输由[联合测试脚本](docs/network.md#检验整批到货的影响)模拟，书中不含运输设施。
+**可以直接导入游戏的示例**有[六色科技包工厂](docs/figures/compact.txt)、[五地科技包蓝图书](docs/figures/science-book.txt)、[流体工厂蓝图书](docs/figures/fluids.txt)、[跨三地的聚变发电机蓝图书](docs/figures/network.txt)和[生物结晶制硫蓝图书](docs/figures/bioflux.txt)。复制文本文件的全部内容，在游戏内导入。供电与供热使用编辑器设施。跨地运输由[联合测试脚本](docs/network.md#检验整批到货的影响)模拟，书中不含运输设施。
 
 ## 每条出口跑满是什么样子
 

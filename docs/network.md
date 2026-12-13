@@ -121,6 +121,44 @@ fbg verify output/chain --native --warmup 120 --seconds 200 --out output/chain-s
 
 要复核原始计数，查看 `linked.json` 中的 `cargo.initial`、`cargo.final` 和 `linked.outputs`。各站点目录保存本地蓝图和独立测量，`book.txt` 是可导入的蓝图书。运输由测试脚本模拟。蓝图书只含各地工厂及编辑器接口，未建造火箭发射井、运输平台或着陆设施，也没有计入火箭材料和燃料。
 
+## 流体怎样跨星球交付
+
+[硫酸运输任务](../examples/fluid-cargo.json)只给出祝融星有钢材和硫酸、雷神星需要 30,000 单位硫酸/分、航程 15 秒，并允许有额外产物。运输只接受固体。求解器在配方表中找到制桶、装桶和倒桶三道工序，选择运硫酸桶。
+
+一桶装 50 单位硫酸，每分钟要运 600 桶。每次装 100 桶，需要每 10 秒发一批。收货地每秒倒出 500 单位硫酸，同时得到 10 个空桶。空桶从独立出口离开工厂，计入 `surplus_s`。这套方案持续消耗钢材，没有安排空桶回程。
+
+```shell
+fbg network examples/fluid-cargo.json --generate --warmup 180 --seconds 240 -o output/acid
+fbg verify output/acid --native --warmup 120 --seconds 200 --out output/acid/native.json
+```
+
+[这套蓝图书](figures/fluid-cargo.txt)在两颗原生行星上联合测试。预热 120 秒，随后 200 秒内收到 20 批，倒出 100,000 单位硫酸，送走 2,000 个空桶。航程由脚本计时。按整批到货时，倒桶机可以间歇运行。这里要求观测期的平均交付量，不保证每秒都能拿到 500 单位。
+
+游戏生产统计会省略装桶和倒桶转移的物料。要核对库存，先读 `cases[].flows` 中的游戏原始计数，再加上 `flow_adjustments` 中按配方完工次数还原的部分。运输快照中的 `reported_produced` 和 `reported_used` 保留校正前计数。`produced` 和 `used` 用来对账，`linked.outputs[].total` 则是末端真正收到的数量。
+
+## 怎样估算两批到货之间需要的缓存
+
+[推进器燃料任务](../examples/orbit-fuel.json)给祝融星提供煤和硫酸，给平台提供冰，要求平台每秒交付 600 单位燃料。求解器选出地面制碳的方案。平台每秒需要 64/7 份碳，满载一批 1,000 份，理论发货间隔为 109.375 秒。取 875 秒的窗口，正好覆盖 8 个周期。
+
+```shell
+fbg network examples/orbit-fuel.json --generate --warmup 220 --seconds 875 -o output/orbit-fuel
+fbg verify output/orbit-fuel --orbit vulcanus --clear-asteroids --strict --out output/orbit-fuel/strict.json
+```
+
+首次联合测试在按地表属性设置的测试场里运行。8 批碳到货后共交付 525,000 单位燃料，平均恰好 600/s。875 秒里有 406 秒低于目标，最长连续 50 秒零交付。
+
+第二条命令把两座工厂分别建在祝融星和它的轨道上，逐秒检验末端出口。保留小行星的试验在第 25,682 tick 因输入接口被撞毁而中断。加上 [`--clear-asteroids`](measurement.md#怎样换一颗行星的轨道) 后，测试在平台上清理了 87 颗小行星，测得相同的平均产量和缺口。`--strict` 对这份报告返回失败，逐秒记录保留在 `strict.json`。
+
+`linked.outputs` 按消费地和物料统计。多个出口先按同一秒相加。`minimum_s` 和 `maximum_s` 是这个合计值在观测期的范围，`short_seconds` 是不足目标的秒数，`longest_zero_s` 是连续零交付的最长秒数。要估算下游以恒定速度用料时需要多少库存，可以逐秒记录缓存比满仓少了多少。
+
+```text
+初始缺口 = 0
+当前缺口 = max(0, 上一秒的缺口 + 每秒需求 − 这一秒的到货)
+所需容量 = 观测期内最大的缺口
+```
+
+超额供货只能把缓存加到满仓。按这个规则，`buffer_units` 给出的最大缺口约为 30,224.38 单位，高于 50 × 600，因为还有部分到货的秒数。该估算以缓存起初装满、每秒先收货再取用为前提。它没有改变蓝图，也不计秒内波动或窗口以外的风险。接入实际储罐还会产生反压，需要重新测量。
+
 ## 货物在等船时也会变质
 
 [生物结晶样例](../examples/bioflux.json)把句芒星的生物结晶送往新地星制硫。每批 1,000 件，按目标速率每 100 秒发走一批。航程只有 40 秒。第一件货要等同批其他货物到齐，因此它到达时的年龄往往已经超过 40 秒。
