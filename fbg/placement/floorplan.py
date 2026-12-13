@@ -9,7 +9,7 @@ from random import Random
 
 from fbg.board import Board, E, N, S, V, move
 from fbg.placement.power import electrify
-from fbg.routing.router import Link, RoutingError, route
+from fbg.routing.router import Link, RoutingError, flexible, route
 from fbg.synthesis.cells import Pin
 
 
@@ -367,12 +367,16 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
             fold_sink(c, width)
         append(b, c, c.x, c.y)
     avoid = set(b.reserved)
+    heat_stubs = set() if g.p.surface in g.p.rules.data["heating"] else None
 
     def isolate(c):
         for ports, s in ((c.inputs, -1), (c.outputs, 1)):
             for t in ports:
                 pin = real(g, t)
-                avoid.add(move(pin.at(), pin.d, s))
+                stub = move(pin.at(), pin.d, s)
+                avoid.add(stub)
+                if heat_stubs is not None and (s == 1 or not flexible(b, pin, True)):
+                    heat_stubs.add(stub)
         for points in c.fluids.values():
             for x, y in points:
                 for d in V:
@@ -383,7 +387,7 @@ def place(g, f, *, exclusions=(), banks=None, power=None):
     if f.pivot:
         from fbg.routing.junctions import place_nodes
 
-        place_nodes(g, nodes, b, width, height, avoid, append, isolate, f.escape, exclusions)
+        place_nodes(g, nodes, b, width, height, avoid, append, isolate, f.escape, exclusions, heat_stubs)
     else:
         pos = dict(coords)
         for c in nodes:

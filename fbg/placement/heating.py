@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict, deque
 
 from fbg.board import V, tiles
+from fbg.routing.router import RoutingError
 
 PIPE, SOURCE = "heat-pipe", "heat-interface"
 TEMPERATURE = 1000
@@ -110,6 +111,29 @@ def verify_record(surface, expected, measured, seconds):
         raise ValueError(f"invalid heating evidence on {surface}")
 
 
+def blocked_belts(points, occupied, width):
+    """Check each belt approach for at least one free neighboring heater contact."""
+    return any(
+        all(
+            (x + dx, y + dy) in occupied or not 0 < x + dx < width - 1
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+        )
+        for x, y in points
+    )
+
+
+def screen(b, watts, forced, width):
+    """Reject enclosed consumers before placing towers or routing optional segments."""
+    occupied = b.occ.keys() | forced
+    stubs = forced - b.occ.keys()
+    if watts.get("turbo-transport-belt") and blocked_belts(stubs, occupied, width):
+        raise RoutingError("no heater site near mandatory belt approach", sites=sorted(stubs))
+    for e in demand(b.entities, watts).values():
+        if not any(0 < x < width - 1 and (x, y) not in occupied for x, y in reach(e)):
+            raise RoutingError(f"no heater site near {e['name']} {e['position']}", sites=tiles(e))
+
+
 def conflicts(b, watts):
     """Return options to free at least one heater site per blocked device."""
     left, _, right, _ = b.bounds()
@@ -120,7 +144,9 @@ def conflicts(b, watts):
         if sites <= b.occ.keys():
             choices = sites - unavailable
             if not choices:
-                raise ValueError(f"no accessible heater site at {e['name']} {e['position']}")
+                raise RoutingError(
+                    f"no accessible heater site at {e['name']} {e['position']}", sites=tiles(e)
+                )
             cuts.append(choices)
     return cuts
 

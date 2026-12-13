@@ -11,6 +11,7 @@ from fbg.placement.heating import (
     conflicts,
     install,
     reserve,
+    screen,
     source_site,
     verify_record,
 )
@@ -83,6 +84,17 @@ class HeatingTests(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "heating evidence"):
                 verify_record("aquilo", expected, evidence | {key: value}, 60)
+
+    def test_mandatory_belt_approaches_need_heat_before_routing(self):
+        b = Board()
+        forced = {(x, y) for x in range(2, 5) for y in range(3)}
+        with self.assertRaisesRegex(ValueError, "heater site"):
+            screen(b, self.watts, forced, 7)
+        # A free diagonal contact is sufficient even when all four sides carry belts.
+        screen(b, self.watts, forced - {(2, 0)}, 7)
+        b.belt(2, 0)
+        with self.assertRaisesRegex(ValueError, "heater site"):
+            screen(b, self.watts, forced - {(2, 0)}, 7)
 
     def test_conflict_cut_avoids_fixed_tiles(self):
         b = Board()

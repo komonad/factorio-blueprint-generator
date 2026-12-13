@@ -112,12 +112,17 @@ def screen(job, g, draft, probe=True):
         if limit is not None and value > limit:
             raise RoutingError(f"{key} {value}>{limit}")
     groups = demands(g, b) if g.cfg.shared else []
-    if a.joint_power:
+    cold = g.p.surface in g.p.rules.data["heating"]
+    if a.joint_power or cold:
         from fbg.routing.router import approaches
 
         blocked, _ = approaches(b, links, w, h, turns=a.turns)
     else:
         blocked = {p for e in links for p in (move(e.a.at(), e.a.d), move(e.b.at(), e.b.d, -1))}
+    if cold:
+        from fbg.placement.heating import screen as screen_heat
+
+        screen_heat(b, g.p.rules.data["heat_watts"], blocked, w)
     if power.aligned and not b.tags.get("grid"):
         from fbg.placement.grid import grid, install
 

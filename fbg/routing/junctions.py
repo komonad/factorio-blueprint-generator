@@ -80,7 +80,8 @@ def clearance(board, w, h, reserved, x, y, ins, outs, required):
     return total
 
 
-def place_nodes(g, nodes, b, w, h, avoid, append, isolate, escape=0, exclusions=()):
+def place_nodes(g, nodes, b, w, h, avoid, append, isolate, escape=0, exclusions=(), heat_stubs=None):
+    cold = heat_stubs is not None
     indices = {c.index for c in nodes}
     edges = defaultdict(list)
     for a, z in g.edges:
@@ -128,6 +129,13 @@ def place_nodes(g, nodes, b, w, h, avoid, append, isolate, escape=0, exclusions=
             required += [move((x, y), dr, -1) for x, y, dr in ins]
             required += [move((x, y), dr) for x, y, dr in outs]
             patterns.append((d, ins, outs, reserved, body, required))
+        if cold:
+            from fbg.placement.heating import blocked_belts
+
+            stubs = heat_stubs - b.occ.keys()
+            occupied = b.occ.keys() | stubs
+            if blocked_belts(stubs, occupied, w):
+                raise RoutingError("no heater site near mandatory belt approach", sites=sorted(stubs))
         best = None
         for search in (5, 11, 24, 50):
             seeds = {(rx, ry), mid}
@@ -150,6 +158,15 @@ def place_nodes(g, nodes, b, w, h, avoid, append, isolate, escape=0, exclusions=
                         score += estimate(source, (x + i, y + j, dr))
                     for dest, (i, j, dr) in zip(out, outs):
                         score += estimate((x + i, y + j, dr), dest)
+                    if cold and (best is None or score < best[0]):
+                        # The unused splitter input can carry heat, unlike its active belt ends.
+                        contacts = {(x + i, y + j) for i, j in required[len(body) + len(reserved) :]}
+                        tiles = {(x + i, y + j) for i, j in body}
+                        check = stubs | contacts
+                        if c.kind == "join":
+                            check.update(tiles)
+                        if blocked_belts(check, occupied | tiles | contacts, w):
+                            continue
                     if escape and (best is None or score < best[0]):
                         penalty = clearance(b, w, h, avoid, x, y, ins, outs, required)
                         if penalty is None:
