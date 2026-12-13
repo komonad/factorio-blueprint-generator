@@ -1,8 +1,10 @@
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 from fbg.benchmarks.coverage import evaluate, examples
+from fbg.benchmarks.matrix import check_sample
 from fbg.board import Board, encode
 from fbg.config import Job
 from fbg.planning.catalog import catalog
@@ -43,6 +45,60 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("metallurgic-science-pack", foundry)
         self.assertNotIn("metallurgic-science-pack", home)
         self.assertEqual({j.surface for j in foundry.values()}, {"vulcanus"})
+
+    def test_matrix_binds_counters_environment_and_exchange_string(self):
+        job = dict(examples("fulgora"))["accumulator"]
+        rate = float(job.rates["accumulator"])
+        env = dict(kind="planet", name=job.surface)
+        rules = catalog(surface=job.surface)
+        out = dict(
+            name="accumulator",
+            target=rate,
+            lanes=[6, 10],
+            series=[0, 6, 10],
+            rate=8,
+            minimum=6,
+            total=16,
+            passed=True,
+        )
+        board = Board()
+        board.sink(2, 1, "accumulator")
+        text = encode(board.blueprint("accumulator"))
+        checksum = sha256(text.encode()).hexdigest()
+        row = dict(
+            surface=job.surface,
+            environment=env,
+            blueprint_sha256=checksum,
+            target_s=rate,
+            product="accumulator",
+            mean_s=8,
+            minimum=6,
+        )
+        case = dict(
+            surface=job.surface,
+            environment=env,
+            properties=rules.properties,
+            blueprint_sha256=checksum,
+            machines=[],
+            outputs=[out],
+            errors=[],
+            passed=True,
+        )
+        report = dict(
+            levels=job.levels, strict=False, warmup=1, seconds=2, version={"base": rules.data["version"]}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "blueprint.txt").write_text(text, encoding="utf8")
+            self.assertEqual(check_sample(job, row, folder, report, case, (1, 2)), (8, 6))
+            for change in (
+                dict(blueprint_sha256=""),
+                dict(environment=dict(kind="lab")),
+                dict(outputs=[out | dict(series=[0, 8, 8])]),
+                dict(errors=["unpowered"]),
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    check_sample(job, row, folder, report, case | change, (1, 2))
 
     def test_equal_cost_tracks_prefer_pickup_reserve(self):
         job = dict(examples())["space-platform-foundation"]
