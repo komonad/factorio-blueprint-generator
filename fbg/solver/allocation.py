@@ -512,10 +512,11 @@ def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction,
         from fbg.placement.construction import service_ports
 
         paths["roboports"] = service_ports(b, power)
-    if strategy.shorten and not f.compact_sinks:
-        from fbg.routing.peephole import shorten_outputs
+    if strategy.shorten:
+        from fbg.routing.peephole import shorten_outputs, trim_straight_outputs
 
-        paths["output_columns_saved"] = shorten_outputs(b, g, strategy.shorten)
+        saved = 0 if f.compact_sinks else shorten_outputs(b, g, strategy.shorten)
+        paths["output_columns_saved"] = saved + trim_straight_outputs(b, g)
     if strategy.thin:
         from fbg.routing.peephole import thin_rows
 

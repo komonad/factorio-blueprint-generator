@@ -234,6 +234,63 @@ def close_endpoints(b, g):
     return capped
 
 
+def _outlet_obstacles(b):
+    wired = {i for a, _, z, _ in b.wires for i in (a, z)}
+    return set(contacts(b)) | {
+        p for p, e in b.occ.items() if "control_behavior" in e or e["entity_number"] in wired
+    }
+
+
+def _slide(board, n):
+    ends = list(board.sinks.items())
+    board.remove([board.occ[x - d, y] for (x, y), _ in ends for d in range(1, n + 1)])
+    board.sinks.clear()
+    for (x, y), k in ends:
+        e = board.occ.pop((x, y))
+        e["position"] = dict(x=x - n + 0.5, y=y + 0.5)
+        board.occ[x - n, y] = e
+        board.sinks[x - n, y] = k
+
+
+def trim_straight_outputs(b, g):
+    """Consume the unused right margin shared by every single-input outlet."""
+    from fbg.board import BELT, Board, E
+    from fbg.synthesis.cells import Pin
+
+    goals = [c for c in g.cells if c.kind == "goal"]
+    if not goals or any(len(c.inputs) != 1 or c.inputs[0].pin.d != E for c in goals):
+        return 0
+    right = b.bounds()[2] - 1
+    exits = {(x + c.x, y + c.y): c for c in goals for x, y in c.board.sinks}
+    if exits.keys() != b.sinks.keys() or any(x != right for x, _ in exits):
+        return 0
+    rows = {y for _, y in exits}
+    edge = max((x + 1 for x, y in b.occ if y not in rows), default=1)
+    if edge >= right:
+        return 0
+    blocked = _outlet_obstacles(b)
+    for _, y in exits:
+        # Keep a straight tile immediately upstream of each loader. Its pulse
+        # measurements must not depend on which side of a junction was active.
+        x = right - 1
+        while x >= edge - 1:
+            belt = b.occ.get((x, y), {})
+            if belt.get("name") != BELT or ahead(belt) != E or (x, y) in blocked or sidefeed(b, (x, y), E):
+                break
+            x -= 1
+        edge = max(edge, x + 2)
+        if edge >= right:
+            return 0
+    _slide(b, right - edge)
+    for (_, y), c in exits.items():
+        c.x, c.y = edge - 1, y
+        c.inputs[0].pin = Pin(0, 0, E)
+        c.board = Board()
+        c.board.belt(0, 0)
+        c.board.sink(1, 0, b.sinks[edge, y])
+    return right - edge
+
+
 def shorten_outputs(b, g, maximum=2):
     """Slide a bank of sinks along its final straight runs without moving a junction."""
     from copy import deepcopy
@@ -246,6 +303,8 @@ def shorten_outputs(b, g, maximum=2):
     if any(c.details.get("settle") for c in goals):
         maximum = min(maximum, 1)
 
+    blocked = _outlet_obstacles(b)
+
     def shiftable(points, steps):
         x = max(p[0] for p in points)
         if x != b.bounds()[2] - 1 or any(u != x for u, y in points):
@@ -255,29 +314,19 @@ def shorten_outputs(b, g, maximum=2):
         for u, y in points:
             for k in range(1, steps + 2):
                 e = b.occ.get((u - k, y), {})
-                if e.get("name") != BELT or e.get("direction", 0) != E:
+                if e.get("name") != BELT or ahead(e) != E or (u - k, y) in blocked:
                     return False
         return True
-
-    def slide(board, n):
-        ends = list(board.sinks.items())
-        board.remove([board.occ[x - d, y] for (x, y), _ in ends for d in range(1, n + 1)])
-        board.sinks.clear()
-        for (x, y), k in ends:
-            e = board.occ.pop((x, y))
-            e["position"] = dict(x=x - n + 0.5, y=y + 0.5)
-            board.occ[x - n, y] = e
-            board.sinks[x - n, y] = k
 
     for n in range(min(maximum, 2), 0, -1):
         if not shiftable(b.sinks, n):
             continue
         if not all(shiftable_local(c, n) for c in goals):
             continue
-        slide(b, n)
+        _slide(b, n)
         for c in goals:
             c.board = deepcopy(c.board)
-            slide(c.board, n)
+            _slide(c.board, n)
         return n
     return 0
 

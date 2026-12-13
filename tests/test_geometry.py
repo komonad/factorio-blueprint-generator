@@ -11,7 +11,7 @@ from fbg.reports.metrics import transport_length
 from fbg.routing.interface import bank_positions, check_banks, check_edge
 from fbg.routing.junctions import shapes
 from fbg.routing.matching import trunk_saving
-from fbg.routing.peephole import close_endpoints, shorten_outputs
+from fbg.routing.peephole import close_endpoints, shorten_outputs, trim_straight_outputs
 from fbg.routing.weave import DORMANT, materialize, schedule
 from fbg.synthesis.cells import Cell, Pin, Settings
 from fbg.synthesis.graph import Graph, merge
@@ -96,6 +96,47 @@ class BoardTests(unittest.TestCase):
         append(b, c, 10, 10)
         b.belt(10, 14, S)
         self.assertEqual(b.tags.get("hands", []), [])
+
+    def test_straight_bank_uses_the_shortest_clear_outlet_run(self):
+        b = Board()
+        goals = []
+        for y, item in ((2, "copper-plate"), (6, "iron-plate")):
+            b.source(0, y, item)
+            b.path((1, y), (8, y))
+            goal = merge(item, [60], final=True)
+            append(b, goal, 8, y)
+            goals.append(goal)
+        b.arm(5, 1, S)
+        graph = SimpleNamespace(cells=goals)
+        self.assertEqual(trim_straight_outputs(b, graph), 5)
+        self.assertEqual(b.sinks, {(7, 2): "copper-plate", (7, 6): "iron-plate"})
+        self.assertEqual([(c.x, c.y) for c in goals], [(6, 2), (6, 6)])
+        self.assertEqual(trim_straight_outputs(b, graph), 0)
+        self.assertEqual(b.occ[5, 2]["direction"], E)
+        self.assertEqual([e["entity_number"] for e in b.entities], list(range(1, len(b.entities) + 1)))
+        check_edge(b.entities)
+
+    def test_outlet_trim_keeps_a_straight_after_a_side_load(self):
+        cell = merge("iron-plate", [60], final=True)
+        b = Board()
+        b.path((0, 1), (8, 1))
+        b.belt(6, 0, S)
+        append(b, cell, 8, 1)
+        self.assertEqual(trim_straight_outputs(b, SimpleNamespace(cells=[cell])), 4)
+        self.assertIn((8, 1), b.sinks)
+        self.assertEqual(b.occ[7, 1]["direction"], E)
+
+    def test_outlet_trim_keeps_controlled_belts_before_the_loader(self):
+        cell = merge("iron-plate", [60], final=True)
+        b = Board()
+        b.path((0, 1), (8, 1))
+        append(b, cell, 8, 1)
+        b.occ[10, 1]["control_behavior"] = {"circuit_read_hand_contents": True}
+        graph = SimpleNamespace(cells=[cell])
+        self.assertEqual(shorten_outputs(b, graph), 0)
+        self.assertEqual(trim_straight_outputs(b, graph), 0)
+        self.assertIn((12, 1), b.sinks)
+        self.assertIn("control_behavior", b.occ[10, 1])
 
     def test_slide_preserves_mouth_and_capacity(self):
         c = merge("iron-plate", [120, 120], True)
