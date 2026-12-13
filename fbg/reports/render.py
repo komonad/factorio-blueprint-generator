@@ -129,7 +129,12 @@ def draw(directory, scale=9):
 
     @lru_cache
     def font(n, bold=False):
-        for name in (("msyhbd.ttc" if bold else "msyh.ttc"), "NotoSansCJK-Regular.ttc", "DejaVuSans.ttf"):
+        for name in (
+            "msyhbd.ttc" if bold else "msyh.ttc",
+            "/System/Library/Fonts/PingFang.ttc",
+            "NotoSansCJK-Bold.ttc" if bold else "NotoSansCJK-Regular.ttc",
+            "DejaVuSans.ttf",
+        ):
             try:
                 return ImageFont.truetype(name, n)
             except OSError:

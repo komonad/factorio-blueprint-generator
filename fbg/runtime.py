@@ -9,19 +9,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from fbg.installation import locate
+
 ROOT = Path(os.getenv("FBG_HOME", Path.cwd())).expanduser().resolve()
 WORK = ROOT / ".work" / "fbg"
 PACKAGE = Path(__file__).resolve().parent
 RESOURCES = PACKAGE / "resources"
 NATIVE = PACKAGE / "native"
-EXE = Path(
-    os.getenv(
-        "FACTORIO_EXE", r"C:\Program Files (x86)\Steam\steamapps\common\Factorio\bin\x64\factorio.exe"
-    )
-)
-MODS = Path(os.getenv("FACTORIO_MODS", str(Path(os.environ.get("APPDATA", "")) / "Factorio/mods")))
+GAME = locate()
+EXE, GAME_DATA, MODS = GAME.executable, GAME.data, GAME.mods
 DEPENDENCIES = ("flib_0.17.2.zip", "EditorExtensions_2.6.1.zip")
-MODULES = ("base", "elevated-rails", "quality", "recycler", "space-age", "flib", "EditorExtensions")
+EXPANSION = ("elevated-rails", "quality", "recycler", "space-age")
+MODULES = ("base", *EXPANSION, "flib", "EditorExtensions")
 MOD = "science-eda-lab"
 
 
@@ -36,9 +35,15 @@ def digest(path):
 
 
 class Lab:
-    def __init__(self, job="lab", *, vanilla=False):
+    def __init__(self, job="lab", *, game=None):
         if not job or not job.replace("-", "").replace("_", "").isalnum():
             raise ValueError(job)
+        if game not in (None, "base", "space-age"):
+            raise ValueError(f"unknown game profile {game!r}")
+        if not EXE.is_file():
+            raise FileNotFoundError(f"Set FACTORIO_EXE to the Factorio executable (checked {EXE})")
+        if not (GAME_DATA / "base/info.json").is_file():
+            raise FileNotFoundError(f"Set FACTORIO_DATA to the game data directory (checked {GAME_DATA})")
         self.root = (WORK / job).resolve()
         self.output = self.root / "script-output"
         mods = self.root / "mods"
@@ -46,15 +51,21 @@ class Lab:
         self.output.mkdir(parents=True, exist_ok=True)
         mods.mkdir(exist_ok=True)
         self.mods = {}
-        for dep in DEPENDENCIES:
+        for dep in DEPENDENCIES if game is None else ():
             target = mods / dep
             source = MODS / dep
+            if not source.is_file():
+                raise FileNotFoundError(
+                    f"Missing {dep} in {MODS}. Set FACTORIO_MODS to the mods directory."
+                )
             if not target.exists() or digest(target) != digest(source):
                 shutil.copyfile(source, target)
             self.mods[dep] = digest(target)
-        names = list(MODULES)
-        if not vanilla:
-            names.append(MOD)
+        names = {"base"}
+        if game != "base":
+            names.update(EXPANSION)
+        if game is None:
+            names.update((*MODULES, MOD))
             write_json(
                 self.mod / "info.json",
                 dict(
@@ -66,10 +77,12 @@ class Lab:
                     dependencies=["base", "space-age", "EditorExtensions"],
                 ),
             )
-        write_json(mods / "mod-list.json", {"mods": [dict(name=n, enabled=True) for n in names]})
+        write_json(
+            mods / "mod-list.json", {"mods": [dict(name=n, enabled=n in names) for n in (*MODULES, MOD)]}
+        )
         config = self.root / "config.ini"
         config.write_text(
-            "[path]\nread-data=__PATH__executable__/../../data\nwrite-data="
+            f"[path]\nread-data={GAME_DATA.as_posix()}\nwrite-data="
             + self.root.as_posix()
             + "\n[general]\nlocale=en\n",
             encoding="utf-8",
@@ -108,6 +121,6 @@ class Lab:
 
 
 if __name__ == "__main__":
-    lab = Lab("raw", vanilla=True)
+    lab = Lab("raw", game="space-age")
     lab.command("dump", "--dump-data")
     print(lab.output / "data-raw-dump.json")

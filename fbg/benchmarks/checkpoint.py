@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 from fbg.benchmarks.array import load
 from fbg.benchmarks.continuous import read_chunks, window
-from fbg.runtime import EXE, Lab, digest, write_json
+from fbg.runtime import EXE, GAME_DATA, Lab, digest, write_json
 from fbg.validation.simulation import CONTROL
 
 
@@ -24,7 +24,7 @@ def configure(lab, document):
 
 def produce(lab, source, *, timeout=2700):
     """Use a private headless instance. Its map and server settings stay in the lab."""
-    template = EXE.parents[2] / "data" / "server-settings.example.json"
+    template = GAME_DATA / "server-settings.example.json"
     settings = json.loads(template.read_text(encoding="utf8"))
     settings.update(
         name="Offline benchmark",

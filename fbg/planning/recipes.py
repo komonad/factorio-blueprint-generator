@@ -134,7 +134,7 @@ if __name__ == "__main__":
 
     dump = WORK / "raw/script-output/data-raw-dump.json"
     if not dump.exists() or "--dump" in sys.argv:
-        Lab("raw", vanilla=True).command("dump", "--dump-data")
+        Lab("raw", game="space-age").command("dump", "--dump-data")
     data = extract(dump)
     dest = WORK / "extracted" / "rules.json"
     print(dest, {n: m["size"] for n, m in data["machines"].items()})
