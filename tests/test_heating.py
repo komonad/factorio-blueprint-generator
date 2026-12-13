@@ -124,6 +124,8 @@ class HeatingTests(unittest.TestCase):
         p = SimpleNamespace(targets={"iron-plate": 20, "steel-plate": 240}, rules=catalog())
         cfg = Settings()
         self.assertEqual(release_settings(p, "iron-plate", 10, cfg), {"override_stack_size": 4})
+        self.assertEqual(release_settings(p, "iron-plate", 20, cfg), {"override_stack_size": 4})
+        self.assertEqual(release_settings(p, "iron-plate", 24, cfg), {"override_stack_size": 12})
         self.assertFalse(release_settings(p, "iron-plate", 45, cfg))
         self.assertFalse(release_settings(p, "steel-plate", 10, cfg))
         self.assertFalse(release_settings(p, "copper-plate", 10, cfg))

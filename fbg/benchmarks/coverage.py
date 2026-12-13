@@ -133,7 +133,19 @@ def evaluate(out, *, warmup=90, seconds=60, batch=24, attempts=8, offline=False)
             except NoLayoutError:
                 continue
         audit = audited(folder / "verified")
-        row.update(status="recovered", retry_sha256=audit["sha256"])
+        _, verified = replay(folder / "verified")
+        outlet = verified["cases"][0]["outputs"][0]
+        row["draft"] = {
+            key: row[key] for key in ("blueprint_sha256", "mean_s", "minimum", "area", "errors")
+        }
+        row.update(
+            status="recovered",
+            blueprint_sha256=audit["sha256"],
+            mean_s=outlet["rate"],
+            minimum=outlet["minimum"],
+            area=audit["metrics"]["area"],
+            errors=[],
+        )
         checkpoint()
     return rows
 
@@ -146,8 +158,10 @@ def main():
     parser.add_argument("--warmup", type=int, default=90)
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--batch", type=int, default=24)
-    rows = evaluate(**vars(parser.parse_args()))
-    return int(any(r["status"] in ("shortfall", "unrouted", "invalid") for r in rows.values()))
+    args = parser.parse_args()
+    rows = evaluate(**vars(args))
+    accepted = ("draft",) if args.offline else ("passed", "recovered")
+    return int(not rows or any(r["status"] not in accepted for r in rows.values()))
 
 
 if __name__ == "__main__":

@@ -121,7 +121,9 @@ class Infeasible(ValueError):
 def arm_data():
     with (RESOURCES / "inserters.csv").open(encoding="utf-8") as f:
         return {
-            (r["arm"], r["quality"]): {k: float(v) for k, v in r.items() if k not in ("quality", "arm")}
+            (r["arm"], r["quality"]): {
+                k: float(v) for k, v in r.items() if k not in ("quality", "arm") and v
+            }
             for r in csv.DictReader(f)
         }
 
@@ -308,13 +310,17 @@ def release_settings(plan, item, rate, cfg):
         return {}
     stack = plan.rules.max_stack
     limit = plan.rules.data["stack_sizes"].get(item, 16)
-    speed = arm_data()[STACK, QUALITY]["extract"] * cfg.hand_use
-    # The hand fixtures bound extraction at payload n from below by n/16 of full throughput.
-    # Choose a payload at most half a second of nominal output when one stack fits.
-    for size in range(16 - stack, 0, -stack):
-        if size <= limit and (size <= rate / 2 or size == stack) and speed * size / 16 >= rate:
-            return {"override_stack_size": size}
-    return {}
+    measured = arm_data()[STACK, QUALITY]
+    choices = []
+    for size in range(stack, 16, stack):
+        if size > limit or (size > rate / 2 and size > stack):
+            continue
+        if measured[f"extract-{size}"] * cfg.hand_use < rate:
+            continue
+        # A hand releases full loads. Prefer less rounding loss within a one-second window,
+        # then take the largest payload for the same throughput.
+        choices.append((floor(rate / size + 1e-9) * size, size))
+    return {"override_stack_size": max(choices)[1]} if choices else {}
 
 
 def _arm_row(b, points, travel, rate, mode, cfg, mixed=False, locked=None, *, loads=(), plan=None):
