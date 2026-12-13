@@ -4,7 +4,16 @@ from types import SimpleNamespace
 from fbg.board import Board, encode
 from fbg.config import Job
 from fbg.placement.beacons import Demand, capacities, release_quantum, solve
-from fbg.placement.heating import PIPE, SOURCE, check, conflicts, install, reserve, verify_record
+from fbg.placement.heating import (
+    PIPE,
+    SOURCE,
+    check,
+    conflicts,
+    install,
+    reserve,
+    source_site,
+    verify_record,
+)
 from fbg.planning.catalog import catalog
 from fbg.search import settings
 from fbg.solver.discharge import prepare
@@ -31,6 +40,16 @@ class HeatingTests(unittest.TestCase):
         b.entities[0]["temperature"] = 0
         with self.assertRaisesRegex(ValueError, "heat interface"):
             check(b.entities, self.watts)
+
+    def test_source_position_follows_a_folded_pipe(self):
+        pipe = {(x, y) for x in range(7) for y in (0, 2)} | {(6, 1)}
+        site = source_site(pipe)
+        self.assertEqual(site, (6, 1))
+        b = Board()
+        b.add(SOURCE, *site, temperature=1000, mode="at-least")
+        for p in pipe - {site}:
+            b.add(PIPE, *p)
+        self.assertEqual(check(b.entities, self.watts)["longest_path"], 7)
 
     def test_coverage_respects_interface_columns_and_serialization(self):
         b = Board()

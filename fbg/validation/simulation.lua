@@ -66,7 +66,8 @@ local function commission(i,spec)
   if spec.heating then
     assert(surface.planet and surface.planet.name==spec.surface,"missing cold planet")
     c.freezable={}
-    c.heating={planet=surface.planet.name,watts=spec.heating.watts,checked_ticks=0,frozen_ticks=0}
+    c.heating={planet=surface.planet.name,watts=spec.heating.watts,longest_path=spec.heating.longest_path,
+               checked_ticks=0,frozen_ticks=0}
   end
   c.properties={}
   for name in pairs(spec.properties or {}) do c.properties[name]=surface.get_property(name) end

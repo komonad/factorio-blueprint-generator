@@ -38,6 +38,29 @@ def components(sites):
         yield zone
 
 
+def distances(zone, sources):
+    """Steps to the nearest source along actual orthogonal pipe connections."""
+    distance = dict.fromkeys(sources, 0)
+    pending = deque(distance)
+    while pending:
+        p = pending.popleft()
+        for q in neighbors(p):
+            if q in zone and q not in distance:
+                distance[q] = distance[p] + 1
+                pending.append(q)
+    return distance
+
+
+def source_site(zone):
+    """Minimize the longest heat path, breaking ties by total pipe distance."""
+
+    def cost(p):
+        steps = distances(zone, (p,)).values()
+        return max(steps), sum(steps), p
+
+    return min(zone, key=cost)
+
+
 def demand(entities, watts):
     return {e["entity_number"]: e for e in entities if watts.get(e["name"], 0) > 0}
 
@@ -55,9 +78,11 @@ def check(entities, watts):
             if e.get("temperature") != TEMPERATURE or e.get("mode") != "at-least":
                 raise ValueError(f"invalid heat interface at {p}")
             sources.add(p)
+    longest = 0
     for zone in components(network):
         if not zone & sources:
             raise ValueError(f"disconnected heat pipe at {min(zone)}")
+        longest = max(longest, max(distances(zone, zone & sources).values()))
     consumers = demand(entities, watts)
     for e in consumers.values():
         if reach(e).isdisjoint(network.keys()):
@@ -67,6 +92,7 @@ def check(entities, watts):
         watts=sum(watts[e["name"]] for e in consumers.values()),
         sources=len(sources),
         pipes=len(network) - len(sources),
+        longest_path=longest,
     )
 
 
@@ -77,6 +103,7 @@ def verify_record(surface, expected, measured, seconds):
         or measured.get("planet") != surface
         or measured.get("watts") != expected["watts"]
         or measured.get("freezable", -1) < expected["consumers"]
+        or ("longest_path" in measured and measured["longest_path"] != expected.get("longest_path"))
         or measured.get("checked_ticks") != 60 * seconds
         or measured.get("frozen_ticks") != 0
     ):
@@ -191,8 +218,7 @@ def install(b, watts):
         raise ValueError("missing heater clearance")
     free = {(x, y) for x in range(left + 1, right - 1) for y in range(low, high) if (x, y) not in b.occ}
     for tree in _trees(free, cover, consumers):
-        # Minimize transport distance to consumers served by this component.
-        center = min(tree, key=lambda p: (sum(abs(p[0] - x) + abs(p[1] - y) for x, y in tree), p))
+        center = source_site(tree)
         b.add(SOURCE, *center, temperature=TEMPERATURE, mode="at-least")
         for p in sorted(tree - {center}):
             b.add(PIPE, *p)
