@@ -144,7 +144,7 @@ def parser():
     normalize.add_argument("folder", type=Path)
     normalize.add_argument("-o", "--out", type=Path, required=True)
     normalize.add_argument("--job", default="refine")
-    replay = commands.add_parser("verify", help="check a layout draft or rerun a verified candidate")
+    replay = commands.add_parser("verify", help="retest a draft, a verified blueprint or a linked network")
     replay.add_argument("folder", type=Path)
     replay.add_argument("--copies", type=int)
     replay.add_argument("--warmup", type=int)
@@ -384,7 +384,35 @@ def _probe(args):
     return 0
 
 
+def _verify_network(args, path):
+    from fbg.validation.transfers import verify
+
+    network = json.loads(path.read_bytes())
+    previous = network.get("linked", {})
+    if args.copies is not None and args.copies != 1:
+        raise ValueError("replica arrays require a single factory directory")
+    if not network["shipments"]:
+        raise ValueError("this network has no cargo routes to verify; use a local factory directory")
+    linked = verify(
+        network,
+        args.folder,
+        warmup=args.warmup if args.warmup is not None else previous.get("warmup"),
+        seconds=args.seconds if args.seconds is not None else previous.get("seconds"),
+        out=args.out,
+        job=args.job,
+        stall=args.stall,
+        hands=args.hands,
+        surface_activity=args.surface_activity,
+    )
+    print(json.dumps(linked, ensure_ascii=False, indent=2))
+    return 0 if linked["status"] == "verified" else 1
+
+
 def _verify(args):
+    path = args.folder / "network.json"
+    if path.is_file():
+        return _verify_network(args, path)
+
     from fbg.validation.simulation import replay as verification_case
     from fbg.validation.simulation import test
 
@@ -515,7 +543,9 @@ def _network(args):
         from fbg.reports.book import package
         from fbg.validation.transfers import verify
 
-        linked = verify(result, folder, warmup=args.warmup, seconds=args.seconds)
+        linked = verify(
+            result, folder, warmup=args.warmup, seconds=args.seconds, out=folder / "linked.json"
+        )
         result["linked"] = linked
         write_json(folder / "network.json", result)
         print("cargo check", linked["status"], *linked.get("issues", ()))

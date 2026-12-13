@@ -20,7 +20,9 @@ def contracts(network):
         a, b, k = r["origin"], r["destination"], r["item"]
         src, dst = network["sites"][a], network["sites"][b]
         if (
-            k not in src["production"]["targets"]
+            src["job"] is None
+            or dst["job"] is None
+            or k not in src["production"]["targets"]
             or k in src["demand_s"]
             or k in src["imports_s"]
             or k not in dst["production"]["inputs"]
@@ -65,9 +67,11 @@ def check_inventory(snapshot):
     dispatched, arrived = Counter(), Counter()
     for r in snapshot["shipments"]:
         if not (
-            r["departures"] * r["batch"] == r["dispatched"] == r["arrived"] + r["in_transit"]
+            r["batch"] > 0
+            and r["departures"] >= r["arrivals"] >= 0
+            and r["departures"] * r["batch"] == r["dispatched"] == r["arrived"] + r["in_transit"]
             and r["arrivals"] * r["batch"] == r["arrived"]
-            and r["in_transit"] >= 0
+            and 0 <= r["in_transit"] <= r["batch"] * r["flight_limit"]
         ):
             raise ValueError(f"unbalanced cargo transfer for {r['item']}")
         dispatched[r["origin"] + "/" + r["item"]] += r["dispatched"]
@@ -75,11 +79,15 @@ def check_inventory(snapshot):
     if snapshot["sources"].keys() != dispatched.keys() or snapshot["destinations"].keys() != arrived.keys():
         raise ValueError("cargo ports differ from routes")
     for key, port in snapshot["sources"].items():
-        if not (dispatched[key] + port["waiting"] == port["withdrawn"] <= port["produced"]):
+        if not (
+            port["waiting"] >= 0
+            and dispatched[key] + port["waiting"] == port["withdrawn"] <= port["produced"]
+        ):
             raise ValueError(f"cargo exceeds output at {key}")
     for key, port in snapshot["destinations"].items():
         if (
-            arrived[key] != port["inserted"] + port["waiting"]
+            min(port["inserted"], port["waiting"], port["used"], port["stored"]) < 0
+            or arrived[key] != port["inserted"] + port["waiting"]
             or port["inserted"] < port["used"] + port["stored"]
         ):
             raise ValueError(f"cargo supply mismatch at {key}")
@@ -92,9 +100,19 @@ def assess(network, report):
     check_inventory(final)
     loads = []
     passed = True
-    for a, b, r in zip(initial["shipments"], final["shipments"], network["shipments"], strict=True):
-        if any(a[key] != b[key] or a[key] != r[key] for key in ("origin", "destination", "item")):
+    for a, b, r, spec in zip(
+        initial["shipments"], final["shipments"], network["shipments"], report["contracts"], strict=True
+    ):
+        if (
+            any(a[k] != b[k] or a[k] != r[k] or a[k] != spec[k] for k in ("origin", "destination", "item"))
+            or a["batch"] != b["batch"]
+            or b["batch"] != spec["batch"]
+            or a["flight_limit"] != b["flight_limit"]
+            or any(b[k] < a[k] for k in ("departures", "arrivals"))
+        ):
             raise ValueError("cargo contract mismatch")
+        if b["arrivals"] and b["first_arrival"] - b["first_departure"] < spec["delay"]:
+            raise ValueError(f"cargo arrived before the transfer delay for {r['item']}")
         received = b["arrived"] - a["arrived"]
         required = F(r["exact_per_min"]) * report["seconds"] // (60 * b["batch"])
         deliveries = b["arrivals"] - a["arrivals"]
@@ -114,6 +132,10 @@ def assess(network, report):
             )
         )
     outputs = []
+    if {c["id"] for c in report["cases"]} != {
+        k for k, v in network["sites"].items() if v["job"] is not None
+    }:
+        raise ValueError("cargo verification requires all local layouts")
     for case in report["cases"]:
         site = network["sites"][case["id"]]
         if case["errors"]:
@@ -139,17 +161,44 @@ def assess(network, report):
     return dict(status="verified" if passed and outputs else "failed", outputs=outputs, deliveries=loads)
 
 
-def verify(network, folder, *, warmup=None, seconds=None):
+def verify(
+    network,
+    folder,
+    *,
+    warmup=None,
+    seconds=None,
+    out=None,
+    job="network",
+    stall=None,
+    hands=None,
+    surface_activity=None,
+):
     requests, issues = contracts(network)
     if not requests:
         return dict(status="local")
     if issues:
         return dict(status="planning-only", issues=issues)
     cases = []
+    levels = next(iter(network["sites"].values()))["production"]["levels"]
     for name, site in network["sites"].items():
-        if site["job"] is not None:
-            md, _ = replay(folder / name, name)
-            cases.append(md)
+        if site["job"] is None:
+            if site["demand_s"]:
+                raise ValueError(f"missing terminal layout at {name}")
+            continue
+        catalog(surface=name)
+        md, prev = replay(folder / name, name)
+        actual = Counter()
+        for port in md["sinks"]:
+            actual[port["name"]] += port["rate"]
+        expected = site["production"]["targets"]
+        if (
+            md["surface"] != name
+            or prev["levels"] != levels
+            or actual.keys() != expected.keys()
+            or any(abs(actual[k] - v) > 1e-7 for k, v in expected.items())
+        ):
+            raise ValueError(f"factory does not match the network plan at {name}")
+        cases.append(md)
     defaults = Job()
     warmup = defaults.warmup if warmup is None else warmup
     seconds = sample_duration(network, defaults.seconds) if seconds is None else seconds
@@ -157,13 +206,17 @@ def verify(network, folder, *, warmup=None, seconds=None):
         cases,
         warmup,
         seconds,
-        levels=next(iter(network["sites"].values()))["production"]["levels"],
-        job="network",
+        levels=levels,
+        job=job,
+        arm_activity=bool(hands),
+        surface_activity=bool(surface_activity),
+        **({"stall": stall} if stall else {}),
         shipments=requests,
         activity=True,
         quiet=True,
     )
     report["contracts"] = requests
     report["linked"] = assess(network, report)
-    write_json(folder / "linked.json", report)
+    if out is not None:
+        write_json(out, report)
     return report["linked"] | dict(seconds=seconds, warmup=warmup)

@@ -5,11 +5,12 @@ import unittest
 from contextlib import redirect_stdout
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 from fbg.cli import main
 from fbg.config import Job
 from fbg.planning.network import payload, solve
-from fbg.validation.transfers import check_inventory, contracts, sample_duration
+from fbg.validation.transfers import assess, check_inventory, contracts, sample_duration
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -90,7 +91,7 @@ class NetworkTests(unittest.TestCase):
 
     def test_route_checks_reject_spoiled_inputs_and_fluids(self):
         data = example("network")
-        for patch in (
+        for change in (
             {"items": ["iron-plate", "iron-plate"]},
             {"items": ["water"]},
             {"to": "unknown"},
@@ -99,8 +100,8 @@ class NetworkTests(unittest.TestCase):
             {"items": ["agricultural-science-pack"], "travel_s": 3600},
         ):
             config = deepcopy(data)
-            config["routes"][0].update(patch)
-            with self.subTest(patch=patch), self.assertRaises(ValueError):
+            config["routes"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
                 solve(config)
         data["routes"].pop()
         with self.assertRaisesRegex(ValueError, "route"):
@@ -131,6 +132,7 @@ class NetworkTests(unittest.TestCase):
                     destination="nauvis",
                     item="iron-plate",
                     batch=1000,
+                    flight_limit=2,
                     departures=2,
                     dispatched=2000,
                     arrivals=1,
@@ -149,6 +151,79 @@ class NetworkTests(unittest.TestCase):
             data[group][port][key] += 1
             with self.assertRaisesRegex(ValueError, "cargo"):
                 check_inventory(data)
+
+    def test_terminal_stock_cannot_mask_a_missing_delivery(self):
+        plan = solve(example("network"))
+        requests, issues = contracts(plan)
+        self.assertFalse(issues)
+
+        def snapshot(duration):
+            sources, destinations, shipments = {}, {}, []
+            for contract in requests:
+                a, b, k, n = (contract[key] for key in ("origin", "destination", "item", "batch"))
+                q = duration * 20
+                sources[a + "/" + k] = dict(withdrawn=q, waiting=0, produced=q)
+                destinations[b + "/" + k] = dict(inserted=q, waiting=0, stored=0, used=q)
+                shipments.append(
+                    dict(
+                        origin=a,
+                        destination=b,
+                        item=k,
+                        batch=n,
+                        departures=q // n,
+                        arrivals=q // n,
+                        dispatched=q,
+                        arrived=q,
+                        in_transit=0,
+                        flight_limit=2,
+                        first_departure=600,
+                        first_arrival=600 + contract["delay"],
+                    )
+                )
+            return dict(sources=sources, destinations=destinations, shipments=shipments)
+
+        cases = [dict(id=k, errors=[]) for k in plan["sites"]]
+        next(c for c in cases if c["id"] == "aquilo").update(
+            outputs=[dict(name="fusion-generator", target=0.2, passed=True, total=40, rate=0.2)],
+            flows={"fusion-generator": dict(produced=39, used=0)},
+        )
+        report = dict(
+            seconds=200,
+            cargo=dict(initial=snapshot(100), final=snapshot(300)),
+            cases=cases,
+            contracts=requests,
+        )
+        result = assess(plan, report)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["outputs"][0]["produced"], 39)
+        self.assertEqual([d["minimum_loads"] for d in result["deliveries"]], [4, 16])
+        report["cargo"]["final"] = snapshot(250)
+        self.assertEqual(assess(plan, report)["status"], "failed")
+        report["cargo"]["final"]["shipments"][0]["first_arrival"] -= 1
+        with self.assertRaisesRegex(ValueError, "delay"):
+            assess(plan, report)
+        report["cargo"]["final"] = snapshot(300)
+        report["cases"].pop()
+        with self.assertRaisesRegex(ValueError, "all local"):
+            assess(plan, report)
+
+    def test_recheck_uses_existing_network_windows_unless_overridden(self):
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()):
+            path = Path(td, "network.json")
+            plan = solve(example("network"))
+            plan["linked"] = dict(warmup=120, seconds=200)
+            path.write_text(json.dumps(plan), encoding="utf8")
+            with patch("fbg.validation.transfers.verify", return_value={"status": "verified"}) as run:
+                self.assertEqual(main(["verify", td]), 0)
+                self.assertEqual(run.call_args.kwargs["warmup"], 120)
+                self.assertEqual(run.call_args.kwargs["seconds"], 200)
+                self.assertIsNone(run.call_args.kwargs["out"])
+                run.return_value = {"status": "failed"}
+                self.assertEqual(main(["verify", td, "--seconds", "600"]), 1)
+                self.assertEqual(run.call_args.kwargs["seconds"], 600)
+                self.assertEqual(run.call_args.kwargs["warmup"], 120)
+                with self.assertRaisesRegex(ValueError, "replica"):
+                    main(["verify", td, "--copies", "2"])
 
     def test_cli_persists_sharable_jobs_without_game(self):
         with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()):

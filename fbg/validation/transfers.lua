@@ -39,7 +39,9 @@ function M.connect(contexts,contracts)
     local b=terminal(receivers,cases[r.destination],r.item,false)
     a.room=a.room+r.batch*2
     b.room=b.room+r.batch*2
-    local info={item=r.item,origin=r.origin,destination=r.destination,batch=r.batch,
+    -- Reserve room for the normal pipeline and one load waiting to unload.
+    local limit=1+math.ceil(r.delay/r.period)
+    local info={flight_limit=limit,item=r.item,origin=r.origin,destination=r.destination,batch=r.batch,
                 departures=0,dispatched=0,arrived=0,in_transit=0,arrivals=0}
     flights[#flights+1]={from=a,to=b,info=info,contract=r,next=1,ready={},first=1,last=0}
   end
@@ -73,7 +75,7 @@ function M.tick(tick)
     local a,b,info,c=f.from,f.to,f.info,f.contract
     -- A full load can leave as soon as it exists. Subsequent departures
     -- respect the fractional tick period without cumulative rounding drift.
-    if a.stock>=c.batch and tick>=f.next then
+    if a.stock>=c.batch and tick>=f.next and info.in_transit<info.flight_limit*c.batch then
       a.stock=a.stock-c.batch
       info.dispatched=info.dispatched+c.batch
       info.departures=info.departures+1
