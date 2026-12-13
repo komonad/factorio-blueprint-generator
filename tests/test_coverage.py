@@ -5,14 +5,22 @@ from pathlib import Path
 
 from fbg.benchmarks.coverage import evaluate, examples
 from fbg.benchmarks.matrix import check_sample
-from fbg.board import Board, encode
+from fbg.board import BULK, STACK, Board, encode
 from fbg.config import Job
 from fbg.planning.catalog import catalog
 from fbg.planning.model import MACH, MACHINE, belt_rate
 from fbg.reports.render import marks
 from fbg.runtime import write_json
 from fbg.search import deliver, settings
-from fbg.synthesis.cells import Settings, cost_cell, hand_candidates, row_candidates, tracks
+from fbg.synthesis.cells import (
+    Infeasible,
+    Settings,
+    cost_cell,
+    hand_candidates,
+    plan_pickups,
+    row_candidates,
+    tracks,
+)
 from fbg.synthesis.graph import Graph
 from fbg.validation.simulation import replay, spec
 from fbg.validation.throughput import failures, passed
@@ -101,16 +109,47 @@ class CoverageTests(unittest.TestCase):
                     check_sample(job, row, folder, report, case | change, (1, 2))
 
     def test_equal_cost_tracks_prefer_pickup_reserve(self):
-        job = dict(examples())["space-platform-foundation"]
+        job = dict(examples())["power-switch"]
         p, _ = job.plan()
         cfg = settings(job, 0, p)[0]
         item, rate = next(iter(job.rates.items()))
         options = list(row_candidates(p, item, rate, cfg))
-        mixed = next(c for c in options if len(c.details["tracks"]) == 1)
-        separated = next(c for c in options if len(c.details["tracks"]) == 2)
-        self.assertEqual(cost_cell(mixed, cfg)[0], cost_cell(separated, cfg)[0])
-        self.assertGreater(cost_cell(mixed, cfg)[1], 0)
-        self.assertEqual(cost_cell(separated, cfg)[1], 0)
+        heavy = next(c for c in options if ("copper-cable", "iron-plate") in c.details["tracks"])
+        light = next(c for c in options if ("copper-cable", "electronic-circuit") in c.details["tracks"])
+        self.assertEqual(cost_cell(heavy, cfg)[0], cost_cell(light, cfg)[0])
+        self.assertGreater(cost_cell(heavy, cfg)[1], 0)
+        self.assertEqual(cost_cell(light, cfg)[1], 0)
+
+    def test_filtered_lanes_match_split_belt_reserve(self):
+        job = dict(examples())["space-platform-foundation"]
+        plan, _ = job.plan()
+        cfg = settings(job, 0, plan)[0]
+        choices = list(row_candidates(plan, *next(iter(job.rates.items())), cfg))
+        mixed = next(c for c in choices if len(c.details["tracks"]) == 1)
+        separate = next(c for c in choices if len(c.details["tracks"]) == 2)
+        self.assertEqual(cost_cell(mixed, cfg), cost_cell(separate, cfg))
+        self.assertLess(mixed.details["pickup_utilization"] * (1 + cfg.reserve), 1)
+        self.assertEqual(
+            {e["filters"][0]["name"] for e in mixed.board.entities if e.get("use_filters")},
+            {"steel-plate", "copper-cable"},
+        )
+
+    def test_shared_pickups_are_replaced_only_when_each_lane_has_capacity(self):
+        cfg = Settings(hand_use=0.93, reserve=0.06)
+
+        def choose(left, right, available=2):
+            return plan_pickups((("iron-plate", left), ("copper-cable", right)), available, cfg)
+
+        hands, peak = choose(25, 75)
+        self.assertEqual({h.item: h.kind for h in hands}, {"iron-plate": BULK, "copper-cable": STACK})
+        self.assertLess(peak * (1 + cfg.reserve), 1)
+        for loads in [(25, 60), (11, 88), (3, 12)]:
+            hands, _ = choose(*loads)
+            self.assertTrue(all(h.item is None and h.kind == BULK for h in hands))
+        hands, _ = choose(70, 70)
+        self.assertEqual([h.kind for h in hands], [STACK, STACK])
+        with self.assertRaises(Infeasible):
+            choose(70, 70, 1)
 
     def test_three_sided_intake_keeps_each_terminal_unique(self):
         job = dict(examples())["oil-refinery"]

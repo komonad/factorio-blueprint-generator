@@ -13,8 +13,10 @@ from fbg.synthesis.cells import (
     Track,
     _arm_row,
     _mix,
+    _place_hands,
     hand_candidates,
     input_tracks,
+    plan_pickups,
     prefer_points,
 )
 
@@ -88,16 +90,16 @@ def build(plan, cfg, item, rate, recipe, demand, part, z, work, main, feed, n, u
         tracks=[list(main), upper, lower],
     )
     inputs = Track(tuple(main), "turbo"), Track(upper, "express")
-    amounts = (
-        sum(main.values()) / (2 * n),
-        sum(feed[k] for k in upper) / n,
-        sum(feed[k] for k in lower) / n,
+    streams = (
+        tuple((k, q / (2 * n)) for k, q in main.items()),
+        tuple((k, feed[k] / n) for k in upper),
+        tuple((k, feed[k] / n) for k in lower),
     )
-    hands = [
-        hand_candidates("feed", q, 3, cfg, mixed=len(keys) > 1)[2]
-        for q, keys in zip(amounts, (main, upper, lower))
-    ]
-    discharge = hand_candidates("extract", rate / (2 * n), 3, cfg)[2]
+    pickups = [plan_pickups(loads, 3, cfg) for loads in streams]
+    hands = [len(group) for group, _ in pickups]
+    c.details["pickup_utilization"] = max(load for _, load in pickups)
+    release = rate / (2 * n)
+    discharge = hand_candidates("extract", release, 3, cfg, loads=((item, release),))[2]
     windows = []
     bottom = []
     for x in sorted(consumers + producers):
@@ -127,14 +129,16 @@ def build(plan, cfg, item, rate, recipe, demand, part, z, work, main, feed, n, u
     for x in producers:
         p = b.machine(x, 1, z, building=plan.building(z), plan=plan)
         c.needs.append((z, work / n, [p]))
-        _arm_row(b, pads(top[1], x, -1), S, amounts[1], "feed", cfg, len(upper) > 1)
-        _arm_row(b, pads(delivery, x, 3), N, amounts[2], "feed", cfg, len(lower) > 1)
+        _place_hands(b, pads(top[1], x, -1), S, pickups[1][0], cfg.flexible)
+        _place_hands(b, pads(delivery, x, 3), N, pickups[2][0], cfg.flexible)
         units = []
         for side in (-1, 1):
             v = x + side * 4
             units.append(b.machine(v, 1, recipe, building=plan.building(recipe), plan=plan))
-            _arm_row(b, pads(top[0], v, -1), S, amounts[0], "feed", cfg, True)
-            _arm_row(b, pads(collect, v, 3), S, rate / (2 * n), "extract", cfg)
+            _place_hands(b, pads(top[0], v, -1), S, pickups[0][0], cfg.flexible)
+            _arm_row(
+                b, pads(collect, v, 3), S, release, "extract", cfg, loads=((item, release),), plan=plan
+            )
             q = demand * plan.ingredients(recipe)[part] / (2 * n)
             _arm_row(b, [(x + side * 2, y) for y in (1, 0, 2)], E if side > 0 else W, q, "direct", cfg)
         c.needs.append((recipe, demand / n, units))

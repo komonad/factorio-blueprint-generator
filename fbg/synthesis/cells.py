@@ -307,12 +307,17 @@ def ports(recipe, building, d, *, all_openings=False):
 
 
 def release_settings(plan, item, rate, cfg):
-    """Bound the fill time of partial outlets while preserving full belt stacks."""
+    """Bound batch latency without reducing belt stack height."""
     target = plan.targets.get(item)
-    if not target or target >= plan.rules.belt_rate(item) or rate >= 32:
-        return {}
     stack = plan.rules.max_stack
     limit = plan.rules.data["stack_sizes"].get(item, 16)
+    if target is None:
+        # Slow upstream hands can leave the far end of a shared input belt dry for a swing.
+        # Keep full hands when the planned rate fills one within two seconds.
+        if min(limit, 16) <= 2 * rate:
+            return {}
+    elif target >= plan.rules.belt_rate(item) or rate >= 32:
+        return {}
     measured = arm_data()[STACK, QUALITY]
     choices = []
     for size in range(stack, 16, stack):
@@ -326,15 +331,70 @@ def release_settings(plan, item, rate, cfg):
     return {"override_stack_size": max(choices)[1]} if choices else {}
 
 
-def _arm_row(b, points, travel, rate, mode, cfg, mixed=False, locked=None, *, loads=(), plan=None):
-    kind, quality, num = hand_candidates(mode, rate, len(points), cfg, mixed=mixed, loads=loads)
-    if locked:
-        kind, quality = locked
-    if cfg.flexible and travel in (N, S) and mode in ("feed", "extract") and num < len(points):
-        b.tags.setdefault("hands", []).append((tuple(points[:num]), tuple(points)))
+@dataclass(frozen=True)
+class Pickup:
+    kind: str
+    quality: str
+    item: str | None = None
+
+
+def plan_pickups(loads, available, cfg):
+    """Choose shared or filtered pickups and reserve exactly the contacts they use."""
+    rate = sum(q for _, q in loads)
+    mixed = len(loads) > 1
+    try:
+        kind, quality, num = hand_candidates("feed", rate, available, cfg, mixed=mixed, loads=loads)
+    except Infeasible:
+        if not mixed:
+            raise
+        shared = None
+    else:
+        peak = hand_load("feed", kind, rate, cfg, mixed, loads) / num
+        shared = (Pickup(kind, quality),) * num, peak
+        if not mixed or num < len(loads):
+            return shared
+        if peak * (1 + cfg.reserve) <= 1 and (cfg.objective != "arms" or num == len(loads)):
+            return shared
+
+    # Two unfiltered pickups can spend the same swing waiting on the same lane.
+    # A stack inserter can wait for a full hand if the other ingredient has its own pickup.
+    dedicated = []
+    utilization = 0.0
+    budget = len(shared[0]) if shared else available
+    for item, q in sorted(loads, key=lambda pair: -pair[1]):
+        need = float(q) * (1 + cfg.reserve)
+        try:
+            kind, quality, count = hand_candidates(
+                "feed-filtered", need, budget - len(dedicated), cfg, loads=((item, need),)
+            )
+        except Infeasible:
+            if shared:
+                return shared
+            raise
+        dedicated.extend([Pickup(kind, quality, item)] * count)
+        load = hand_load("feed-filtered", kind, q, cfg, False, ((item, q),))
+        utilization = max(utilization, load / count)
+    if shared and len(dedicated) == budget and shared[1] * (1 + cfg.reserve) <= 1:
+        return shared
+    return tuple(dedicated), utilization
+
+
+def _place_hands(b, points, travel, hands, flexible, **settings):
+    if len(points) < len(hands):
+        raise Infeasible("fewer exposed contacts than planned pickups")
+    used = points[: len(hands)]
+    if flexible and travel in (N, S) and len(used) < len(points):
+        b.tags.setdefault("hands", []).append((tuple(used), tuple(points)))
+    for (x, y), hand in zip(used, hands, strict=True):
+        filters = (hand.item,) if hand.item else ()
+        b.arm(x, y, travel, hand.kind, *filters, quality=hand.quality, **settings)
+
+
+def _arm_row(b, points, travel, rate, mode, cfg, *, loads=(), plan=None):
+    kind, quality, num = hand_candidates(mode, rate, len(points), cfg, loads=loads)
     settings = release_settings(plan, loads[0][0], rate / num, cfg) if plan and mode == "extract" else {}
-    for x, y in points[:num]:
-        b.arm(x, y, travel, kind, quality=quality, **settings)
+    flexible = cfg.flexible and mode in ("feed", "extract")
+    _place_hands(b, points, travel, (Pickup(kind, quality),) * num, flexible, **settings)
     return num
 
 
@@ -459,16 +519,9 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     c.details["capacity"] = float(cap * p.output(r, item))
     edge = (n - 1) * pitch + size - 1
     narrow = cfg.shared and (not direct or (len(groups) == 1 and len(groups[0].items) == 1))
-    hand_rates = [sum(flows[k] for k in t.items) / n for t in groups]
-    loads = [tuple((k, flows[k] / n) for k in t.items) for t in groups]
-    counts = []
-    peak = 0.0
-    for q, stream in zip(hand_rates, loads, strict=True):
-        mixed = len(stream) > 1
-        kind, _, hands = hand_candidates("feed", q, size, cfg, mixed=mixed, loads=stream)
-        counts.append(hands)
-        peak = max(peak, hand_load("feed", kind, q, cfg, mixed, stream) / hands)
-    c.details["pickup_utilization"] = peak
+    pickups = [plan_pickups(tuple((k, flows[k] / n) for k in t.items), size, cfg) for t in groups]
+    counts = [len(hands) for hands, _ in pickups]
+    c.details["pickup_utilization"] = max((load for _, load in pickups), default=0.0)
     windows = [(i * pitch, i * pitch + size - 1, *counts) for i in range(n)]
     exposed = input_tracks(
         c,
@@ -486,9 +539,9 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
         positions = [prefer_points(set(xs) & available, cx) for available in exposed]
         if cold:
             positions = _heated_contacts(positions, counts)
-        for stream, available, q in zip(loads, positions, hand_rates):
+        for (hands, _), available in zip(pickups, positions, strict=True):
             pts = [(xx, iy + 1) for xx in available]
-            _arm_row(b, pts, S, q, "feed", cfg, len(stream) > 1, loads=stream)
+            _place_hands(b, pts, S, hands, cfg.flexible)
         if not output_fluid:
             pts = [(xx, oy - 1) for xx in prefer_points(xs, cx)]
             _arm_row(b, pts, S, rate / n, "extract", cfg, loads=((item, rate / n),), plan=p)

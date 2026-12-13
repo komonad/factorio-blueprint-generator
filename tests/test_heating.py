@@ -160,3 +160,5 @@ class HeatingTests(unittest.TestCase):
         self.assertFalse(release_settings(p, "iron-plate", 45, cfg))
         self.assertFalse(release_settings(p, "steel-plate", 10, cfg))
         self.assertFalse(release_settings(p, "copper-plate", 10, cfg))
+        self.assertFalse(release_settings(p, "copper-plate", 8, cfg))
+        self.assertEqual(release_settings(p, "copper-plate", 7.5, cfg), {"override_stack_size": 4})

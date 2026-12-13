@@ -2,7 +2,16 @@
 
 from fbg.board import E, N, S, W
 from fbg.planning.model import FLUIDS, FOUNDRY, MACH
-from fbg.synthesis.cells import Cell, Infeasible, Pin, _arm_row, ports, prefer_points
+from fbg.synthesis.cells import (
+    Cell,
+    Infeasible,
+    Pin,
+    _arm_row,
+    _place_hands,
+    plan_pickups,
+    ports,
+    prefer_points,
+)
 
 
 def shape(g, item, rate):
@@ -85,6 +94,7 @@ def build(g, item, rate, form):
             spans.append((lo, cx, e))
     y = top - 2
     oy = 5
+    loads = tuple((k, q / n) for k, q in flows.items())
     for side in range(halves):
         group = spans[side * n : (side + 1) * n]
         c.needs.append((recipe, work, [m for a, x, m in group]))
@@ -103,7 +113,9 @@ def build(g, item, rate, form):
             pads = prefer_points(range(lo, lo + size), cx)
             if len(flows) == 2 and start in pads:
                 pads.remove(start)
-            _arm_row(b, [(x, y + 1) for x in pads], S, sum(flows.values()) / n, "feed", cfg, len(flows) > 1)
+            hands, load = plan_pickups(loads, len(pads), cfg)
+            c.details["pickup_utilization"] = max(load, c.details.get("pickup_utilization", 0))
+            _place_hands(b, [(x, y + 1) for x in pads], S, hands, cfg.flexible)
             _arm_row(
                 b,
                 [(x, oy - 1) for x in prefer_points(range(lo, lo + size), cx)],
@@ -111,6 +123,8 @@ def build(g, item, rate, form):
                 rate / n,
                 "extract",
                 cfg,
+                loads=((item, rate / n),),
+                plan=p,
             )
             for xx in range(lo, lo + size):
                 b.belt(xx, y, incoming)
