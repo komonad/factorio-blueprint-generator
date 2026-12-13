@@ -19,6 +19,24 @@ from fbg.validation.simulation import spec
 
 
 class BoardTests(unittest.TestCase):
+    def test_adjacent_underground_exits_do_not_transfer_between_tracks(self):
+        from fbg.routing.flow import successors
+        from fbg.routing.taps import outlet
+
+        cell = Cell("row")
+        cell.inlet("pipe", 12, Pin(0, 0))
+        b = cell.board
+        b.belt(0, 0, E, "express")
+        b.tunnel((1, 0), (6, 0), "express")
+        b.arm(6, 1, S)
+        self.assertEqual(outlet(cell, cell.inputs[0]), (Pin(6, 0), 90))
+        b.tunnel((2, 0), (7, 0), "turbo")
+        b.belt(8, 0)
+        self.assertIsNone(outlet(cell, cell.inputs[0]))
+        for lane in (0, 1):
+            self.assertEqual(list(successors(b, (6, 0), lane)), [])
+            self.assertEqual(list(successors(b, (2, 0), lane)), [((7, 0), lane)])
+
     def test_blueprint_and_footprint(self):
         b = Board()
         machine = b.machine(0, 0, "electronic-circuit")

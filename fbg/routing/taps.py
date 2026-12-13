@@ -57,6 +57,10 @@ def outlet(cell, t, dual=False, *, mixed=False):
             if touched and all(u.pin.at() != p for u in cell.outputs):
                 return Pin(*p, heading), capacity
             return
+        # A second tunnel's exit can sit immediately after the first track.
+        # Only its own buried entrance feeds it in the forward direction.
+        if b.occ[dest].get("type") == "output":
+            return
         p = dest
 
 

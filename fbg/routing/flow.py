@@ -33,7 +33,7 @@ def successors(b, p, lane):
     if not other or not other["name"].endswith(("transport-belt", "underground-belt", "splitter")):
         return
     heading = ahead(other)
-    if heading == opposite(d):
+    if heading == opposite(d) or (heading == d and other.get("type") == "output"):
         return
     if d != heading:
         if ground(other):
