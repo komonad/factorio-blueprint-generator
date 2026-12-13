@@ -1,91 +1,57 @@
 # Factorio Blueprint Generator
 
-[配置速查](docs/configuration.md) · [求解流程](docs/architecture.md) · [验收与计时](docs/measurement.md) · [示例目录](examples/README.md)
+在《异星工厂》里，算出每分钟 14,400 个红瓶需要几台组装机，只解决了设计生产线的第一步。把红、绿、军用、蓝、紫、黄六条线放进同一块地，问题很快就变成了**哪些机器应该挨在一起，哪些物料值得拉一条长带，最后六个出口能不能同时跑满**。
 
-**FBG** 把每分钟产量、允许的原料和布局约束编译成 Factorio 太空时代的蓝图。可以只算物料、离线试排，也可以启动独立的 Factorio 实例实测每个出口。
+Factorio Blueprint Generator（FBG）可以试排这样的生产线。给出产品、产量、允许外供的原料和场地限制，它会选择生产设备、放置建筑、连接物流，再把候选蓝图导入游戏测量。你可以拿走蓝图，也可以查看每台机器为什么忙、为什么停。
 
-当前配方集覆盖母星六色科技包及其主要中间品。目标可以是一个物品，也可以是一组物品。输入输出使用 Editor Extensions 永续接口。蓝图左进右出，矩形面积按去除接口列后的本体计算。
+[直接导入这张六色蓝图](docs/figures/compact.txt) · [安装并生成自己的蓝图](docs/getting-started.md) · [配置速查](docs/configuration.md)
 
-## 快速开始
+## 每条出口跑满是什么样子
 
-在仓库根目录运行。以下命令使用 Windows PowerShell、uv 和 Python 3.12。已有项目虚拟环境时可以跳过第一行。
+下图是一次搜索得到的 Compact 方案。左边接煤、石头、熔融铁、熔融铜、水和原油，右边输出六种科技包。放大看左下角，紫瓶和消耗大量石头的铁轨生产线靠近原料入口。右侧的黄瓶则和飞行机器人框架生产线交错排列，部分框架可以由机械臂直接递给下一台机器。
 
-```powershell
-uv venv --python 3.12
-uv pip install -r requirements.txt -e ".[dev]"
-.\.venv\Scripts\python.exe -m fbg plan --spm 14400 -o output/plan.json
-```
+[![六色工厂俯视图。左侧为原料入口，中间分布中间品生产单元，右侧六条出口均为每秒 240 瓶。](docs/figures/compact.png)](docs/figures/compact.png)
 
-使用标准库虚拟环境时也可以用 `py -3.12 -m venv .venv` 和 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt -e ".[dev]"` 完成安装。
+图中的目标是**每种**科技包每分钟 14,400 个，折合每秒 240 个。这个数值正好填满一条四层堆叠的绿带。出口已经没有多余的输送能力，某一秒少送一叠，下一秒就算机器把欠账补齐，带子也送不出去。因此，验收要在六条出口同时逐秒计数。
 
-打开 `output/plan.json` 查看原料流量、生产步骤和面积下界。物料计算无需安装游戏或 Rust。激活虚拟环境后可将 `.\.venv\Scripts\python.exe -m fbg` 简写为 `fbg`。
+在 Factorio 2.1.25 中，测试在同一地表放置 32 份 Compact，预热 665 秒，再连续观察 785 秒。32 份 × 6 个出口 × 785 秒，共 150,720 次计数，每次都是 240。这个结果覆盖上述时间和位置。工厂本体为 214 × 78 格，加上左右两列永续接口，需要 216 × 78 格的场地。
 
-| 要做的事 | 还需要什么 |
+## 同一个产量，为什么会有不同的图
+
+给工厂留地时，通常有两个不同的限制。沿着原料总线能开多长的接口，决定纵向能摆多少排机器。每排能向右延伸多远，决定横向进深。缩短其中一边，往往要把另一边拉长。
+
+下表比较同一六色目标下的三个生成结果。尺寸按**进深 × 接口边长**书写。面积只算工厂本体，去掉永续接口和装饰地板。占地率是矩形内真正被建筑、带子或管道占用的格数比例。
+
+| 布局 | 本体尺寸 | 面积 | 占地率 | 带类实体 | 管类实体 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Slender | 240 × 72 | 17,280 | 72.9% | 3,589 | 813 |
+| Compact | 214 × 78 | 16,692 | 74.4% | 3,421 | 766 |
+| Balance | 152 × 105 | 15,960 | 75.3% | 3,526 | 773 |
+| Undertow 参考布局 | 199 × 75 | 14,925 | 86.6% | 2,510 | 885 |
+
+若接口边只能留 75 格，三个生成结果里只有 Slender 能放进去。再多给 3 格，Compact 就能把进深缩短 26 格。若两边都宽裕，Balance 占地最小，但比 Compact 多用了 105 个带类实体。把面积、边长和物流数量混成一个分数，会把这些区别藏起来。FBG 允许先排除放不下的方案，再按顺序比较剩下的方案。
+
+参考布局也说明了压缩空间在哪里。Compact 比它多占 1,767 格，内部却多出 2,278 格空地。换句话说，Compact 的实体实际占用还少了 511 格。要让外框变小，关键在于把分散的空隙移到边界，使整行或整列可以裁掉。仅往空隙里塞建筑会提高占地率，却不会给基地腾出位置。
+
+## 生成器怎样取舍
+
+先从最紧张的原料算起。上图采用低温工厂生产塑料，手雷每秒消耗 600 煤，塑料再用约 107.49 煤。三条绿带总共只能送 720 煤，余量约 12.51。即使总量足够，分流时让一条支路多拿，另一条支路仍会断供。因此求解器既计算入口要几条带，也检查每条支路实际能分到多少。
+
+决定物料流量后，程序尝试不同的机器组合。两台机器之间如果只传一种中间品，紧挨着摆可以直接交货，省去装带和卸带。若一台机器要供多排工厂，拉一条共享带可能更合适。还有些配方各自只占一小部分工时，适合让一台机器分批生产。图中粉色的 **A/B** 就是这种铸造厂。切走一个配方时，库存必须撑到下一批产品出炉。
+
+机器组合决定了哪些位置值得留空。两排工厂靠近时，中间一排插件塔可以同时给两边加速，但管道和进料带也想穿过这里。程序会先试放塔和电杆，再尝试走线。若一条线路占掉了维持产能所必需的塔位，就尝试改线、移动附近的生产单元或换一种供料方式。最后回到游戏中检查出口，以及切换配方时下游有没有停工。
+
+这是一种有预算的搜索。它能比较已经得到的方案，也能指出某次尝试卡在供料、空间还是产能上。上表中的最小面积只代表这批候选的结果。
+
+## 开始使用
+
+要在游戏中试用上图，需要太空时代、对应的末期科技和 Editor Extensions 永续接口。要设计自己的生产线，建议先从只做两个产品的小例子开始，确认物料、布局和仿真都能在本机运行。
+
+产品使用游戏中的内部名称。比如用 `fbg plan --target iron-chest=1200` 规划铁箱，或用 `fbg recipes --surface vulcanus --produces metallurgic-science-pack` 查祝融星的冶金科技包。纯本体和太空时代各有一份配方目录。涉及启动库存、额外供热或其他未建模设施时，`plan` 会在 `layout_limitations` 列出原因。
+
+| 想解决的问题 | 从这里开始 |
 | --- | --- |
-| 试排布局和布线 | Rust 编译器 `rustc`，首次生成时自动编译本地求解器 |
-| 实测产量、机器负载和性能 | Factorio 太空时代、Editor Extensions 和 flib |
-| 运行原生求解器测试 | Cargo |
-
-实测环境为 Factorio 2.1.25、Editor Extensions 2.6.1 和 flib 0.17.2。默认查找 Windows Steam 安装和当前用户的 Factorio 模组目录。自定义安装可在当前终端设置环境变量。
-
-```powershell
-$env:FACTORIO_EXE = 'D:\Games\Factorio\bin\x64\factorio.exe'
-$env:FACTORIO_MODS = Join-Path $env:APPDATA 'Factorio\mods'
-```
-
-模组目录需要有 `EditorExtensions_2.6.1.zip` 和 `flib_0.17.2.zip`。FBG 在 `.work/fbg/` 中使用独立配置和测试存档。设置 `FBG_HOME` 可指定运行目录。
-
-## 生成第一张图
-
-先用 [双物品示例](examples/duo.json) 生成每分钟各 7,200 个红瓶和绿瓶的生产线。每次生成请指定一个新的或空的输出目录。
-
-```powershell
-.\.venv\Scripts\python.exe -m fbg generate examples/duo.json -o output/duo
-```
-
-用浏览器打开 `output/duo/view.html` 检查布局，再将 `output/duo/blueprint.txt` 中的字符串导入游戏。
-
-| 文件 | 用途 |
-| --- | --- |
-| `blueprint.txt` | 可导入的蓝图串 |
-| `view.html`、`layout.png` | 交互布局图和静态预览 |
-| `machines.csv`、`inserters.csv` | 机器负载和机械臂活动记录 |
-| `validation.json` | 出口逐秒计数、实测条件和蓝图摘要 |
-| `goals.json` | 可修改的生产目标与约束 |
-| `replay.json` | 复现本次选中布局的详细参数 |
-| `trials.json`、`frontier.json` | 尝试记录、筛选过程和候选指标 |
-
-只有 Rust 环境时可加 `--layout-only`。离线结果标为 `unverified`，没有游戏测量报告。若搜索用尽预算仍无可行图，先查 `trials.json` 中的失败原因。
-
-## 描述目标
-
-单品和混合产量用 `per_min`，六色等产量可简写成 `spm`。两种写法二选一。
-
-```json
-{
-  "spm": 14400,
-  "constraints": {
-    "max_interface_width": 78,
-    "minimum_input_belts": true,
-    "construction": "connected"
-  },
-  "optimize": [{"area": 0.02}, "interface_width", "belt_entities", "cost"]
-}
-```
-
-- `constraints` 是硬条件。上例把接口边限制为 78 格，要求各固体原料使用理论最少的输入带，并由同一个机器人网络覆盖整个本体。
-- `optimize` 从左到右筛选。先留下本体面积不超过当前最小值 102% 的方案，再依次比较接口边长、带类实体数量和造价指数。
-- `attempts` 限制尝试次数，`keep` 限制保留的可行候选数。有限次搜索给出本次找到的最好结果，无法证明全局最优。
-
-[六色示例](examples/science.json) 用于普通搜索。[窄版示例](examples/slender.json) 启用 32 份阵列测试，耗时明显更长。
-
-## 复测与开发
-
-```powershell
-.\.venv\Scripts\python.exe -m fbg verify output/duo --out output/duo-recheck.json
-.\.venv\Scripts\python.exe -m unittest discover -v
-.\.venv\Scripts\ruff.exe check fbg tests
-cargo test --locked --offline
-```
-
-每条满载绿带的目标为每秒 240 个物品。暖机结束后逐秒检查每个出口。低于满带的目标默认按整个采样区间的平均值验收，可用 `--strict` 改成逐秒检查。多份计时需同时看运行轮数和同图复测波动。
+| 如何安装、导入和生成第一张图 | [从红绿瓶开始](docs/getting-started.md) |
+| 如何换产品、限制接口、选择占地或造价 | [配置速查](docs/configuration.md) · [可运行示例](examples/README.md) |
+| 为什么理论上够用，游戏里仍有缺口 | [如何排查产量和比较性能](docs/measurement.md) |
+| 如何改进某一类布局或增加设备支持 | [从物料流到蓝图的求解流程](docs/architecture.md) |
