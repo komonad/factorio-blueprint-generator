@@ -83,6 +83,15 @@ struct Archive {
     limit: usize,
 }
 
+/// A rejected branch restores all occupancy and bindings. The search budget
+/// counts attempted substitutions across the entire search tree.
+struct RerouteState {
+    dirty: Vec<usize>,
+    fixed: Vec<bool>,
+    bound: Vec<bool>,
+    remaining: usize,
+}
+
 impl Archive {
     fn remember(&mut self, routes: &[Route]) {
         for (pool, route) in self.paths.iter_mut().zip(routes) {
@@ -107,45 +116,43 @@ impl Archive {
         for &p in hands {
             fixed[p] = true;
         }
-        let mut conflicts: Vec<usize> = grid
+        let dirty = grid
             .slots
             .iter()
             .enumerate()
             .filter_map(|(p, s)| (s.usage > 1).then_some(p))
             .collect();
-        let mut remaining = budget;
-        let mut bound = vec![false; routes.len()];
-        self.branch(
-            &mut grid.slots,
-            routes,
-            &mut conflicts,
-            &mut fixed,
-            &mut bound,
-            &mut remaining,
-            0,
-        )
+        let mut state = RerouteState {
+            dirty,
+            fixed,
+            bound: vec![false; routes.len()],
+            remaining: budget,
+        };
+        self.branch(&mut grid.slots, routes, &mut state, 0)
     }
 
     fn branch(
         &self,
         slots: &mut [Slot],
         routes: &mut [Route],
-        dirty: &mut Vec<usize>,
-        fixed: &mut [bool],
-        bound: &mut [bool],
-        remaining: &mut usize,
+        state: &mut RerouteState,
         depth: usize,
     ) -> bool {
-        let Some(key) = dirty.iter().rev().copied().find(|&p| slots[p].usage > 1) else {
+        let Some(key) = state
+            .dirty
+            .iter()
+            .rev()
+            .copied()
+            .find(|&p| slots[p].usage > 1)
+        else {
             return true;
         };
-        if *remaining == 0 || depth >= 48 {
+        if state.remaining == 0 || depth >= 48 {
             return false;
         }
-        *remaining -= 1;
         let mut options = Vec::new();
         for (i, path) in routes.iter().enumerate() {
-            if bound[i] || !path.resources.contains(&key) {
+            if state.bound[i] || !path.resources.contains(&key) {
                 continue;
             }
             for &p in &path.resources {
@@ -154,7 +161,7 @@ impl Archive {
             for (j, candidate) in self.paths[i].iter().enumerate().rev() {
                 let mut cost = 0;
                 for &p in &candidate.resources {
-                    if p == key || fixed[p] {
+                    if p == key || state.fixed[p] {
                         cost = usize::MAX;
                         break;
                     }
@@ -169,32 +176,33 @@ impl Archive {
             }
         }
         options.sort_unstable();
-        let mark = dirty.len();
+        let mark = state.dirty.len();
         for (_, _, i, j) in options {
-            if *remaining == 0 {
+            if state.remaining == 0 {
                 break;
             }
+            state.remaining -= 1;
             let old = std::mem::replace(&mut routes[i], self.paths[i][j].clone());
             for &p in &old.resources {
                 slots[p].usage -= 1;
             }
-            bound[i] = true;
+            state.bound[i] = true;
             for &p in &routes[i].resources {
-                fixed[p] = true;
+                state.fixed[p] = true;
                 slots[p].usage += 1;
                 if slots[p].usage > 1 {
-                    dirty.push(p);
+                    state.dirty.push(p);
                 }
             }
-            if self.branch(slots, routes, dirty, fixed, bound, remaining, depth + 1) {
+            if self.branch(slots, routes, state, depth + 1) {
                 return true;
             }
-            dirty.truncate(mark);
+            state.dirty.truncate(mark);
             for &p in &routes[i].resources {
                 slots[p].usage -= 1;
-                fixed[p] = false;
+                state.fixed[p] = false;
             }
-            bound[i] = false;
+            state.bound[i] = false;
             for &p in &old.resources {
                 slots[p].usage += 1;
             }
@@ -238,7 +246,7 @@ impl Grid {
             0 if p >= self.w => Some(p - self.w),
             1 if p % self.w + 1 < self.w => Some(p + 1),
             2 if p + self.w < self.n => Some(p + self.w),
-            3 if p % self.w > 0 => Some(p - 1),
+            3 if !p.is_multiple_of(self.w) => Some(p - 1),
             _ => None,
         }
     }
@@ -1399,7 +1407,7 @@ fn main() {
     }
     let legalize = it.next().is_some_and(|s| s == "1");
     let polish_pipes = it.next().map_or(0, |v| v.parse::<usize>().unwrap());
-    let mut held = Vec::new();
+    let mut held: Vec<usize> = Vec::new();
     let mut routes: Vec<Route> = (0..nets.len()).map(|_| Route::default()).collect();
     if rounds == 0 {
         let mut read = || it.next().unwrap().parse::<usize>().unwrap();
@@ -1507,7 +1515,7 @@ fn main() {
             routes[i] = path;
         }
         for p in held.drain(..) {
-            g.slots[p as usize].usage -= 1;
+            g.slots[p].usage -= 1;
         }
         for (count, slots) in &mut hands {
             slots.sort_by_key(|&p| (g.slots[p].usage, g.slots[p].history));
@@ -1643,6 +1651,45 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn occupying(p: usize) -> Route {
+        Route {
+            resources: vec![p],
+            ..Route::default()
+        }
+    }
+
+    #[test]
+    fn last_substitution_can_resolve_a_conflict() {
+        let mut g = Grid::new(4, 3, true);
+        let mut routes = [occupying(1), occupying(1)];
+        g.slots[1].usage = 2;
+        let pool = Archive {
+            paths: vec![vec![occupying(3)], vec![]],
+            limit: 1,
+        };
+        assert!(!pool.combine(&mut g, &mut routes, &[3], 1));
+        assert!(pool.combine(&mut g, &mut routes, &[], 1));
+        assert_eq!(routes[0].resources, [3]);
+        assert_eq!((g.slots[1].usage, g.slots[3].usage), (1, 1));
+    }
+
+    #[test]
+    fn rejected_branch_restores_routes_and_usage() {
+        let mut g = Grid::new(4, 3, true);
+        let mut routes = [occupying(1), occupying(1), occupying(3)];
+        g.slots[1].usage = 2;
+        g.slots[3].usage = 1;
+        let pool = Archive {
+            paths: vec![vec![occupying(3)], vec![], vec![occupying(4)]],
+            limit: 1,
+        };
+        assert!(!pool.combine(&mut g, &mut routes, &[], 1));
+        assert_eq!(routes[0].resources, [1]);
+        assert_eq!((g.slots[1].usage, g.slots[3].usage), (2, 1));
+        assert!(pool.combine(&mut g, &mut routes, &[], 2));
+        assert_eq!(routes[2].resources, [4]);
+    }
 
     #[test]
     fn pipe_path_can_detour_around_its_own_mouth() {

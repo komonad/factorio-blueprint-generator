@@ -51,6 +51,9 @@ struct Floor {
 // A bounding box gives the same value for a concentrated bus and scattered taps.
 // Prim's tree approximates branches and rewards consecutive collinear terminals.
 fn tree_cost(terminals: &[(usize, i32, i32)], pos: &[(i32, i32)], raw: bool) -> i32 {
+    if terminals.is_empty() {
+        return 0;
+    }
     let n = terminals.len();
     let mut pending = Vec::with_capacity(n);
     let mut left = i32::MAX;
@@ -414,4 +417,25 @@ fn main() {
     }
     eprintln!("{}", best);
     println!("{:?}", answer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_tree_has_no_inlet_cost() {
+        assert_eq!(tree_cost(&[], &[], true), 0);
+    }
+
+    #[test]
+    fn raw_tree_pays_once_for_the_leftmost_connection() {
+        let pos = [(9, 6), (13, 6), (6, 6)];
+        let taps = [(0, 0, 0), (1, 1, 0), (2, 0, 0)];
+        assert_eq!(tree_cost(&taps, &pos, false), 8);
+        assert_eq!(tree_cost(&taps, &pos, true), 14);
+        let mut flipped = taps;
+        flipped.reverse();
+        assert_eq!(tree_cost(&flipped, &pos, true), 14);
+    }
 }
