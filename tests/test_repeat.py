@@ -4,14 +4,14 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from eda.arraybench import evaluate, schedule
-from eda.beacons import solve
-from eda.board import E, Board
-from eda.continuous import read_chunks, verify_window, window
-from eda.goals import choose
-from eda.repeat import bounds, orders, pairs
-from eda.router import Link, RoutingError, approaches
-from eda.synthesis import Pin
+from fbg.benchmarks.array import evaluate, schedule
+from fbg.placement.beacons import solve
+from fbg.board import E, Board
+from fbg.benchmarks.continuous import read_chunks, verify_window, window
+from fbg.objectives import choose
+from fbg.benchmarks.repeat import bounds, orders, pairs
+from fbg.routing.router import Link, RoutingError, approaches
+from fbg.synthesis.cells import Pin
 
 
 class TimingTests(unittest.TestCase):

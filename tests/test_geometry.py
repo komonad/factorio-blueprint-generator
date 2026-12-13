@@ -1,21 +1,21 @@
 import unittest
 from types import SimpleNamespace
 
-from eda.analytics import overlaps,tower_metrics
-from eda.beacons import Demand, capacities, solve
-from eda.board import Board, E, N, S, W, STACK, decode, encode, tiles
-from eda.graph import Graph,merge
-from eda.grid import grid,install
-from eda.interface import bank_positions,check_banks,check_edge
-from eda.junctions import shapes
-from eda.layout import Floor, append, place
-from eda.matching import trunk_saving
-from eda.metrics import transport_length
-from eda.model import Plan,crafts
-from eda.peephole import close_endpoints,shorten_outputs
-from eda.synthesis import Cell,Pin,Settings
-from eda.validate import spec
-from eda.weave import DORMANT, materialize, schedule
+from fbg.reports.analytics import overlaps,tower_metrics
+from fbg.placement.beacons import Demand, capacities, solve
+from fbg.board import Board, E, N, S, W, STACK, decode, encode, tiles
+from fbg.synthesis.graph import Graph,merge
+from fbg.placement.grid import grid,install
+from fbg.routing.interface import bank_positions,check_banks,check_edge
+from fbg.routing.junctions import shapes
+from fbg.placement.floorplan import Floor, append, place
+from fbg.routing.matching import trunk_saving
+from fbg.reports.metrics import transport_length
+from fbg.planning.model import Plan,crafts
+from fbg.routing.peephole import close_endpoints,shorten_outputs
+from fbg.synthesis.cells import Cell,Pin,Settings
+from fbg.validation.simulation import spec
+from fbg.routing.weave import DORMANT, materialize, schedule
 
 
 class BoardTests(unittest.TestCase):

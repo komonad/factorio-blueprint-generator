@@ -1,17 +1,17 @@
 import unittest
 from types import SimpleNamespace
 
-from eda.arraybench import evaluate, failures
-from eda.balance import apply, reprioritize, trim
-from eda.board import E, S, Board
-from eda.config import Job
-from eda.diagnose import plots, trace
-from eda.feedback import path
-from eda.manifold import Network, place
-from eda.model import FURNACE, LEVELS, crafts
-from eda.poles import Grid
-from eda.replicas import settings, verify
-from eda.synthesis import Cell, Pin
+from fbg.benchmarks.array import evaluate, failures
+from fbg.solver.balance import apply, reprioritize, trim
+from fbg.board import E, S, Board
+from fbg.config import Job
+from fbg.solver.diagnose import plots, trace
+from fbg.solver.feedback import path
+from fbg.routing.manifold import Network, place
+from fbg.planning.model import FURNACE, LEVELS, crafts
+from fbg.placement.poles import Grid
+from fbg.validation.replicas import settings, verify
+from fbg.synthesis.cells import Cell, Pin
 
 
 class FeedbackTests(unittest.TestCase):

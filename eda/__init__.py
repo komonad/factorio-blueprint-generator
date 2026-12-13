@@ -1,1 +1,1 @@
-"""Discrete Space Age blueprint synthesis, layout and commissioning."""
+"""Compatibility entry point for python -m eda."""

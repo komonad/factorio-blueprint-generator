@@ -3,11 +3,11 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from eda.config import Job
-from eda.engine import write_json
-from eda.metrics import input_index, price, select
-from eda.model import MAXIMUM, PACKS, Plan, crafts, pareto, yield_factor
-from eda.search import settings
+from fbg.config import Job
+from fbg.runtime import write_json
+from fbg.reports.metrics import input_index, price, select
+from fbg.planning.model import MAXIMUM, PACKS, Plan, crafts, pareto, yield_factor
+from fbg.search import settings
 
 
 class BalanceTests(unittest.TestCase):

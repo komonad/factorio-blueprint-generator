@@ -2,21 +2,21 @@ import unittest
 from fractions import Fraction
 from types import SimpleNamespace
 
-from eda.analytics import measured_towers
-from eda.audit import beacon_delta,check_output,restore
-from eda.board import Board,E,S,STACK,encode
-from eda.board import check_quality
-from eda.config import Job
-from eda.manifold import patterns,place
-from eda.synthesis import hand_candidates
-from eda.fabric import pivot
-from eda.graph import Graph,split
-from eda.handload import mode,summary
-from eda.lanes import surface_usage
-from eda.matching import reset,match_pairs,pair_sources
-from eda.redistribute import assignment
-from eda.router import RoutingError
-from eda.synthesis import Cell,Pin,Settings
+from fbg.reports.analytics import measured_towers
+from fbg.reports.audit import beacon_delta,check_output,restore
+from fbg.board import Board,E,S,STACK,encode
+from fbg.board import check_quality
+from fbg.config import Job
+from fbg.routing.manifold import patterns,place
+from fbg.synthesis.cells import hand_candidates
+from fbg.solver.allocation import pivot
+from fbg.synthesis.graph import Graph,split
+from fbg.reports.handload import mode,summary
+from fbg.reports.lanes import surface_usage
+from fbg.routing.matching import reset,match_pairs,pair_sources
+from fbg.routing.redistribute import assignment
+from fbg.routing.router import RoutingError
+from fbg.synthesis.cells import Cell,Pin,Settings
 
 
 class MatchingTests(unittest.TestCase):
