@@ -197,7 +197,8 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
     report["strict"] = strict
     report["stall"] = options.get("stall", ())
     for case, r in zip(cases, report["cases"], strict=True):
-        assert case["id"] == r["id"]
+        if case["id"] != r["id"]:
+            raise ValueError("measured case differs from the planned recipe or layout")
         if r.get("surface") != case.get("surface", "nauvis") or r.get("properties") != case.get(
             "properties", {}
         ):
@@ -290,13 +291,10 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
                 r["id"],
                 "PASS" if r["passed"] else "FAIL",
                 f"{case['width']}x{case['height']}",
-                r["revived"],
-                "arms",
-                r["arms"],
-                "direct",
-                r["direct"],
-                "errors",
-                len(r["errors"]),
+                f"{r['revived']} entities",
+                f"{r['arms']} arms",
+                f"{r['direct']} direct",
+                f"{len(r['errors'])} errors",
                 str(r["errors"][:4]) if r["errors"] else "",
             )
         for out in r["outputs"]:

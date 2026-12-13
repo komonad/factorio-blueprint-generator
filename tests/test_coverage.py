@@ -3,7 +3,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 
-from fbg.benchmarks.coverage import evaluate, examples
+from fbg.benchmarks.coverage import Coverage, evaluate, examples
 from fbg.benchmarks.matrix import check_sample
 from fbg.board import BULK, STACK, Board, encode
 from fbg.config import Job
@@ -31,6 +31,34 @@ class CoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError, "require the game"):
                 evaluate(Path(folder), native=True, offline=True)
+
+    def test_measurements_keep_identical_recipe_names_on_different_sites_separate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            study = Coverage(Path(folder), "lab", True)
+            study.rows["accumulator"] = dict(surface="fulgora", status="draft")
+            case = dict(
+                id="accumulator",
+                surface="nauvis",
+                passed=True,
+                errors=[],
+                environment={},
+                outputs=[dict(rate=4, minimum=4)],
+                blueprint_sha256="test",
+            )
+            with self.assertRaisesRegex(ValueError, "site"):
+                study.record({"cases": [case]})
+            self.assertFalse((Path(folder) / "measurements").exists())
+            valid = {"cases": [case | {"surface": "fulgora"}]}
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                study.record({"cases": [*valid["cases"], case | {"id": "copper-cable"}]})
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                study.record({"cases": valid["cases"] * 2})
+            self.assertEqual(study.rows["accumulator"]["status"], "draft")
+            self.assertFalse((Path(folder) / "measurements").exists())
+            study.record(valid)
+            self.assertEqual(study.checkpoint(), {"passed": 1})
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                study.record(valid)
 
     def test_each_eligible_single_step_builds_a_balanced_graph(self):
         recipes = set()

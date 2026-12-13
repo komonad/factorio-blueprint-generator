@@ -7,7 +7,7 @@ from hashlib import sha256
 from math import isclose
 from pathlib import Path
 
-from fbg.benchmarks.coverage import evaluate, examples
+from fbg.benchmarks.coverage import Coverage, examples
 from fbg.planning.catalog import catalog
 from fbg.reports.audit import check_output
 from fbg.validation.simulation import check_environment
@@ -110,6 +110,32 @@ def export(root, dest):
     print(len(rows), "recipes, warmup and measurement seconds", window)
 
 
+def evaluate_matrix(root, *, warmup=90, seconds=60):
+    """Share one simulation across independent production counters on different surfaces."""
+    from collections import defaultdict
+
+    from fbg.validation.simulation import test
+
+    sites = catalog().data["surfaces"]
+    lab = "recipe-matrix"
+    studies = {site: Coverage(root / site, lab, True, warmup, seconds) for site in sites}
+    tasks = defaultdict(dict)
+    for site in sites:
+        for name, job in examples(site):
+            tasks[name][site] = job
+    for i, (name, group) in enumerate(tasks.items(), 1):
+        cases = [md for site, job in group.items() if (md := studies[site].draft(name, job))]
+        if cases:
+            result = test(cases, warmup, seconds, job=lab, quiet=True, activity=True)
+            for case in result["cases"]:
+                studies[case["surface"]].record(result | {"cases": [case]})
+        for site in group:
+            studies[site].checkpoint()
+        print(i, "/", len(tasks), name, len(cases), "locations", flush=True)
+    for study in studies.values():
+        study.retry()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="directory containing one coverage run per surface")
@@ -117,8 +143,7 @@ def main():
     parser.add_argument("--run", action="store_true", help="generate and measure the entire matrix first")
     args = parser.parse_args()
     if args.run:
-        for site in catalog().data["surfaces"]:
-            evaluate(args.root / site, surface=site, native=True)
+        evaluate_matrix(args.root)
     export(args.root, args.out)
 
 

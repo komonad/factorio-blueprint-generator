@@ -59,7 +59,7 @@ python -m fbg.benchmarks.coverage --surface fulgora --native -o output/check-ful
 
 `--native` 让测试直接使用行星或平台，和 `--offline` 互斥。每颗行星共用一套生产统计。为了把消耗量和产量归到对应蓝图，原生地表模式每次单独测试一个配方。普通属性测试场可以在同一进程里分批建多个互相独立的地表。检查低于目标的记录时，先看 `measurements/` 的逐秒序列，再对照 `drafts/<配方>/search.log` 和 `retries/<配方>/` 中的重新搜索记录。
 
-要复现[所有原生地表的结果](figures/recipes.csv)，以下命令会为每个地表建立子目录并逐项运行游戏。这是一组完整回归测试。只检查一处生成改动时，可以先运行上面的单地表命令。
+要复现[所有原生地表的结果](figures/recipes.csv)，以下命令为每个地表建立子目录，再按配方分批。不同地表有独立的生产统计，所以同一道配方在各地的蓝图可以在同一次仿真里测量。每个地表最多放一份，按地表和配方核对回传计数。一次遍历 1,511 个组合需要启动 271 轮仿真，重新搜索的轮次另计。只检查一处生成改动时，可以先运行上面的单地表命令。
 
 ```shell
 python -m fbg.benchmarks.matrix output/matrix --run -o output/recipes.csv
