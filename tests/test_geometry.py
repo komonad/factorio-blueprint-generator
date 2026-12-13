@@ -147,6 +147,46 @@ class Interfaces(unittest.TestCase):
             self.assertEqual((inputs[0][2] - inputs[1][2]) % 16, 8)
             self.assertEqual(outputs[0][2], d)
 
+    def test_roboport_eviction_reroutes_two_belts_for_a_replacement_pole(self):
+        from fbg.board import POWER, Board
+        from fbg.placement.construction import pads
+        from fbg.placement.grid import verify_power
+        from fbg.placement.poles import DEFAULT
+        from fbg.routing.clearance import _exchange, tracks
+
+        b = Board()
+        w, h = 18, 12
+        target = (12, 3)
+        keep = set(pads(target))
+        DEFAULT.add(b, target)
+        b.add(POWER, 4, 3)
+        for y in (6, 7):
+            b.source(0, y, "iron-plate")
+            b.sink(w - 1, y, "iron-plate")
+        for x in range(1, w - 1):
+            for y in range(h):
+                pt = (x, y)
+                if y not in (6, 7) and pt not in b.occ and pt not in keep:
+                    b.add("steel-chest", x, y)
+        records = []
+        for i, y in enumerate((6, 7)):
+            b.path((1, y), (w - 1, y))
+            line = " ".join(f"1 {w * y + x} {w * y + x}" for x in range(1, w - 1))
+            records.append((i, [0, w * y, 1, w * y + w - 1, 1], line))
+        b.tags["_routes"] = w, h, records
+        paths = {"nets": [dict(name="iron-plate", rate=90) for _ in records]}
+        free, locked = tracks(b)
+        t, changes, guards = _exchange(b, paths, DEFAULT, [target], keep, free, locked)
+        self.assertEqual(set(changes), {0, 1})
+        self.assertEqual(len(guards), 1)
+        self.assertEqual(t.occ[target]["name"], "roboport")
+        self.assertEqual(b.occ[target]["name"], DEFAULT.pole)
+        self.assertTrue(all(t.occ[p]["name"] == DEFAULT.pole for p in DEFAULT.pads(guards[0])))
+        self.assertEqual(len(b.jumps), 0)
+        self.assertTrue(t.jumps)
+        check_edge(t.entities)
+        verify_power(t, DEFAULT)
+
     def test_repeatable_placement(self):
         plan = Plan().solve({"electronic-circuit": 240})
         g = Graph(plan, Settings(shared=True, compact=False, side_ports=True, pair=True)).lower()

@@ -264,13 +264,14 @@ def electrify(b: Board, *, margin=0, grid=DEFAULT):
             default=None,
         )
         if p is None:
-            raise ValueError(f"no power coverage at {loads[i][0]}")
+            raise Unserved(loads[i][0], loads[i][-1])
         needed &= ~cover[p]
         put(p)
     while needed:
         candidate = max(cover, key=lambda k: (cover[k] & needed).bit_count(), default=None)
         if candidate is None or not needed & cover[candidate]:
-            raise ValueError(f"no power coverage at {loads[needed.bit_length() - 1]}")
+            cells = loads[needed.bit_length() - 1]
+            raise Unserved(cells[0], cells[-1])
         needed &= ~cover[candidate]
         put(candidate)
     for _ in range(200):

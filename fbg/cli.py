@@ -425,6 +425,7 @@ def _verify(args):
                 job=args.job,
                 copies=copies,
                 warmup=warmup,
+                seconds=seconds,
                 levels=prev["levels"],
                 strict=prev.get("strict", False),
             ),

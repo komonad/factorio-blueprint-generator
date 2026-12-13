@@ -4,7 +4,7 @@ from copy import copy, deepcopy
 
 from fbg.board import move, tiles
 from fbg.placement.construction import chain, components, missing, pads, select, sites
-from fbg.placement.power import electrify
+from fbg.placement.power import Unserved, electrify
 from fbg.routing.rewire import parse
 from fbg.routing.router import Link, route
 from fbg.synthesis.cells import Pin
@@ -112,6 +112,74 @@ def update(paths, changes):
         paths["nets"][i] = row
 
 
+def power_conflicts(b, grid, bounds, chosen, poles):
+    """Identify service pads that evict a pole supplying the uncovered load."""
+    (x0, y0), (x1, y1) = bounds
+
+    def supplies(idx):
+        pos = b.entities[idx - 1]["position"]
+        x, y = int(pos["x"]), int(pos["y"])
+        return x - grid.lo <= x1 and x + grid.hi > x0 and y - grid.lo <= y1 and y + grid.hi > y0
+
+    return {p for p in chosen if any(supplies(i) for i in poles[p])}
+
+
+def _exchange(b, paths, grid, chosen, reserved, free, locked):
+    """If a port evicts the last usable pole, move a belt to free another power pad."""
+    from fbg.placement.power import relief
+
+    view = copy(b)
+    view.occ = {p: e for p, e in b.occ.items() if p not in free}
+    width, height, _ = b.tags["_routes"]
+    pending = [()]
+    seen = set()
+    failure = None
+    while pending and len(seen) < 16:
+        guards = pending.pop()
+        if guards in seen:
+            continue
+        seen.add(guards)
+        keep = reserved.union(*(grid.pads(p) for p in guards))
+        active = {free[p] for p in keep if p in free}
+        trial = deepcopy(b)
+        try:
+            trial.reserved.update(keep)
+            changes = divert(trial, paths, active)
+            trial.reserved = b.reserved.copy()
+            if not grid.aligned:
+                trial.wires = [w for w in trial.wires if w[1] != 5]
+                trial.remove(
+                    [
+                        e
+                        for e in trial.entities
+                        if e["name"] == grid.pole and reserved.intersection(tiles(e))
+                    ],
+                    support=True,
+                )
+            for p in chosen:
+                trial.add("roboport", *p)
+            for p in guards:
+                grid.add(trial, p)
+            if not grid.aligned:
+                electrify(trial, grid=grid)
+            return trial, changes, guards
+        except Unserved as ex:
+            failure = failure or ex
+            alternatives = []
+            exclude = keep | locked
+            for _ in range(12):
+                pad = relief(view, trial, width - 1, height, exclude, [], grid, ex.bounds)
+                if not pad:
+                    break
+                alternatives.append(guards + (pad,))
+                exclude.add(pad)
+            pending.extend(reversed(alternatives))
+        except ValueError:
+            if not guards:
+                raise
+    raise failure
+
+
 def bridges(b, paths, grid):
     """Place construction coverage with negotiated reroutes of obstructing belt links."""
     free, locked = tracks(b)
@@ -147,27 +215,16 @@ def bridges(b, paths, grid):
         reserved = set().union(*(blocks[p] for p in chosen))
         active = set().union(*(lines[p] for p in chosen))
         remove = set().union(*(poles[p] for p in chosen))
-        trial = deepcopy(b)
         try:
-            trial.reserved.update(reserved)
-            changes = divert(trial, paths, active)
-            trial.reserved.difference_update(reserved)
-            if not grid.aligned:
-                trial.wires = [w for w in trial.wires if w[1] != 5]
-                trial.remove(
-                    [
-                        e
-                        for e in trial.entities
-                        if e["name"] == grid.pole and reserved.intersection(tiles(e))
-                    ],
-                    support=True,
-                )
-            for p in chosen:
-                trial.add("roboport", *p)
-            if not grid.aligned:
-                electrify(trial, grid=grid)
+            trial, changes, guards = _exchange(b, paths, grid, chosen, reserved, free, locked)
         except ValueError as ex:
             failure = ex
+            if isinstance(ex, Unserved):
+                displaced = power_conflicts(b, grid, ex.bounds, chosen, poles)
+                if displaced:
+                    for p in displaced:
+                        prices[p] += 10
+                    continue
             nearest = getattr(ex, "links", ())
             failed = {i for i in active if any(paths["nets"][i].get("start") == v.a.at() for v in nearest)}
             for p in chosen:
@@ -177,7 +234,7 @@ def bridges(b, paths, grid):
                     prices[p] += 0.35 if lines[p] or poles[p] else 0.05
             continue
         update(paths, changes)
-        paths["pad_exchange"] = dict(belts=len(active), poles=len(remove))
+        paths["pad_exchange"] = dict(belts=len(changes), poles=len(remove), replacement_sites=guards)
         paths["roboports"] = chosen
         return trial
     raise ValueError(f"construction routing failed: {failure}")
