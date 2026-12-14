@@ -1,18 +1,31 @@
 import { $, button, element, icon, showDialog, worlds } from "./controls.js";
 
-const production = ["machines", "beacons", "modules", "inserters"];
+const production = ["machines", "beacons", "inserters"];
+const moduleNames = { productivity: "机内产能", speed: "机内速度", beacon: "塔内速度" };
+const tiers = [1, 2, 3];
 const bindingKeys = ["buildings", "productivity_modules", "equipment"];
 const poleFields = { pole: "pole", quality: "power-quality", alignment: "alignment" };
 
 export function equipmentError(config, settings) {
-  for (const key of ["quality", ...bindingKeys, "levels"]) {
+  for (const key of ["quality", "modules", ...bindingKeys, "levels"]) {
     const field = config[key];
-    if (field != null && (typeof field !== "object" || Array.isArray(field)))
+    if (field !== undefined && (!field || typeof field !== "object" || Array.isArray(field)))
       return key + " 应为 JSON 对象。";
   }
   for (const [key, grade] of Object.entries(config.quality || {})) {
-    if (!production.includes(key) || !settings.grades.includes(grade))
+    if ((!production.includes(key) && key !== "modules") || !settings.grades.includes(grade))
       return "不支持的设备品质 " + key + " / " + grade + "。";
+  }
+  for (const [role, entry] of Object.entries(config.modules || {})) {
+    if (!Object.hasOwn(moduleNames, role)) return "未知的插件用途 modules." + role + "。";
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      return "modules." + role + " 应为 JSON 对象。";
+    const unknown = Object.keys(entry).find((k) => k !== "tier" && k !== "quality");
+    if (unknown !== undefined) return "未知的插件设置 modules." + role + "." + unknown + "。";
+    if ("tier" in entry && !tiers.includes(entry.tier))
+      return moduleNames[role] + "插件等级应为 1、2 或 3。";
+    if ("quality" in entry && !settings.grades.includes(entry.quality))
+      return moduleNames[role] + "插件品质无效。";
   }
   const power = { ...settings.power, ...config.power };
   if (
@@ -26,9 +39,29 @@ export function equipmentError(config, settings) {
 
 export function equipmentSummary(config, settings, label) {
   const power = { ...settings.power, ...config.power };
-  const grades = new Set(Object.values({ ...settings.quality, ...config.quality }));
+  const grades = new Set(production.map((key) => config.quality?.[key] ?? settings.quality[key]));
+  for (const role of Object.keys(moduleNames))
+    grades.add(readModule(config, settings, role).quality);
   const grade = grades.size === 1 ? label([...grades][0]) + "设备" : "分项品质";
   return grade + " · " + label(power.quality) + label(power.pole);
+}
+
+export function readModule(config, settings, role) {
+  const defaults = settings.modules?.[role];
+  const entry = config.modules?.[role];
+  return {
+    tier: entry?.tier ?? defaults?.tier ?? 3,
+    quality:
+      entry?.quality ?? config.quality?.modules ?? defaults?.quality ?? settings.quality.modules,
+  };
+}
+
+export function writeModule(config, settings, role, key, value) {
+  const inherited = readModule({ quality: config.quality }, settings, role);
+  const entry = { ...config.modules?.[role] };
+  if (value === inherited[key]) delete entry[key];
+  else entry[key] = value;
+  assign(config, "modules", role, Object.keys(entry).length ? entry : undefined);
 }
 
 function assign(config, field, key, value) {
@@ -175,11 +208,33 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   const filter = $("filter-recipes");
   let draft, initial, calculation, timer;
   const fields = [...production.map((k) => $("grade-" + k)), $("power-quality")];
+  for (const [role, name] of Object.entries(moduleNames)) {
+    const row = element("tr");
+    const header = element("th", "", name);
+    header.scope = "row";
+    row.append(header);
+    for (const key of ["tier", "quality"]) {
+      const field = element("select");
+      field.id = "module-" + role + "-" + key;
+      const tier = key === "tier";
+      field.setAttribute("aria-label", name + "插件" + (tier ? "等级" : "品质"));
+      if (tier) {
+        for (const n of tiers) field.add(new Option(n + " 级", n));
+      } else fields.push(field);
+      field.onchange = () => {
+        writeModule(draft, settings, role, key, tier ? Number(field.value) : field.value);
+        refresh();
+      };
+      const cell = element("td");
+      cell.append(field);
+      row.append(cell);
+    }
+    $("module-options").append(row);
+  }
   for (const field of fields) {
     for (const grade of settings.grades) field.add(new Option(label(grade), grade));
   }
-  $("fixed-equipment").textContent =
-    "插件塔装 " + settings.beacon_slots + " 个速度插件。传送带、管道、箱子和电路元件使用普通品质。";
+  $("fixed-equipment").textContent = "每座插件塔装 " + settings.beacon_slots + " 个速度插件。";
   function gridStats() {
     const power = { ...settings.power, ...draft.power };
     const pole = settings.poles[power.pole][power.quality];
@@ -340,6 +395,11 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     hint();
     for (const key of production)
       $("grade-" + key).value = draft.quality?.[key] ?? settings.quality[key];
+    for (const role of Object.keys(moduleNames)) {
+      const entry = readModule(draft, settings, role);
+      $("module-" + role + "-tier").value = entry.tier;
+      $("module-" + role + "-quality").value = entry.quality;
+    }
     for (const [key, id] of Object.entries(poleFields))
       $(id).value = draft.power?.[key] ?? settings.power[key];
     gridStats();
@@ -356,7 +416,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     $("equipment-body").scrollTop = 0;
   };
   $("reset-equipment").onclick = () => {
-    for (const key of [...bindingKeys, "quality", "power", "levels"]) delete draft[key];
+    for (const key of [...bindingKeys, "quality", "modules", "power", "levels"]) delete draft[key];
     fill();
   };
   save.onclick = () => {

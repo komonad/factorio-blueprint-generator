@@ -234,6 +234,28 @@ test("equipment preserves mixed module grades and accepts layouts without module
   );
 });
 
+test("equipment captions include the tier for unnumbered level-one module IDs", () => {
+  const label = (key) =>
+    ({
+      normal: "普通",
+      rare: "稀有",
+      "speed-module": "速度插件",
+      "productivity-module-2": "产能插件 2",
+    })[key];
+  const mark = [];
+  mark[11] = [
+    ["speed-module", "normal", 1],
+    ["productivity-module-2", "rare", 2],
+  ];
+  assert.deepEqual(
+    upgradeInfo(mark, label).modules.map((m) => [m.grade, m.name, m.compact, m.count]),
+    [
+      ["普通", "速度插件 1", "速度1", 1],
+      ["稀有", "产能插件 2", "产能2", 2],
+    ],
+  );
+});
+
 function arrow([body, ink]) {
   assert.equal(ink.path.lines.length, 1);
   assert.notEqual(ink.color, body.color);

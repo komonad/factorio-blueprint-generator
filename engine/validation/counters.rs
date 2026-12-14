@@ -3,7 +3,7 @@
 
 use super::{array, integer, near, num, rows, text, Result};
 use crate::catalog::{data, Map, Rates};
-use crate::quality::Quality;
+use crate::quality::{Modules, Quality};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -42,33 +42,28 @@ fn utilization(
     recipe: &str,
     levels: &Value,
     grades: Quality,
+    modules: Modules,
     seconds: u64,
     crafts: f64,
 ) -> Result<f64> {
     let db = data();
     let r = db.recipes.get(recipe).ok_or("找不到设备配方")?;
     let tool = db.machines.get(text(&m["name"])?).ok_or("找不到设备原型")?;
-    let prod = integer(&m["productivity_modules"])? as f64;
-    let quality = grades.modules.multiplier(db);
+    let prod = integer(&m["productivity_modules"])? as usize;
     let bonus = db.bonus.get(recipe).map_or(0., |(tech, factor)| {
         levels[tech].as_f64().unwrap_or_default() * factor
     });
-    let efficiency = 1.
-        + (tool.prod
-            + bonus
-            + prod * quality * db.modules["productivity-module-3"]["productivity"])
-            .min(r.limit);
+    let efficiency =
+        1. + (tool.prod + bonus + prod as f64 * modules.productivity_bonus(db)).min(r.limit);
     let speed = if m["set_recipe"] == true {
-        let speed = integer(&m["speed_modules"])? as f64;
+        let speed = integer(&m["speed_modules"])? as usize;
         let transmitted = if tool.beacons {
             db.transmission(integer(&m["beacons"])? as usize, grades.beacons)
         } else {
             0.
         };
-        let factor = 1.
-            + prod * db.modules["productivity-module-3"]["speed"]
-            + (speed + transmitted) * quality * db.modules["speed-module-3"]["speed"];
-        grades.machines.multiplier(db) * tool.speed * factor.max(0.2)
+        let factor = modules.speed_factor(db, prod, speed, transmitted);
+        grades.machines.multiplier(db) * tool.speed * factor
     } else {
         num(&m["speed"])?
     };
@@ -82,6 +77,7 @@ pub(super) fn reconcile(
     case: &mut Value,
     levels: &Value,
     quality: Quality,
+    modules: Modules,
     seconds: u64,
 ) -> Result<()> {
     let db = data();
@@ -109,7 +105,7 @@ pub(super) fn reconcile(
                 .recipes
                 .get(name)
                 .ok_or_else(|| format!("未知实测配方 {name}"))?;
-            used += utilization(m, name, levels, quality, seconds, n as f64)?;
+            used += utilization(m, name, levels, quality, modules, seconds, n as f64)?;
             let ordinary = || -> Result<f64> {
                 if !r.prod {
                     return Ok(n as f64);

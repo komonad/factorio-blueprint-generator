@@ -76,8 +76,32 @@
   margin-top: 9px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.grade-fields,
 .power-fields {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.module-fields {
+  --gutter: 7px;
+  width: calc(100% + 2 * var(--gutter));
+  margin-inline: calc(-1 * var(--gutter));
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+.module-fields th {
+  text-align: left;
+  font-size: 13px;
+  font-weight: 400;
+}
+.module-fields thead th:not(:first-child) {
+  color: var(--muted);
+  font-size: 12px;
+}
+.module-fields :is(th, td) {
+  padding: 0 var(--gutter);
+}
+#equipment .module-fields select {
+  margin-top: 7px;
 }
 #equipment-body label {
   display: block;
@@ -256,7 +280,6 @@
   #equipment-status {
     font-size: 11px;
   }
-  .grade-fields,
   .power-fields,
   #research-levels {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -264,6 +287,15 @@
   }
   .power-fields > :first-child {
     grid-column: 1 / -1;
+  }
+  .grade-fields {
+    gap: 8px;
+  }
+  .module-fields {
+    --gutter: 4px;
+  }
+  #equipment :is(.grade-fields, .module-fields) select {
+    padding-inline: 5px;
   }
   .recipe-setting summary {
     grid-template-columns: minmax(0, 1fr) auto 18px;

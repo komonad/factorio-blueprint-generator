@@ -13,9 +13,9 @@ fn quality_is_scoped_to_each_trial() {
     let normal = Quality::uniform(Grade::Normal);
     let speed = || inserters::throughput(crate::board::STACK, "extract");
     assert_eq!(speed(), 80.);
-    normal.build(|| {
+    normal.build(Modules::uniform(Grade::Normal), || {
         assert_eq!(speed(), 34.3333);
-        standard.build(|| assert_eq!(speed(), 80.));
+        standard.build(Modules::default(), || assert_eq!(speed(), 80.));
         assert_eq!(speed(), 34.3333);
     });
     assert_eq!(speed(), 80.);
@@ -94,5 +94,135 @@ fn unsupported_grades_are_rejected() {
         r#"{"game":"base","quality":{"modules":"legendary"}}"#,
     ] {
         assert!(Job::parse(s).is_err());
+    }
+}
+
+#[test]
+fn module_inheritance_is_per_field_and_base_accepts_all_normal_tiers() {
+    let j = Job::parse(r#"{"quality":{"modules":"rare"},"modules":{"productivity":{"tier":1},"speed":{"quality":"normal"}}}"#).unwrap();
+    assert_eq!(
+        json!(j.modules),
+        json!({
+            "productivity":{"tier":1,"quality":"rare"},
+            "speed":{"tier":3,"quality":"normal"},
+            "beacon":{"tier":3,"quality":"rare"}
+        })
+    );
+    let base =
+        Job::parse(r#"{"game":"base","modules":{"speed":{"tier":2},"productivity":{"tier":1}}}"#)
+            .unwrap();
+    assert_eq!(base.modules.speed_bonus(base.rules()), 0.3);
+    assert_eq!(base.modules.productivity_bonus(base.rules()), 0.04);
+    for input in [
+        r#"{"modules":{"productivity":{"tier":0}}}"#,
+        r#"{"modules":{"beacon":{"tier":4}}}"#,
+        r#"{"modules":{"speed":{"tier":1.5}}}"#,
+        r#"{"modules":{"speed":{"quality":"common"}}}"#,
+        r#"{"modules":{"speed":{"grade":"rare"}}}"#,
+        r#"{"modules":{"tower":{}}}"#,
+        r#"{"modules":{"beacon":[]}}"#,
+        r#"{"modules":[]}"#,
+        r#"{"game":"base","modules":{"beacon":{"quality":"rare"}}}"#,
+    ] {
+        assert!(Job::parse(input).is_err(), "{input}");
+    }
+}
+
+fn mixed_modules() -> Value {
+    json!({
+        "per_min":{"iron-gear-wheel":1200}, "raw":["iron-plate"],
+        "buildings":{"iron-gear-wheel":"assembling-machine-3"},
+        "productivity_modules":{"iron-gear-wheel":2},
+        "quality":{"modules":"uncommon"},
+        "modules":{
+            "productivity":{"tier":2,"quality":"rare"},
+            "speed":{"tier":1,"quality":"normal"},
+            "beacon":{"tier":3,"quality":"epic"}
+        },
+        "towers":1,"attempts":3,"seed":4
+    })
+}
+
+#[test]
+fn module_bonuses_retain_fractional_percentages_with_separate_beacon_speed() {
+    for (tier, grade, factor) in [
+        (1, "uncommon", 1.104),
+        (2, "rare", 1.192),
+        (2, "epic", 1.228),
+    ] {
+        let mut input = mixed_modules();
+        input["modules"]["productivity"] = json!({"tier":tier,"quality":grade});
+        let job = Job::parse(&input.to_string()).unwrap();
+        let plan = crate::plan::solve(&job).unwrap();
+        let op = &plan.processes[0];
+        let exact = &plan.summary["operations"]["iron-gear-wheel"];
+        assert_eq!(exact["factor"], factor);
+        assert!((plan.inputs_s["iron-plate"] - 40. / factor).abs() < 1e-10);
+        assert!((exact["nominal_crafts_s"].as_f64().unwrap() - op.capacity(1)).abs() < 1e-10);
+        if tier == 2 {
+            assert!((op.capacity(0) - 7.5).abs() < 1e-10);
+            assert_eq!(op.capacity(1), 37.1875);
+        }
+    }
+}
+
+#[test]
+fn recipe_research_adds_to_module_productivity_before_the_cap() {
+    let mut cfg = json!({
+        "per_min":{"steel-plate":1200}, "raw":["iron-plate"],
+        "buildings":{"steel-plate":"electric-furnace"},
+        "recipes":{"steel-plate":"steel-plate"},
+        "modules":{"productivity":{"tier":2,"quality":"rare"}}
+    });
+    for (levels, factor) in [(6, 1.792), (30, 4.0)] {
+        cfg["levels"] = json!({"steel-plate":levels});
+        let job = Job::parse(&cfg.to_string()).unwrap();
+        let plan = crate::plan::solve(&job).unwrap();
+        assert_eq!(plan.summary["operations"]["steel-plate"]["factor"], factor);
+        assert!((plan.inputs_s["iron-plate"] - 100. / factor).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn burner_demand_scales_with_tier_penalties_and_effective_speed() {
+    let mut cfg = json!({
+        "surface":"gleba","per_min":{"bioflux":1200},"raw":["yumako-mash","jelly","nutrients"],
+        "buildings":{"bioflux":"biochamber"},"productivity_modules":{"bioflux":2},"towers":1
+    });
+    cfg["modules"] = mixed_modules()["modules"].clone();
+    let job = Job::parse(&cfg.to_string()).unwrap();
+    let plan = crate::plan::solve(&job).unwrap();
+    let op = &plan.processes[0];
+    // 500 kW per biochamber, 2 MJ per nutrient, five effective beacon slots.
+    let power = 1. + 2. * 0.6 + 2. * 0.5 + 5. * 0.7;
+    let expected = 0.25 * power / op.capacity(1);
+    assert!((op.inputs["nutrients"] - expected).abs() < 1e-10);
+    assert!((op.outputs["bioflux"] - 4. * 1.692).abs() < 1e-10);
+}
+
+#[test]
+fn module_bill_and_layout_distinguish_local_and_transmitted_speed() {
+    let mut input = mixed_modules();
+    input["build_prices"] =
+        json!({"productivity-module-2@rare":1,"speed-module":2,"speed-module-3@epic":3});
+    let mut search = Search::new(&input.to_string()).unwrap();
+    for _ in 0..3 {
+        search.step();
+    }
+    let result: Value = serde_json::from_str(&search.finish().unwrap()).unwrap();
+    assert_eq!(result["modules"], input["modules"]);
+    let bill = &result["metrics"]["bill"];
+    assert_eq!(bill["productivity-module-2@rare"], 2);
+    assert_eq!(bill["speed-module@normal"], 2);
+    let beacons = bill["beacon@legendary"].as_u64().unwrap();
+    assert_eq!(bill["speed-module-3@epic"], 2 * beacons);
+    assert_eq!(
+        result["metrics"]["cost_breakdown"]["modules"].as_f64(),
+        Some((6 + 6 * beacons) as f64)
+    );
+    for entity in result["layout"]["entities"].as_array().unwrap() {
+        if entity[5] == "beacon" {
+            assert_eq!(entity[11], json!([["speed-module-3", "epic", 2]]));
+        }
     }
 }

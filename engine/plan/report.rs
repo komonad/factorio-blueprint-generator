@@ -274,7 +274,7 @@ impl Ledger {
             }
             operations.insert(name.clone(), detail);
         }
-        json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,"quality":job.quality,
+        json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,"quality":job.quality,"modules":job.modules,
             "towers":job.towers,"alternatives":job.recipes,
             "targets":floats(&self.targets),"inputs":floats(&self.inputs),
             "materials":self.materials(db),"startup_blocked":self.blocked(self.inputs.keys().cloned().collect()),

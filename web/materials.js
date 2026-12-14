@@ -69,3 +69,7 @@ export function pigment(name) {
 export function shortName(name, full) {
   return science[name]?.[1] || abbreviations[name] || full;
 }
+
+export function equipmentLabel(name, label) {
+  return label(name) + (name.endsWith("-module") ? " 1" : "");
+}

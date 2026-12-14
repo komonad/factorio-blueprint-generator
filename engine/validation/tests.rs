@@ -147,6 +147,42 @@ fn gear_factory() -> Value {
 }
 
 #[test]
+fn mixed_modules_bind_machine_and_beacon_inventory_to_the_probe() {
+    let job = json!({
+        "per_min":{"iron-gear-wheel":1200},"raw":["iron-plate"],
+        "buildings":{"iron-gear-wheel":"assembling-machine-3"},
+        "productivity_modules":{"iron-gear-wheel":2},
+        "modules":{"productivity":{"tier":2,"quality":"rare"},
+            "speed":{"tier":1,"quality":"normal"},"beacon":{"quality":"epic"}},
+        "attempts":3,"seed":4
+    });
+    let mut layout: Value =
+        serde_json::from_str(&crate::generate(&job.to_string()).unwrap()).unwrap();
+    let spec = Spec::build(&layout, "mixed").unwrap();
+    let n = layout["metrics"]["beacons"].as_u64().unwrap();
+    assert!(n > 0);
+    assert_eq!(
+        spec.raw["module_qualities"],
+        json!({"rare":2,"normal":2,"epic":2*n})
+    );
+    assert_eq!(spec.raw["module_items"]["speed"]["name"], "speed-module");
+    assert_eq!(spec.raw["module_items"]["beacon"]["name"], "speed-module-3");
+    let script = supply::control([&spec.raw]);
+    assert!(script.contains("ids.productivity"));
+    assert!(script.contains("ids.beacon"));
+    for (role, key, bad) in [
+        ("productivity", "tier", json!(1)),
+        ("speed", "quality", json!("rare")),
+        ("beacon", "tier", json!(2)),
+    ] {
+        let slot = &mut layout["modules"][role][key];
+        let prev = std::mem::replace(slot, bad);
+        assert!(Spec::build(&layout, "mixed").is_err());
+        layout["modules"][role][key] = prev;
+    }
+}
+
+#[test]
 fn native_entry_points_reject_incompatible_experiments_before_launch() {
     assert!(measure(&[], &json!({})).is_err());
     let layout = gear_factory();

@@ -488,9 +488,21 @@
           <div class="grade-fields">
             <label>生产设备<select id="grade-machines"></select></label>
             <label>插件塔<select id="grade-beacons"></select></label>
-            <label>三级插件<select id="grade-modules"></select></label>
             <label>机械臂<select id="grade-inserters"></select></label>
           </div>
+          <p>传送带、管道、箱子和电路元件使用普通品质。</p>
+        </section>
+        <section>
+          <table class="module-fields" aria-label="插件等级与品质">
+            <thead>
+              <tr>
+                <th scope="col"><h3>插件</h3></th>
+                <th scope="col">等级</th>
+                <th scope="col">品质</th>
+              </tr>
+            </thead>
+            <tbody id="module-options"></tbody>
+          </table>
           <p id="fixed-equipment"></p>
         </section>
         <section>
@@ -523,7 +535,7 @@
         </details>
         <section>
           <div class="equipment-bar">
-            <h3>配方与插件</h3>
+            <h3>配方与槽位</h3>
             <input
               id="filter-recipes"
               type="search"

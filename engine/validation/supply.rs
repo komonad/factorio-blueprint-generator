@@ -98,16 +98,36 @@ fn with_quality(src: &str) -> String {
     ])
 }
 
+fn with_module_items(src: &str) -> String {
+    apply(src.to_owned(), [
+        (r#"      local prod_slots=modules and modules.get_item_count{name="productivity-module-3",quality=grade} or 0
+      local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality=grade} or 0"#,
+        r#"      local ids=c.spec.module_items or {}
+      local prod_slots=modules and modules.get_item_count(ids.productivity or {name="productivity-module-3",quality=grade}) or 0
+      local speed_slots=modules and modules.get_item_count(ids.speed or {name="speed-module-3",quality=grade}) or 0"#.into()),
+        ("          module_grades[q]=(module_grades[q] or 0)+s.count",
+        r#"          module_grades[q]=(module_grades[q] or 0)+s.count
+          local ids=c.spec.module_items
+          if ids then
+            local item=e.type=="beacon" and ids.beacon or s.name==ids.productivity.name and ids.productivity or ids.speed
+            if s.name~=item.name or q~=item.quality then fail(c,"module mismatch "..detail(c,e)) end
+          end"#.into()),
+    ])
+}
+
 pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static str {
     static EXTENDED: OnceLock<String> = OnceLock::new();
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
+    static MODULES: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     let mut fuel = false;
     let mut liquids = false;
     let mut graded = false;
+    let mut modules = false;
     for s in raw {
         liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
+        modules |= s["module_items"].is_object();
         graded |= s["quality"]
             .as_object()
             .is_some_and(|q| q.values().any(|v| v != "legendary"));
@@ -119,8 +139,13 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     } else {
         (0, CONTROL)
     };
-    if graded {
-        GRADED[kind].get_or_init(|| with_quality(source))
+    if graded || modules {
+        let script = GRADED[kind].get_or_init(|| with_quality(source));
+        if modules {
+            MODULES[kind].get_or_init(|| with_module_items(script))
+        } else {
+            script
+        }
     } else {
         source
     }

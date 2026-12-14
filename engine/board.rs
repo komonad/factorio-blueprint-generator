@@ -253,17 +253,27 @@ impl Entity {
 }
 
 pub(crate) fn modules(prod: usize, total: usize, inventory: i32) -> Vec<Value> {
+    let modules = crate::quality::active_modules();
+    let (speed, grade) = if inventory == 1 {
+        (modules.beacon_id(), modules.beacon.quality)
+    } else {
+        (modules.speed_id(), modules.speed.quality)
+    };
     [
-        ("productivity-module-3", 0..prod),
-        ("speed-module-3", prod..total),
+        (
+            modules.productivity_id(),
+            modules.productivity.quality,
+            0..prod,
+        ),
+        (speed, grade, prod..total),
     ]
     .into_iter()
-    .filter(|(_, range)| !range.is_empty())
-    .map(|(name, range)| {
+    .filter(|(_, _, range)| !range.is_empty())
+    .map(|(name, quality, range)| {
         let slots = range
             .map(|i| json!({"inventory":inventory,"stack":i,"count":1}))
             .collect::<Vec<_>>();
-        json!({"id":{"name":name,"quality":crate::quality::active().modules},"items":{"in_inventory":slots}})
+        json!({"id":{"name":name,"quality":quality},"items":{"in_inventory":slots}})
     })
     .collect()
 }

@@ -1,4 +1,4 @@
-import { pigment, shortName } from "./materials.js";
+import { equipmentLabel, pigment, shortName } from "./materials.js";
 import {
   buildTracks,
   drawTracks,
@@ -98,13 +98,10 @@ export function upgradeInfo(mark, label) {
   return {
     quality,
     grade: label(quality),
-    modules: modules.map(([name, quality, count]) => ({
-      name: label(name),
-      compact: label(name).replace(/插件\s*/u, ""),
-      quality,
-      grade: label(quality),
-      count,
-    })),
+    modules: modules.map(([id, quality, count]) => {
+      const name = equipmentLabel(id, label);
+      return { name, compact: name.replace(/插件\s*/u, ""), quality, grade: label(quality), count };
+    }),
   };
 }
 

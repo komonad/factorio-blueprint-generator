@@ -208,7 +208,9 @@ pub(super) fn meters(spec: &Value, case: &Value, seconds: u64, windows: u64) -> 
 fn equipment(c: &mut Value, s: &Spec, activity: bool, ticks: u64) -> Result<()> {
     let spec = &s.raw;
     let expected = integer(&spec["modules"])?;
-    let modules = if expected > 0 {
+    let modules = if let Some(grades) = spec.get("module_qualities") {
+        grades.clone()
+    } else if expected > 0 {
         json!({(spec["quality"]["modules"].as_str().unwrap_or("legendary")):expected})
     } else {
         json!({})
@@ -347,9 +349,11 @@ pub(super) fn inspect(
     } else if outputs.iter().any(|o| o.get("demand").is_some()) {
         return Err("未声明限速测量但出口含取货记录".into());
     }
-    let quality = serde_json::from_value(spec.get("quality").cloned().unwrap_or_else(|| json!({})))
-        .map_err(|e| format!("设备品质无效 · {e}"))?;
-    counters::reconcile(c, levels, quality, w.seconds)?;
+    let quality: crate::quality::Quality =
+        serde_json::from_value(spec.get("quality").cloned().unwrap_or_else(|| json!({})))
+            .map_err(|e| format!("设备品质无效 · {e}"))?;
+    let modules = crate::quality::Modules::parse(spec.get("module_settings"), quality.modules)?;
+    counters::reconcile(c, levels, quality, modules, w.seconds)?;
     if c["counter_residual"] != json!({}) {
         faults.push(json!(format!("生产统计残差 · {}", c["counter_residual"])));
     }

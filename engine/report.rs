@@ -26,7 +26,7 @@ pub(crate) fn cost(bill: &Map<usize>, overrides: &Rates) -> (f64, Rates) {
             .get(key)
             .copied()
             .unwrap_or_else(|| unit * prices["quality"].get(quality).copied().unwrap_or(1.));
-        let group = if name.contains("-module-") {
+        let group = if name.ends_with("-module") || name.contains("-module-") {
             "modules"
         } else if name == BEACON || data().machines.contains_key(name) {
             "production"
@@ -343,7 +343,7 @@ impl Candidate {
         }
         json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":preview(b),
           "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
-          "surface":p.surface,"quality":p.quality,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
+          "surface":p.surface,"quality":p.quality,"modules":p.modules,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
           "pipes":fluids,"search":search})
     }
 }

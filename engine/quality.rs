@@ -5,6 +5,9 @@ use crate::catalog::Catalog;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
+pub(crate) mod modules;
+pub(crate) use modules::Modules;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Grade {
@@ -70,24 +73,30 @@ impl Quality {
     // A trial builds many transient sub-boards. All entity constructors and
     // inserter service curves must agree, even when a trial is replayed during
     // a different search. The scope never spans a yield to a worker.
-    pub fn build<R>(self, f: impl FnOnce() -> R) -> R {
-        struct Restore(Quality);
+    pub fn build<R>(self, modules: Modules, f: impl FnOnce() -> R) -> R {
+        struct Restore((Quality, Modules));
         impl Drop for Restore {
             fn drop(&mut self) {
                 ACTIVE.set(self.0);
             }
         }
-        let _restore = Restore(ACTIVE.replace(self));
+        let _restore = Restore(ACTIVE.replace((self, modules)));
         f()
     }
 }
 
 thread_local! {
-    static ACTIVE: Cell<Quality> = const { Cell::new(Quality::uniform(Grade::Legendary)) };
+    static ACTIVE: Cell<(Quality, Modules)> = const {
+        Cell::new((Quality::uniform(Grade::Legendary), Modules::uniform(Grade::Legendary)))
+    };
 }
 
 pub(crate) fn active() -> Quality {
-    ACTIVE.get()
+    ACTIVE.get().0
+}
+
+pub(crate) fn active_modules() -> Modules {
+    ACTIVE.get().1
 }
 
 #[cfg(test)]

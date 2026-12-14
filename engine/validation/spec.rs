@@ -412,6 +412,8 @@ impl Spec {
         let quality: crate::quality::Quality =
             serde_json::from_value(layout.get("quality").cloned().unwrap_or_else(|| json!({})))
                 .map_err(|e| format!("设备品质无效 · {e}"))?;
+        let settings = crate::quality::Modules::parse(layout.get("modules"), quality.modules)?;
+        let mut module_qualities = BTreeMap::<&str, u64>::new();
         let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
         let mut equipment = Map::<usize>::new();
         let mut counts = Map::<usize>::new();
@@ -440,9 +442,6 @@ impl Spec {
             }
             let (mut prod, mut speed) = (0, 0);
             for entry in e.attrs["items"].as_array().into_iter().flatten() {
-                if entry["id"]["quality"].as_str().unwrap_or("normal") != quality.modules.name() {
-                    return Err(format!("插件品质错误 {:?}", e.pos));
-                }
                 let mut total = 0u64;
                 for slot in entry["items"]["in_inventory"]
                     .as_array()
@@ -454,12 +453,23 @@ impl Spec {
                         .filter(|&n| n <= 100)
                         .ok_or("插件数量错误")?;
                 }
-                modules += total;
-                match text(&entry["id"]["name"])? {
-                    "productivity-module-3" => prod += total,
-                    "speed-module-3" => speed += total,
-                    _ => {}
+                let name = text(&entry["id"]["name"])?;
+                let grade = if machine && name == settings.productivity_id() {
+                    prod += total;
+                    settings.productivity.quality
+                } else if machine && name == settings.speed_id() {
+                    speed += total;
+                    settings.speed.quality
+                } else if e.name == BEACON && name == settings.beacon_id() {
+                    settings.beacon.quality
+                } else {
+                    return Err(format!("插件类型或等级错误 {name} {:?}", e.pos));
+                };
+                if entry["id"]["quality"].as_str().unwrap_or("normal") != grade.name() {
+                    return Err(format!("插件品质错误 {name} {:?}", e.pos));
                 }
+                *module_qualities.entry(grade.name()).or_default() += total;
+                modules += total;
             }
             if machine {
                 *loadouts.entry((&e.name, prod, speed)).or_default() += 1;
@@ -486,6 +496,15 @@ impl Spec {
             "sinks":outlets(layout,&b,&active)?,"heating":heat,"lightning":lightning(&b,site)?,
             "bonuses":db.bonus,"catalyst_limits":limits,"hidden_products":hidden,"regulators":[]
         });
+        if settings != crate::quality::Modules::uniform(quality.modules) {
+            raw["module_settings"] = json!(settings);
+            raw["module_qualities"] = json!(module_qualities);
+            raw["module_items"] = json!({
+                "productivity":{"name":settings.productivity_id(), "quality":settings.productivity.quality},
+                "speed":{"name":settings.speed_id(), "quality":settings.speed.quality},
+                "beacon":{"name":settings.beacon_id(), "quality":settings.beacon.quality}
+            });
+        }
         if mode == Mode::Benchmark {
             raw["transport_survey"] = diagnostics;
         }

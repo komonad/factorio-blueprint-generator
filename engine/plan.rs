@@ -41,6 +41,8 @@ pub struct Process {
     base: bool,
     #[serde(skip)]
     quality: crate::quality::Quality,
+    #[serde(skip)]
+    modules: crate::quality::Modules,
 }
 
 impl Process {
@@ -54,18 +56,14 @@ impl Process {
     pub fn capacity(&self, towers: usize) -> f64 {
         let db = self.rules();
         let m = &db.machines[&self.machine];
-        let q = self.quality.modules.multiplier(db);
         let speed = m.slots - self.prod;
         let sent = if m.beacons {
             db.transmission(towers, self.quality.beacons)
         } else {
             0.
         };
-        let factor = 1.
-            + self.prod as f64 * db.modules["productivity-module-3"]["speed"]
-            + (speed as f64 + sent) * q * db.modules["speed-module-3"]["speed"];
-        self.quality.machines.multiplier(db) * m.speed * factor.max(0.2)
-            / db.recipes[&self.recipe].time
+        let factor = self.modules.speed_factor(db, self.prod, speed, sent);
+        self.quality.machines.multiplier(db) * m.speed * factor / db.recipes[&self.recipe].time
     }
     pub fn solid_output(&self) -> Option<(&str, f64)> {
         self.outputs
@@ -78,6 +76,7 @@ impl Process {
 #[derive(Clone, Debug, Serialize)]
 pub struct Plan {
     pub(crate) quality: crate::quality::Quality,
+    pub(crate) modules: crate::quality::Modules,
     pub surface: String,
     pub outputs_s: Rates,
     pub inputs_s: Rates,
@@ -129,6 +128,7 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
             runs_s: scalar(n),
             base: job.game == "base",
             quality: job.quality,
+            modules: job.modules,
         })
         .collect();
     let mut outputs_s = floats(&ledger.outlets());
@@ -139,6 +139,7 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
         .collect();
     let plan = Plan {
         quality: job.quality,
+        modules: job.modules,
         surface: site.to_owned(),
         outputs_s,
         recycle_s,

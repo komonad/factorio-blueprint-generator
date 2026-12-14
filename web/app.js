@@ -12,7 +12,7 @@ import {
   worlds,
 } from "./controls.js";
 import { configurePlanner, plannerTitle } from "./planner.js";
-import { pigment, science, shortName } from "./materials.js";
+import { equipmentLabel, pigment, science, shortName } from "./materials.js";
 import { makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
 
@@ -1002,10 +1002,11 @@ function renderBill({ layout, metrics }) {
   const list = element("dl", "list");
   for (const { name, quality, count } of [...stats.values()].sort((a, b) => b.count - a.count)) {
     const row = element("dd");
-    row.title = label(name) + " · " + name;
+    const caption = equipmentLabel(name, label);
+    row.title = caption + " · " + name;
     const grade = element("small", "", label(quality));
     grade.dataset.quality = quality;
-    row.append(element("span", "", label(name)), grade, element("b", "", number.format(count)));
+    row.append(element("span", "", caption), grade, element("b", "", number.format(count)));
     list.append(row);
   }
   const title =

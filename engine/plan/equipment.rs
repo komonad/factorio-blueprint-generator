@@ -1,13 +1,10 @@
 use super::{Amounts, Answer, Job};
 use crate::catalog::{Catalog, Map, Rates};
 use crate::linear::{decimal, frac, whole, Q};
-use crate::quality::{Grade, Quality};
+use crate::quality::{Grade, Modules, Quality};
 use num_traits::{One, Signed, Zero};
 use serde::Deserialize;
 use std::{collections::BTreeSet, sync::OnceLock};
-
-const PROD: &str = "productivity-module-3";
-const SPEED: &str = "speed-module-3";
 
 #[derive(Deserialize)]
 struct PriceTable {
@@ -15,17 +12,12 @@ struct PriceTable {
     quality: Rates,
 }
 
-fn price(job: &Job, name: &str) -> Q {
+fn price(job: &Job, name: &str, grade: Grade) -> Q {
     static TABLE: OnceLock<PriceTable> = OnceLock::new();
     let db = TABLE.get_or_init(|| {
         serde_json::from_str(include_str!("../../fbg/resources/prices.json")).expect("price table")
     });
-    let grade = if matches!(name, PROD | SPEED) {
-        job.quality.modules
-    } else {
-        job.quality.machines
-    }
-    .name();
+    let grade = grade.name();
     if let Some(v) = job.build_prices.get(&format!("{name}@{grade}")) {
         return decimal(*v);
     }
@@ -60,6 +52,7 @@ fn multiplier(db: &Catalog, grade: Grade) -> Q {
 #[derive(Clone, Debug)]
 pub(crate) struct Setup {
     quality: Quality,
+    modules: Modules,
     pub recipe: String,
     pub machine: String,
     pub prod: usize,
@@ -77,14 +70,12 @@ impl Setup {
         let research = db.bonus.get(recipe).map_or_else(Q::zero, |(key, v)| {
             decimal(*v) * whole(*job.levels.get(key).unwrap_or(&0))
         });
-        let bonus = decimal(m.prod)
-            + research
-            + whole(prod)
-                * decimal(db.modules[PROD]["productivity"])
-                * multiplier(db, job.quality.modules);
+        let bonus =
+            decimal(m.prod) + research + whole(prod) * decimal(job.modules.productivity_bonus(db));
         let factor = Q::one() + bonus.min(decimal(r.limit));
         let mut setup = Self {
             quality: job.quality,
+            modules: job.modules,
             recipe: recipe.into(),
             machine: machine.into(),
             prod,
@@ -104,8 +95,11 @@ impl Setup {
         };
         if let Some(fuel) = &m.burner {
             let power = Q::one()
-                + whole(prod) * decimal(db.modules[PROD]["consumption"])
-                + setup.accelerators(db, job.towers) * decimal(db.modules[SPEED]["consumption"]);
+                + whole(prod) * decimal(db.modules[job.modules.productivity_id()]["consumption"])
+                + whole(m.slots - prod)
+                    * decimal(db.modules[job.modules.speed_id()]["consumption"])
+                + setup.transmitted(db, job.towers)
+                    * decimal(db.modules[job.modules.beacon_id()]["consumption"]);
             let amount = decimal(fuel.watts) * power.max(frac(1, 5))
                 / decimal(fuel.joules)
                 / decimal(fuel.effectivity)
@@ -120,25 +114,25 @@ impl Setup {
         setup.net.retain(|_, q| !q.is_zero());
         setup
     }
-    fn accelerators(&self, db: &Catalog, towers: usize) -> Q {
+    fn transmitted(&self, db: &Catalog, towers: usize) -> Q {
         let b = &db.beacon;
         let m = &db.machines[&self.machine];
-        let mut n = whole(m.slots - self.prod);
         if towers > 0 && m.beacons {
-            n += whole(towers)
+            whole(towers)
                 * decimal(b.slots)
                 * (decimal(b.base)
                     + decimal(self.quality.beacons.level(db)) * decimal(b.per_quality))
-                * decimal(b.profile[towers - 1]);
+                * decimal(b.profile[towers - 1])
+        } else {
+            Q::zero()
         }
-        n
     }
     pub fn capacity(&self, db: &Catalog, towers: usize) -> Q {
         let effect = Q::one()
-            + whole(self.prod) * decimal(db.modules[PROD]["speed"])
-            + self.accelerators(db, towers)
-                * multiplier(db, self.quality.modules)
-                * decimal(db.modules[SPEED]["speed"]);
+            + whole(self.prod) * decimal(db.modules[self.modules.productivity_id()]["speed"])
+            + whole(db.machines[&self.machine].slots - self.prod)
+                * decimal(self.modules.speed_bonus(db))
+            + self.transmitted(db, towers) * decimal(self.modules.beacon_bonus(db));
         effect.max(frac(1, 5))
             * multiplier(db, self.quality.machines)
             * decimal(db.machines[&self.machine].speed)
@@ -149,9 +143,15 @@ impl Setup {
         let m = &db.machines[&self.machine];
         match objective {
             "cost" => {
-                price(job, &self.machine)
-                    + whole(self.prod) * price(job, PROD)
-                    + whole(m.slots - self.prod) * price(job, SPEED)
+                price(job, &self.machine, self.quality.machines)
+                    + whole(self.prod)
+                        * price(
+                            job,
+                            self.modules.productivity_id(),
+                            self.modules.productivity.quality,
+                        )
+                    + whole(m.slots - self.prod)
+                        * price(job, self.modules.speed_id(), self.modules.speed.quality)
             }
             "area" => whole(m.size * (m.size + 7)),
             "arms" => whole(1 + db.recipes[&self.recipe].inputs.len()),

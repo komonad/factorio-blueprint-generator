@@ -210,6 +210,8 @@ pub struct Job {
     pub recipes: Map<String>,
     pub buildings: Map<String>,
     pub(crate) quality: crate::quality::Quality,
+    #[serde(skip)]
+    pub(crate) modules: crate::quality::Modules,
     pub productivity_modules: Map<usize>,
     #[serde(skip)]
     pub(crate) equipment: super::alternatives::Equipment,
@@ -407,10 +409,12 @@ impl Job {
             );
         }
         let equipment = obj.remove("equipment");
+        let modules = obj.remove("modules");
         let mut exact = quantities(&mut data, "per_min")?;
         let caps = quantities(&mut data, "input_limits_s")?;
         let mut job: Job =
             serde_json::from_value(data).map_err(|e| format!("配置格式错误 · {e}"))?;
+        job.modules = crate::quality::Modules::parse(modules.as_ref(), job.quality.modules)?;
         for value in exact.values_mut() {
             *value /= whole(60);
         }
@@ -477,7 +481,14 @@ impl Job {
     fn validate(&mut self, site: bool) -> Answer<()> {
         let db = profile(&self.game)?;
         if self.game == "base"
-            && self.quality != crate::quality::Quality::uniform(crate::quality::Grade::Normal)
+            && (self.quality != crate::quality::Quality::uniform(crate::quality::Grade::Normal)
+                || [
+                    self.modules.productivity,
+                    self.modules.speed,
+                    self.modules.beacon,
+                ]
+                .iter()
+                .any(|m| m.quality != crate::quality::Grade::Normal))
         {
             return Err("纯本体仅支持普通品质".into());
         }

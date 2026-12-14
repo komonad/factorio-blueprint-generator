@@ -18,7 +18,7 @@ pub(crate) fn defaults(db: &Catalog) -> Value {
         }
     }
     json!({
-        "grades":grades,"quality":Quality::default(),"levels":job::defaults(),
+        "grades":grades,"quality":Quality::default(),"modules":crate::quality::Modules::default(),"levels":job::defaults(),
         "research":research,"poles":poles,"beacon_slots":db.beacon.slots,
         "power":{"pole":"substation","quality":"normal","alignment":"adaptive"}
     })
@@ -70,7 +70,7 @@ pub(crate) fn equipment(job: &Job) -> Answer<Value> {
         })
         .collect::<Vec<_>>();
     Ok(
-        json!({"surface":plan.surface,"options":options,"quality":plan.quality,
+        json!({"surface":plan.surface,"options":options,"quality":plan.quality,"modules":plan.modules,
         "inputs_s":plan.inputs_s, "layout_limitations":plan.layout_limitations}),
     )
 }

@@ -31,6 +31,8 @@
 | `recipes` | 物品名到配方名的映射 | 优先使用可用的铸造配方 |
 | `buildings` | 配方名到机器名的映射 | 由配方类别决定，部分化工配方使用低温工厂 |
 | `productivity_modules` | 配方名到产能插件数的映射，余槽用速度插件 | 在允许的工序装满产能插件，`auto` 枚举可用数量 |
+| `quality` | 按 `machines`、`beacons`、`inserters`、`modules` 设置生产设备、插件塔、机械臂和插件的品质 | 太空时代为传说，纯本体为普通 |
+| `modules` | 分别设置机内产能、机内速度、塔内速度插件的等级和品质 | 3 级，品质沿用 `quality.modules` |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
 | `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条工艺路线的合流) | 无上限 |
 | `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../engine/plan/equipment.rs)、[建筑成本](../engine/report.rs) |
@@ -66,6 +68,30 @@
 
 把数量列表换成 `"all"` 可以枚举该机型的合法产能插件数。只关心机型时，直接写配方到机型列表的映射。指定 `buildings` 或 `productivity_modules` 会进一步缩小允许范围。结果中的 `processes[].machine` 和 `processes[].prod` 给出实际选择。
 
+### 插件等级与品质
+
+`modules` 中的 `productivity`、`speed` 和 `beacon` 分别指定机内产能、机内速度和塔内速度插件。每项都可省略，也可只写 `tier` 或 `quality`。等级取整数 1、2、3。品质从低到高为 `normal`、`uncommon`、`rare`、`epic`、`legendary`，纯本体只支持 `normal`。
+
+下面的三级组装机装两枚 2 级稀有产能插件，其余两个槽位装 1 级普通速度插件。每座插件塔使用 3 级史诗速度插件。
+
+```json
+{
+  "per_min": {"iron-gear-wheel": 1200},
+  "raw": ["iron-plate"],
+  "buildings": {"iron-gear-wheel": "assembling-machine-3"},
+  "productivity_modules": {"iron-gear-wheel": 2},
+  "modules": {
+    "productivity": {"tier": 2, "quality": "rare"},
+    "speed": {"tier": 1, "quality": "normal"},
+    "beacon": {"tier": 3, "quality": "epic"}
+  }
+}
+```
+
+2 级产能插件的基础增产为 6%，稀有品质乘以 1.6。两枚合计增产 19.2%，所以每秒生产 20 个齿轮需要约 `20 × 2 / 1.192 = 33.56` 块铁板。插件品质提高正向效果，耗电增幅和产能插件的减速按该等级原型计算。塔内速度加成还取决于插件塔的品质和覆盖台数。
+
+造价指数采用[单价表](../fbg/resources/prices.json)。1 级和 2 级插件的基础权重按同类 3 级插件的 1/16 和 1/4 估算。`build_prices` 可用物品名覆盖基础权重，或用 `物品名@品质` 指定含品质的最终单价。例如 `"speed-module": 2` 表示 1 级速度插件的基础权重，`"productivity-module-2@rare": 12` 表示 2 级稀有产能插件的最终单价。
+
 ## 2. 布局约束
 
 ```json
@@ -91,7 +117,7 @@
 | `max_largest_void`、`max_open_area` | 最大空矩形面积、可容纳 4×4 建筑的空地并集面积上限 |
 | `min_direct`、`min_shared_rows` | 直插机械臂数、跨排共享塔数下限 |
 
-`power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。工厂、插件塔、插件和机械臂采用传说品质，传送带、管道、箱子、运算器和机器人平台采用普通品质。供电半径和线长从[设备数据](../fbg/resources/poles.json)读取。
+`power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。传送带、管道、箱子、运算器和机器人平台采用普通品质。供电半径和线长从[设备数据](../fbg/resources/poles.json)读取。
 
 - `free` 允许电杆独立选址。
 - `adaptive` 根据负载和障碍物选取横纵坐标，允许相邻行列的间距不同。

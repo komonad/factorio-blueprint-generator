@@ -212,7 +212,8 @@ fn devices(raw: &Value, rules: &mut Value) -> Result<()> {
             rules["levels"][k] = p["level"].clone();
         }
     }
-    for k in ["productivity-module-3", "speed-module-3"] {
+    use crate::quality::modules::{PRODUCTIVITY, SPEED};
+    for k in PRODUCTIVITY.into_iter().chain(SPEED) {
         rules["modules"][k] = raw["module"][k]["effect"].clone();
     }
     for (name, prefix) in [
