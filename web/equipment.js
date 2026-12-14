@@ -210,7 +210,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   const fields = [...production.map((k) => $("grade-" + k)), $("power-quality")];
   for (const [role, name] of Object.entries(moduleNames)) {
     const row = element("tr");
-    const header = element("th", "", name);
+    const header = element("th", "", role === "beacon" ? name + " ×" + settings.beacon_slots : name);
     header.scope = "row";
     row.append(header);
     for (const key of ["tier", "quality"]) {
@@ -234,13 +234,12 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   for (const field of fields) {
     for (const grade of settings.grades) field.add(new Option(label(grade), grade));
   }
-  $("fixed-equipment").textContent = "每座插件塔装 " + settings.beacon_slots + " 个速度插件。";
   function gridStats() {
     const power = { ...settings.power, ...draft.power };
     const pole = settings.poles[power.pole][power.quality];
     const width = pole.supply * 2;
     $("grid-stats").textContent =
-      "供电范围 " + width + " × " + width + " 格，最大接线距离 " + pole.reach + " 格。";
+      "供电 " + width + " × " + width + " 格 · 线长 " + pole.reach + " 格";
   }
   function filterRows() {
     const key = filter.value.trim().toLowerCase();

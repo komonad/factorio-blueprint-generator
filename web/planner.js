@@ -9,11 +9,6 @@ const defaults = {
   byproducts: false,
   expected: false,
 };
-const hints = {
-  fixed: "按优先配方平衡产量。塔数用于估计单机产能，实际布局会按空间调整。",
-  auto: "在可行配方和设备之间比较连续产能需求，允许多种配方共同供应同一产物。",
-  milp: "按整台设备的容量选择配方。大规模任务可能需要更长时间。",
-};
 
 export function plannerTitle(config) {
   const method = config.planner === "lp" ? "auto" : (config.planner ?? defaults.planner);
@@ -34,8 +29,7 @@ function table(head, rows) {
   return block;
 }
 
-function methodHint() {
-  $("method-hint").textContent = hints[$("planner").value];
+function updatePlannerFields() {
   $("utilization").disabled = $("planner").value === "fixed";
 }
 
@@ -57,7 +51,7 @@ function fillSingle(cfg, label) {
             ? "auto"
             : value;
   }
-  methodHint();
+  updatePlannerFields();
 }
 
 function singleConfig(current) {
@@ -292,7 +286,7 @@ export function configurePlanner({ engine, data, label, pick, read, apply, openS
     if (!output.hidden && settings.contains(event.target))
       event.target.scrollIntoView({ block: "nearest" });
   });
-  $("planner").onchange = methodHint;
+  $("planner").onchange = updatePlannerFields;
   dialog.addEventListener("close", stop);
   compute.onclick = () => solve(false);
   primary.onclick = () => {

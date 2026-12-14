@@ -587,13 +587,9 @@ function pick(replace = null, raw = false, context) {
 function renderObjective() {
   const ordered = draft.optimize?.length;
   $("custom-order").hidden = !original.config.optimize?.length;
+  $("custom-order").textContent = ordered ? "自定义（" + ordered + " 项）" : "自定义顺序";
   $("objective").value = ordered ? "custom" : draft.objective;
   $("objective-text").textContent = $("objective").selectedOptions[0].label;
-  const note = $("objective-note");
-  note.hidden = !ordered && draft.objective !== "occupancy";
-  note.textContent = ordered
-    ? "按配置文件中的 " + ordered + " 项指标依次筛选。切换到其他目标时暂停使用此顺序。"
-    : "比较地面利用率前，先剔除面积、设备和物流用量均无优势的方案。";
 }
 
 function drawForm() {
@@ -859,14 +855,14 @@ function renderOverview({ metrics: m, layout }) {
       "进深 × 宽度",
       (m.depth ?? m.width) + " × " + (m.interface_width ?? m.height),
       "格",
-      "沿接口边测量宽度。含接口 " + layout.width + " × " + layout.height + " 格",
+      "含接口 " + layout.width + " × " + layout.height + " 格",
     ],
     ["占地面积", number.format(m.area), "格"],
     [
       "地面利用率",
       Number.isFinite(occupancy) ? (occupancy * 100).toFixed(1) : "—",
       "%",
-      $("occupancy-info").textContent,
+      Number.isFinite(m.used) ? number.format(m.used) + " / " + number.format(m.area) + " 格" : "",
     ],
     ["生产机器", number.format(m.machines), "台"],
     ["插件塔", number.format(m.beacons || 0), "座"],

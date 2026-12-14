@@ -165,7 +165,6 @@
                 ></button>
               </div>
             </div>
-            <p id="objective-note" hidden></p>
           </section>
           <button
             type="button"
@@ -180,7 +179,6 @@
           </button>
           <details id="options">
             <summary>布局条件 <small id="option-count"></small><i data-icon="angle"></i></summary>
-            <p>宽度沿接口所在边测量，进深沿物流方向测量。尺寸和面积均不含两端接口。</p>
             <div class="limits">
               <div>
                 <label for="max_interface_width">最大宽度</label>
@@ -236,9 +234,6 @@
                   /><small>%</small>
                 </div>
               </div>
-              <p id="occupancy-info">
-                地面利用率为建筑占用的格数占主体矩形面积的比例，不计外部接口和地板。
-              </p>
               <div>
                 <label for="attempts">轮数上限</label>
                 <div class="field">
@@ -257,7 +252,6 @@
                 <label for="threads">搜索线程上限</label>
                 <select class="field" id="threads" aria-describedby="attempts-info"></select>
               </div>
-              <small id="attempts-info">各线程共用轮数上限，留空时持续搜索。实际线程数取决于可并行的任务数。</small>
             </div>
           </details>
         </fieldset>
@@ -503,7 +497,6 @@
             <label>插件塔<select id="grade-beacons"></select></label>
             <label>机械臂<select id="grade-inserters"></select></label>
           </div>
-          <p>传送带、管道、箱子和电路元件使用普通品质。</p>
         </section>
         <section>
           <table class="module-fields" aria-label="插件等级与品质">
@@ -516,7 +509,6 @@
             </thead>
             <tbody id="module-options"></tbody>
           </table>
-          <p id="fixed-equipment"></p>
         </section>
         <section>
           <h3>供电</h3>
@@ -556,7 +548,6 @@
               aria-label="筛选配方或设备"
             />
           </div>
-          <p id="machine-help">每道配方可指定多种设备和产能插件数量。空余槽位使用速度插件。</p>
           <div id="machine-notice" role="status"></div>
           <div id="machine-options" aria-describedby="machine-help"></div>
         </section>
@@ -600,7 +591,6 @@
                   required
               /></label>
             </div>
-            <p class="plan-note" id="method-hint"></p>
             <details>
               <summary>其他工艺条件</summary>
               <div class="plan-row">
@@ -644,16 +634,12 @@
                 <input hidden id="network-file" type="file" accept="application/json,.json" />
               </div>
             </div>
-            <p class="plan-note">
-              各地目标按每分钟填写。外部输入在当地供应，剩余需求由工厂生产或从其他地表运入。
-            </p>
             <div id="network-sites"></div>
             <div class="plan-row">
               <select id="add-site" aria-label="添加地表"></select>
               <button type="button" id="reset-network" data-icon="reset">重置网络</button>
             </div>
             <h3>运输路线</h3>
-            <p class="plan-note">每条路线只走一个方向。保质期短于运输时间的货物无法送达。</p>
             <div id="network-routes"></div>
             <button type="button" id="add-route" class="plan-action" data-icon="add">
               添加路线
@@ -705,15 +691,12 @@
         <h2 id="inspect-title">预览蓝图串</h2>
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
-      <div class="explain">
-        <p>粘贴单张蓝图的交换串，或选择 TXT 文件。预览只在本机解析，保留当前的生产配置。</p>
-      </div>
       <textarea
         id="inspect-text"
         rows="6"
         aria-label="蓝图串"
         spellcheck="false"
-        placeholder="0eN…"
+        placeholder="粘贴蓝图串"
       ></textarea>
       <p id="inspect-status" role="status" hidden></p>
       <footer>
@@ -745,7 +728,6 @@
         <h3>整组更新耗时</h3>
         <p id="timing-run"></p>
         <h3>数据适用范围</h3>
-        <p>记录仅对应这份归档蓝图。点击“生成蓝图”会按当前配置重新搜索，生成结果需另行实测。</p>
       </div>
     </dialog>
 
@@ -759,22 +741,35 @@
         <p>
           选择生产地点，分别填写每种产物的目标速率。自动模式由求解器选择外供原料。要把某些中间品留在厂内生产，可改用自选，只保留允许输入的物料。
         </p>
+        <h3>设备与电网</h3>
+        <p id="machine-help">
+          每道配方可指定多种设备并设置产能插件数量。空余槽位使用速度插件。传送带、管道、箱子和电路元件使用普通品质。
+        </p>
         <h3>工艺规划</h3>
         <p>
           打开“工艺规划”可预估每种原料的消耗、最少传送带和设备数。选择“应用设置”后，主界面会按选定工艺生成下一张蓝图。
+        </p>
+        <p>
+          固定配方模式按优先配方平衡产量。自动模式允许多种配方共同供应同一产物，整数设备规划还计入整台设备的容量。估算塔数用于计算单机产能，实际覆盖取决于布局。
         </p>
         <h3>跨地表运输</h3>
         <p>
           在“工艺规划”中选择“跨地表运输”，为各地设置外部输入、产量和航线。点击“生成各地蓝图”，再按地表逐张查看和导出。发射次数由平均运量折算，航线本身不包含在工厂蓝图里。
         </p>
-        <h3>地面利用率</h3>
         <p>
+          各地目标按每分钟填写。每条航线只走一个方向。保质期短于运输时间的货物无法送达。
+        </p>
+        <h3>地面利用率</h3>
+        <p id="occupancy-info">
           用建筑占用的格数除以主体矩形面积，外部接口和地板均不计入。选择“地面利用率”目标可兼顾空地、面积和物流成本。也可以在“布局条件”中指定最低百分比，与任何目标组合使用。
         </p>
         <h3>生成与查看</h3>
+        <p id="attempts-info">
+          各线程共用轮数上限，留空时持续搜索。实际线程数取决于可并行的任务数。线程越多，占用的内存越大。
+        </p>
         <p>
           选择优化目标后点击“生成蓝图”，或按 Ctrl +
-          Enter。默认持续搜索，找到更好的布局后自动更新预览，搜索中也能复制或下载。在“布局条件”中可以选择搜索线程数和总轮数。线程越多，占用的内存越大。暂停时，已分配的任务会先完成，继续搜索沿用同一进度。停止或修改配置会结束搜索，已生成的图会保留。
+          Enter。搜索中可以复制或下载当前最好的布局。暂停时，已分配的任务会先完成，继续搜索沿用同一进度。停止或修改配置会结束搜索，已生成的图会保留。
         </p>
         <p>
           缩放栏里的“自动”会根据每格的大小切换显示模式。也可固定为“缩略图”或“完整图”，保存 PNG
@@ -792,15 +787,15 @@
           Extensions。复制蓝图串，在游戏快捷栏选择“导入字符串”并粘贴。图纸使用永续输入、输出和供电设施。
         </p>
         <p>
-          从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。示例库中的论文归档可以单独查看逐秒交付和整组计时记录。
+          从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。示例库中的逐秒交付和整组计时记录只对应论文归档的蓝图。
         </p>
         <p>
           要用命令行实测同一张图，请从下载菜单选择“导出布局”。布局文件包含蓝图串、端口和目标速率，可直接交给
           <code>fbg validate</code>。
         </p>
-        <h3>如何理解结果</h3>
+        <h3>尺寸与实测</h3>
         <p>
-          尺寸和面积按不含接口的矩形计算，放置时还要预留两端接口的位置。网页给出设计速率和布局，实际吞吐会受到机械臂节拍、带面空位和预热时间影响。需要在游戏内运行后才能确认产能。
+          宽度沿接口边测量，进深沿物流方向测量。尺寸和面积均不含两端接口。网页给出设计速率和布局，实际吞吐会受到机械臂节拍、带面空位和预热时间影响。需要在游戏内运行后才能确认产能。
         </p>
         <p>
           负载率是计划配方次数与理论上限的比值，按配方汇总。造价指数按建筑和插件的数量、单价权重与品质系数相乘后求和，供方案间比较。
