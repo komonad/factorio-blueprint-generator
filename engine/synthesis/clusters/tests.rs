@@ -6,8 +6,17 @@ fn star(plan: &Plan, item: &str, qty: f64, trial: usize) -> Option<Block> {
     star_variant(plan, item, qty, trial, 0)
 }
 
+fn fan_plan(trial: usize) -> FanLayout {
+    FanLayout {
+        pitch: 12 + (trial % 3) as i32,
+        recessed: true,
+        serial: true,
+        split: true,
+    }
+}
+
 fn fan(plan: &Plan, item: &str, qty: f64, trial: usize, allow_spur: bool) -> Option<Block> {
-    fan_variant(plan, item, qty, trial, allow_spur, 0)
+    fan_variant(plan, item, qty, trial, allow_spur, 0, fan_plan(trial))
 }
 
 fn plan() -> Plan {
@@ -195,7 +204,15 @@ fn beacon_variants_preserve_cell_envelope_and_material_ports() {
             if shared {
                 star_variant(&p, "electric-furnace", 20., 0, variant)
             } else {
-                fan_variant(&p, "production-science-pack", 240., 0, true, variant)
+                fan_variant(
+                    &p,
+                    "production-science-pack",
+                    240.,
+                    0,
+                    true,
+                    variant,
+                    fan_plan(0),
+                )
             }
             .unwrap()
         };
@@ -339,9 +356,16 @@ fn two_consumers_can_share_one_molten_feed() {
 #[test]
 fn mixed_ingredient_rows_preserve_both_tiers_across_neighboring_stations() {
     let p = plan();
-    for (item, count) in [("utility-science-pack", 5), ("chemical-science-pack", 7)] {
+    for (item, beacons, count) in [
+        ("utility-science-pack", 6, 5),
+        ("utility-science-pack", 8, 4),
+        ("chemical-science-pack", 6, 8),
+        ("chemical-science-pack", 8, 7),
+    ] {
         for trial in 0..2 {
-            let b = super::super::inline::build(&p, item, 120., trial, true).unwrap();
+            let b =
+                super::super::inline::build(&p, item, 120., trial % 2 == 1, true, beacons, 104.)
+                    .unwrap();
             assert_eq!(b.details["bridge"], count);
             assert_eq!(b.cell.count, 3 * count);
             assert_eq!(b.cell.services.len(), 2 * count);
@@ -357,8 +381,16 @@ fn only_terminal_hands_on_saturated_runs_receive_spurs() {
         for (allow, full) in [(true, true), (false, true), (true, false)] {
             let q = if full { 120. } else { 116. };
             let buffered = full && allow;
-            let row =
-                super::super::inline::build(&p, "chemical-science-pack", q, trial, allow).unwrap();
+            let row = super::super::inline::build(
+                &p,
+                "chemical-science-pack",
+                q,
+                trial % 2 == 1,
+                allow,
+                6,
+                104.,
+            )
+            .unwrap();
             let pin = row.cell.outputs[0].pin;
             let b = &row.cell.board;
             assert_eq!(pin.p.1, if buffered { 3 } else { 4 });
@@ -474,7 +506,8 @@ fn alternating_rows_admit_local_beacon_assignments() {
     for item in ["utility-science-pack", "chemical-science-pack"] {
         for q in [36., 48., 60., 72., 116., 118., 120.] {
             for trial in 0..2 {
-                let b = super::super::inline::build(&p, item, q, trial, true).unwrap();
+                let b = super::super::inline::build(&p, item, q, trial % 2 == 1, true, 6, 104.)
+                    .unwrap();
                 assert!(fits_beacons(&p, &b, 0), "{item} {q} {trial}");
             }
         }

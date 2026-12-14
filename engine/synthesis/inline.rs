@@ -1,12 +1,12 @@
 //! Alternate three-tile intermediate producers with pairs of direct consumers.
 //! The two belt levels on each edge share contact windows with the hands.
 use super::clusters::{
-    arm, belt, direct, discharge, discharge_count, pickup_count, pool, single, solid_inputs, unit,
+    arm, belt, direct, discharge, discharge_count, pickup_count, pool, single, unit,
 };
 use super::{needs, Block};
 use crate::board::*;
 use crate::catalog::data;
-use crate::plan::{Plan, EPS};
+use crate::plan::{Plan, Process, EPS};
 use crate::weave;
 use serde_json::json;
 
@@ -22,7 +22,22 @@ struct Row<'a> {
     pairs: i32,
 }
 
-fn candidates<'a>(plan: &'a Plan, item: &str, qty: f64) -> Option<Vec<Row<'a>>> {
+fn solid_inputs(op: &Process) -> impl Iterator<Item = &str> {
+    data().recipes[&op.recipe]
+        .inputs
+        .iter()
+        .filter_map(move |(name, _)| op.inputs.get_key_value(name))
+        .map(|(name, _)| name.as_str())
+        .filter(|k| !data().is_fluid(k))
+}
+
+fn candidates<'a>(
+    plan: &'a Plan,
+    item: &str,
+    qty: f64,
+    beacons: usize,
+    lane: f64,
+) -> Option<Vec<Row<'a>>> {
     if !(qty > 0. && qty <= data().belt_rate(item) / 2. + EPS) {
         return None;
     }
@@ -43,13 +58,12 @@ fn candidates<'a>(plan: &'a Plan, item: &str, qty: f64) -> Option<Vec<Row<'a>>> 
             continue;
         }
         let work = needs(plan, source, part, demand * op.inputs[part]);
-        // A full beacon row has three or four centers in an 11-tile reach.
-        // The two consumers are eight tiles apart, so at most one sees
-        // only three centers per side. Over both sides the worst pooled
-        // counts are (6,8) or (7,7). The center has no partner to share load.
-        let pair = (op.capacity(6) + op.capacity(8)).min(2. * op.capacity(7));
-        let count = (1.015 * (demand / pair).max(work / z.capacity(6))).ceil();
-        if count > 12. || work < 0.5 * count * z.capacity(6) {
+        // The cover test after placement verifies the nominal speed against
+        // actual beacon positions shared between neighboring rows.
+        let pair = 2. * op.capacity(beacons);
+        let center = z.capacity(beacons);
+        let count = (1.015 * (demand / pair).max(work / center)).ceil();
+        if count > 12. || work < 0.5 * count * center {
             continue;
         }
         let main = solid_inputs(op)
@@ -61,10 +75,10 @@ fn candidates<'a>(plan: &'a Plan, item: &str, qty: f64) -> Option<Vec<Row<'a>>> 
             .collect::<Stream<'_>>();
         if main
             .iter()
-            .any(|&(k, q)| q > 104_f64.min(data().belt_rate(k) / 2.))
+            .any(|&(k, q)| q > lane.min(data().belt_rate(k) / 2.))
             || feed
                 .iter()
-                .any(|&(k, q)| q > 83_f64.min(data().belt_rate(k) * 0.375))
+                .any(|&(k, q)| q > 83_f64.min(0.8 * lane).min(data().belt_rate(k) * 0.375))
         {
             continue;
         }
@@ -182,7 +196,7 @@ fn place(
         pairs,
         ..
     } = *shape;
-    let mut block = Block::new("inline", out);
+    let mut block = Block::new("row", out);
     let side = 11 * pairs - 1;
     let n = pairs as f64;
     let hands = [0, 1, 2].map(|i| pickup_count(&shape.streams[i], if i == 0 { 2. * n } else { n }));
@@ -219,14 +233,13 @@ fn place(
     let lower_path = weave::schedule_windows(0, end, &bottom, bottom_start, Some(0))?;
     let incoming = if counter { W } else { E };
     let [main, upper, lower] = &shape.streams;
-    mix(&mut block, main, P(-1, -2), E, TURBO)?;
-    mix(
-        &mut block,
-        upper,
-        P(if counter { side + 1 } else { -4 }, -2),
-        incoming,
-        EXPRESS,
-    )?;
+    if counter {
+        mix(&mut block, main, P(-1, -2), E, TURBO)?;
+        mix(&mut block, upper, P(side + 1, -2), incoming, EXPRESS)?;
+    } else {
+        mix(&mut block, upper, P(-4, -2), incoming, EXPRESS)?;
+        mix(&mut block, main, P(-1, -2), E, TURBO)?;
+    }
     mix(&mut block, lower, P(-1, 4), E, EXPRESS)?;
     let b = &mut block.cell.board;
     let [u, v] = weave::materialize(b, 0, -2, &top_path, begin, [E, incoming]).ok()?;
@@ -290,7 +303,10 @@ fn place(
         pool(&mut block, 2)?;
     }
     block.outlet(item, qty, output);
-    block.details = json!({"item":item,"count":2*pairs,"rate":qty,"bridge":pairs,
+    let centers = (0..pairs)
+        .flat_map(|i| [i * 11 + 1, i * 11 + 9])
+        .collect::<Vec<_>>();
+    block.details = json!({"item":item,"count":2*pairs,"rate":qty,"bridge":pairs,"centers":centers,
         "shared":true,"chain":[part],"tracks":tracks,"counter":counter,"buffered":buffered});
     block.finish().ok()
 }
@@ -299,11 +315,13 @@ pub(super) fn build(
     plan: &Plan,
     item: &str,
     qty: f64,
-    trial: usize,
+    counter: bool,
     allow_spur: bool,
+    beacons: usize,
+    lane: f64,
 ) -> Option<Block> {
-    let rows = candidates(plan, item, qty)?;
-    for direction in [trial % 2 == 1, trial.is_multiple_of(2)] {
+    let rows = candidates(plan, item, qty, beacons, lane)?;
+    for direction in [counter, !counter] {
         for row in &rows {
             if let Some(b) = place(plan, item, qty, row, direction, allow_spur) {
                 return Some(b);

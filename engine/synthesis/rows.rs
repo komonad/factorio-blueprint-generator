@@ -385,7 +385,12 @@ impl Order<'_> {
             && base.len() == op.inputs.len()
             && !data().is_fluid(self.item)
         {
-            for k in base.keys() {
+            // Direct candidates tie on many costs. Preserve the prototype's
+            // ingredient order when assigning the two machine faces.
+            for (k, _) in &data().recipes[&op.recipe].inputs {
+                let Some((k, _)) = base.get_key_value(k) else {
+                    continue;
+                };
                 let Some(i) = provider(self.plan, k) else {
                     continue;
                 };

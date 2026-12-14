@@ -33,6 +33,15 @@ impl Policy {
         {
             return Err("无效的生产余量、机械臂利用率或车道负荷".into());
         }
+        let bridge = match job.design.get("bridge") {
+            None if trial % 4 == 2 => 8.min(job.rules().beacon.profile.len()),
+            None => 0,
+            Some(value) => value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n <= job.rules().beacon.profile.len())
+                .ok_or("直插组合的估算塔数超出原型范围")?,
+        };
         Ok(Self {
             margin,
             hand_use,
@@ -66,8 +75,15 @@ impl Policy {
                 .and_then(Value::as_u64)
                 .map_or(trial, |n| n as usize),
             fan: flag("fold", trial % 4 != 3),
+            fan_layout: clusters::FanLayout {
+                pitch: num("fan_pitch", 12. + (trial % 3) as f64).clamp(12., 20.) as i32,
+                recessed: flag("recessed_feeds", true),
+                serial: flag("serial_feeds", true),
+                split: flag("split_feeds", true),
+            },
             star: flag("star", trial % 4 != 3),
-            inline: num("bridge", if trial % 4 == 2 { 8. } else { 0. }) > 0.,
+            bridge,
+            shared: flag("shared", true),
             islands: flag("islands", trial % 3 == 1),
             casters: num("casters", if trial % 3 == 2 { 1. } else { 0. }) > 0.,
             individual: flag("individual", true),
@@ -90,7 +106,48 @@ impl Policy {
         let mut local = self.clone();
         if let Some(choices) = job.design.get("choices").and_then(Value::as_array) {
             for choice in choices.iter().filter(|c| c[0] == item) {
+                let boolean = || {
+                    choice[2]
+                        .as_bool()
+                        .ok_or_else(|| format!("{item} 的选项 {} 需要布尔值", choice[1]))
+                };
+                let amount = |min, max| {
+                    choice[2]
+                        .as_u64()
+                        .filter(|v| (min..=max).contains(v))
+                        .map(|v| v as usize)
+                        .ok_or_else(|| {
+                            format!("{item} 的选项 {} 需要 {min} 到 {max} 的整数", choice[1])
+                        })
+                };
                 match choice[1].as_str() {
+                    Some("recessed_feeds") => local.fan_layout.recessed = boolean()?,
+                    Some("bridge") => {
+                        local.bridge = amount(0, job.rules().beacon.profile.len() as u64)?
+                    }
+                    Some("shared") => local.shared = boolean()?,
+                    Some("side_ports") => local.side_ports = boolean()?,
+                    Some("islands") => local.islands = boolean()?,
+                    Some("casters") => local.casters = amount(0, 3)? > 0,
+                    Some("independent_feeds") => local.independent_feeds = boolean()?,
+                    Some("opposed") => local.opposed = amount(0, 2)?,
+                    Some("pair_bus") => local.pair_bus = boolean()?,
+                    Some("individual") => local.individual = boolean()?,
+                    Some("switches") => {
+                        local.switches =
+                            boolean()? && job.constraints.get("switches").is_none_or(|v| v != false)
+                    }
+                    Some("star") => local.star = boolean()?,
+                    Some("fold") => local.fan = boolean()?,
+                    Some("bulk_outlets") => local.bulk_outlets = amount(2, 6)?,
+                    Some("outlets") => local.outlets = amount(2, 6)?,
+                    Some("max_taps") => local.taps = amount(1, u32::MAX as u64)?,
+                    Some("hand_use") => {
+                        local.hand_use = choice[2]
+                            .as_f64()
+                            .filter(|&n| n > 0. && n <= 1.)
+                            .ok_or("机械臂利用率无效")?
+                    }
                     Some("towers") => {
                         let n = choice[2].as_u64().ok_or("每个工序的塔数必须为非负整数")? as usize;
                         if n > job.rules().beacon.profile.len() {
@@ -112,7 +169,7 @@ impl Policy {
                     Some("pair") => {
                         local.grouped = choice[2].as_bool().ok_or("合并选项应为布尔值")?
                     }
-                    _ => {}
+                    _ => return Err(format!("未知的生产单元设置 {}", choice[1])),
                 }
             }
         }
@@ -192,6 +249,7 @@ impl Builder {
 
     fn targets(&mut self, job: &Job, plan: &Plan, policy: &Policy, trial: usize) -> Answer<()> {
         for k in order::targets(job, plan) {
+            let policy = policy.for_item(job, k)?;
             let amount = plan.outputs_s[k];
             if data().is_fluid(k) {
                 let mut b = Block::new("goal", 0);
@@ -204,9 +262,15 @@ impl Builder {
             let q = amount / belts as f64;
             for _ in 0..belts {
                 if policy.direct && policy.towers >= 7 && policy.fan {
-                    if let Some(fan) =
-                        clusters::fan_variant(plan, k, q, trial, policy.allow_spur, policy.variant)
-                    {
+                    if let Some(fan) = clusters::fan_variant(
+                        plan,
+                        k,
+                        q,
+                        trial,
+                        policy.allow_spur,
+                        policy.variant,
+                        policy.fan_layout,
+                    ) {
                         let driver = self.add(fan, true);
                         let goal = self.add(junction(k, &[q], true)?, false);
                         self.g.edges.push((
@@ -323,10 +387,20 @@ impl Supply<'_> {
         self.rows
             .entry(q.to_bits())
             .or_insert_with(|| {
-                if self.policy.direct && self.policy.towers >= 7 && self.policy.inline {
-                    if let Some(b) =
-                        inline::build(self.plan, self.item, q, self.trial, self.policy.allow_spur)
-                    {
+                if self.policy.direct
+                    && self.policy.shared
+                    && self.policy.side_ports
+                    && self.policy.bridge > 0
+                {
+                    if let Some(b) = inline::build(
+                        self.plan,
+                        self.item,
+                        q,
+                        self.policy.counter,
+                        self.policy.allow_spur,
+                        self.policy.bridge,
+                        self.policy.lane,
+                    ) {
                         return Some(b);
                     }
                 }
@@ -525,6 +599,40 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_topology_choices_do_not_change_neighboring_products() {
+        let mut job = Job::parse(include_str!("../../examples/science.json")).unwrap();
+        job.design = serde_json::from_value(json!({
+            "bridge":8, "feed_mode":"forward", "recessed_feeds":false,
+            "choices":[["utility-science-pack","bridge",0]]
+        }))
+        .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let g = lower(&job, &plan, 0).unwrap();
+        let bridging = g
+            .blocks
+            .iter()
+            .filter(|b| b.details["bridge"].is_number())
+            .collect::<Vec<_>>();
+        assert_eq!(bridging.len(), 2);
+        for block in bridging {
+            assert_eq!(block.kind, "row");
+            assert_eq!(block.details["item"], "chemical-science-pack");
+            assert_eq!(block.details["bridge"], 7);
+            assert_eq!(block.details["centers"].as_array().unwrap().len(), 14);
+            assert_eq!(block.cell.inputs[0].name, "pipe");
+            assert_eq!(block.cell.inputs[1].name, "advanced-circuit");
+        }
+        let fan = g.blocks.iter().find(|b| b.kind == "fan").unwrap();
+        assert_ne!(fan.cell.inputs[0].pin.p, fan.cell.inputs[1].pin.p);
+        assert!(fan.cell.inputs[..2].iter().all(|f| f.pin.d == E));
+        let p = Policy::new(&job, 0).unwrap();
+        assert_eq!(p.for_item(&job, "utility-science-pack").unwrap().bridge, 0);
+        assert_eq!(p.for_item(&job, "chemical-science-pack").unwrap().bridge, 8);
+        job.design.get_mut("choices").unwrap()[0][2] = json!(-1);
+        assert!(p.for_item(&job, "utility-science-pack").is_err());
+    }
+
     #[test]
     fn conserved_graph_for_mixed_production() {
         let mut job = Job::parse(include_str!("../../examples/science.json")).unwrap();

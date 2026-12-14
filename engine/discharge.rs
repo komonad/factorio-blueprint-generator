@@ -78,6 +78,7 @@ pub(crate) fn stage(g: &mut crate::synthesis::Graph, job: &Job, plan: &Plan) -> 
     }
     for block in &mut g.blocks {
         if block.kind != "row"
+            || !block.details["bridge"].is_null()
             || block.details["count"].as_u64().unwrap_or(0) < 2
             || !block.cell.board.wires.is_empty()
         {

@@ -124,16 +124,18 @@ pub(super) fn combine(plan: &Plan, item: &str, rates: &[f64], trial: usize) -> O
         }
     } else {
         unit(&mut block, plan, step, center, N, work)?;
-        solids.sort_by(|a, b| op.inputs[*a].total_cmp(&op.inputs[*b]));
+        let ingredients = &data().recipes[&op.recipe].inputs;
+        solids.sort_by_key(|&k| ingredients.iter().position(|(name, _)| name == k));
         // A saturated face can be supplemented from a belt at the free
         // corner of the opposite face. Debit just that fraction externally.
-        let extra = (work * op.inputs[solids[1]]
+        let extra = (work * op.inputs[solids[0]].max(op.inputs[solids[1]])
             - crate::inserters::throughput(STACK, "direct") * HAND_USE * side as f64)
             .max(0.);
         if extra > EPS {
             if side != 4 || extra > 75. {
                 return None;
             }
+            solids.sort_by(|a, b| op.inputs[*a].total_cmp(&op.inputs[*b]));
             let k = solids[1];
             let pin = P(-2, top);
             belt(&mut block.cell.board, pin, E, k)?;

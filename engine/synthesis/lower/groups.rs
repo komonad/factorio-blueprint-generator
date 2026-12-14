@@ -59,14 +59,6 @@ fn arms(row: &Block) -> usize {
 }
 
 impl Builder {
-    fn attach(&mut self, block: Block, groups: impl IntoIterator<Item = Group>) -> Answer<()> {
-        let owner = self.add(block, true);
-        for (port, group) in groups.into_iter().enumerate() {
-            self.split_to(Endpoint { owner, port }, &group.endpoints)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn external(&mut self, policy: &Policy) -> Answer<()> {
         let mut requests = std::mem::take(&mut self.pending)
             .into_iter()
@@ -95,6 +87,26 @@ impl Builder {
 }
 
 impl Supply<'_> {
+    fn attach(
+        &self,
+        b: &mut Builder,
+        row: Block,
+        groups: impl IntoIterator<Item = Group>,
+    ) -> Answer<()> {
+        // Compare producer faces before installing the optional buffers.
+        // Switching replaces only direct suppliers and preserves every pin.
+        let row = if self.policy.switches {
+            batch::coalesce(self.plan, &row).unwrap_or(row)
+        } else {
+            row
+        };
+        let owner = b.add(row, true);
+        for (port, group) in groups.into_iter().enumerate() {
+            b.split_to(Endpoint { owner, port }, &group.endpoints)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn group(&mut self, b: &Builder, ports: Vec<Endpoint>) -> VecDeque<Group> {
         if self.independent() && self.policy.individual {
             return ports
@@ -137,7 +149,7 @@ impl Supply<'_> {
                     group.sort_by(|a, b| by_rate(a.rate, b.rate));
                     let rates = group.iter().map(|g| g.rate).collect::<Vec<_>>();
                     if let Some(row) = sharing::combine(self.plan, self.item, &rates, self.trial) {
-                        b.attach(row, group)?;
+                        self.attach(b, row, group)?;
                         bins.drain(..width);
                         continue 'again;
                     }
@@ -165,7 +177,7 @@ impl Supply<'_> {
                     {
                         continue;
                     }
-                    b.attach(row, [first, remaining.remove(i).unwrap()])?;
+                    self.attach(b, row, [first, remaining.remove(i).unwrap()])?;
                     continue 'pair;
                 }
             }

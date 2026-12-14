@@ -555,34 +555,85 @@ fn fan_shape<'a>(plan: &'a Plan, item: &str) -> Option<Fan<'a>> {
     })
 }
 
-fn ingredients(block: &mut Block, ingredients: [&str; 2], rates: [f64; 2], y: i32) -> Option<()> {
+fn ingredients(
+    block: &mut Block,
+    ingredients: [&str; 2],
+    rates: [f64; 2],
+    y: i32,
+    side_ports: bool,
+) -> Option<()> {
     let pin = P(-7, y);
     block.cell.board.add(EXPRESS, pin, E, json!({})).ok()?;
     for ((k, q), toward) in ingredients.into_iter().zip(rates).zip([S, N]) {
-        block.inlet(k, q, Pin::new(pin, toward), false);
+        let port = if side_ports {
+            Pin::new(pin, toward)
+        } else {
+            let elbow = P(pin.0, y + if toward == S { -1 } else { 1 });
+            let entry = elbow.step(W, 1);
+            block.cell.board.add(EXPRESS, entry, E, json!({})).ok()?;
+            block
+                .cell
+                .board
+                .add(EXPRESS, elbow, toward, json!({}))
+                .ok()?;
+            Pin::new(entry, E)
+        };
+        block.inlet(k, q, port, false);
     }
     Some(())
 }
 
 /// One raw belt may serve two adjacent pickup tiles. A mouth at the first
 /// pickup lets the link pass underneath the first station and its beacons.
+#[derive(Clone, Copy)]
+pub(super) struct FanLayout {
+    pub pitch: i32,
+    pub serial: bool,
+    pub split: bool,
+    pub recessed: bool,
+}
+
 fn raw_belts(
     block: &mut Block,
     stations: &[i32],
     sign: i32,
     item: &str,
     per_pickup: f64,
+    layout: FanLayout,
 ) -> Option<()> {
     let inward = if sign < 0 { S } else { N };
     let reach = data().belts["turbo"].reach;
     let pitch = stations.get(1).copied().unwrap_or(0);
-    let paired = 2. * per_pickup <= data().belt_rate(item).min(215.) && pitch <= reach + 3;
-    for part in stations.chunks(if paired { 2 } else { 1 }) {
+    let paired =
+        layout.serial && 2. * per_pickup <= data().belt_rate(item).min(215.) && pitch <= reach + 3;
+    for (batch, part) in stations.chunks(if paired { 2 } else { 1 }).enumerate() {
         let x = part[0];
         let y = 4 * sign;
-        let pos = P(x - 5, 15 * sign);
         let quantity = per_pickup * part.len() as f64;
-        block.inlet(item, quantity, Pin::new(pos, inward), quantity > 110.);
+        // A recessed pickup uses the mouth as its own port. A side entry
+        // keeps the bend outside the beacon band and has its own approach.
+        let pos = if layout.recessed && layout.split {
+            let p = P(x - 5, 15 * sign);
+            block.inlet(item, quantity, Pin::new(p, inward), quantity > 110.);
+            p
+        } else {
+            let line = if layout.split { 17 } else { 18 + batch as i32 };
+            let start = if layout.split { x - 7 } else { -9 };
+            let d = if layout.split && batch > 0 { inward } else { E };
+            block.inlet(
+                item,
+                quantity,
+                Pin::new(P(start, line * sign), d),
+                quantity > 110.,
+            );
+            for u in start..x - 5 {
+                belt(&mut block.cell.board, P(u, line * sign), E, item)?;
+            }
+            for v in 17..=line {
+                belt(&mut block.cell.board, P(x - 5, v * sign), inward, item)?;
+            }
+            P(x - 5, 16 * sign)
+        };
         let b = &mut block.cell.board;
         tunnel(b, pos, P(x - 5, 6 * sign), inward, item)?;
         belt(b, P(x - 5, 5 * sign), inward, item)?;
@@ -622,6 +673,7 @@ pub(super) fn fan_variant(
     trial: usize,
     allow_spur: bool,
     variant: usize,
+    layout: FanLayout,
 ) -> Option<Block> {
     if !(qty > 0. && qty <= data().belt_rate(item)) {
         return None;
@@ -660,7 +712,7 @@ pub(super) fn fan_variant(
             .max(needs(plan, j, k, volume) * 1.02 / plan.processes[j].capacity(7))
             .max(volume / 2. / 110.);
     }
-    let pitch = 12 + (trial % 3) as i32;
+    let pitch = layout.pitch;
     // The shared manifold fits inside one fluid segment.
     let n = groups.ceil() as i32;
     if n > 320 / pitch {
@@ -700,7 +752,13 @@ pub(super) fn fan_variant(
         let line = sign * 12;
         let [collect, feed] =
             weave::materialize(&mut block.cell.board, -6, line, &path, start, [E, E]).ok()?;
-        ingredients(&mut block, sides, rates, line)?;
+        ingredients(
+            &mut block,
+            sides,
+            rates,
+            line,
+            layout.recessed && layout.split,
+        )?;
         let b = &mut block.cell.board;
         for &x in &collect {
             b.tag(P(x, line), item);
@@ -794,7 +852,7 @@ pub(super) fn fan_variant(
             )?;
         }
         let first = block.cell.inputs.len();
-        raw_belts(&mut block, &xs, sign, raw, raw_total / (2. * g))?;
+        raw_belts(&mut block, &xs, sign, raw, raw_total / (2. * g), layout)?;
         serial_pairs += xs.len() - (block.cell.inputs.len() - first);
     }
     let mut previous = None;
@@ -821,7 +879,7 @@ pub(super) fn fan_variant(
     block.outlet(item, qty, Pin::new(P(end + 1, 0), E));
     block.details = json!({"item":item,"count":4*n,"groups":n,"pitch":pitch,"rate":qty,
         "chain":[center,leaves[0].0,leaves[1].0],"buffered":buffered,"buffers":buffers,
-        "serial_pairs":serial_pairs,"recessed_feeds":true});
+        "serial_pairs":serial_pairs,"recessed_feeds":layout.recessed && layout.split});
     let boxes = [
         (P(-9, -15), P(end + 2, 16)),
         (P(-10, -15), P(end + 3, 16)),
