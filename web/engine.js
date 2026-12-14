@@ -79,7 +79,7 @@ async function run(operation, config, signal) {
 
 async function presets() {
   if (bundle) return bundle.examples;
-  const response = await fetch(new URL("./examples.json", import.meta.url));
+  const response = await fetch(new URL("./examples.json", import.meta.url), { cache: "no-cache" });
   if (!response.ok) throw new Error("无法读取示例。");
   return response.json();
 }

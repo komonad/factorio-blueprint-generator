@@ -18,50 +18,59 @@ const ASSETS: &[&str] = &[
     "worker.js",
 ];
 
+// A link-only preview remains addressable by its stable documentation URL.
+const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
+    (
+        "science-compact",
+        "六色科技包 · 传说设备",
+        Some("接口边限宽 59 格，固体原料使用最少的输入带。"),
+    ),
+    (
+        "science-normal",
+        "六色科技包 · 普通设备",
+        Some("按 87% 的计划负载分配设备，要求机器人网络连通。"),
+    ),
+    (
+        "circuits-normal",
+        "电路联产 · 普通设备",
+        Some("用熔融铁、熔融铜、煤、水和原油生产，集成电路兼供处理器和出口。"),
+    ),
+    (
+        "planet-vulcanus",
+        "冶金科技包",
+        Some("钨矿分两路制成钨板和碳化钨，再送往铸造厂。"),
+    ),
+    (
+        "cryogenic",
+        "低温科技包",
+        Some("回用氟酮，预装固体燃料点火，之后由厂内供给燃料。"),
+    ),
+    ("science-narrow", "六色科技包 · 70 格", None),
+    ("science-61", "六色科技包 · 61 格", None),
+];
+
+fn config(key: &str) -> Result<Value, Box<dyn Error>> {
+    let mut config: Value =
+        serde_json::from_str(&fs::read_to_string(format!("examples/{key}.json"))?)?;
+    let settings = config.as_object_mut().ok_or("expected an example object")?;
+    for k in ["strict", "warmup", "seconds", "copies", "sample", "period"] {
+        settings.remove(k);
+    }
+    settings.entry("seed").or_insert(json!(0));
+    Ok(config)
+}
+
 fn examples() -> Result<Value, Box<dyn Error>> {
     let mut items = Vec::new();
-    for (key, title) in [
-        ("science-compact", "六色科技包"),
-        ("science-normal", "六色科技包 · 普通品质"),
-        ("duo", "红绿科技包"),
-        ("duo-normal", "红绿科技包 · 普通品质"),
-        ("circuits-normal", "高级电路与处理器 · 普通品质"),
-        ("circuit", "电路板"),
-        ("steel", "钢"),
-        ("planet-vulcanus", "祝融星 · 冶金科技包"),
-        ("mixed-supply", "铜缆"),
-        ("cryogenic", "低温科技包 · 单条成品带"),
-        ("propellants", "推进器燃料与氧化剂"),
-        ("science-narrow", "六色科技包 · 70 格"),
-        ("science-61", "六色科技包 · 61 格"),
-    ] {
-        let mut config: Value =
-            serde_json::from_str(&fs::read_to_string(format!("examples/{key}.json"))?)?;
-        for k in ["strict", "warmup", "seconds", "copies", "sample"] {
-            config.as_object_mut().unwrap().remove(k);
-        }
-        config
-            .as_object_mut()
-            .unwrap()
-            .entry("seed")
-            .or_insert(json!(0));
+    for &(id, title, focus) in EXAMPLES {
+        let config = config(id)?;
         let result: Value = serde_json::from_str(
-            &fbg_core::generate(&config.to_string()).map_err(|e| format!("{key} · {e}"))?,
+            &fbg_core::generate(&config.to_string()).map_err(|e| format!("{id} · {e}"))?,
         )?;
-        let focus = match key {
-            "science-compact" => "限制接口宽度和进料带数，搜索六条生产链共用的紧凑布局。",
-            "science-normal" => "按 87% 的设备负载规划余量，让六条生产链共用连续的原料入口。",
-            "duo" => "合计两种科技包的中间品需求，安排齿轮生产和分送。",
-            "duo-normal" => "按各排组装机的消耗分配原料，让红绿科技包每分钟各出 3,600 个。",
-            "circuits-normal" => "在满足处理器用量后，每分钟还要向厂外供应 1,440 块高级电路。",
-            "circuit" => "从熔融金属铸造铜线和铁板，为电路板分配设备和插件。",
-            "steel" => "按造价筛选铸造设备和插件组合。",
-            "planet-vulcanus" => "将钨矿分给两条加工线，再把钨板和碳化钨送入铸造厂。",
-            "mixed-supply" => "铜板每秒限供 20 块，用熔融铜补足差额，分两条车道合流。",
-            "propellants" => "融冰供水，连接两种推进剂的独立管网。",
-            _ => "",
-        };
-        items.push(json!({"id":key,"title":title,"focus":focus,"config":config,"result":result}));
+        items.push(json!({
+            "id": id, "title": title, "focus": focus.unwrap_or_default(), "hidden": focus.is_none(),
+            "config": config, "result": result
+        }));
     }
     items.push(reference::entry()?);
     Ok(Value::Array(items))
@@ -174,4 +183,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::write(&filename, doc)?;
     println!("{} · {}", site.display(), filename.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gallery_preserves_the_default_and_documentation_links() {
+        let (visible, linked): (Vec<_>, Vec<_>) = EXAMPLES
+            .iter()
+            .copied()
+            .partition(|(_, _, focus)| focus.is_some());
+        let visible: Vec<_> = visible.into_iter().map(|v| v.0).collect();
+        let linked: Vec<_> = linked.into_iter().map(|v| v.0).collect();
+        assert_eq!(
+            visible,
+            [
+                "science-compact",
+                "science-normal",
+                "circuits-normal",
+                "planet-vulcanus",
+                "cryogenic"
+            ]
+        );
+        assert_eq!(linked, ["science-narrow", "science-61"]);
+        for &(id, _, _) in EXAMPLES {
+            let job = config(id).unwrap();
+            assert!(job["seed"].is_u64());
+            assert!(job.get("warmup").is_none() && job.get("seconds").is_none());
+        }
+    }
 }

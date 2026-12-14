@@ -623,7 +623,20 @@ function editorConfig(source) {
   return config;
 }
 
-function restore(source) {
+function replaceExampleLink(id) {
+  const url = new URL(location.href);
+  if (url.searchParams.get("example") === (id ?? null)) return;
+  if (id) url.searchParams.set("example", id);
+  else url.searchParams.delete("example");
+  try {
+    history.replaceState(history.state, "", url);
+  } catch (error) {
+    // Browsers may prohibit changing the query of a local file URL.
+    if (error.name !== "SecurityError") throw error;
+  }
+}
+
+function restore(source, updateLink = true) {
   const config = editorConfig(source);
   endSearch();
   draft = config;
@@ -631,6 +644,23 @@ function restore(source) {
   drawForm();
   if (source.result) display(source.result, source.title, !source.generated);
   else clearResult();
+  if (updateLink) replaceExampleLink(source.id);
+}
+
+async function archiveResult(source, signal) {
+  if (source.result) return source.result;
+  const value = await engine.inspect(source.blueprint, signal);
+  if (value.blueprint !== source.blueprint) throw new Error("蓝图与归档记录不符。");
+  const { evidence } = source;
+  return {
+    ...value,
+    source: "archive",
+    surface: source.config.surface || "nauvis",
+    evidence,
+    verified: true,
+    inputs_s: evidence.inputs_s,
+    outputs_s: evidence.outputs_s,
+  };
 }
 
 async function inspectBlueprint(archive) {
@@ -649,20 +679,12 @@ async function inspectBlueprint(archive) {
   try {
     const blueprint = archive?.blueprint ?? $("inspect-text").value.trim();
     if (!blueprint) throw new Error("请先粘贴蓝图串或选择文件。");
-    const value = await engine.inspect(blueprint, owner.signal);
+    const value = archive
+      ? await archiveResult(archive, owner.signal)
+      : await engine.inspect(blueprint, owner.signal);
     if (owner.signal.aborted || !dialog.open) return;
     if (archive) {
-      const { evidence } = archive;
-      if (value.blueprint !== archive.blueprint) throw new Error("蓝图与归档记录不符。");
-      archive.result = {
-        ...value,
-        source: "archive",
-        surface: archive.config.surface || "nauvis",
-        evidence,
-        verified: true,
-        inputs_s: evidence.inputs_s,
-        outputs_s: evidence.outputs_s,
-      };
+      archive.result = value;
       restore(archive);
       toast("正在查看论文归档。点击“游戏实测”可查看测量记录。");
     } else {
@@ -682,6 +704,15 @@ async function inspectBlueprint(archive) {
     dialog.setAttribute("aria-busy", "false");
     $("inspect-select").disabled = $("inspect-open").disabled = false;
   }
+}
+
+function exampleRates(perMinute) {
+  const entries = Object.entries(perMinute);
+  const show = (rate) => displayRate(rateValue(quantity(rate)));
+  const common = entries[0][1];
+  if (entries.every(([, rate]) => quantity(rate) === quantity(common)))
+    return unit() + (entries.length > 1 ? "各 " : " ") + show(common);
+  return unit() + " " + entries.map(([key, rate]) => label(key) + " " + show(rate)).join("、");
 }
 
 function setupEditor() {
@@ -741,25 +772,23 @@ function setupEditor() {
     $("preset-status").hidden = true;
     list.replaceChildren();
     for (const source of data.examples) {
-      if (source.focus === "") continue;
-      const preset = button(source.title);
+      if (source.hidden) continue;
+      const { evidence } = source;
+      const title = source.title + (evidence ? " · 论文归档" : "");
+      const preset = button(title);
       const saved = editorConfig(source);
       const { per_min, surface } = saved;
       const name = element("span"),
-        title = element("strong", "", source.title),
         group = element("i");
       for (const key of Object.keys(per_min).slice(0, 3)) group.append(swatch(key));
-      const rates = Object.values(per_min);
-      const n = rates.length;
-      const amount = rates.every((r) => r === rates[0])
-        ? (n > 1 ? "各 " : "") +
-          displayRate(rateValue(quantity(rates[0]))) +
-          " / " +
-          (perSecond ? "秒" : "分")
-        : n + " 种产物";
-      if (source.evidence) title.append(" · 论文归档");
-      name.append(title, element("small", "", worlds[surface] + " · " + amount));
-      if (source.focus) name.append(element("small", "example-focus", source.focus));
+      name.append(
+        element("strong", "", title),
+        element("small", "", worlds[surface] + " · " + exampleRates(per_min)),
+      );
+      const focus = evidence
+        ? `查看 ${evidence.copies} 份工厂的逐秒产量和整组更新耗时。`
+        : source.focus;
+      if (focus) name.append(element("small", "example-focus", focus));
       if (group.children.length) preset.append(group);
       preset.append(name);
       if (source === original && signature(draft) === signature(saved))
@@ -1291,9 +1320,13 @@ async function start() {
       },
     });
     const id = new URLSearchParams(location.search).get("example");
-    const selected = data.examples.find((source) => source.id === id && source.result);
-    restore(selected || data.examples[0]);
-    if (id && !selected) toast("未找到指定示例，已打开默认示例。");
+    const selected = data.examples.find((source) => source.id === id);
+    if (selected?.evidence) selected.result = await archiveResult(selected);
+    restore(selected || data.examples[0], false);
+    if (id && !selected) {
+      replaceExampleLink();
+      toast("未找到指定示例，已打开默认示例。");
+    }
     editor.onsubmit = solve;
     busy(null);
   } catch (error) {

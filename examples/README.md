@@ -9,13 +9,15 @@
 | [duo.json](duo.json) | 以红绿瓶各 7,200 个/分为例，跟着[求解流程](../docs/architecture.md)从配方看到实测 |
 | [science-normal.json](science-normal.json) | 普通品质，六色科技包各 1,440 个/分，按 87% 的计划负载分配设备，限制同种物料的入口带数 |
 | [duo-normal.json](duo-normal.json) | 普通品质，红绿科技包各 3,600 个/分，按每排组装机的消耗分配原料 |
-| [circuits-normal.json](circuits-normal.json) | 普通品质，处理器 720 个/分，另供应高级电路 1,440 个/分，核算内用和外供的总需求 |
+| [circuits-normal.json](circuits-normal.json) | 普通品质，处理器 720 个/分，另供应集成电路 1,440 个/分，核算内用和外供的总需求 |
 | [circuit.json](circuit.json) | 把一条绿板出口填满，比较直插与传送带供料 |
 | [steel.json](steel.json) | 在每分钟 1,200 块钢的需求下，按设备成本选择配方与插件 |
 | [mixed-supply.json](mixed-supply.json) | 在祝融星限制铜板供应，以两种配方合做一条满带铜线，检查[受控支路](../docs/production.md#两条工艺路线的合流) |
 | [condensation.json](condensation.json) | 指定硫酸中和和蒸汽冷凝，由中间配方决定制水地点 |
 | [lava.json](lava.json) | 每秒产出 1,000 单位熔融铁时，给联产的石头留多少带宽 |
 | [propellants.json](propellants.json) | 在太空平台上融冰，分两路制造推进剂，检查两个流体出口 |
+| [planet-vulcanus.json](planet-vulcanus.json) | 祝融星的冶金科技包每分钟 28,800 个，按钨板和碳化钨的用量分配钨矿 |
+| [cryogenic.json](cryogenic.json) | 玄冥星的低温科技包每分钟 14,400 个，预装固体燃料点火，升温后厂内自供燃料 |
 | [vulcanus.json](vulcanus.json) | 祝融星的冶金科技包，检查气压与钨制品用量 |
 | [fulgora.json](fulgora.json) | 雷神星的电磁科技包，检查两种流体的管道 |
 | [gleba.json](gleba.json) | 句芒星的农业科技包，另计生物室的营养物消耗 |
