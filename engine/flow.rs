@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 mod inputs;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Bus {
     pub sources: Map<Vec<Flow>>,
     pub sinks: Map<Vec<Flow>>,

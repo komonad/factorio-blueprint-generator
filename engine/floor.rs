@@ -317,6 +317,21 @@ pub(crate) fn banks(
     Ok(())
 }
 
+fn input_banks(plan: &Plan, b: &mut Board, size: P, bus: &mut Bus, individual: bool) -> Answer<()> {
+    if individual {
+        // Searching for a block of consecutive inlets can fail after earlier
+        // materials have claimed ports. Retry from the original reservations.
+        let mut candidate = b.clone();
+        let mut dedicated = bus.clone();
+        if banks(plan, &mut candidate, size, &mut dedicated, false, true).is_ok() {
+            *b = candidate;
+            *bus = dedicated;
+            return Ok(());
+        }
+    }
+    banks(plan, b, size, bus, false, false)
+}
+
 pub fn place(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<Draft> {
     let mut b = Board::default();
     let mut bus = Bus {
@@ -373,7 +388,7 @@ pub fn place(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<Dra
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
         && data().heating.contains(&plan.surface);
-    banks(plan, &mut b, size, &mut bus, false, individual)?;
+    input_banks(plan, &mut b, size, &mut bus, individual)?;
     banks(plan, &mut b, size, &mut bus, true, false)?;
     if joint && trial.is_multiple_of(2) {
         crate::towers::assign(&mut b, size, &[], plan, cells, &offsets, trial)?;
@@ -391,4 +406,27 @@ pub fn place(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<Dra
         links,
         offsets,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crowded_edge_reuses_feeds_without_duplicating_previous_ports() {
+        let job = Job::parse(r#"{"per_min":{"iron-gear-wheel":180},"raw":["iron-plate"]}"#).unwrap();
+        let mut plan = crate::plan::for_layout(&job).unwrap();
+        plan.inputs_s.insert("water".into(), 10.);
+        let demand = plan.inputs_s["iron-plate"];
+        let mut b = Board::default();
+        let mut bus = Bus::default();
+        for y in 0..3 {
+            bus.add(Flow::new("iron-plate", demand / 3., P(5, y), E), P(0, 0), false);
+        }
+        input_banks(&plan, &mut b, P(8, 3), &mut bus, true).unwrap();
+        assert_eq!(b.ports.len(), 2);
+        assert_eq!(bus.sources["iron-plate"].len(), 1);
+        assert_eq!(bus.sources["iron-plate"][0].rate, demand);
+        assert_eq!(bus.sinks["iron-plate"].len(), 3);
+    }
 }
