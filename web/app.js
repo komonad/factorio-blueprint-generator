@@ -206,6 +206,11 @@ function optionError(cfg) {
     if (cfg[name] != null && (typeof cfg[name] !== "object" || Array.isArray(cfg[name])))
       return name + " 应为 JSON 对象。";
   }
+  const { construction, minimum_input_belts } = cfg.constraints ?? {};
+  if (construction !== undefined && !["connected", "perimeter"].includes(construction))
+    return "不支持的机器人平台模式。";
+  if (minimum_input_belts !== undefined && typeof minimum_input_belts !== "boolean")
+    return "minimum_input_belts 应为布尔值。";
   for (const field of bounds) {
     const n = readBound(cfg, field);
     if (n == null) continue;
@@ -227,11 +232,16 @@ function modifyOption(group, key, value) {
 }
 
 function summarizeOptions() {
-  const n = bounds.filter((field) => readBound(draft, field) != null).length;
+  const n =
+    bounds.filter((field) => readBound(draft, field) != null).length +
+    Number(Boolean(draft.constraints?.construction)) +
+    Number(Boolean(draft.constraints?.minimum_input_belts));
   $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
 }
 
 function renderOptions() {
+  $("construction").value = draft.constraints?.construction ?? "";
+  $("minimum_input_belts").value = draft.constraints?.minimum_input_belts ? "minimum" : "";
   for (const field of bounds) {
     const input = $(field.key);
     const value = readBound(draft, field);
@@ -243,6 +253,15 @@ function renderOptions() {
 }
 
 function setupOptions() {
+  for (const key of ["construction", "minimum_input_belts"]) {
+    const field = $(key);
+    field.onchange = () => {
+      const value = field.value === "minimum" ? true : field.value || undefined;
+      modifyOption("constraints", key, value);
+      summarizeOptions();
+      changed();
+    };
+  }
   const { auto, max } = engine.threadOptions();
   $("threads").add(new Option("自动（" + auto + "）", "0"));
   for (let i = 1; i <= max; i++) $("threads").add(new Option(String(i), String(i)));

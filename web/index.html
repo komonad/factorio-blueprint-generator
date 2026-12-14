@@ -235,6 +235,21 @@
                 </div>
               </div>
               <div>
+                <label for="construction">机器人平台</label>
+                <select class="field" id="construction">
+                  <option value="">不生成</option>
+                  <option value="perimeter">仅检查外缘覆盖</option>
+                  <option value="connected">生成并联网</option>
+                </select>
+              </div>
+              <div>
+                <label for="minimum_input_belts">输入带数量</label>
+                <select class="field" id="minimum_input_belts">
+                  <option value="">自动</option>
+                  <option value="minimum">理论最少</option>
+                </select>
+              </div>
+              <div>
                 <label for="attempts">轮数上限</label>
                 <div class="field">
                   <input
@@ -758,6 +773,13 @@
         </p>
         <p>
           各地目标按每分钟填写。每条航线只走一个方向。保质期短于运输时间的货物无法送达。
+        </p>
+        <h3>布局条件</h3>
+        <p>
+          机器人平台选“生成并联网”时，平台组成一个物流网络，建造范围覆盖整个工厂。“仅检查外缘覆盖”只检查在边缘另设平台能否覆盖中心，图内不放平台。“不生成”取消覆盖要求。
+        </p>
+        <p>
+          输入带数量选“理论最少”时，每种固体原料的带数等于需求量除以单带运力后向上取整的结果。选择“自动”允许增加输入带以分配支路流量。
         </p>
         <h3>地面利用率</h3>
         <p id="occupancy-info">

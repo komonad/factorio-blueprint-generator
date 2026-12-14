@@ -111,7 +111,7 @@
 | `max_depth` | 从输入到输出的横向本体长度上限 |
 | `max_area`、`max_aspect_ratio` | 本体包围盒面积上限、长边除以短边的上限 |
 | `minimum_input_belts` | 各种固体的输入带数量都等于物料平衡算出的下界 |
-| `construction` | `connected` 要求完整建造覆盖且只有一个机器人网络。 `perimeter` 检查仅靠外缘平台能否覆盖内部 |
+| `construction` | `connected` 生成联网的机器人平台并覆盖全部建造区域。`perimeter` 只检查外缘平台能否覆盖内部。省略时不生成平台，也不约束覆盖范围 |
 | `switches` | 是否允许尝试共享机器切换配方 |
 | `max_splitters`、`max_belt_entities` | 分流器数、带类实体数上限 |
 | `max_largest_void`、`max_open_area` | 最大空矩形面积、可容纳 4×4 建筑的空地并集面积上限 |
