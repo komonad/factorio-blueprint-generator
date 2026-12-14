@@ -50,6 +50,7 @@
 
 | 配置 | 主要取舍 |
 | --- | --- |
+| [science-compact.json](science-compact.json) | 接口边最多 59 格，本体最多 16,384 格。要求最少固体入口和连通的机器人网络。[查看缩略图](../docs/figures/science-compact.png) · [蓝图串](../docs/figures/science-compact.txt) |
 | [science-61.json](science-61.json) | 接口边最多 61 格，以进深换取更短的接口。可[查看缩略图](../docs/figures/science-61.png)或[复制交换串](../docs/figures/science-61.txt) |
 | [science-narrow.json](science-narrow.json) | 接口边最多 70 格，限定最少输入带与连通的建造网络，在三轮搜索中按面积选图。可[查看缩略图](../docs/figures/science-narrow.png)或[复制交换串](../docs/figures/science-narrow.txt) |
 | [science.json](science.json) | 先看面积，在接近的候选之间比较接口边长和物流 |

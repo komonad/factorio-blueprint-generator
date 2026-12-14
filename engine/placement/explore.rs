@@ -7,6 +7,7 @@ use crate::catalog::data;
 use crate::plan::EPS;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+mod envelope;
 mod rewrite;
 mod sample;
 mod screen;
@@ -240,6 +241,9 @@ fn unrestricted(job: &Job) -> bool {
 }
 
 pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
+    if let Some(candidate) = envelope::draft(job, demand, trial) {
+        return Ok(candidate);
+    }
     if trial == 0 && unrestricted(job) {
         if let Some(revised) = opening(job, demand) {
             return Ok(revised);

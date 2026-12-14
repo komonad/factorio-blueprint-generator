@@ -1,0 +1,15 @@
+{
+  "spm": 14400,
+  "constraints": {
+    "max_interface_width": 59,
+    "max_area": 16384,
+    "minimum_input_belts": true,
+    "construction": "connected"
+  },
+  "objective": "area",
+  "seed": 49,
+  "attempts": 1,
+  "keep": 1,
+  "warmup": 960,
+  "seconds": 120
+}
