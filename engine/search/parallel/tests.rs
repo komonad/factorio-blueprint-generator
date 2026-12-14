@@ -196,6 +196,7 @@ fn continuation_retains_each_branch_and_its_last_pending_move() {
     let mut cfg: Value =
         serde_json::from_str(include_str!("../../../examples/science-narrow.json")).unwrap();
     let short = Search::new(&cfg.to_string()).unwrap();
+    assert_eq!(short.parallelism(), 1);
     assert_eq!(short.predecessor(1), Some(0));
     assert_eq!(short.predecessor(2), Some(1));
     cfg["attempts"] = json!(8);
@@ -218,6 +219,7 @@ fn continuation_retains_each_branch_and_its_last_pending_move() {
         [4, 5, 6, 7]
     );
     search.extend(16).unwrap();
+    assert_eq!(search.parallelism(), 4);
     for trial in 0..search.steps {
         assert_eq!(search.predecessor(trial), trial.checked_sub(4));
     }
@@ -287,6 +289,7 @@ fn independent_plans_fill_idle_slots_and_never_borrow_a_move() {
             .collect::<Vec<_>>()
     };
     assert_eq!(trials(&first), [0, 1, 2, 3, 4, 6, 8, 11]);
+    assert_eq!(search.parallelism(), trials(&first).len());
     let fail = |task: &Value| {
         fake(
             task,
@@ -335,6 +338,61 @@ fn independent_plans_fill_idle_slots_and_never_borrow_a_move() {
         search.errors,
         [(0, "blocked".into()), (2, "area exceeded".into())]
     );
+}
+
+#[test]
+fn an_open_pool_reserves_capacity_for_new_plans_and_keeps_serial_chains_bounded() {
+    let mut cfg: Value =
+        serde_json::from_str(include_str!("../../../examples/science-narrow.json")).unwrap();
+    cfg.as_object_mut().unwrap().remove("attempts");
+    let mut single = Search::new(&cfg.to_string()).unwrap();
+    assert_eq!(single.parallelism(), 4);
+    single.extend(16).unwrap();
+    assert_eq!(single.parallelism(), 4);
+    let mut plans: Value = serde_json::from_str(&formulas(5)).unwrap();
+    plans.as_object_mut().unwrap().remove("attempts");
+    let mut open = Search::new(&plans.to_string()).unwrap();
+    open.dependent.fill(true);
+    assert_eq!(open.plans.len(), open.steps);
+    assert_eq!(open.parallelism(), MAX_THREADS);
+    open.extend(16).unwrap();
+    assert!(open.dependent.contains(&false));
+    assert_eq!(open.parallelism(), MAX_THREADS);
+}
+
+#[test]
+fn pause_drains_issued_tickets_and_preserves_ready_children() {
+    let mut search = Search::new(BASIC).unwrap();
+    search.dependent.fill(true);
+    let mut q = Queue::default();
+    let batch = call(&mut q, &mut search, 8, vec![]);
+    assert_eq!(
+        batch["tasks"].as_array().unwrap().len(),
+        search.parallelism()
+    );
+    let answers = batch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| fake(t, dependent()))
+        .collect();
+    let paused = call(&mut q, &mut search, 0, answers);
+    assert_eq!(paused["running"], 0);
+    assert_eq!(paused["done"], false);
+    assert!(paused["tasks"].as_array().unwrap().is_empty());
+    assert!(!q.idle());
+    let resumed = call(&mut q, &mut search, 8, vec![]);
+    assert_eq!(resumed["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(resumed["tasks"][0]["parent"], 0);
+    let result = call(
+        &mut q,
+        &mut search,
+        0,
+        vec![fake(&resumed["tasks"][0], dependent())],
+    );
+    assert_eq!(result["done"], true);
+    assert_eq!(result["evaluated"], 5);
+    assert!(q.idle());
 }
 
 #[test]

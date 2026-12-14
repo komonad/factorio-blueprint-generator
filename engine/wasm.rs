@@ -57,8 +57,9 @@ fn dispatch(op: u32) -> Result<String, String> {
             3 => {
                 let job = Search::new(config)?;
                 let steps = job.steps;
+                let parallelism = job.parallelism();
                 RUN.with(|v| v.replace(Some((job, Queue::default()))));
-                Ok(json!({"step":0,"steps":steps}).to_string())
+                Ok(json!({"step":0,"steps":steps,"parallelism":parallelism}).to_string())
             }
             5 => crate::recipes(config),
             6 => crate::network(config, false),
@@ -81,7 +82,10 @@ fn dispatch(op: u32) -> Result<String, String> {
                         return Err("并行任务尚未合入，无法追加轮数".into());
                     }
                     job.extend(more.attempts)?;
-                    Ok(json!({"step":job.n,"steps":job.steps}).to_string())
+                    Ok(
+                        json!({"step":job.n,"steps":job.steps,"parallelism":job.parallelism()})
+                            .to_string(),
+                    )
                 })
             }
             // The coordinator owns the frontier. Compute workers only read

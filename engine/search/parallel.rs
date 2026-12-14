@@ -170,6 +170,32 @@ impl Queue {
     }
 }
 
+impl Search {
+    /// Maximum useful pool size. Open-ended browser sessions keep the pool
+    /// through extensions, including newly enumerated equipment plans.
+    pub(crate) fn parallelism(&self) -> usize {
+        let plans = self.plans.len();
+        let may_expand = !self.job.equipment.is_empty() && plans == self.steps;
+        if self.job.attempts.is_none() && (may_expand || self.dependent.contains(&false)) {
+            return MAX_THREADS;
+        }
+        let mut slots = 0_usize;
+        for (i, &adaptive) in self.dependent.iter().enumerate() {
+            let rounds = self.steps / plans + usize::from(i < self.steps % plans);
+            let independent = if adaptive {
+                rounds.min(self.branches)
+            } else {
+                rounds
+            };
+            slots = slots.saturating_add(independent);
+            if slots >= MAX_THREADS {
+                return MAX_THREADS;
+            }
+        }
+        slots
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl Search {
     pub(crate) fn run(&mut self, threads: usize) -> Answer<()> {
@@ -178,7 +204,7 @@ impl Search {
         if !(1..=MAX_THREADS).contains(&threads) {
             return Err(format!("搜索线程数应在 1 到 {MAX_THREADS} 之间"));
         }
-        let count = threads.min(self.steps - self.n);
+        let count = threads.min(self.parallelism()).min(self.steps - self.n);
         if count <= 1 {
             while self.n < self.steps {
                 self.step();
