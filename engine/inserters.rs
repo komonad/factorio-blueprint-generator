@@ -113,3 +113,6 @@ pub(crate) fn product_slots(rate: f64, limit: usize) -> Value {
         json!({})
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -96,6 +96,18 @@ impl Ledger {
         if job.connected() && !db.allowed("roboport", site) {
             issues.push(format!("roboports cannot be built on {site}"));
         }
+        let solids = self.operations.values().any(|(op, _)| {
+            op.inputs
+                .keys()
+                .chain(op.outputs.keys())
+                .any(|k| !db.is_fluid(k))
+        });
+        if let Some(reason) = job.inserters.issue(
+            !self.operations.is_empty() && db.heating.iter().any(|s| s == site),
+            solids,
+        ) {
+            issues.push(reason.to_owned());
+        }
         let startup = self.blocked(self.inputs.keys().cloned().collect());
         if !startup.is_empty() {
             issues.push(format!(

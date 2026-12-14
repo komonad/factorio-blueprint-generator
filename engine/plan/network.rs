@@ -73,6 +73,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
             "build_prices",
             "machine_modules",
             "beacons",
+            "inserters",
             "sites",
             "routes",
             "objective",
@@ -97,6 +98,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
                 "speed_modules",
                 "machine_modules",
                 "beacons",
+                "inserters",
                 "equipment",
                 "quality",
                 "modules",
@@ -113,6 +115,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
             "build_prices",
             "machine_modules",
             "beacons",
+            "inserters",
         ] {
             if let Some(v) = root.get(k) {
                 local[k] = v.clone();
@@ -481,6 +484,9 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
     }
     if site != "nauvis" {
         spec["surface"] = json!(site);
+    }
+    if let Some(kinds) = job.inserters.restriction() {
+        spec["inserters"] = json!(kinds);
     }
     if job.quality != crate::quality::Quality::default() {
         spec["quality"] = json!(job.quality);

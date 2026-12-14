@@ -62,6 +62,29 @@ impl Allowed {
         self.0 == 0 || self.0 == Self::ALL || bit(name).is_some_and(|flag| self.0 & flag != 0)
     }
 
+    pub(crate) fn restriction(self) -> Option<Vec<&'static str>> {
+        (self.0 != 0 && self.0 != Self::ALL).then(|| {
+            KINDS
+                .into_iter()
+                .filter(|&name| self.contains(name))
+                .collect()
+        })
+    }
+
+    pub(crate) fn issue(self, cold: bool, solids: bool) -> Option<&'static str> {
+        if cold && !self.contains("burner-inserter") {
+            return Some("低温地表启动供热塔需要热能机械臂，请在 inserters 中加入 burner-inserter");
+        }
+        if solids
+            && ![BULK, STACK, "fast-inserter", "inserter"]
+                .iter()
+                .any(|name| self.contains(name))
+        {
+            return Some("固体生产线需要单格电动机械臂，请在 inserters 中至少选择电力、高速、集装或堆叠机械臂之一");
+        }
+        None
+    }
+
     pub(crate) fn scope<R>(self, f: impl FnOnce() -> R) -> R {
         struct Restore(Allowed);
         impl Drop for Restore {
