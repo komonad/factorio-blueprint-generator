@@ -2,50 +2,53 @@
 use std::io::{self, Read};
 
 #[derive(Clone, Copy, Default)]
-struct Cell {
-    width: i32,
-    height: i32,
-    left: i32,
-    top: i32,
+pub(crate) struct Cell {
+    pub width: i32,
+    pub height: i32,
+    pub left: i32,
+    pub top: i32,
 }
 
-struct Band {
-    x: i32,
-    y: i32,
-    height: i32,
-    width: i32,
+#[derive(Clone)]
+pub(crate) struct Band {
+    pub x: i32,
+    pub y: i32,
+    pub height: i32,
+    pub width: i32,
 }
-struct Net {
-    from: usize,
-    to: usize,
-    dx: i32,
-    dy: i32,
-    weight: f64,
+#[derive(Clone)]
+pub(crate) struct Net {
+    pub from: usize,
+    pub to: usize,
+    pub dx: i32,
+    pub dy: i32,
+    pub weight: f64,
 }
 
 #[derive(Clone, Copy, Default)]
-struct Pin {
-    x: i32,
-    y: i32,
-    start: usize,
-    end: usize,
+pub(crate) struct Pin {
+    pub x: i32,
+    pub y: i32,
+    pub start: usize,
+    pub end: usize,
 }
 
-struct Floor {
-    cells: Vec<Cell>,
-    bands: Vec<Band>,
-    nets: Vec<Net>,
-    fluids: Vec<Vec<(usize, i32, i32)>>,
-    pos: Vec<(i32, i32)>,
-    gap: i32,
-    outputs: Vec<(usize, Vec<(usize, i32)>)>,
-    locality: f64,
-    raw: Vec<bool>,
-    exchange: f64,
-    pins: Vec<Pin>,
-    movable: Vec<Vec<usize>>,
-    spines: f64,
-    banks: Vec<Vec<usize>>,
+#[derive(Clone, Default)]
+pub(crate) struct Floor {
+    pub cells: Vec<Cell>,
+    pub bands: Vec<Band>,
+    pub nets: Vec<Net>,
+    pub fluids: Vec<Vec<(usize, i32, i32)>>,
+    pub pos: Vec<(i32, i32)>,
+    pub gap: i32,
+    pub outputs: Vec<(usize, Vec<(usize, i32)>)>,
+    pub locality: f64,
+    pub raw: Vec<bool>,
+    pub exchange: f64,
+    pub pins: Vec<Pin>,
+    pub movable: Vec<Vec<usize>>,
+    pub spines: f64,
+    pub banks: Vec<Vec<usize>>,
 }
 
 // A bounding box gives the same value for a concentrated bus and scattered taps.
@@ -221,20 +224,21 @@ impl Random {
         self.0
     }
     fn index(&mut self, length: usize) -> usize {
-        self.draw() as usize % length
+        (self.draw() % length as u64) as usize
     }
     fn unit(&mut self) -> f64 {
         (self.draw() >> 11) as f64 / ((1u64 << 53) as f64)
     }
 }
 
+#[allow(dead_code)]
 fn main() {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
     let mut sequence = input.split_whitespace();
     let mut read = || sequence.next().unwrap().parse::<i32>().unwrap();
-    let mut random = Random(read() as u64 + 10763);
-    let iters = read();
+    let seed = read() as u32;
+    let iters = read().max(0) as usize;
     let gap = read();
     let mut cells = Vec::new();
     let mut pos = Vec::new();
@@ -314,7 +318,7 @@ fn main() {
     let banks = (0..take())
         .map(|_| (0..take()).map(|_| take()).collect())
         .collect();
-    let mut floor = Floor {
+    let floor = Floor {
         cells,
         bands,
         nets,
@@ -330,6 +334,19 @@ fn main() {
         spines,
         banks,
     };
+    let (best, answer) = optimize(floor, groups, seed, iters);
+    eprintln!("{}", best);
+    println!("{:?}", answer);
+}
+
+pub(crate) fn optimize(
+    mut floor: Floor,
+    mut groups: Vec<Vec<usize>>,
+    seed: u32,
+    iters: usize,
+) -> (f64, Vec<Vec<usize>>) {
+    let mut random = Random(seed as u64 + 10763);
+    let locality = floor.locality;
     let (mut cur, mut out) = floor.score(&groups);
     let mut best = cur;
     let mut answer = groups.clone();
@@ -415,8 +432,7 @@ fn main() {
             groups[a].insert(i, t);
         }
     }
-    eprintln!("{}", best);
-    println!("{:?}", answer);
+    (best, answer)
 }
 
 #[cfg(test)]

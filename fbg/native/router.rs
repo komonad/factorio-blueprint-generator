@@ -29,6 +29,8 @@ struct Slot {
     history: i32,
     usage: i32,
     blocked: bool,
+    reserved: bool,
+    belt_end: bool,
 }
 
 struct Grid {
@@ -363,12 +365,17 @@ impl Grid {
                 let mut penalty = self.price(layer + q);
                 let mut r = q;
                 let mut occupied = false;
+                let mut fixed = false;
+                let mut crosses_end = false;
                 for len in 1..=if blue == 0 { 11 } else { 9 } {
                     // A tunnel in the fixed-layout pass needs a surface obstruction
                     // strictly between its mouths. Movable crossings are audited again
                     // after all simultaneous path exchanges.
-                    if len > 1 && (self.slots[r].blocked || self.slots[r].usage > 0) {
-                        occupied = true;
+                    if len > 1 {
+                        let tile = self.slots[r];
+                        fixed |= tile.blocked && !tile.reserved;
+                        occupied |= fixed || tile.usage > 0;
+                        crosses_end |= tile.belt_end;
                     }
                     let Some(s) = self.step(r, dir) else { break };
                     r = s;
@@ -379,6 +386,7 @@ impl Grid {
                     penalty += usage;
                     if len < 2
                         || (self.hardware > 0 && !occupied)
+                        || (crosses_end && !fixed)
                         || self.price(r) >= INF
                         || (r == goal && dir != end_d)
                     {
@@ -1333,9 +1341,15 @@ impl Grid {
     }
 }
 
+#[allow(dead_code)]
 fn main() {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
+    print!("{}", solve(&input));
+}
+
+/// Both the command-line adapter and the in-process planner use this wire format.
+pub fn solve(input: &str) -> String {
     let mut it = input.split_ascii_whitespace();
     let mut read = || it.next().unwrap().parse::<usize>().unwrap();
     let (w, h, rounds, compact, seed) = (read(), read(), read(), read(), read());
@@ -1397,8 +1411,7 @@ fn main() {
                 .flatten()
                 {
                     if g.guards[p] != 0 && g.guards[p] != a + 1 {
-                        println!("NO {} shared endpoint {}", i, p);
-                        return;
+                        return format!("NO {} shared endpoint {}\n", i, p);
                     }
                     g.guards[p] = a + 1;
                 }
@@ -1437,19 +1450,29 @@ fn main() {
             allowance,
             exchanges,
         );
+        let mut result = String::new();
         for path in routes {
             for e in path.edges {
-                print!("{} {} {} ", e.kind, e.from, e.to);
+                write!(result, "{} {} {} ", e.kind, e.from, e.to).unwrap();
             }
-            println!();
+            result.push('\n');
         }
-        return;
+        return result;
     }
     let bend = it.next().map_or(0, |v| v.parse::<i32>().unwrap());
     let preview = it.next().is_some_and(|s| s == "1");
     let relax = it.next().is_some_and(|s| s == "1");
     let early_bend = it.next().map_or(0, |v| v.parse::<i32>().unwrap());
     let limit = it.next().map_or(0, |v| v.parse::<usize>().unwrap().min(64));
+    // Only solid obstacles guarantee a tunnel can stay underground. Expanding
+    // a clear span over a belt's open end would create an unintended side load.
+    let patience = it.next().map_or(0, |v| v.parse::<usize>().unwrap());
+    let reservations = it.next().map_or(0, |v| v.parse::<usize>().unwrap());
+    for _ in 0..reservations {
+        let id: usize = it.next().unwrap().parse().unwrap();
+        g.slots[id].reserved = true;
+        g.slots[id].belt_end = it.next() == Some("1");
+    }
     let mut archive = Archive {
         paths: vec![Vec::new(); nets.len()],
         limit,
@@ -1458,10 +1481,14 @@ fn main() {
     let adjustments: Vec<_> = protected.iter().map(|&p| (p, g.slots[p].history)).collect();
     let mut order: Vec<usize> = (0..nets.len()).collect();
     let mut best = usize::MAX;
+    let mut last_gain = 0;
     let mut conflicts = Vec::new();
     let mut random = seed as u64 + 1664525;
     let mut misses = HashSet::new();
     for round in 0..rounds {
+        let stalled = patience > 0
+            && round + 1 >= 24
+            && round - last_gain >= patience * if best <= 6 { 2 } else { 1 };
         // Initial site prices guide the first paths. Release part of that
         // preference as the negotiation stalls, retaining congestion history.
         if relax && round > 0 && (round == rounds / 3 || round == rounds * 2 / 3) {
@@ -1506,8 +1533,7 @@ fn main() {
                     }
                     continue;
                 }
-                println!("NO {} {}", i, round);
-                return;
+                return format!("NO {} {}\n", i, round);
             };
             for &p in &path.resources {
                 g.slots[p].usage += 1;
@@ -1526,7 +1552,7 @@ fn main() {
         }
         // A protected tower may cost more than an occupied tile. A hard pass
         // keeps only replacements that remove contention without introducing it.
-        if legalize && round >= 5 && (round % 6 == 5 || round + 1 == rounds) {
+        if legalize && round >= 5 && (round % 6 == 5 || round + 1 == rounds || stalled) {
             g.weight = INF;
             for &i in &order {
                 if !routes[i].resources.iter().any(|&p| g.slots[p].usage > 1) {
@@ -1578,8 +1604,12 @@ fn main() {
         }
         if limit > 0 && count > 0 && !preview {
             archive.remember(&routes);
-            if count <= 20 && (round % 12 == 11 || round + 1 == rounds) {
-                let budget = if round + 1 == rounds { 6000 } else { 160 };
+            if count <= 20 && (round % 12 == 11 || round + 1 == rounds || stalled) {
+                let budget = if round + 1 == rounds || stalled {
+                    6000
+                } else {
+                    160
+                };
                 if archive.combine(&mut g, &mut routes, &held, budget) {
                     assert!(g.slots.iter().all(|slot| slot.usage <= 1));
                     count = 0;
@@ -1598,8 +1628,7 @@ fn main() {
                 .enumerate()
                 .filter_map(|(p, s)| (s.usage > 1).then_some(p % g.n))
                 .collect();
-            println!("PROBE {} [{:?},{:?}]", round + 1, used, hot);
-            return;
+            return format!("PROBE {} [{:?},{:?}]\n", round + 1, used, hot);
         }
         if count == 0 {
             g.bend = bend;
@@ -1617,10 +1646,10 @@ fn main() {
                 }
                 buf.push('\n');
             }
-            print!("{}", buf);
-            return;
+            return buf;
         }
         if count < best {
+            last_gain = round;
             best_nets = routes
                 .iter()
                 .enumerate()
@@ -1638,6 +1667,8 @@ fn main() {
                 .enumerate()
                 .filter_map(|(i, s)| if s.usage > 1 { Some(i) } else { None })
                 .collect();
+        } else if stalled {
+            break;
         }
         for (i, r) in routes.iter().enumerate() {
             if r.resources.iter().any(|&p| g.slots[p].usage > 1) {
@@ -1645,7 +1676,7 @@ fn main() {
             }
         }
     }
-    println!("CONFLICT {} [{:?},{:?}]", best, best_nets, conflicts);
+    format!("CONFLICT {} [{:?},{:?}]\n", best, best_nets, conflicts)
 }
 
 #[cfg(test)]
