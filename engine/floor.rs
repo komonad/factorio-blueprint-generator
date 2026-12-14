@@ -213,9 +213,7 @@ fn pack(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<(Vec<P>,
             .max(port_min(&plan.inputs_s, false))
             .max(port_min(&plan.outputs_s, true)),
     );
-    if size.0 as i64 * size.1 as i64 > 120_000 {
-        return Err("区域超过可用网格".into());
-    }
+    crate::fabric::check_grid(size)?;
     Ok((offsets, size))
 }
 

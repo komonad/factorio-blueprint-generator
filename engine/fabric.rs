@@ -7,6 +7,22 @@ use crate::router;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+/// Each cell owns nine routing slots and four directed distance states.
+pub(crate) const GRID_TILES: i64 = 120_000;
+
+pub(crate) fn check_grid(P(w, h): P) -> Answer<()> {
+    if w < 3 || h < 3 {
+        return Err(format!("布线网格 {w}×{h} 太小，长宽都需要至少 3 格。"));
+    }
+    let area = i64::from(w) * i64::from(h);
+    if area > GRID_TILES {
+        return Err(format!(
+            "本轮布线网格 {w}×{h}（含接口，共 {area} 格），超过单区布线预算 {GRID_TILES} 格。"
+        ));
+    }
+    Ok(())
+}
+
 mod flexible;
 pub(crate) use flexible::hand_pools;
 use flexible::Rules;
@@ -226,9 +242,7 @@ fn solve_once(
     rules: Option<&Rules>,
 ) -> Answer<Run> {
     let P(w, h) = size;
-    if w < 3 || h < 3 || w as i64 * h as i64 > 120_000 {
-        return Err("布线网格超过计算预算".into());
-    }
+    check_grid(size)?;
     let cells = size.area() as usize;
     let pools = if rules.is_some() {
         hand_pools(b)

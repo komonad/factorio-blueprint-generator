@@ -105,18 +105,12 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
     let objective = ledger.score(job, &result.proof);
     let input_index = ledger.input_index(job);
     let issues = ledger.issues(job, site);
-    let bounded = job.max_interface.is_some() || job.constraints.contains_key("max_area");
-    let lower_bound = if (layout && !bounded) || !issues.is_empty() {
-        Value::Null
-    } else {
-        ledger.lower_bound(job)?
-    };
     let summary = if layout {
         Value::Null
     } else {
         ledger.summary(job, site)
     };
-    let processes = ledger
+    let processes: Vec<_> = ledger
         .operations
         .values()
         .map(|(op, n)| Process {
@@ -131,6 +125,23 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
             modules: job.modules,
         })
         .collect();
+    // The nominal row footprint only selects when to compute the exact
+    // relaxation. Machine sharing and alternate arrangements can beat it.
+    let bounded = job.max_interface.is_some()
+        || job.constraints.contains_key("max_area")
+        || processes
+            .iter()
+            .map(|p| {
+                let side = f64::from(p.rules().machines[&p.machine].size);
+                (p.runs_s / p.capacity(job.towers) - EPS).ceil() * side * (side + 7.)
+            })
+            .sum::<f64>()
+            >= crate::fabric::GRID_TILES as f64;
+    let lower_bound = if (layout && !bounded) || !issues.is_empty() {
+        Value::Null
+    } else {
+        ledger.lower_bound(job)?
+    };
     let mut outputs_s = floats(&ledger.outlets());
     let recycle_s = job
         .recycle

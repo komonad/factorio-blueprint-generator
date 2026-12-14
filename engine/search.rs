@@ -17,6 +17,7 @@ fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
 }
 
 fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
+    check_grid_bound(std::slice::from_ref(plan))?;
     let mut result = assemble(job, plan, trial)?;
     if !job.beacon_passes.is_empty() {
         for &radius in &job.beacon_passes {
@@ -273,6 +274,21 @@ fn reproduce(job: &Job, plan: &Plan, trial: usize, replay: &Value) -> Answer<Can
     }
 }
 
+fn check_grid_bound(plans: &[Plan]) -> Answer<()> {
+    let area = plans
+        .iter()
+        .map(|p| p.lower_bound["area"].as_u64().unwrap_or(0))
+        .min()
+        .unwrap_or(0);
+    if area > fabric::GRID_TILES as u64 {
+        return Err(format!(
+            "按当前设备和配方，厂内面积至少需要 {area} 格，超过单区布线预算 {} 格。可降低目标产率、提高设备品质或拆分生产任务。",
+            fabric::GRID_TILES
+        ));
+    }
+    Ok(())
+}
+
 fn check_limits(job: &Job, plans: &[Plan], budget: usize) -> Answer<()> {
     // An enumerated prefix cannot rule out an untried machine combination.
     if !job.equipment.is_empty() && plans.len() == budget {
@@ -302,7 +318,7 @@ fn check_limits(job: &Job, plans: &[Plan], budget: usize) -> Answer<()> {
             ));
         }
     }
-    Ok(())
+    check_grid_bound(plans)
 }
 
 pub struct Search {
@@ -820,6 +836,19 @@ mod tests {
     fn infeasible_area_limit_is_detected_before_placement() {
         let error = Search::new(r#"{"per_min":{"iron-gear-wheel":120},"raw":["iron-plate"],"constraints":{"max_area":1}}"#).err().unwrap();
         assert!(error.contains("厂内面积至少需要"), "{error}");
+    }
+
+    #[test]
+    fn routing_budget_uses_the_smallest_proven_area_across_equipment_plans() {
+        let error = Search::new(
+            r#"{"per_min":{"chemical-science-pack":6000000},"raw":["engine-unit","advanced-circuit","sulfur"]}"#,
+        ).err().unwrap();
+        assert!(error.contains("单区布线预算"), "{error}");
+        let mut plans = Search::new(&alternatives(2)).unwrap().plans;
+        assert_eq!(plans.len(), 2);
+        plans[0].lower_bound = json!({"area": fabric::GRID_TILES + 1});
+        plans[1].lower_bound = Value::Null;
+        check_grid_bound(&plans).unwrap();
     }
 
     #[test]
