@@ -29,7 +29,9 @@ jobs:
 
       - name: Check the web distribution
         run: |
-          node --test tests/web_tracks.test.mjs
+          node --test tests/web_*.test.mjs
+          cmp docs/paper/factorio-blueprint-generator.pdf dist/web/paper/factorio-blueprint-generator.pdf
+          cmp docs/paper/factorio-blueprint-generator-en.pdf dist/web/paper/factorio-blueprint-generator-en.pdf
           test -s dist/web/index.html
           test -s dist/web/fbg.wasm
           test -s dist/web/examples.json

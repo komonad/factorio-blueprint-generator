@@ -7,12 +7,14 @@ import {
   number,
   quantity,
   save,
+  searchStatus,
   showDialog,
   worlds,
 } from "./controls.js";
 import { configurePlanner, plannerTitle } from "./planner.js";
 import { pigment, science, shortName } from "./materials.js";
 import { makePreview } from "./preview.js";
+import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
 
 const sixPacks = ["automation", "logistic", "military", "chemical", "production", "utility"].map(
   (name) => name + "-science-pack",
@@ -92,7 +94,7 @@ function setupMenus() {
       if (event.newState === "open") fitMenu(b, menu);
     });
     menu.addEventListener("click", (event) => {
-      if (event.target.closest("button")) menu.hidePopover();
+      if (event.target.closest("button, a")) menu.hidePopover();
     });
     window.addEventListener("resize", () => {
       if (menu.matches(":popover-open")) fitMenu(b, menu);
@@ -191,9 +193,8 @@ const bounds = [
   { key: "max_depth", legacy: "max_depth", label: "最大进深" },
   { key: "max_area", label: "最大面积" },
   { key: "min_occupancy", label: "最低地面利用率", percent: true },
-  { key: "attempts", label: "搜索轮数" },
+  { key: "attempts", label: "轮数上限" },
 ];
-const baselinePower = { pole: "substation", alignment: "adaptive" };
 
 function readBound(cfg, { key, legacy }) {
   if (key === "attempts") return cfg.attempts;
@@ -215,11 +216,7 @@ function optionError(cfg) {
       return field.label + "应为正整数。";
     }
   }
-  for (const key of Object.keys(baselinePower)) {
-    const value = cfg.power?.[key];
-    if (value !== undefined && ![...$(key).options].some((o) => o.value === value))
-      return "不支持的电网配置 " + value + "。";
-  }
+  return equipmentError(cfg, data.settings);
 }
 
 function modifyOption(group, key, value) {
@@ -230,9 +227,7 @@ function modifyOption(group, key, value) {
 }
 
 function summarizeOptions() {
-  const n =
-    bounds.filter((field) => readBound(draft, field) != null).length +
-    Object.keys(baselinePower).filter((key) => draft.power?.[key] != null).length;
+  const n = bounds.filter((field) => readBound(draft, field) != null).length;
   $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
 }
 
@@ -244,8 +239,6 @@ function renderOptions() {
       field.percent && value != null ? Number((value * 100).toPrecision(15)) : (value ?? "");
     input.setAttribute("aria-invalid", "false");
   }
-  for (const [key, defaultValue] of Object.entries(baselinePower))
-    $(key).value = draft.power?.[key] ?? defaultValue;
   summarizeOptions();
 }
 
@@ -265,15 +258,6 @@ function setupOptions() {
           modifyOption("constraints", field.key, value);
       }
       input.setAttribute("aria-invalid", String(!input.validity.valid));
-      summarizeOptions();
-      changed();
-    };
-  }
-  for (const [key, defaultValue] of Object.entries(baselinePower)) {
-    $(key).onchange = () => {
-      const val = $(key).value;
-      const implicit = val === defaultValue && original.config.power?.[key] === undefined;
-      modifyOption("power", key, implicit ? undefined : val);
       summarizeOptions();
       changed();
     };
@@ -314,7 +298,7 @@ function indicate() {
   const badge = $("origin");
   const stale = Boolean(result && !current());
   $("viewer").dataset.stale = String(stale);
-  $("copy").disabled = $("download").disabled = Boolean(request || !result || stale);
+  $("copy").disabled = $("download").disabled = !result || stale;
   $("stale").hidden = !stale;
   $("verification").hidden = !result || stale;
   badge.hidden = !result;
@@ -335,6 +319,7 @@ function indicate() {
 
 function changed() {
   if (session && session.signature !== signature(draft)) endSearch();
+  if (!session) $("search-state").hidden = true;
   feedback();
   const wasStale = $("viewer").dataset.stale;
   indicate();
@@ -610,6 +595,7 @@ function renderObjective() {
 
 function drawForm() {
   $("plan-method").textContent = plannerTitle(draft);
+  $("equipment-summary").textContent = equipmentSummary(draft, data.settings, label);
   $("surface").value = draft.surface;
   $("surface-text").textContent = worlds[draft.surface] || draft.surface;
   $("surface-code").textContent =
@@ -624,8 +610,15 @@ function drawForm() {
   changed();
 }
 
-function restore(source) {
+function editorConfig(source) {
   const config = normalized(source.config);
+  // A bundled example records its build budget. Only a submitted configuration sets a limit.
+  if (data.examples.includes(source)) delete config.attempts;
+  return config;
+}
+
+function restore(source) {
+  const config = editorConfig(source);
   endSearch();
   draft = config;
   original = source;
@@ -742,8 +735,9 @@ function setupEditor() {
     $("preset-status").hidden = true;
     list.replaceChildren();
     for (const source of data.examples) {
+      if (source.focus === "") continue;
       const preset = button(source.title);
-      const saved = normalized(source.config);
+      const saved = editorConfig(source);
       const { per_min, surface } = saved;
       const name = element("span"),
         title = element("strong", "", source.title),
@@ -759,6 +753,7 @@ function setupEditor() {
         : n + " 种产物";
       if (source.evidence) title.append(" · 论文归档");
       name.append(title, element("small", "", worlds[surface] + " · " + amount));
+      if (source.focus) name.append(element("small", "example-focus", source.focus));
       if (group.children.length) preset.append(group);
       preset.append(name);
       if (source === original && signature(draft) === signature(saved))
@@ -802,7 +797,6 @@ function setupEditor() {
     try {
       if (file.size > 1024 * 1024) throw new Error("配置文件不能超过 1 MiB。");
       const cfg = JSON.parse(await file.text());
-      if (request) return;
       if (cfg?.blueprint && cfg?.layout)
         throw new Error("这是布局文件。要重新生成蓝图，请导入“配置文件”菜单导出的生产配置。");
       if (cfg?.sites) {
@@ -939,15 +933,17 @@ function renderDetails({ layout, metrics: m, surface, search }) {
     ["斜向电线", m.diagonal_wires, "条"],
     ["供热塔", m.heat_sources, "座"],
     ["热管", m.heat_pipes, "格"],
-    ["搜索成功次数", search && search.solved + " / " + search.attempts],
+    ["搜索成功次数", search && search.solved + " / " + search.attempts, "", "search-count"],
   ];
   $("details").replaceChildren(
     ...rows
       .filter(([, v]) => v != null)
-      .map(([title, value, unit = ""]) => {
+      .map(([title, value, unit = "", id]) => {
         const group = element("dl");
         const text = typeof value === "number" ? number.format(value) : value;
-        group.append(element("dt", "", title), element("dd", "", text + (unit ? " " + unit : "")));
+        const entry = element("dd", "", text + (unit ? " " + unit : ""));
+        if (id) entry.id = id;
+        group.append(element("dt", "", title), entry);
         return group;
       }),
   );
@@ -1035,7 +1031,7 @@ function productNames(names) {
     .join(" · ");
 }
 
-function display(value, title, sample) {
+function display(value, title, sample, refresh = false) {
   if (!value?.blueprint || !value.layout?.entities?.length || !value.metrics)
     throw new Error("求解器没有返回有效的工厂布局。");
   result = {
@@ -1056,14 +1052,15 @@ function display(value, title, sample) {
   $("verification").dataset.checked = String(Boolean(value.verified));
   $("verification").textContent = value.verified ? "游戏实测" : "未经游戏实测";
   if (value.evidence) renderEvidence(value.evidence);
-  preview.set(value);
+  preview.set(value, refresh);
   $("report").hidden = false;
   renderOverview(value);
   renderFlows(value);
   renderBill(value);
   renderLoads(value);
   renderDetails(value);
-  showReport(document.querySelector(".report-nav nav button"));
+  if (!refresh || document.querySelector('.report-nav nav button[aria-pressed="true"]')?.hidden)
+    showReport(document.querySelector(".report-nav nav button"));
   renderMaterials();
   indicate();
 }
@@ -1088,7 +1085,7 @@ function setupResult() {
   for (const button of document.querySelectorAll(".report-nav nav button"))
     button.onclick = () => showReport(button);
   $("copy").onclick = async () => {
-    if (!current() || request) return;
+    if (!current()) return;
     const shown = result;
     const { blueprint } = shown.value;
     try {
@@ -1109,16 +1106,16 @@ function setupResult() {
     }
   };
   $("download-text").onclick = () => {
-    if (!current() || request) return;
+    if (!current()) return;
     save(new Blob([result.value.blueprint], { type: "text/plain" }), result.filename + ".txt");
   };
   $("download-layout").onclick = () => {
-    if (!current() || request) return;
+    if (!current()) return;
     const file = new Blob([JSON.stringify(result.value)], { type: "application/json" });
     save(file, result.filename + "-layout.json");
   };
   $("download-image").onclick = async () => {
-    if (!current() || request) return;
+    if (!current()) return;
     const filename = result.filename + ".png";
     try {
       save(await preview.image(), filename);
@@ -1128,65 +1125,70 @@ function setupResult() {
   };
 }
 
-function progress({ label, progress }) {
-  $("progress-title").textContent = label || "正在生成蓝图";
-  const bar = $("progress").querySelector("progress");
-  if (Number.isFinite(progress)) {
-    bar.value = Math.min(1, Math.max(0, progress));
-    $("progress-percent").textContent = Math.round(bar.value * 100) + "%";
-  } else {
-    bar.removeAttribute("value");
-    $("progress-percent").textContent = "";
-  }
+function showProgress(state, phase) {
+  const { title, winner, note } = searchStatus(state, phase);
+  $("search-state").hidden = false;
+  $("search-rounds").textContent = title;
+  if ($("search-best").textContent !== winner) $("search-best").textContent = winner;
+  $("search-reason").hidden = !note;
+  $("search-reason").textContent = note;
+  const bar = $("progress");
+  bar.hidden = !request;
+  if (state.limit) bar.value = state.step / state.limit;
+  else bar.removeAttribute("value");
 }
 
-function endSearch() {
+function endSearch(phase) {
+  const state = session?.search.state;
+  request?.abort();
   session?.search.close();
   session = null;
   if (data) busy(null);
+  if (phase && state) showProgress(state, phase);
 }
 
 function busy(controller) {
   request = controller;
   const running = Boolean(controller);
-  const state = session?.search.state;
-  const paused = state?.paused;
-  $("settings").disabled = $("config-menu").disabled = running;
-  $("examples").disabled = running || !data.examples.length;
+  $("settings").disabled = $("config-menu").disabled = false;
+  $("examples").disabled = !data.examples.length;
   $("generate").disabled = false;
   $("generate").classList.toggle("busy", running);
   $("generate").querySelector("span").textContent = running
-    ? "停止生成"
-    : paused
+    ? "停止搜索"
+    : session
       ? "继续搜索"
-      : state
-        ? "追加搜索"
-        : "生成蓝图";
-  $("pause").hidden = !running && !state;
+      : "生成蓝图";
+  $("pause").hidden = !session;
   $("pause").disabled = false;
-  $("pause").textContent = running ? "暂停" : "结束";
-  $("pause").title = running ? "在当前轮次结束后暂停" : "释放搜索状态，保留已生成的蓝图";
-  $("search-state").hidden = running || !state;
-  $("extension").hidden = paused || !state;
-  if (!running && state) {
-    $("search-rounds").textContent = paused
-      ? "已暂停 · " + number.format(state.step) + " / " + number.format(state.steps) + " 轮"
-      : "已搜索 " + number.format(state.step) + " 轮";
-  }
+  $("pause").textContent = running ? "暂停" : "停止";
+  $("pause").title = running ? "在当前轮次结束后暂停" : "结束搜索，保留已生成的蓝图";
+  $("search-state").hidden = !session;
+  if (session) showProgress(session.search.state, running ? "搜索中" : "已暂停");
   $("generate")
     .querySelector("i")
     .replaceChildren(icon(running ? "stop" : "generate"));
-  $("progress").hidden = !running;
-  $("viewer").setAttribute("aria-busy", String(running));
+  if (!result) $("empty").textContent = running ? "正在搜索可行布局…" : "尚未生成蓝图";
   indicate();
+}
+
+function updateSearch(state) {
+  if (state.layout) {
+    display(state.layout, null, false, Boolean(session.best));
+    session.best = result;
+  } else if (session.best) {
+    const stats = session.best.value.search;
+    stats.attempts = state.step;
+    stats.solved = state.solved;
+    $("search-count").textContent = stats.solved + " / " + stats.attempts;
+  }
+  if (!$("pause").disabled) showProgress(state, "搜索中");
 }
 
 async function solve(event) {
   event.preventDefault();
   if (request) {
-    request.abort();
-    endSearch();
-    toast("已停止生成");
+    endSearch("已停止");
     return;
   }
   const issue = invalid(draft);
@@ -1195,43 +1197,21 @@ async function solve(event) {
     return feedback(issue);
   }
   feedback();
-  if (!session) {
-    session = { signature: signature(draft), search: engine.createSearch(structuredClone(draft)) };
-    $("more").value = "";
-  }
-  const state = session.search.state;
-  const extra = state && !state.paused ? $("more").valueAsNumber : 0;
-  if (state && !state.paused && (!Number.isSafeInteger(extra) || extra < 1)) {
-    $("more").focus();
-    return feedback("追加轮数应为正整数。");
-  }
+  session ??= { signature: signature(draft), search: engine.createSearch(structuredClone(draft)) };
   const task = new AbortController();
-  progress({});
   busy(task);
   if (matchMedia("(max-width:860px)").matches) window.scrollTo({ top: 0 });
   try {
-    const next = await session.search.run(
-      (state) => {
-        if (task === request && !$("pause").disabled) progress(state);
-      },
-      task.signal,
-      extra,
-    );
+    const state = await session.search.run((state) => {
+      if (task === request) updateSearch(state);
+    }, task.signal);
     if (task !== request) return;
-    display(next, null, false);
-    toast(session.search.state?.paused ? "已暂停，显示当前最佳布局" : "蓝图已生成");
+    if (state.paused && (state.limit === null || state.step < state.limit)) busy(null);
+    else endSearch("已完成");
   } catch (err) {
-    if (task === request && !task.signal.aborted)
-      feedback(err.message || "未能生成蓝图，请调整输入后重试。");
-  } finally {
-    if (task === request) {
-      const state = session.search.state;
-      if (!state) endSearch();
-      else {
-        if (!$("more").value) $("more").value = String(state.steps);
-        busy(null);
-      }
-    }
+    if (task !== request || task.signal.aborted) return;
+    endSearch("搜索结束");
+    feedback(err.message || "未能生成蓝图，请调整输入后重试。");
   }
 }
 
@@ -1245,15 +1225,25 @@ async function start() {
     for (const item of data.items) items.set(item.name, item);
     $("version").textContent = "太空时代 " + data.version;
     setupEditor();
+    configureEquipment({
+      settings: data.settings,
+      engine,
+      label,
+      read: () => draft,
+      layout: () => (current() && !result.value.source ? result.value.processes : null),
+      apply(config) {
+        draft = normalized(config);
+        drawForm();
+      },
+    });
     $("pause").onclick = () => {
       if (!request) {
-        endSearch();
-        feedback();
+        endSearch("已停止");
         return;
       }
       session.search.pause();
       $("pause").disabled = true;
-      $("progress-title").textContent = "完成当前轮次后暂停";
+      $("search-rounds").textContent = "本轮结束后暂停";
     };
     planning = configurePlanner({
       engine,
@@ -1275,7 +1265,10 @@ async function start() {
         if (matchMedia("(max-width:860px)").matches) window.scrollTo({ top: 0 });
       },
     });
-    restore(data.examples[0]);
+    const id = new URLSearchParams(location.search).get("example");
+    const selected = data.examples.find((source) => source.id === id && source.result);
+    restore(selected || data.examples[0]);
+    if (id && !selected) toast("未找到指定示例，已打开默认示例。");
     editor.onsubmit = solve;
     busy(null);
   } catch (error) {

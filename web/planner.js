@@ -108,10 +108,11 @@ function renderSingle(block, plan, label) {
   const operations = Object.entries(s.operations).map(([key, op]) => [
     label(key),
     label(op.building),
+    op.productivity_modules + " / " + op.speed_modules,
     displayRate(op.crafts_s),
     counts?.[key] ?? op.minimum_machines,
   ]);
-  block.append(table(["配方", "设备", "合成 / 秒", "台数"], operations));
+  block.append(table(["配方", "设备", "产能 / 速度插件", "合成 / 秒", "台数"], operations));
   if (Object.keys(s.surplus_s).length)
     block.append(
       element(

@@ -1,0 +1,295 @@
+#open-equipment {
+  width: 100%;
+  height: 44px;
+  margin-top: 12px;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  font-weight: 550;
+}
+#open-equipment:hover {
+  background: none;
+  color: var(--accent);
+}
+#open-equipment small {
+  margin-left: auto;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#open-equipment i {
+  transform: rotate(-90deg);
+}
+#open-equipment + #open-plan {
+  height: 44px;
+  margin-top: 0;
+}
+#equipment {
+  width: min(784px, 100vw - 28px);
+  max-height: min(90dvh, 890px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#equipment header {
+  border-bottom: 1px solid var(--line);
+  padding-block: 10px;
+}
+#equipment-body {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: 0 8px 4px 22px;
+}
+#equipment-body > * {
+  padding-block: 15px;
+}
+#equipment-body > * + * {
+  border-top: 1px solid var(--line);
+}
+#equipment h3,
+#research > summary {
+  font-size: 14px;
+  font-weight: 600;
+}
+#equipment-body p,
+#machine-notice {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+  margin-top: 8px;
+}
+#machine-notice.problem {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+#machine-notice button {
+  text-decoration: underline;
+  height: auto;
+}
+.grade-fields,
+.power-fields,
+#research-levels {
+  display: grid;
+  gap: 10px 14px;
+  margin-top: 9px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.power-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#equipment-body label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+#equipment select,
+#equipment input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  height: 34px;
+  color: var(--text);
+  font-size: 13px;
+  padding-inline: 9px;
+  margin-top: 4px;
+  background-color: white;
+}
+#equipment select:focus-visible,
+#equipment input:not([type="checkbox"]):focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px #305de31c;
+}
+#equipment input:invalid {
+  border-color: var(--error);
+}
+#equipment summary {
+  cursor: pointer;
+  list-style: none;
+}
+#equipment summary::-webkit-details-marker {
+  display: none;
+}
+#research summary,
+.equipment-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#research summary small {
+  font-weight: 400;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  flex: 1;
+}
+#equipment .equipment-bar input {
+  margin: 0 0 0 auto;
+  width: min(210px, 53%);
+}
+#machine-options {
+  margin-top: 10px;
+}
+.recipe-setting {
+  border-top: 1px solid var(--line);
+}
+.recipe-setting summary {
+  display: grid;
+  grid-template-columns: minmax(112px, 1fr) minmax(180px, 1.65fr) 46px 18px;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  min-height: 42px;
+  padding: 6px 4px;
+  overflow-wrap: anywhere;
+}
+.recipe-setting summary:hover {
+  background: var(--base);
+}
+.recipe-setting[open] > summary,
+.recipe-setting summary .restricted {
+  color: var(--accent);
+}
+.recipe-setting summary small {
+  text-align: right;
+}
+.recipe-choice {
+  color: var(--muted);
+}
+#equipment summary svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+#equipment details[open] > summary svg {
+  transform: rotate(180deg);
+}
+.recipe-domains {
+  background: var(--base);
+  padding: 6px 12px 12px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+.machine-line {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) 80px;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+.machine-line button {
+  justify-self: end;
+  padding: 0 4px;
+  height: 30px;
+  font-size: 12px;
+  color: var(--accent);
+}
+#equipment-body .machine-line label,
+.module-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.module-chips {
+  flex-wrap: wrap;
+}
+.machine-line input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.module-chips label {
+  position: relative;
+}
+.module-chips input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.module-chips span {
+  width: 30px;
+  text-align: center;
+  height: 28px;
+  line-height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--edge);
+  background: white;
+}
+.module-chips input:checked + span {
+  background: #e6edff;
+  border-color: #82a0f1;
+  color: #2348ba;
+}
+.module-chips input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#equipment footer {
+  gap: 8px;
+  padding-block: 12px;
+}
+#equipment-status {
+  margin-left: auto;
+  text-align: right;
+  font-size: 12px;
+}
+#reset-equipment {
+  padding-inline: 4px;
+  min-width: auto;
+}
+@media (max-width: 620px) {
+  #equipment-body {
+    padding-inline: 14px;
+    scrollbar-gutter: auto;
+  }
+  #equipment header,
+  #equipment footer {
+    padding-inline: 12px;
+  }
+  #equipment-status {
+    font-size: 11px;
+  }
+  .grade-fields,
+  .power-fields,
+  #research-levels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .power-fields > :first-child {
+    grid-column: 1 / -1;
+  }
+  .recipe-setting summary {
+    grid-template-columns: minmax(0, 1fr) auto 18px;
+    row-gap: 2px;
+  }
+  .recipe-choice {
+    grid-area: 2 / 1 / 3 / -1;
+    font-size: 12px;
+  }
+  .machine-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .machine-line:first-child small:nth-child(2) {
+    display: none;
+  }
+  .module-chips {
+    grid-area: 2 / 1 / 3 / -1;
+    margin-bottom: 8px;
+  }
+  #equipment-body .machine-line:nth-child(n + 2) {
+    border-top: 1px solid var(--line);
+    padding-top: 5px;
+  }
+  .module-chips span {
+    width: 32px;
+    height: 32px;
+    line-height: 30px;
+  }
+}

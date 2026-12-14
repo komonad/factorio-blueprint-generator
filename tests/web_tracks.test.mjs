@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
-import { buildTracks, drawJunction, drawSockets, drawTracks } from "../web/tracks.js";
+import { searchStatus } from "../web/controls.js";
+import { createSearch } from "../web/engine.js";
+import { upgradeInfo, useThumbnail } from "../web/preview.js";
+import {
+  buildTracks,
+  drawJunction,
+  drawSockets,
+  drawTracks,
+  drawTunnel,
+  tunnelPath,
+} from "../web/tracks.js";
 
 // Record the paths submitted for painting so a reversed chevron is observable
 // even if the underlying belt still carries the correct direction.
@@ -65,6 +75,104 @@ function paint(plan, zoom = 8, overview = false) {
   return strokes;
 }
 
+test("automatic detail follows the rendered tile size, including when the plan fits", () => {
+  assert.equal(useThumbnail("auto", 4.79), true);
+  assert.equal(useThumbnail("auto", 4.8), false);
+  assert.equal(useThumbnail("auto", 20), false);
+  assert.equal(useThumbnail("auto", 2, true), false);
+});
+
+test("continuous search resumes the same run and retrieves only new winners", async () => {
+  const calls = [];
+  const layouts = [];
+  let n = 0;
+  const search = createSearch(
+    {},
+    {
+      async call(op, input) {
+        calls.push(op);
+        if (op === 3) return { step: 0, steps: 2 };
+        if (op === 9) return { step: n, steps: 2 + input.attempts };
+        if (op === 10) return { search: { trial: n - 1, attempts: n } };
+        assert.equal(op, 4);
+        n++;
+        return { step: n, best_trial: n < 3 ? 0 : 2, solved: n };
+      },
+    },
+  );
+  const runUntil = (end) =>
+    search.run((state) => {
+      if (state.layout) layouts.push(state.layout.search.trial);
+      if (state.step === end) search.pause();
+    }, new AbortController().signal);
+  await runUntil(2);
+  assert.equal(search.state.paused, true);
+  assert.equal(search.state.limit, null);
+  await runUntil(4);
+  assert.deepEqual(layouts, [0, 2]);
+  assert.deepEqual(calls, [3, 4, 10, 9, 4, 4, 10, 4]);
+  assert.equal(searchStatus(search.state, "已暂停").winner, "最佳 · 第 3 轮");
+});
+
+test("an explicit budget finishes on the last response, including an infeasible first trial", async () => {
+  const calls = [];
+  const search = createSearch(
+    { attempts: 2 },
+    {
+      async call(op) {
+        calls.push(op);
+        if (op === 3) return { step: 0, steps: 2 };
+        return calls.length === 2
+          ? { step: 1, best_trial: null, reason: "布线失败", solved: 0 }
+          : { search: { trial: 1, attempts: 2, solved: 1 } };
+      },
+    },
+  );
+  const snapshots = [];
+  const result = await search.run((state) => snapshots.push(state), new AbortController().signal);
+  assert.deepEqual(calls, [3, 4, 4]);
+  assert.equal(result.step, 2);
+  assert.match(searchStatus(snapshots[1], "搜索中").note, /布线失败/);
+  assert.equal(snapshots.at(-1).layout.search.trial, 1);
+});
+
+test("invalid configurations and aborts cannot enter a retry loop or publish late layouts", async () => {
+  const invalid = createSearch({}, { call: async () => ({ error: "面积不足" }) });
+  await assert.rejects(
+    invalid.run(() => {}, new AbortController().signal),
+    /面积不足/,
+  );
+  assert.equal(invalid.state.step, 0);
+  const controller = new AbortController();
+  const stopped = createSearch(
+    {},
+    {
+      async call(op) {
+        if (op === 3) return { step: 0, steps: 5 };
+        controller.abort();
+        return { step: 1, best_trial: 0, solved: 1 };
+      },
+    },
+  );
+  await assert.rejects(
+    stopped.run((state) => assert.equal(state.layout, undefined), controller.signal),
+    { name: "AbortError" },
+  );
+  assert.equal(stopped.state.step, 0);
+});
+
+test("a fixed display mode survives zooming, material tracing and redrawing belt paths", () => {
+  const plan = tracks(belt(1));
+  for (const z of [4, 24, 4]) {
+    for (const trace of [false, true]) {
+      assert.equal(useThumbnail("thumbnail", z, trace), true);
+      assert.equal(useThumbnail("detail", z, trace), false);
+      assert.equal(paint(plan, z, useThumbnail("thumbnail", z, trace)).length, 1);
+      arrow(paint(plan, z, useThumbnail("detail", z, trace)));
+    }
+  }
+});
+
 test("the overview distinguishes underground endpoints and omits direction marks", () => {
   const samples = [belt(1), belt(1, "input"), belt(1, "output")];
   const plan = buildTracks({ units: samples, get: () => null });
@@ -80,6 +188,30 @@ test("the overview distinguishes underground endpoints and omits direction marks
   const closeUp = paint(plan, 20);
   assert.equal(closeUp.at(-1).path.lines.length, 3);
   assert.notEqual(closeUp[0].color, closeUp.at(-1).color);
+});
+
+test("equipment preserves mixed module grades and accepts layouts without module data", () => {
+  const names = {
+    normal: "基础",
+    legendary: "传说",
+    "speed-module-3": "速度插件 3",
+    "productivity-module-3": "产能插件 3",
+  };
+  const label = (key) => names[key];
+  const mark = [1, 1, 3, 3, 0, "assembling-machine-3", "iron-gear-wheel", "", "", "legendary", []];
+  assert.deepEqual(upgradeInfo(mark, label), { quality: "legendary", grade: "传说", modules: [] });
+  mark.push([
+    ["speed-module-3", "normal", 1],
+    ["productivity-module-3", "legendary", 3],
+  ]);
+  const { modules } = upgradeInfo(mark, label);
+  assert.deepEqual(
+    modules.map((m) => [m.grade, m.compact, m.count]),
+    [
+      ["基础", "速度3", 1],
+      ["传说", "产能3", 3],
+    ],
+  );
 });
 
 function arrow([body, ink]) {
@@ -123,6 +255,91 @@ function capCenter(tile) {
 
 for (const [d, travel] of directions.entries()) {
   const name = ["north", "east", "south", "west"][d];
+  test(`${name}: a splitter frame spans both moving lanes`, () => {
+    const [w, h] = d % 2 ? [1, 2] : [2, 1];
+    const e = { family: "belt", mark: [0, 0, w, h, d * 4, "turbo-splitter"] };
+    const [, ink] = paint(tracks(e), 18);
+    assert.equal(ink.path.lines.length, 2);
+    for (const [a, tip, b] of ink.path.lines)
+      assert.ok(dot(tip, travel) > Math.max(dot(a, travel), dot(b, travel)));
+    let angle, frame;
+    drawJunction(
+      {
+        save() {},
+        restore() {},
+        translate() {},
+        fillRect() {},
+        rotate(a) {
+          angle = a;
+        },
+        strokeRect(x, y, width, height) {
+          near(x + width / 2, 0);
+          near(y + height / 2, 0);
+          frame = [width + this.lineWidth, height + this.lineWidth];
+        },
+      },
+      e,
+      false,
+      18,
+    );
+    near(Math.cos(angle), travel[0]);
+    near(Math.sin(angle), travel[1]);
+    if (Math.abs(Math.sin(angle)) > 0.5) frame.reverse();
+    near(frame[0], w - 0.02);
+    near(frame[1], h - 0.02);
+  });
+
+  test(`${name}: paired belt tunnels use full track width and pipes use a single line`, () => {
+    const destination = scale(travel, 6);
+    const a = belt(d, "input"),
+      b = belt(d, "output");
+    const from = [0, 0, ...destination, 0];
+    const get = (x, y) => (x || y ? b : a);
+    const path = tunnelPath(from, get);
+    near(path.length, 5.16);
+    near(dot([path.x, path.y], travel), 0.42);
+    near(Math.cos(path.angle), travel[0]);
+    near(Math.sin(path.angle), travel[1]);
+    const widths = [];
+    const ctx = {
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      setLineDash(dash) {
+        assert.ok(dash.every((n) => n > 0));
+      },
+      fillRect(x, y, w, h) {
+        widths.push(h);
+      },
+      strokeRect(x, y, w, h) {
+        widths.push(h + this.lineWidth);
+      },
+      stroke() {
+        widths.push("pipe");
+      },
+    };
+    drawTunnel(ctx, path, 12, false, false);
+    drawTunnel(ctx, path, 4, false, true);
+    assert.deepEqual(widths, [0.78, 0.78, 0.74, 0.74]);
+    b.mark[8] = "input";
+    assert.equal(tunnelPath(from, get), null);
+    b.mark[8] = "output";
+    b.mark[5] = "express-underground-belt";
+    assert.equal(tunnelPath(from, get), null);
+    b.mark[5] = a.mark[5];
+    b.mark[4] = ((d + 2) % 4) * 4;
+    assert.equal(tunnelPath(from, get), null);
+    const fluid = tunnelPath([0, 0, ...destination, 1], (x, y) =>
+      conduit([x, y], "pipe-to-ground", x || y ? d : (d + 2) % 4),
+    );
+    drawTunnel(ctx, fluid, 12, false, false);
+    assert.equal(widths.at(-1), "pipe");
+  });
+
   test(`${name}: straight belts and side loads retain a centered arrow`, () => {
     for (const feeds of [[d], [d, (d + 1) % 4]]) {
       const plan = tracks(belt(d), feeds);

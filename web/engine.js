@@ -83,6 +83,10 @@ export async function plan(config, signal) {
   return run(1, config, signal);
 }
 
+export function equipment(config, signal) {
+  return run(11, config, signal);
+}
+
 export function inspect(blueprint, signal) {
   return run(8, { blueprint }, signal);
 }
@@ -98,35 +102,69 @@ export async function network(config, generate, signal) {
   return run(generate ? 7 : 6, config, signal);
 }
 
-export function createSearch(config) {
-  const client = connection();
+export function createSearch(config, client = connection()) {
+  const limit = config.attempts ?? null;
   let step = 0;
   let steps = 0;
   let paused = false;
+  let trial = null;
+  let solved = 0;
+  let reason = "";
+  const state = () => ({ step, limit, trial, solved, reason, paused });
   return {
     close: client.close,
     pause() {
       paused = true;
     },
     get state() {
-      return !client.closed && steps > 0 ? { step, steps, paused: step < steps } : null;
+      return state();
     },
-    async run(onProgress, signal, extra = 0) {
+    async run(onProgress, signal) {
       paused = false;
-      if (!steps || extra) {
-        const op = steps ? 9 : 3;
-        const input = steps ? { attempts: extra } : config;
-        ({ step, steps } = unpack(await client.call(op, input, signal, onProgress)));
+      const report = (update) => {
+        signal.throwIfAborted();
+        onProgress({ ...state(), ...update });
+      };
+      if (!steps) {
+        ({ steps } = unpack(await client.call(3, config, signal, report)));
+        signal.throwIfAborted();
       }
-      while (step < steps && !paused) {
-        onProgress({ label: "布局与布线 · " + (step + 1) + " / " + steps, progress: step / steps });
-        const value = await client.call(4, null, signal);
-        // A completed batch can have no feasible result. Its trials still count.
+      report();
+      while (!paused && (limit === null || step < limit)) {
+        signal.throwIfAborted();
+        const started = performance.now();
+        // The last step of a batch materializes the winner. Extend before it so
+        // an open-ended run only transfers layouts when the winning trial changes.
+        if (limit === null && step + 1 >= steps) {
+          const extra = { attempts: Math.max(steps, 16) };
+          ({ steps } = unpack(await client.call(9, extra, signal)));
+          signal.throwIfAborted();
+          if (paused) break;
+        }
+        const response = await client.call(4, null, signal);
+        signal.throwIfAborted();
         step++;
-        if (!Number.isInteger(value.step)) return unpack(value);
-        ({ step, steps } = value);
+        const summary = unpack(response);
+        if (!summary.search && !Object.hasOwn(summary, "best_trial"))
+          throw new Error("计算模块与网页版本不匹配，请刷新页面。");
+        const winner = summary.search?.trial ?? summary.best_trial;
+        const next = winner != null && winner !== trial;
+        let layout;
+        if (next) {
+          layout = summary.search ? summary : unpack(await client.call(10, null, signal));
+          signal.throwIfAborted();
+          trial = winner;
+        }
+        solved = summary.search?.solved ?? summary.solved;
+        reason = summary.reason || "";
+        report({ layout });
+        // Fast failures must not flood the UI or monopolize a CPU core.
+        const wait = 50 - (performance.now() - started);
+        if (limit === null && !paused && wait > 0)
+          await new Promise((resolve) => setTimeout(resolve, wait));
       }
-      return unpack(await client.call(10, null, signal));
+      signal.throwIfAborted();
+      return state();
     },
   };
 }

@@ -1,0 +1,18 @@
+{
+  "surface": "vulcanus",
+  "per_min": {
+    "metallurgic-science-pack": 28800
+  },
+  "raw": [
+    "tungsten-ore",
+    "coal",
+    "sulfuric-acid",
+    "molten-iron",
+    "molten-copper"
+  ],
+  "seed": 0,
+  "attempts": 4,
+  "period": 1,
+  "warmup": 600,
+  "seconds": 180
+}

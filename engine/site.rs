@@ -11,6 +11,7 @@ mod reference;
 const ASSETS: &[&str] = &[
     "index.html",
     "style.css",
+    "equipment.css",
     "icons.svg",
     "favicon.svg",
     "worker.js",
@@ -19,12 +20,13 @@ const ASSETS: &[&str] = &[
 fn examples() -> Result<Value, Box<dyn Error>> {
     let mut items = Vec::new();
     for (key, title) in [
+        ("science-compact", "六色科技包"),
         ("duo", "红绿科技包"),
         ("circuit", "电路板"),
-        ("steel", "钢材"),
-        ("vulcanus", "冶金科技包"),
-        ("gleba", "农业科技包"),
-        ("fulgora", "电磁科技包"),
+        ("steel", "钢"),
+        ("planet-vulcanus", "祝融星 · 冶金科技包"),
+        ("planet-gleba", "句芒星 · 农业科技包"),
+        ("cryogenic", "玄冥星 · 低温科技包"),
         ("propellants", "推进器燃料与氧化剂"),
         ("science-narrow", "六色科技包 · 70 格"),
         ("science-61", "六色科技包 · 61 格"),
@@ -42,7 +44,18 @@ fn examples() -> Result<Value, Box<dyn Error>> {
         let result: Value = serde_json::from_str(
             &fbg_core::generate(&config.to_string()).map_err(|e| format!("{key} · {e}"))?,
         )?;
-        items.push(json!({"id":key,"title":title,"config":config,"result":result}));
+        let focus = match key {
+            "science-compact" => "限制接口宽度和进料带数，搜索六条生产链共用的紧凑布局。",
+            "duo" => "合计两种科技包的中间品需求，安排齿轮生产和分送。",
+            "circuit" => "从熔融金属铸造铜线和铁板，为电路板分配设备和插件。",
+            "steel" => "按造价筛选铸造设备和插件组合。",
+            "planet-vulcanus" => "将钨矿分给两条加工线，再把钨板和碳化钨送入铸造厂。",
+            "planet-gleba" => "按支路消耗速度限制易腐原料的带上库存。",
+            "cryogenic" => "平衡氟酮循环，为供热塔分配燃料，回收多余的固体燃料。",
+            "propellants" => "融冰供水，连接两种推进剂的独立管网。",
+            _ => "",
+        };
+        items.push(json!({"id":key,"title":title,"focus":focus,"config":config,"result":result}));
     }
     items.push(reference::entry()?);
     Ok(Value::Array(items))
@@ -77,13 +90,18 @@ fn inline(
     let sprite = read("icons.svg")?
         .replace("<svg ", "<svg style=\"display:none\" ")
         .replace(" id=\"", " id=\"fbg-icon-");
-    let css = read("style.css")?;
+    let css = read("style.css")? + "\n" + &read("equipment.css")?;
     let favicon = format!(
         "data:image/svg+xml;base64,{}",
         BASE64.encode(read("favicon.svg")?.as_bytes())
     );
     Ok(read("index.html")?
         .replace("./favicon.svg", &favicon)
+        .replace(r#"<link rel="stylesheet" href="./equipment.css" />"#, "")
+        .replace(
+            "./paper/",
+            "https://komonad.github.io/factorio-blueprint-generator/paper/",
+        )
         .replace(
             r#"<link rel="stylesheet" href="./style.css" />"#,
             &format!("<style>{css}</style>"),
@@ -112,7 +130,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let wasm = fs::read(path)
         .map_err(|e| format!("build wasm32-unknown-unknown --lib --release first · {e}"))?;
-    fs::create_dir_all(&site)?;
+    let papers = site.join("paper");
+    fs::create_dir_all(&papers)?;
+    for file in [
+        "factorio-blueprint-generator.pdf",
+        "factorio-blueprint-generator-en.pdf",
+    ] {
+        fs::copy(Path::new("docs/paper").join(file), papers.join(file))?;
+    }
     for name in ASSETS {
         fs::copy(Path::new("web").join(name), site.join(name))?;
     }

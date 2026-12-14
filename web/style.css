@@ -187,7 +187,7 @@ nav,
 .report-nav,
 dialog header,
 dialog footer,
-#progress > div {
+#search-state > div {
   display: flex;
   align-items: center;
 }
@@ -250,16 +250,27 @@ dialog footer,
 #config-tools {
   width: 196px;
 }
+.menu a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  font-size: 13px;
+  color: var(--text);
+  border-radius: 6px;
+}
+.menu a,
 .menu button {
   justify-content: flex-start;
   width: 100%;
   height: 40px;
   padding: 0 12px;
 }
+.menu a small,
 .menu button small {
   margin-left: auto;
   font-family: var(--numbers);
 }
+.menu a:is(:focus-visible, :hover),
 .menu button:not(:disabled):hover {
   background: #f1f4f8;
 }
@@ -953,9 +964,7 @@ h1 svg.icon {
   padding: 18px var(--gutter) 22px;
   border-top: 1px solid var(--line);
 }
-.search-actions,
-#search-state,
-#extension {
+.search-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -970,22 +979,33 @@ h1 svg.icon {
 }
 #search-state {
   margin-bottom: 10px;
-  justify-content: space-between;
   color: var(--muted);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-#extension {
-  gap: 5px;
+#search-state > div {
+  justify-content: space-between;
+  gap: 3px 8px;
+  flex-wrap: wrap;
+}
+#search-best {
   flex-shrink: 0;
+  color: var(--accent);
 }
-#more {
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  width: 84px;
-  padding: 5px 6px;
-  font: 14px var(--numbers);
-  color: var(--text);
-  text-align: right;
+#progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 5px;
+  accent-color: var(--accent);
+}
+#search-reason {
+  margin: 5px 0 0;
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: 12px;
 }
 #generate {
   position: relative;
@@ -1198,6 +1218,12 @@ body:has(.fullscreen) {
 .zoom {
   bottom: var(--pad);
   right: var(--pad);
+  width: max-content;
+}
+.view-select {
+  width: 100px;
+  justify-content: space-between;
+  white-space: nowrap;
 }
 #scale {
   font: 13px var(--numbers);
@@ -1207,7 +1233,7 @@ body:has(.fullscreen) {
   position: absolute;
   left: var(--pad);
   bottom: var(--pad);
-  max-width: calc(100% - 232px);
+  max-width: calc(100% - 344px);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1227,7 +1253,7 @@ body:has(.fullscreen) {
   bottom: var(--pad);
   left: var(--pad);
   padding-left: 10px;
-  max-width: calc(100% - 218px);
+  max-width: calc(100% - 330px);
   gap: 7px;
   color: var(--accent);
 }
@@ -1244,8 +1270,17 @@ body:has(.fullscreen) {
 #tracking button svg {
   width: 15px;
 }
-#tooltip small:last-child:not(:nth-child(2)) {
+#tooltip .trace-hint {
   color: var(--accent);
+}
+#tooltip .grade::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 1px 0;
+  background: var(--grade);
+  border-radius: 50%;
 }
 .flow-link {
   width: 100%;
@@ -1276,8 +1311,7 @@ body:has(.fullscreen) {
   border-radius: 2px;
   background: var(--swatch);
 }
-#empty,
-#progress {
+#empty {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -1285,8 +1319,6 @@ body:has(.fullscreen) {
   text-align: center;
   color: var(--muted);
   max-width: 80%;
-}
-#empty {
   pointer-events: none;
   width: max-content;
 }
@@ -1314,38 +1346,6 @@ body:has(.fullscreen) {
 }
 #viewer[data-stale="true"] #report > div:not(.report-nav) {
   opacity: 0.72;
-}
-#viewer[aria-busy="true"] #stale,
-#viewer[aria-busy="true"] #empty {
-  visibility: hidden;
-}
-#progress {
-  width: 310px;
-  padding: 16px 18px;
-  background: #fffffffc;
-  border: 1px solid #d1d9e4;
-  box-shadow: 0 4px 35px #122e4a12;
-  border-radius: 10px;
-  color: var(--text);
-}
-#progress > div {
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-#progress-percent {
-  font: 13px var(--numbers);
-  color: var(--accent);
-}
-#progress-title {
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-#progress progress {
-  display: block;
-  accent-color: var(--accent);
-  height: 7px;
-  width: 100%;
 }
 #tooltip {
   position: absolute;
@@ -1672,6 +1672,11 @@ dialog footer button {
 #presets button strong {
   font-weight: 500;
 }
+#presets .example-focus {
+  color: var(--text);
+  margin-top: 3px;
+  font-weight: 400;
+}
 #presets > button {
   gap: 16px;
 }
@@ -1848,6 +1853,11 @@ noscript {
   }
   #version {
     display: none;
+  }
+}
+@media (min-width: 861px) and (max-width: 960px) {
+  .masthead nav button {
+    padding-inline: 7px;
   }
 }
 @media (max-width: 980px) {
@@ -2094,13 +2104,10 @@ noscript {
   .trace-select > span {
     display: none;
   }
-  .drawing[data-tracing="true"] .zoom {
-    right: var(--pad);
-    transform: none;
-  }
   #tracking {
+    bottom: calc(var(--pad) + 45px);
     padding-left: 7px;
-    max-width: calc(100% - 214px);
+    max-width: calc(100% - 2 * var(--pad));
     gap: 3px;
   }
   #tracking button {
@@ -2117,7 +2124,11 @@ noscript {
 }
 @media (max-width: 365px) {
   .masthead nav button {
-    width: 35px;
+    width: 32px;
+    padding-inline: 4px;
+  }
+  .masthead .brand img {
+    display: none;
   }
   .palette .divider {
     margin-inline: 1px;

@@ -1,0 +1,371 @@
+import { $, button, element, icon, showDialog, worlds } from "./controls.js";
+
+const production = ["machines", "beacons", "modules", "inserters"];
+const bindingKeys = ["buildings", "productivity_modules", "equipment"];
+const poleFields = { pole: "pole", quality: "power-quality", alignment: "alignment" };
+
+export function equipmentError(config, settings) {
+  for (const key of ["quality", ...bindingKeys, "levels"]) {
+    const field = config[key];
+    if (field != null && (typeof field !== "object" || Array.isArray(field)))
+      return key + " 应为 JSON 对象。";
+  }
+  for (const [key, grade] of Object.entries(config.quality || {})) {
+    if (!production.includes(key) || !settings.grades.includes(grade))
+      return "不支持的设备品质 " + key + " / " + grade + "。";
+  }
+  const power = { ...settings.power, ...config.power };
+  if (
+    Object.keys(power).some((k) => !Object.hasOwn(poleFields, k)) ||
+    !Object.hasOwn(settings.poles, power.pole) ||
+    !Object.hasOwn(settings.poles[power.pole], power.quality) ||
+    !["adaptive", "strict", "free"].includes(power.alignment)
+  )
+    return "不支持的供电设备、品质或对齐方式。";
+}
+
+export function equipmentSummary(config, settings, label) {
+  const power = { ...settings.power, ...config.power };
+  const grades = new Set(Object.values({ ...settings.quality, ...config.quality }));
+  const grade = grades.size === 1 ? label([...grades][0]) + "设备" : "分项品质";
+  return grade + " · " + label(power.quality) + label(power.pole);
+}
+
+function assign(config, field, key, value) {
+  if (value !== undefined) {
+    (config[field] ??= {})[key] = value;
+  } else if (config[field]) {
+    delete config[field][key];
+    if (!Object.keys(config[field]).length) delete config[field];
+  }
+}
+
+function bound(config, name) {
+  return bindingKeys.some((k) => Object.hasOwn(config[k] || {}, name));
+}
+
+export function readDomain(config, { recipe, machines, chosen }) {
+  const pinned = config.buildings?.[recipe];
+  const count = config.productivity_modules?.[recipe];
+  const domain = config.equipment?.[recipe];
+  const selected = {};
+  for (const { machine, max_prod } of machines) {
+    if (pinned && machine !== pinned) continue;
+    if (
+      domain &&
+      !(Array.isArray(domain) ? domain.includes(machine) : Object.hasOwn(domain, machine))
+    )
+      continue;
+    if (!pinned && !domain && chosen && machine !== chosen.machine) continue;
+    const choices = domain?.[machine];
+    const all = Array.from({ length: max_prod + 1 }, (_, i) => i);
+    const values = Array.isArray(choices) ? choices : domain ? all : [chosen?.prod ?? max_prod];
+    const counts = count == null ? values : [count];
+    const allowed = counts.filter((n) => all.includes(n));
+    if (allowed.length) selected[machine] = [...new Set(allowed)].sort((a, b) => a - b);
+  }
+  return selected;
+}
+
+export function writeDomain(config, recipe, selected) {
+  for (const key of bindingKeys) assign(config, key, recipe, undefined);
+  if (selected) assign(config, "equipment", recipe, structuredClone(selected));
+}
+
+function checkbox(label, caption, checked) {
+  const wrap = element("label");
+  const input = element("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.setAttribute("aria-label", label);
+  wrap.append(input, element("span", "", caption));
+  return { input, wrap };
+}
+
+function recipeControl(config, row, label, changed) {
+  const { recipe, machines, chosen } = row;
+  const box = element("details", "recipe-setting");
+  box.dataset.recipe = recipe;
+  const title = element("summary");
+  const machine = machines.find((m) => m.machine === chosen?.machine);
+  const result = machine
+    ? label(machine.machine) + " · 产能 " + chosen.prod + " / 速度 " + (machine.slots - chosen.prod)
+    : "当前计划未使用";
+  const status = element("small");
+  const updateStatus = () => {
+    const custom = bound(config, recipe);
+    status.textContent = custom ? "已限定" : "自动";
+    status.classList.toggle("restricted", custom);
+  };
+  updateStatus();
+  const name = element("span", "recipe-name", label(recipe));
+  name.title = recipe;
+  title.append(name, element("span", "recipe-choice", result), status, icon("angle"));
+  const options = element("div", "recipe-domains");
+  const selected = readDomain(config, row);
+  const header = element("div", "machine-line");
+  const reset = button("恢复" + label(recipe) + "的自动选择", null, "自动选择");
+  header.append(element("small", "", "允许的设备"), element("small", "", "产能插件数量"), reset);
+  reset.onclick = () => {
+    writeDomain(config, recipe);
+    box.classList.remove("invalid-domain");
+    updateStatus();
+    changed();
+  };
+  options.append(header);
+  for (const { machine, slots, max_prod } of machines) {
+    const text = label(recipe) + "，" + label(machine);
+    const line = element("div", "machine-line");
+    const pick = checkbox(text, label(machine), Boolean(selected[machine]));
+    const chips = element("div", "module-chips");
+    const counts = Array.from({ length: max_prod + 1 }, (_, i) => i);
+    const draw = () => {
+      const current = selected[machine] || [];
+      pick.input.checked = current.length > 0;
+      for (const control of chips.querySelectorAll("input"))
+        control.checked = current.includes(Number(control.value));
+      const valid = Object.keys(selected).length > 0;
+      box.classList.toggle("invalid-domain", !valid);
+      if (valid) writeDomain(config, recipe, selected);
+      updateStatus();
+      changed();
+    };
+    pick.input.onchange = () => {
+      if (pick.input.checked) selected[machine] = [max_prod];
+      else delete selected[machine];
+      draw();
+    };
+    for (const n of counts) {
+      const desc = text + "，" + n + " 个产能插件，" + (slots - n) + " 个速度插件";
+      const option = checkbox(desc, String(n), selected[machine]?.includes(n) || false);
+      option.input.value = String(n);
+      option.wrap.title = desc;
+      option.input.onchange = () => {
+        const values = new Set(selected[machine] || []);
+        if (option.input.checked) values.add(n);
+        else values.delete(n);
+        if (values.size) selected[machine] = [...values].sort((a, b) => a - b);
+        else delete selected[machine];
+        draw();
+      };
+      chips.append(option.wrap);
+    }
+    const all = button("比较" + text + "的全部产能插件数量", null, "全选");
+    all.onclick = () => {
+      selected[machine] = counts;
+      draw();
+    };
+    if (!max_prod) {
+      chips.append(element("small", "", slots ? "仅速度插件" : "无插件槽"));
+      all.hidden = true;
+    }
+    line.append(pick.wrap, chips, all);
+    options.append(line);
+  }
+  box.append(title, options);
+  return box;
+}
+
+export function configureEquipment({ settings, engine, label, read, layout, apply }) {
+  const dialog = $("equipment");
+  const list = $("machine-options");
+  const notice = $("machine-notice");
+  const status = $("equipment-status");
+  const save = $("apply-equipment");
+  const filter = $("filter-recipes");
+  let draft, initial, calculation, timer;
+  const fields = [...production.map((k) => $("grade-" + k)), $("power-quality")];
+  for (const field of fields) {
+    for (const grade of settings.grades) field.add(new Option(label(grade), grade));
+  }
+  $("fixed-equipment").textContent =
+    "插件塔装 " + settings.beacon_slots + " 个速度插件。传送带、管道、箱子和电路元件使用普通品质。";
+  function gridStats() {
+    const power = { ...settings.power, ...draft.power };
+    const pole = settings.poles[power.pole][power.quality];
+    const width = pole.supply * 2;
+    $("grid-stats").textContent =
+      "供电范围 " + width + " × " + width + " 格，最大接线距离 " + pole.reach + " 格。";
+  }
+  function filterRows() {
+    const key = filter.value.trim().toLowerCase();
+    let shown = 0;
+    for (const row of list.children) {
+      row.hidden =
+        !row.dataset.recipe.includes(key) && !row.textContent.toLowerCase().includes(key);
+      if (!row.hidden) shown++;
+    }
+    $("filter-empty").hidden = !list.children.length || shown > 0;
+  }
+  const empty = element("p", "", "没有匹配的配方或设备。");
+  empty.id = "filter-empty";
+  empty.hidden = true;
+  list.after(empty);
+  filter.oninput = filterRows;
+
+  function message(value, error = false) {
+    notice.textContent = value;
+    notice.classList.toggle("problem", error);
+    notice.hidden = !value;
+  }
+  function cancel() {
+    clearTimeout(timer);
+    calculation?.abort();
+    calculation = null;
+  }
+  async function compute() {
+    const controller = new AbortController();
+    calculation = controller;
+    const config = structuredClone(draft);
+    try {
+      const plan = await engine.equipment(config, controller.signal);
+      if (calculation !== controller || !dialog.open) return;
+      const actual = JSON.stringify(config) === initial && layout();
+      const choices = new Map((actual || []).map((op) => [op.recipe, op]));
+      const open = new Set(
+        Array.from(list.querySelectorAll("details[open]"), (el) => el.dataset.recipe),
+      );
+      const previous = document.activeElement;
+      const focus = previous.closest?.(".recipe-setting") && previous.getAttribute("aria-label");
+      list.replaceChildren();
+      for (const row of plan.options) {
+        if (actual) row.chosen = choices.get(row.recipe);
+        const box = recipeControl(draft, row, label, refresh);
+        if (open.has(row.recipe)) box.open = true;
+        list.append(box);
+      }
+      filterRows();
+      if (focus) {
+        const target = [...list.querySelectorAll("[aria-label]")].find(
+          (el) => el.getAttribute("aria-label") === focus,
+        );
+        target?.focus({ preventScroll: true });
+      }
+      message(plan.layout_limitations.join(" · "), true);
+      status.textContent =
+        (actual ? "图中配置" : "规划预估") +
+        " · " +
+        worlds[plan.surface] +
+        " · " +
+        plan.options.filter((r) => r.chosen).length +
+        " 道工序";
+      save.disabled = false;
+    } catch (error) {
+      if (controller.signal.aborted || calculation !== controller) return;
+      status.textContent = "工艺规划失败";
+      message(error.message, true);
+      // A production target may be incomplete. Allow other settings to be saved.
+      save.disabled = false;
+      if (!list.children.length && bindingKeys.some((k) => draft[k])) {
+        const clear = button("清除配方设备限制", null, "清除配方设备限制");
+        clear.onclick = () => {
+          for (const key of bindingKeys) delete draft[key];
+          refresh();
+        };
+        notice.append(clear);
+      }
+    }
+  }
+  function refresh(delay = 180) {
+    cancel();
+    save.disabled = true;
+    const badLevel = $("research-levels").querySelector("input:invalid");
+    const missing = list.querySelector(".invalid-domain");
+    if (badLevel || missing) {
+      status.textContent = "配置未完成";
+      message(
+        badLevel
+          ? "科技等级必须为范围内的整数。"
+          : label(missing.dataset.recipe) + " 至少需要一种设备和一种插件配置。",
+        true,
+      );
+      return;
+    }
+    message("");
+    status.textContent = "正在计算工艺…";
+    timer = setTimeout(compute, delay);
+  }
+  for (const key of production) {
+    const field = $("grade-" + key);
+    field.onchange = () => {
+      assign(
+        draft,
+        "quality",
+        key,
+        field.value === settings.quality[key] ? undefined : field.value,
+      );
+      refresh();
+    };
+  }
+  for (const [key, id] of Object.entries(poleFields)) {
+    $(id).onchange = () => {
+      const value = $(id).value;
+      assign(draft, "power", key, value === settings.power[key] ? undefined : value);
+      gridStats();
+    };
+  }
+  const techName = (name) => (name === "asteroid" ? "星岩处理" : label(name));
+  function hint() {
+    const text = Object.entries({ ...settings.levels, ...draft.levels })
+      .filter(([, value]) => value > 0)
+      .map(([key, value]) => techName(key) + " " + value)
+      .join(" · ");
+    $("research-hint").textContent = text || "均为 0 级";
+  }
+  function fill() {
+    const levels = $("research-levels");
+    levels.replaceChildren();
+    for (const [key, maximum] of Object.entries(settings.research)) {
+      const row = element("label", "", techName(key));
+      const value = element("input");
+      value.type = "number";
+      value.min = "0";
+      value.max = String(maximum);
+      value.required = true;
+      value.value = draft.levels?.[key] ?? settings.levels[key] ?? 0;
+      value.oninput = () => {
+        if (value.validity.valid)
+          assign(
+            draft,
+            "levels",
+            key,
+            value.valueAsNumber === (settings.levels[key] ?? 0) ? undefined : value.valueAsNumber,
+          );
+        hint();
+        refresh(360);
+      };
+      row.append(value);
+      levels.append(row);
+    }
+    hint();
+    for (const key of production)
+      $("grade-" + key).value = draft.quality?.[key] ?? settings.quality[key];
+    for (const [key, id] of Object.entries(poleFields))
+      $(id).value = draft.power?.[key] ?? settings.power[key];
+    gridStats();
+    list.replaceChildren();
+    filter.value = "";
+    empty.hidden = true;
+    refresh(0);
+  }
+  $("open-equipment").onclick = () => {
+    draft = structuredClone(read());
+    initial = JSON.stringify(draft);
+    fill();
+    showDialog("equipment");
+    $("equipment-body").scrollTop = 0;
+  };
+  $("reset-equipment").onclick = () => {
+    for (const key of [...bindingKeys, "quality", "power", "levels"]) delete draft[key];
+    fill();
+  };
+  save.onclick = () => {
+    try {
+      apply(draft);
+      dialog.close();
+    } catch (error) {
+      message(error.message, true);
+    }
+  };
+  dialog.addEventListener("close", cancel);
+}

@@ -11,6 +11,18 @@ export const worlds = {
 
 export const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 });
 
+export function searchStatus({ step, limit, trial, label, reason }, phase) {
+  const running = phase === "搜索中";
+  const count = number.format(running ? Math.min(step + 1, limit ?? Infinity) : step);
+  const total = limit == null ? "" : " / " + number.format(limit);
+  return {
+    title:
+      label || (running ? "正在搜索第 " + count + total + " 轮" : phase + " · " + count + " 轮"),
+    winner: trial == null ? "" : "最佳 · 第 " + number.format(trial + 1) + " 轮",
+    note: trial == null && reason && running ? "暂未找到布局 · " + reason : "",
+  };
+}
+
 export function element(tag, className, content) {
   const node = document.createElement(tag);
   if (className) node.className = className;

@@ -1,5 +1,13 @@
 import { pigment, shortName } from "./materials.js";
-import { buildTracks, drawTracks, drawJunction, drawSockets, drawWires } from "./tracks.js";
+import {
+  buildTracks,
+  drawTracks,
+  drawJunction,
+  drawSockets,
+  drawWires,
+  tunnelPath,
+  drawTunnel,
+} from "./tracks.js";
 
 const directions = [
   [0, -1],
@@ -8,6 +16,7 @@ const directions = [
   [-1, 0],
 ];
 const fullPlan = { grid: false, links: false, wires: false, layer: "all", trace: "" };
+const modeKey = "fbg.preview.mode";
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const families = {
   assembly: ["生产机器", "#7ccbb4"],
@@ -68,6 +77,30 @@ const palette = {
   other: ["#c0cfdf", "#7d92a9"],
 };
 
+const qualityColors = {
+  normal: "#67778a",
+  uncommon: "#208345",
+  rare: "#2066ca",
+  epic: "#8d36c0",
+  legendary: "#be7000",
+};
+
+export function upgradeInfo(mark, label) {
+  const quality = mark[9] || "normal";
+  const modules = mark[11] || [];
+  return {
+    quality,
+    grade: label(quality),
+    modules: modules.map(([name, quality, count]) => ({
+      name: label(name),
+      compact: label(name).replace(/插件\s*/u, ""),
+      quality,
+      grade: label(quality),
+      count,
+    })),
+  };
+}
+
 function plateGroup(kind, name) {
   if (name === "foundry" || name.endsWith("furnace")) return "smelting";
   if (name === "chemical-plant" || name === "oil-refinery") return "refining";
@@ -102,14 +135,13 @@ function scene(result, label) {
         ? ports.find((p) => Math.abs(p.x - x) < 0.51 && Math.abs(p.y - y) < 0.51)
         : null;
     const process = processes.get(recipe);
-    const consumes = Object.keys(process?.inputs || {});
+    const imported = result.recipe_materials?.[recipe];
+    const consumes = process ? Object.keys(process.inputs) : imported?.inputs || [];
     const fallback = port
       ? [port.item]
       : process
         ? Object.keys(process.outputs)
-        : recipe
-          ? [recipe.replace(/^casting-/, "")]
-          : [];
+        : imported?.outputs || [];
     const flow = (items?.length ? items : fallback).filter(Boolean);
     const primary = flow[0];
     const unit = {
@@ -126,6 +158,7 @@ function scene(result, label) {
       edge,
       title: label(primary || recipe || name),
       code: shortName(primary || recipe || name, label(primary || recipe || name)),
+      upgrades: upgradeInfo(mark, label),
     };
     for (const key of new Set([...flow, ...consumes])) {
       if (!materials.has(key)) materials.set(key, { label: label(key), units: [] });
@@ -180,7 +213,7 @@ function scene(result, label) {
     units,
     ports,
     groups,
-    links,
+    links: links.map((link) => tunnelPath(link, get)).filter(Boolean),
     wires,
     get,
     materials,
@@ -252,6 +285,47 @@ function lettering(g, label, x, y, px, z, available, ink) {
   g.restore();
 }
 
+function qualityDot(g, quality, x, y, z) {
+  g.beginPath();
+  g.arc(x, y, 3.5 / z, 0, 2 * Math.PI);
+  g.fillStyle = qualityColors[quality] || qualityColors.normal;
+  g.fill();
+  g.lineWidth = 0.8 / z;
+  g.strokeStyle = "#fffc";
+  g.stroke();
+}
+
+function equipmentLabels(g, e, z, ink) {
+  const [x, y, w, h] = e.mark;
+  const { quality, grade, modules } = e.upgrades;
+  const width = w * z - 10;
+  const rows = modules.length + 1;
+  if (h * z < rows * 16 + 32) return false;
+  const top = y - (rows * 8 + 2) / z;
+  const marked = (quality, captions, cy) => {
+    g.font = '600 11px "Segoe UI","Microsoft YaHei",sans-serif';
+    const line = captions.find((value) => g.measureText(value).width <= width - 12);
+    if (!line) return;
+    const left = x - (g.measureText(line).width + 4) / (2 * z);
+    qualityDot(g, quality, left, cy, z);
+    lettering(g, line, x + 6 / z, cy, 11, z, width - 12, ink);
+  };
+  const name = e.family === "machine" ? grade + " · " + e.name : grade;
+  marked(quality, [name, grade], top);
+  const title =
+    e.family === "machine" ? compactLabel(e.primary, e.title, Math.floor(width / 16)) : e.name;
+  lettering(g, title, x, top + 19 / z, 16, z, width, ink);
+  modules.forEach((m, i) => {
+    const count = " ×" + m.count;
+    marked(
+      m.quality,
+      [m.grade + " · " + m.name + count, m.name + count, m.compact + count],
+      top + (38 + 16 * i) / z,
+    );
+  });
+  return true;
+}
+
 function device(g, e, z, selected, overview) {
   const [x, y, w, h, d, name] = e.mark;
   if (overview) {
@@ -263,7 +337,7 @@ function device(g, e, z, selected, overview) {
       return;
     const pad = Math.min(0.065, 0.25 / z);
     const box = [x - w / 2 + pad, y - h / 2 + pad, w - 2 * pad, h - 2 * pad];
-    g.fillStyle = e.fill;
+    g.fillStyle = selected ? "#a8c3ff" : e.fill;
     g.fillRect(...box);
     g.strokeStyle = e.edge;
     g.lineWidth = Math.min(0.15, Math.max(0.045, 0.65 / z));
@@ -279,14 +353,6 @@ function device(g, e, z, selected, overview) {
     if (z >= 6) arrow(g, x, y, 0.24, 0, "#fff", 0.13);
     return;
   }
-  if (e.family === "arm") {
-    const [dx, dy] = directions[d / 4];
-    const ink = selected ? "#204ab0" : "#b77b17";
-    const width = clamp(1.4 / z, 0.072, 0.21);
-    line(g, x + 0.36 * dx, y + 0.36 * dy, x - 0.27 * dx, y - 0.27 * dy, ink, width);
-    arrow(g, x - 0.14 * dx, y - 0.14 * dy, -dx * 0.26, -dy * 0.26, ink, width);
-    return;
-  }
   const machine = e.family === "machine";
   const px = Math.min(w, h) * z;
   const stroke = clamp((machine ? 1.16 : 0.95) / z, 0.023, 0.21);
@@ -296,8 +362,18 @@ function device(g, e, z, selected, overview) {
   g.strokeStyle = selected ? "#254fc2" : e.edge;
   g.lineWidth = stroke;
   g.strokeRect(...box);
+  if (e.family === "arm") {
+    const [dx, dy] = directions[d / 4];
+    const ink = selected ? "#204ab0" : "#6e300f";
+    const width = clamp(1.45 / z, 0.063, 0.14);
+    line(g, x + 0.28 * dx, y + 0.28 * dy, x - 0.24 * dx, y - 0.24 * dy, ink, width);
+    arrow(g, x - 0.14 * dx, y - 0.14 * dy, -dx * 0.23, -dy * 0.23, ink, width);
+    if (px >= 44) qualityDot(g, e.upgrades.quality, x - 0.31, y - 0.31, z);
+    return;
+  }
   if (machine && e.cluster && px < 43) return;
   const ink = selected ? "#11368c" : machine ? "#15243a" : "#40536c";
+  if ((machine || e.family === "beacon") && px >= 82 && equipmentLabels(g, e, z, ink)) return;
   const code = machine ? e.code : classTags[e.family];
   const full = machine ? e.title : e.name;
   if (machine || px >= 34) {
@@ -442,6 +518,10 @@ function annotate(g, frame, plan, options) {
   return boxes;
 }
 
+export function useThumbnail(mode, pixelsPerTile, tracing = false) {
+  return mode === "thumbnail" || (mode === "auto" && !tracing && pixelsPerTile < 4.8);
+}
+
 function viewBox(width, height, plan, zoom = 1, pan = [0, 0], exporting = false) {
   const margin = width < 620 || !plan.ports.length ? 30 : clamp(width * 0.109, 108, 135);
   const padding = exporting ? 16 : width < 620 ? 14 : 26;
@@ -455,7 +535,6 @@ function viewBox(width, height, plan, zoom = 1, pan = [0, 0], exporting = false)
     width,
     height,
     z,
-    overview: zoom <= 1.001 || z < 12,
     margin,
     exporting,
     x: (width - plan.width * z) / 2 + pan[0],
@@ -463,33 +542,9 @@ function viewBox(width, height, plan, zoom = 1, pan = [0, 0], exporting = false)
   };
 }
 
-function drawLinks(g, plan, z, options, active) {
-  if (!options.links) return;
-  const traced = Boolean(options.trace);
-  for (const [a, b, c, d, fluid] of plan.links) {
-    if (!["all", fluid ? "pipes" : "belts"].includes(options.layer)) continue;
-    const start = plan.get(a, b),
-      end = plan.get(c, d);
-    if (traced && !(start && end && active(start) && active(end))) continue;
-    const color = traced ? "#3062e6" : fluid ? "#69a3d6" : "#78879fbf";
-    const u = 0.42 * Math.sign(c - a),
-      v = 0.42 * Math.sign(d - b);
-    const segment = [a + u, b + v, c - u, d - v];
-    if (traced) line(g, ...segment, "#f8f9fbe8", Math.max(0.42, 3.5 / z));
-    const distance = Math.hypot(c - a, d - b) - 0.84;
-    const stride = Math.max(7 / z, traced ? 1.15 : 0.7);
-    const gaps = Math.max(1, Math.round(distance / stride - 0.6));
-    const period = distance / (gaps + 0.6);
-    g.setLineDash([0.6 * period, 0.4 * period]);
-    line(g, ...segment, color, traced ? Math.max(0.15, 1.6 / z) : Math.max(0.069, 0.9 / z));
-    g.setLineDash([]);
-  }
-}
-
-function paint(g, frame, plan, options, hot) {
+function paint(g, frame, plan, options, hot, overview) {
   const { z, x, y, width, height } = frame;
   const trace = options.trace;
-  const overview = frame.overview && !trace;
   const active = trace
     ? (e) => e.flow.includes(trace) || e.consumes.includes(trace)
     : layer[options.layer];
@@ -501,7 +556,6 @@ function paint(g, frame, plan, options, hot) {
   g.translate(x, y);
   g.scale(z, z);
   g.lineJoin = "round";
-  if (!trace) drawLinks(g, plan, z, options, active);
   drawTracks(g, plan, z, options, active, overview);
   for (const e of plan.units) {
     const [a, b, w, h] = e.mark;
@@ -517,11 +571,17 @@ function paint(g, frame, plan, options, hot) {
     device(g, e, z, trace && on, overview);
   }
   g.globalAlpha = 1;
+  if (options.links) {
+    for (const link of plan.links) {
+      if (options.layer !== "all" && options.layer !== (link.fluid ? "pipes" : "belts")) continue;
+      if (trace && !(active(link.start) && active(link.end))) continue;
+      drawTunnel(g, link, z, Boolean(trace), overview);
+    }
+  }
   if (!overview) {
     groupedLabels(g, plan, z, options, active);
     drawSockets(g, plan, z, options, active);
   }
-  if (trace) drawLinks(g, plan, z, options, active);
   if (options.wires) drawWires(g, plan.wires, z);
   if (hot) {
     const [a, b, w, h] = hot.mark;
@@ -535,22 +595,35 @@ function paint(g, frame, plan, options, hot) {
 }
 
 function description(e, label) {
-  const [x, y, w, h, , name, , , , quality] = e.mark;
+  const [x, y, w, h, , name] = e.mark;
   const title = document.createElement("strong");
   title.textContent = e.recipe || e.name;
   const info = document.createElement("small");
+  const grade = ({ quality, grade }) => {
+    const tag = document.createElement("span");
+    tag.className = "grade";
+    tag.style.setProperty("--grade", qualityColors[quality] || qualityColors.normal);
+    tag.textContent = grade;
+    return tag;
+  };
   const items = [];
   if (e.recipe) items.push(e.name);
   if (e.port) items.push(e.port.role === "input" ? "输入" : "输出");
   if (!e.recipe && e.flow.length) items.push(e.flow.map(label).join("、"));
-  if (quality && quality !== "normal") items.push(label(quality));
   items.push(w + " × " + h + " 格", "(" + x + ", " + y + ")");
-  info.textContent = items.join(" · ");
+  info.append(grade(e.upgrades), " · " + items.join(" · "));
   title.title = name;
-  if (!e.flow.length) return [title, info];
+  const lines = [title, info];
+  for (const module of e.upgrades.modules) {
+    const row = document.createElement("small");
+    row.append(grade(module), " · " + module.name + " ×" + module.count);
+    lines.push(row);
+  }
+  if (!e.flow.length) return lines;
   const tip = document.createElement("small");
+  tip.className = "trace-hint";
   tip.textContent = e.flow.length > 1 ? "点击依次追踪带上的物料" : "点击追踪" + label(e.primary);
-  return [title, info, tip];
+  return [...lines, tip];
 }
 
 export function makePreview(root, label) {
@@ -558,6 +631,23 @@ export function makePreview(root, label) {
   const tooltip = root.querySelector("#tooltip");
   const legend = root.querySelector("#legend");
   const scaleLabel = root.querySelector("#scale");
+  const mode = root.querySelector("#view-mode");
+  const modeLabel = root.querySelector("#view-label");
+  try {
+    mode.value = localStorage.getItem(modeKey) || "auto";
+    if (!mode.value) mode.value = "auto";
+  } catch {
+    mode.value = "auto";
+  }
+  mode.onchange = () => {
+    cancelHint();
+    paintNext();
+    try {
+      localStorage.setItem(modeKey, mode.value);
+    } catch {
+      // Offline documents and restricted browsing contexts may deny storage.
+    }
+  };
   const context = canvas.getContext("2d");
   const options = { ...fullPlan };
   let linksBeforeTrace = false;
@@ -586,7 +676,14 @@ export function makePreview(root, label) {
       }
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       frame = viewBox(width, height, plan, zoom, pan);
-      paint(context, frame, plan, options, hot);
+      const overview = useThumbnail(mode.value, frame.z, options.trace);
+      paint(context, frame, plan, options, hot, overview);
+      modeLabel.textContent =
+        mode.value === "auto"
+          ? overview
+            ? "自动 · 缩略"
+            : "自动 · 完整"
+          : mode.selectedOptions[0].label;
       scaleLabel.textContent = Math.round(zoom * 100) + "%";
     });
   }
@@ -719,7 +816,7 @@ export function makePreview(root, label) {
   });
   canvas.addEventListener("dblclick", (event) => {
     if (!frame) return;
-    if (frame.overview) resize(Math.max(2, 15 / frame.z), local(event));
+    if (zoom <= 1 || useThumbnail("auto", frame.z)) resize(Math.max(2, 15 / frame.z), local(event));
     else fit();
   });
   canvas.addEventListener("keydown", (event) => {
@@ -860,8 +957,9 @@ export function makePreview(root, label) {
 
   return {
     trace,
-    set(result) {
+    set(result, refresh = false) {
       plan = result && scene(result, label);
+      hot = null;
       track.replaceChildren(new Option("全部物料", ""));
       if (plan) for (const [key, item] of plan.materials) track.add(new Option(item.label, key));
       frame = null;
@@ -880,16 +978,21 @@ export function makePreview(root, label) {
             plan.width +
             " × " +
             plan.height +
-            " 格。全图按设备类型着色，放大可查看物料和方向。方向键平移，加减号缩放，0 复位。",
+            " 格。完整图可查看物料和方向。方向键平移，加减号缩放，0 复位。",
         );
       }
       for (const option of layers.options) {
         option.hidden = option.value !== "all" && (!plan || !plan.units.some(layer[option.value]));
       }
-      layers.value = "all";
       root.querySelector("#links").disabled = !plan?.links.length;
       root.querySelector("#wires").disabled = !plan?.wires.length;
-      trace("");
+      if (!refresh || layers.selectedOptions[0]?.hidden) layers.value = "all";
+      if (refresh && plan && !options.trace) {
+        clipPan();
+        selectLayer();
+      } else if (!refresh || !trace(options.trace)) {
+        trace("");
+      }
     },
     image() {
       if (!plan) return Promise.reject(new Error("没有可保存的蓝图"));
@@ -898,8 +1001,9 @@ export function makePreview(root, label) {
       const scale = clamp(38 * side, 1568, 4064) / side;
       output.width = Math.round(plan.width * scale) + 32;
       output.height = Math.round(plan.height * scale) + 32;
-      const frame = viewBox(output.width, output.height, plan, 1, [0, 0], true);
-      paint(output.getContext("2d"), frame, plan, fullPlan, null);
+      const page = viewBox(output.width, output.height, plan, 1, [0, 0], true);
+      const overview = useThumbnail(mode.value, frame?.z ?? page.z, options.trace);
+      paint(output.getContext("2d"), page, plan, fullPlan, null, overview);
       return new Promise((resolve, reject) =>
         output.toBlob((b) => (b ? resolve(b) : reject(new Error("图片编码失败")))),
       );

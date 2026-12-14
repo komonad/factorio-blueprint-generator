@@ -6,6 +6,60 @@ const vectors = [
 ];
 const direction = (mark) => mark[4] / 4;
 
+export function tunnelPath([a, b, c, d, fluid], get) {
+  const start = get(a, b);
+  const end = get(c, d);
+  if (!start || !end || start.mark[5] !== end.mark[5]) return null;
+  const dir = direction(end.mark);
+  if (!vectors[dir]) return null;
+  const [u, v] = vectors[dir];
+  if (Math.sign(c - a) !== u || Math.sign(d - b) !== v) return null;
+  if (fluid) {
+    if (start.mark[5] !== "pipe-to-ground" || direction(start.mark) !== (dir + 2) % 4) return null;
+  } else if (
+    !start.mark[5].endsWith("underground-belt") ||
+    direction(start.mark) !== dir ||
+    start.mark[8] !== "input" ||
+    end.mark[8] !== "output"
+  )
+    return null;
+  return {
+    start,
+    end,
+    fluid,
+    x: a + u * 0.42,
+    y: b + v * 0.42,
+    angle: ((dir - 1) * Math.PI) / 2,
+    length: Math.hypot(c - a, d - b) - 0.84,
+  };
+}
+
+export function drawTunnel(g, path, z, traced, overview) {
+  const { x, y, angle, length, fluid } = path;
+  const period = length / Math.max(1, Math.round(length / Math.max(6 / z, 0.76)));
+  const pen = Math.min(0.16, Math.max(0.023, (traced ? 1.45 : 0.92) / z));
+  g.save();
+  g.translate(x, y);
+  g.rotate(angle);
+  g.setLineDash([period * 0.61, period * 0.39]);
+  if (fluid) {
+    g.strokeStyle = traced ? "#145cd4" : "#248abac4";
+    g.lineWidth = Math.min(0.34, Math.max(0.06, pen * 1.7));
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(length, 0);
+    g.stroke();
+  } else {
+    const width = overview ? 0.74 : 0.78;
+    g.fillStyle = traced ? "#2362df30" : "#4278bb19";
+    g.strokeStyle = traced ? "#215fdd" : overview ? "#3c689561" : "#365c8ba8";
+    g.lineWidth = pen;
+    g.fillRect(0, -width / 2, length, width);
+    g.strokeRect(0, (pen - width) / 2, length, width - pen);
+  }
+  g.restore();
+}
+
 function beltPath(plan, e, x, y, p, arrows) {
   const d = direction(e.mark),
     [dx, dy] = vectors[d],
@@ -179,7 +233,8 @@ const overviewTones = {
 };
 
 export function drawTracks(g, plan, z, options, active, overview = false) {
-  const scale = overview || z < 4.8 ? 0 : z < 10 ? 0.205 : 0.16;
+  // A small chevron spans 0.41 tiles. Suppress subpixel marks even in detail mode.
+  const scale = overview || z < 2.5 ? 0 : z < 10 ? 0.205 : 0.16;
   const paths = groupStrokes(
     plan,
     options.layer + "@" + options.trace + "@" + (overview ? "overview" : scale),
@@ -195,7 +250,8 @@ export function drawTracks(g, plan, z, options, active, overview = false) {
     g.globalAlpha = id[0] === "+" ? 1 : 0.14;
     g.lineCap = belt ? "butt" : "round";
     if (overview) {
-      stroke(g, body, overviewTones[type], belt ? 0.74 : type === "heat" ? 0.36 : 0.76);
+      const fill = highlight ? tones.trace[0] : overviewTones[type];
+      stroke(g, body, fill, belt ? 0.74 : type === "heat" ? 0.36 : 0.76);
       continue;
     }
     const [fill, ink] = tones[highlight ? "trace" : type];
@@ -250,12 +306,13 @@ export function drawJunction(g, e, selected, z) {
   g.rotate(((direction(e.mark) - 1) * Math.PI) / 2);
   g.fillStyle = ink;
   if (name.endsWith("splitter")) {
-    g.fillRect(-0.43, -0.11, 0.86, 0.22);
-    g.fillRect(-0.12, -0.18, 0.24, 0.36);
-    if (z >= 8) {
-      g.fillRect(-0.43, -0.94, 0.86, 0.08);
-      g.fillRect(-0.43, 0.86, 0.86, 0.08);
-    }
+    // In local coordinates the two belt arrows are centered at y = ±0.5.
+    const pen = Math.max(0.022, Math.min(0.12, 1.2 / z));
+    g.strokeStyle = selected ? ink : e.edge;
+    g.lineWidth = pen;
+    g.strokeRect(-0.49 + pen / 2, -0.99 + pen / 2, 0.98 - pen, 1.98 - pen);
+    g.fillRect(-0.46, -0.065, 0.92, 0.13);
+    if (z >= 8) g.fillRect(-0.12, -0.14, 0.24, 0.28);
   } else if (name === "pipe-to-ground" || end) {
     const fluid = name === "pipe-to-ground";
     if (end === "input") g.rotate(Math.PI);
