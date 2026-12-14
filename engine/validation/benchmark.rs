@@ -73,7 +73,7 @@ impl Experiment {
 
 // Fisher–Yates with SplitMix64 makes schedules independent of hash ordering
 // and the standard library's choice of random generator.
-pub(super) fn permute(order: &mut [usize], seed: &mut u64) {
+pub(crate) fn permute(order: &mut [usize], seed: &mut u64) {
     for i in (1..order.len()).rev() {
         *seed = seed.wrapping_add(0x9e3779b97f4a7c15);
         let mut z = *seed;
@@ -92,7 +92,12 @@ fn targets(spec: &Spec) -> Result<Vec<(String, f64)>> {
     Ok(items)
 }
 
-fn summarize(group: &[&Value], empty: &[f64], copies: usize, profile: bool) -> Result<Value> {
+pub(crate) fn summarize(
+    group: &[&Value],
+    empty: &[f64],
+    copies: usize,
+    profile: bool,
+) -> Result<Value> {
     let column = |key: &str, stat: &str| {
         group
             .iter()

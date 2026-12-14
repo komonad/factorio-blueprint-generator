@@ -79,7 +79,7 @@ pub(crate) fn is_output(e: &Entity) -> bool {
         || (e.name == FLUID && e.attrs["infinity_settings"]["mode"] == "at-most")
 }
 
-fn annotate(b: &mut Board) {
+pub(crate) fn annotate(b: &mut Board) {
     for e in &mut b.entities {
         if !e.external() {
             continue;

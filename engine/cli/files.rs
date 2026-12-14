@@ -1,6 +1,7 @@
 //! Layout directories include the exchange string and the metadata needed to
 //! locate each output meter. A single JSON stream carries the same data inline.
 use super::{json, Args, Result, Value};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, IsTerminal, Read, Write},
@@ -61,12 +62,88 @@ pub fn source(path: Option<&Path>, folder: &str, defaults: bool) -> Result<Value
     }
 }
 
+// A blueprint alone has no sink rates. Historical single-factory archives
+// bind them to the exchange string through a measured case digest.
+pub(super) fn archived_layout(path: &Path) -> Result<Value> {
+    let text = read(&path.join("blueprint.txt"))?;
+    let report = file(&path.join("validation.json"))?;
+    let mut layout = contract(text.trim_start_matches('\u{feff}').trim(), &report)?;
+    let plan = path.join("plan.json");
+    if plan.is_file() {
+        let plan = file(&plan)?;
+        if plan["operations"]["inputs"].is_object()
+            && report["cases"]
+                .as_array()
+                .is_some_and(|v| v.len() == 1 && v[0]["heating"].is_null())
+        {
+            layout["inputs_s"] = plan["operations"]["inputs"].clone();
+        }
+    }
+    Ok(layout)
+}
+
+pub(super) fn contract(text: &str, report: &Value) -> Result<Value> {
+    let checksum = format!("{:x}", Sha256::digest(text.as_bytes()));
+    let mut matches = report["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["blueprint_sha256"] == checksum);
+    let case = matches
+        .next()
+        .ok_or("历史验收记录没有匹配当前交换串的样本")?;
+    if matches.next().is_some() {
+        return Err("历史记录中有多组同图样本，无法确定测量目标".into());
+    }
+    let mut outputs = case["outputs"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or("历史记录缺少输出目标")?
+        .iter()
+        .collect::<Vec<_>>();
+    outputs.sort_by(|a, b| {
+        a["position"]["y"]
+            .as_f64()
+            .partial_cmp(&b["position"]["y"].as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut goals = std::collections::BTreeMap::new();
+    let mut sinks = Vec::new();
+    for o in outputs {
+        let item = o["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("历史记录出口名称无效")?;
+        let rate = o["target"]
+            .as_f64()
+            .filter(|v| *v > 0.)
+            .ok_or("历史记录出口速率无效")?;
+        *goals.entry(item).or_insert(0.) += rate;
+        sinks.push(json!({"name":item,"rate":rate}));
+    }
+    let mut layout = json!({"blueprint":text,"blueprint_sha256":checksum,"verified":false,"source":"archive",
+        "surface":case["surface"].as_str().unwrap_or("nauvis"),"levels":report["levels"],
+        "sinks":sinks,"outputs_s":goals});
+    for (key, field) in [
+        ("pipe_assignments", "pipes"),
+        ("buffer_assignments", "guards"),
+    ] {
+        if let Some(v) = case[key].as_array() {
+            layout[field] = json!(v);
+        }
+    }
+    Ok(layout)
+}
+
 pub fn layouts(paths: &[PathBuf]) -> Result<Vec<Value>> {
     let mut list = Vec::new();
     for path in paths {
         let entry = if path.is_dir() {
             if path.join("layouts.json").is_file() {
                 file(&path.join("layouts.json"))?
+            } else if !path.join("layout.json").is_file() && path.join("validation.json").is_file()
+            {
+                archived_layout(path)?
             } else {
                 file(&path.join("layout.json"))?
             }
@@ -94,12 +171,24 @@ pub fn merge(dest: &mut Value, input: &Value) -> Result<()> {
     Ok(())
 }
 
+pub fn runtime_merge(base: &mut Value, settings: &Value) -> Result<()> {
+    if let Some(o) = base.as_object_mut() {
+        if settings.get("strict").is_some() && settings.get("period").is_none() {
+            o.remove("period");
+        }
+        if settings.get("period").is_some() && settings.get("strict").is_none() {
+            o.remove("strict");
+        }
+    }
+    merge(base, settings)
+}
+
 pub fn options(args: &Args, mut base: Value) -> Result<Value> {
     if let Some(path) = &args.options {
         let settings = source(Some(path), "options.json", false)?;
-        merge(&mut base, &settings)?;
+        runtime_merge(&mut base, &settings)?;
     }
-    merge(&mut base, &args.runtime)?;
+    runtime_merge(&mut base, &args.runtime)?;
     args.check_options(&base)?;
     Ok(base)
 }
@@ -114,7 +203,7 @@ pub fn directory(args: &Args) -> Option<&Path> {
             })
     })
 }
-fn write(path: &Path, contents: &str) -> Result<()> {
+pub fn write(path: &Path, contents: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{} · {e}", parent.display()))?;
     }
@@ -138,7 +227,7 @@ pub fn plain(args: &Args, filename: &str, contents: &str) -> Result<()> {
     }
 }
 
-fn document(path: &Path, data: &Value) -> Result<()> {
+pub fn document(path: &Path, data: &Value) -> Result<()> {
     let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
     write(path, &json)
 }
@@ -155,6 +244,16 @@ fn layout_files(dir: &Path, data: &Value) -> Result<()> {
     let text = data["blueprint"].as_str().ok_or("布局中没有蓝图交换串")?;
     document(&dir.join("layout.json"), data)?;
     write(&dir.join("blueprint.txt"), text)
+}
+
+pub(super) fn replay(job: &Value, layout: &Value) -> Result<Option<Value>> {
+    let overrides = &layout["search"]["replay"];
+    if !overrides.is_object() {
+        return Ok(None);
+    }
+    let mut result = job.clone();
+    merge(&mut result, overrides)?;
+    Ok(Some(result))
 }
 
 fn network_files(dir: &Path, network: &Value) -> Result<()> {
@@ -205,7 +304,12 @@ pub fn generated(
         data["verified"] = json!(test["passed"] == true);
     }
     if let Some(root) = directory(args) {
-        document(&root.join("job.json"), job)?;
+        if job.is_object() {
+            document(&root.join("job.json"), job)?;
+            if let Some(source) = replay(job, &data)? {
+                document(&root.join("replay.json"), &source)?;
+            }
+        }
         if let Some(verification) = data
             .as_object_mut()
             .and_then(|obj| obj.remove("verification"))
@@ -262,6 +366,8 @@ pub fn measured(args: &Args, report: &Value, layouts: &[Value], options: &Value)
     let name = match args.op.as_str() {
         "benchmark" => "benchmark.json",
         "microbenchmark" => "microbenchmark.json",
+        "probe" => "probe.json",
+        "phase" => "phase.json",
         _ => "measurement.json",
     };
     result(args, name, report)

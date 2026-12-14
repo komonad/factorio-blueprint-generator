@@ -14,6 +14,9 @@ mod heat;
 mod import;
 mod inserters;
 mod linear;
+pub mod normalize;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ranking;
 mod pack;
 mod placement;
 mod plan;

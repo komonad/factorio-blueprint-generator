@@ -182,7 +182,7 @@ pub fn locate() -> Result<Installation> {
     })
 }
 
-pub(super) fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 

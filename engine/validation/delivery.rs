@@ -5,7 +5,7 @@ use crate::catalog::data;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 
-pub(super) fn control<'a>(base: &'a str, period: &Value) -> Cow<'a, str> {
+pub(crate) fn control<'a>(base: &'a str, period: &Value) -> Cow<'a, str> {
     if period.is_null() {
         return Cow::Borrowed(base);
     }

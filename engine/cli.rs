@@ -3,6 +3,8 @@ use fbg_core::validation;
 use serde_json::{json, Value};
 use std::{path::Path, process::ExitCode};
 
+#[path = "cli/archive.rs"]
+mod archive;
 #[path = "cli/args.rs"]
 mod args;
 #[path = "cli/files.rs"]
@@ -45,7 +47,7 @@ fn design(args: &Args) -> Result<u8> {
     let options = files::options(args, args::measurement_options(&config))?;
     let mut runtime = args::measurement_options(&options);
     runtime.as_object_mut().unwrap().remove("id");
-    files::merge(&mut config, &runtime)?;
+    files::runtime_merge(&mut config, &runtime)?;
     let (layout, validation) = if args.verify {
         let mut result = validation::generate_verified(&config, &options)?;
         let fields = result.as_object_mut().ok_or("缺少候选验收记录")?;
@@ -184,6 +186,25 @@ fn experiment(args: &Args) -> Result<u8> {
         args.options.is_some() || args.runtime != json!({}),
     )?;
     let mut options = files::options(args, base)?;
+    if matches!(args.op.as_str(), "probe" | "phase") {
+        let csv = args
+            .output
+            .as_deref()
+            .and_then(Path::extension)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
+        if csv && args.op != "probe" {
+            return Err("phase 输出应为 JSON 或目录".into());
+        }
+        let report = validation::arm_experiment(&args.op, &options)?;
+        if args.op == "probe" && (csv || files::directory(args).is_some()) {
+            files::plain(args, "probe.csv", &validation::probe_csv(&report)?)?;
+            if csv {
+                return Ok(ACCEPTED);
+            }
+        }
+        files::measured(args, &report, &[], &options)?;
+        return Ok(ACCEPTED);
+    }
     if args.op == "microbenchmark" {
         let report = validation::microbenchmark(&options)?;
         files::measured(args, &report, &[], &options)?;
@@ -207,7 +228,12 @@ fn experiment(args: &Args) -> Result<u8> {
 
 fn run(args: Args) -> Result<u8> {
     match args.op.as_str() {
-        "help" | "-h" | "--help" => files::plain(&args, "help.txt", args::HELP)?,
+        "help" | "-h" | "--help" => {
+            let topic = args.config["topic"]
+                .as_str()
+                .or_else(|| args.paths.first().and_then(|p| p.to_str()));
+            files::plain(&args, "help.txt", args::help(topic))?;
+        }
         "--version" | "-V" => files::plain(
             &args,
             "version.txt",
@@ -259,7 +285,10 @@ fn run(args: Args) -> Result<u8> {
         }
         "validate" | "verify" | "measure" | "benchmark" => return measurement(&args),
         "audit" | "review" => return replay(&args),
-        "coverage" | "microbenchmark" => return experiment(&args),
+        "coverage" | "microbenchmark" | "probe" | "phase" => return experiment(&args),
+        "regularize" => return archive::regularize(&args),
+        "rank" => return archive::rank(&args),
+        "book" => return archive::book(&args),
         "coverage-csv" => {
             let root = args.at_most_one()?.ok_or("请指定全地表测量归档目录")?;
             files::plain(&args, "recipes.csv", &validation::coverage_csv(root)?)?;

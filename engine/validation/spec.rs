@@ -6,7 +6,7 @@ use crate::catalog::{data, Map};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct Spec {
+pub(crate) struct Spec {
     pub raw: Value,
     pub checksum: String,
     pub startup: u64,

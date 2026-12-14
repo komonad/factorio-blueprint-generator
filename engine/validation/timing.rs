@@ -90,7 +90,7 @@ pub(super) fn windows(
     Ok((json!(windows), timing))
 }
 
-pub(super) fn summary(windows: &[Value], names: &[&str]) -> Result<Value> {
+pub(crate) fn summary(windows: &[Value], names: &[&str]) -> Result<Value> {
     let count = windows.len();
     if count == 0 {
         return Err("计时窗口为空".into());

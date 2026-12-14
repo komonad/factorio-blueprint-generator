@@ -140,3 +140,101 @@ fn misspelled_runtime_settings_cannot_revert_to_defaults() {
     let bench = parse("benchmark a b").unwrap();
     assert!(files::options(&bench, json!({"repeats":3})).is_ok());
 }
+
+#[test]
+fn regularization_and_archive_arguments_have_separate_scopes() {
+    let norm = parse("normalize draft --radius 2 --verify --strict --job verify-geometry").unwrap();
+    assert_eq!(norm.op, "regularize");
+    assert_eq!(norm.config, json!({"radius":2}));
+    let settings = files::options(&norm, json!({"period":"auto","seconds":8})).unwrap();
+    assert_eq!(
+        settings,
+        json!({"strict":true,"seconds":8,"job":"verify-geometry"})
+    );
+    let ranked=parse("rank one two --timing samples --objective time --reference ref.txt --area-slack 0.04 --catalog comparison.html").unwrap();
+    assert_eq!(ranked.config["area_slack"], 0.04);
+    assert_eq!(ranked.config["timing"], "samples");
+    assert_eq!(ranked.paths.len(), 2);
+    assert_eq!(ranked.runtime, json!({}));
+    let book = parse("book one two --offline --label example -o book.txt").unwrap();
+    assert_eq!(book.runtime, json!({"label":"example","offline":true}));
+    for bad in [
+        "normalize draft --seconds 20",
+        "regularize draft --radius -1",
+        "rank - --timing -",
+        "rank one --objective cost --policy another",
+        "book one --mean",
+        "probe --warmup auto",
+        "phase --strict",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn arm_experiments_and_performance_alias_share_runtime_parsing() {
+    for op in ["phase", "probe"] {
+        let cmd = parse(&format!(
+            "{op} --job isolated --fresh --seconds 12 --warmup 60"
+        ))
+        .unwrap();
+        let options = files::options(&cmd, json!({})).unwrap();
+        assert_eq!(
+            options,
+            json!({"job":"isolated","fresh":true,"seconds":12,"warmup":60})
+        );
+        assert!(files::options(&cmd, json!({"copies":32})).is_err());
+    }
+    let perf = parse("perf --ticks 900 --repeats 3 --method direct-fast").unwrap();
+    assert_eq!(perf.op, "microbenchmark");
+    assert_eq!(
+        perf.runtime,
+        json!({"ticks":900,"repeats":3,"methods":["direct-fast"]})
+    );
+}
+
+#[test]
+fn replay_replaces_stage_settings_and_preserves_the_original_job() {
+    let job = json!({"attempts":16,"surface":"nauvis","floor":{"gap":3,"seed":91},"design":{"reserve":true}});
+    let layout = json!({"search":{"replay":{"attempts":1,"keep":1,"floor":{"seed":7},"design":{},"allocation":{"lock":true}}}});
+    let replay = files::replay(&job, &layout).unwrap().unwrap();
+    assert_eq!(
+        replay,
+        json!({"attempts":1,"keep":1,"surface":"nauvis","floor":{"seed":7},"design":{},"allocation":{"lock":true}})
+    );
+    assert_eq!(job["floor"]["seed"], 91);
+    assert!(files::replay(&job, &json!({})).unwrap().is_none());
+}
+
+#[test]
+fn catalog_keeps_layout_names_in_the_embedded_json_block() {
+    let label = "</script><p>external</p>";
+    let html = archive::catalog(&json!({"selected":label}));
+    assert!(!html.contains(label));
+    let data = html
+        .split_once("type=\"application/json\">")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    assert_eq!(files::parse(data).unwrap()["selected"], label);
+}
+
+#[test]
+fn archived_sink_rates_match_the_exchange_without_inheriting_acceptance() {
+    use sha2::{Digest, Sha256};
+    let text = fbg_core::exchange::encode(&json!({"blueprint":{"item":"blueprint","entities":[]}}));
+    let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
+    let report = json!({"levels":{},"cases":[{"blueprint_sha256":hash,"passed":true,
+        "outputs":[{"name":"iron-gear-wheel","target":10,"position":{"y":9.5}},
+                   {"name":"iron-gear-wheel","target":6,"position":{"y":4.5}}],
+        "pipe_assignments":[[1,1,"water"]]}]});
+    let result = files::contract(&text, &report).unwrap();
+    assert_eq!(result["outputs_s"]["iron-gear-wheel"], 16.);
+    assert_eq!(result["sinks"][0]["rate"], 6.);
+    assert_eq!(result["pipes"][0][2], "water");
+    assert_eq!(result["verified"], false);
+    assert!(result.get("measurement").is_none());
+    assert!(files::contract("different", &report).is_err());
+}

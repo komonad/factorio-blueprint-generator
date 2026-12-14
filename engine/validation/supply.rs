@@ -83,7 +83,7 @@ pub(super) fn apply(
     src
 }
 
-pub(super) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static str {
+pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static str {
     static EXTENDED: OnceLock<String> = OnceLock::new();
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     let mut fuel = false;

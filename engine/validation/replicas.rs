@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub(super) struct Settings {
+pub(crate) struct Settings {
     pub cols: usize,
     pub rows: usize,
     pub dx: u64,
@@ -28,7 +28,7 @@ pub(super) struct Settings {
 }
 
 impl Settings {
-    pub fn for_spec(copies: usize, spec: &Value, window: Window) -> Result<Self> {
+    pub(super) fn for_spec(copies: usize, spec: &Value, window: Window) -> Result<Self> {
         let cols = (1..=copies.min(4))
             .rev()
             .find(|k| copies.is_multiple_of(*k))
@@ -51,7 +51,7 @@ impl Settings {
         })
     }
 
-    pub(super) fn schedule(&self, warmup: u64) -> Result<(Value, u64, u64)> {
+    pub(crate) fn schedule(&self, warmup: u64) -> Result<(Value, u64, u64)> {
         let start = warmup
             .saturating_add(self.consecutive_s)
             .saturating_add(1)
@@ -78,7 +78,7 @@ impl Settings {
     }
 }
 
-pub(super) fn evaluate(
+pub(crate) fn evaluate(
     report: &Value,
     cfg: &Settings,
     spec: Option<&Spec>,

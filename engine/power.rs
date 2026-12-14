@@ -25,6 +25,15 @@ struct Spec {
     size: i32,
 }
 
+fn grids() -> &'static Map<Map<Spec>> {
+    static GRIDS: OnceLock<Map<Map<Spec>>> = OnceLock::new();
+    GRIDS.get_or_init(|| serde_json::from_str(include_str!("../fbg/resources/poles.json")).unwrap())
+}
+
+pub(crate) fn supply_radius(name: &str, quality: &str) -> Option<f64> {
+    Some(grids().get(name)?.get(quality)?.supply)
+}
+
 struct Grid<'a> {
     name: &'a str,
     quality: &'a str,
@@ -33,10 +42,7 @@ struct Grid<'a> {
 }
 impl<'a> Grid<'a> {
     fn parse(job: &'a Job) -> Answer<Self> {
-        static GRIDS: OnceLock<Map<Map<Spec>>> = OnceLock::new();
-        let db = GRIDS.get_or_init(|| {
-            serde_json::from_str(include_str!("../fbg/resources/poles.json")).unwrap()
-        });
+        let db = grids();
         let prop = |k: &str| job.power.get(k).and_then(Value::as_str);
         let name = prop("pole").unwrap_or(POLE);
         let quality = prop("quality").unwrap_or("normal");

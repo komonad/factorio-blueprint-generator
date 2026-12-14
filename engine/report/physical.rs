@@ -117,7 +117,7 @@ fn pads(b: &Board, lo: P, hi: P, side: i32) -> (usize, usize) {
 
 // A row occupies the horizontal interval from the first beacon's left
 // edge to the last beacon's right edge, with at most a one-tile gap.
-fn parallel(sites: &BTreeSet<P>) -> i32 {
+pub(crate) fn parallel(sites: &BTreeSet<P>) -> i32 {
     let mut rows = BTreeMap::<i32, Vec<(i32, i32)>>::new();
     for &P(x, y) in sites {
         let runs = rows.entry(y).or_default();

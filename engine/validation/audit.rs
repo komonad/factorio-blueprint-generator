@@ -10,7 +10,7 @@ use super::{
 use crate::catalog::data;
 use serde_json::{json, Value};
 
-fn consistent(a: &Value, b: &Value) -> bool {
+pub(crate) fn consistent(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) if x.is_f64() || y.is_f64() => {
             x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| near(x, y))

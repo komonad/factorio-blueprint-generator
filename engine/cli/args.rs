@@ -76,6 +76,8 @@ const ARRAY: &[&str] = &[
 const FIXTURE: &[&str] = &[
     "methods", "side", "start", "ticks", "repeats", "profiles", "seed", "job", "fresh",
 ];
+const ARMS: &[&str] = &["warmup", "seconds", "fresh", "job"];
+const RANK_INPUT: &[&str] = &["timing", "policy", "repetitions", "reference"];
 
 pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg catalog | doctor | payload ITEM
@@ -84,6 +86,10 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg generate [FILE] [--attempts N] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
   fbg network FILE [--generate] [--verify] [-o DIR]
   fbg inspect BLUEPRINT                 Substation and beacon geometry
+  fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR]
+  fbg book ARCHIVE ... [--label TEXT] [--offline] [-o BOOK.txt]
+  fbg rank ARCHIVE ... [--objective NAME|time] [--area-slack 0.05] [--policy JOB]
+           [--timing BENCHMARK] [--repetitions FILE] [--reference FILE] [--catalog FILE.html]
   fbg validate LAYOUT | fbg verify-network NETWORK
   fbg measure LAYOUT ... [--copies N]
   fbg benchmark LAYOUT ... [--copies N] [--repeats N]
@@ -91,12 +97,78 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg coverage [FILE] [--surface auto|all|SITE] [--recipe NAME ...] [--offline] [-o DIR]
   fbg coverage-csv DIR [-o FILE.csv]
   fbg microbenchmark [FILE] [--method NAME ...] [--side N] [--ticks N]
+  fbg probe [FILE] [--warmup N] [--seconds N] [-o DIR|FILE.csv]
+  fbg phase [FILE] [--warmup N] [--seconds N] [-o DIR]
 
 Use - for standard input. Unless -o is given, output goes to standard output.
+Use fbg help COMMAND for examples. A generated directory includes replay.json
+when the selected search trial supplies reproducible stage settings.
+An ARCHIVE contains layout.json, measurement.json and options.json, or one verified JSON result.
+Regularize (alias normalize) preserves beacon recipients. A changed blueprint needs fresh
+verification. A standalone exchange string has no production targets for --verify.
+Book checks each archived measurement and imports the book in Factorio unless --offline is set.
+Probe measures individual inserters. Phase compares discharge patterns. Perf is an alias
+for microbenchmark. Probe writes both JSON and CSV when the output is a directory.
 Measurement options include --options FILE, --warmup auto|N, --seconds N, --native,
 --period auto|N (default auto), --strict, --mean, --copies N, --stall START END, --job NAME and --fresh.
 Exit codes are 0 for success, 1 for errors and 2 for unmet criteria. Review accepts
 consistent observations with shortfalls. See docs/runtime.md for examples."#;
+
+pub fn help(topic: Option<&str>) -> &'static str {
+    match topic {
+        Some("regularize" | "normalize") => {
+            r#"fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR|FILE]
+
+Read a layout directory, layout.json or a single exchange string. Nearby beacons
+can exchange positions within a radius of 3 tiles by default. Radius 0 keeps all
+positions. Recipients, power networks and heat contacts stay fixed.
+
+  fbg regularize draft --radius 3 -o aligned
+  fbg normalize verified --verify --strict --seconds 120 -o checked
+
+Rechecking in Factorio requires the layout's product targets. A changed exchange
+string cannot inherit an earlier measurement. Output to .txt writes only the string."#
+        }
+        Some("rank") => {
+            r#"fbg rank ARCHIVE ... [--objective NAME] [--area-slack FRACTION] [-o FILE]
+
+Read archived measurements without launching Factorio. Each input needs the
+layout, measurement and validation options. Choose a common workload and policy.
+
+  fbg rank a b --objective area --area-slack 0.05 --catalog comparison.html
+  fbg rank a b --objective time --timing timings/benchmark.json -o ranking.json
+  fbg rank a b --policy job.json --reference example.txt
+
+The default objective is balanced. Area slack compares every layout against one
+minimum. A policy supplies its own objective, constraints and ordered preferences.
+Time uses the median of complete block means. --repetitions reads another native
+benchmark report or an array of matching reports. Paired intervals use whole blocks.
+--reference accepts a geometry report or blueprint for a separate tower comparison."#
+        }
+        Some("book") => {
+            r#"fbg book ARCHIVE ... [--label TEXT] [--offline] [--job NAME] [-o BOOK.txt|DIR]
+
+Audit every entry, then package layouts in command-line order. Each exchange
+string may occur once. Factorio checks labels, slots and entity inventories
+unless --offline is set. A .txt output has a matching .json inventory report.
+
+  fbg book a b --label Factory -o factory.txt
+  fbg book a b --offline -o imports"#
+        }
+        Some("phase" | "probe") => {
+            r#"fbg probe|phase [FILE] [--job NAME] [--fresh] [--warmup N] [--seconds N] [-o DIR]
+
+Probe records inserter throughput by quality, payload and transfer geometry.
+Phase compares different discharge arrangements against one full output belt.
+Both experiments run Factorio and report every configuration, including shortfalls.
+Measurement defaults to 120 seconds after a 10-second probe or 100-second phase warmup.
+
+  fbg probe --seconds 120 -o arms
+  fbg phase --job phase-test -o phase.json"#
+        }
+        _ => HELP,
+    }
+}
 
 #[derive(Debug)]
 pub struct Args {
@@ -153,6 +225,12 @@ fn accepts(op: &str, key: &str) -> bool {
         "coverage" => MATRIX.contains(&key) || MEASUREMENT.contains(&key),
         "benchmark" => ARRAY.contains(&key) || MEASUREMENT.contains(&key),
         "microbenchmark" => FIXTURE.contains(&key),
+        "probe" | "phase" => ARMS.contains(&key),
+        "regularize" => key == "radius" || MEASUREMENT.contains(&key),
+        "rank" => {
+            RANK_INPUT.contains(&key) || matches!(key, "objective" | "area_slack" | "catalog")
+        }
+        "book" => matches!(key, "offline" | "label" | "job" | "fresh"),
         "validate" | "verify" | "measure" | "review" | "audit" => MEASUREMENT.contains(&key),
         _ => false,
     }
@@ -161,7 +239,13 @@ fn accepts(op: &str, key: &str) -> bool {
 impl Args {
     pub fn parse(args: Vec<String>) -> Result<Self> {
         let mut iter = args.into_iter();
-        let op = iter.next().unwrap_or_else(|| "help".into());
+        let op = match iter.next().as_deref() {
+            Some("normalize") => "regularize",
+            Some("perf") => "microbenchmark",
+            Some(k) => k,
+            None => "help",
+        }
+        .to_string();
         let mut out = Self {
             op,
             paths: vec![],
@@ -195,6 +279,7 @@ impl Args {
             };
             match flag {
                 "-h" | "--help" => {
+                    out.config["topic"] = json!(out.op);
                     out.op = "help".into();
                     return Ok(out);
                 }
@@ -207,7 +292,8 @@ impl Args {
                     continue;
                 }
                 "--verify"
-                    if matches!(out.op.as_str(), "generate" | "network") && !arg.contains('=') =>
+                    if matches!(out.op.as_str(), "generate" | "network" | "regularize")
+                        && !arg.contains('=') =>
                 {
                     out.verify = true;
                     continue;
@@ -217,7 +303,8 @@ impl Args {
                     continue;
                 }
                 "--layout-only"
-                    if matches!(out.op.as_str(), "generate" | "network") && !arg.contains('=') =>
+                    if matches!(out.op.as_str(), "generate" | "network" | "regularize")
+                        && !arg.contains('=') =>
                 {
                     only = true;
                     continue;
@@ -249,8 +336,10 @@ impl Args {
             }
             let field = if MEASUREMENT.contains(&key.as_str())
                 || FEEDBACK.contains(&key.as_str())
-                || matches!(out.op.as_str(), "benchmark" | "microbenchmark" | "coverage")
-            {
+                || matches!(
+                    out.op.as_str(),
+                    "benchmark" | "microbenchmark" | "coverage" | "probe" | "phase" | "book"
+                ) {
                 &mut out.runtime
             } else {
                 &mut out.config
@@ -295,19 +384,25 @@ impl Args {
                 let v = next()?;
                 match key.as_str() {
                     "stall" => json!([number(&v, flag)?, number(&next()?, flag)?]),
-                    "warmup" | "period" if v == "auto" => json!(v),
+                    "warmup" | "period"
+                        if v == "auto" && !matches!(out.op.as_str(), "probe" | "phase") =>
+                    {
+                        json!(v)
+                    }
                     "raw" => json!(v
                         .split(',')
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()),
-                    "spm" | "max_cost" | "utilization" => json!(v
+                    "spm" | "max_cost" | "utilization" | "area_slack" => json!(v
                         .parse::<f64>()
                         .ok()
                         .filter(|n| n.is_finite())
                         .ok_or_else(|| format!("{flag} 需要有限数值"))?),
                     "game" | "surface" | "planner" | "objective" | "oil" | "discharge"
-                    | "query" | "produces" | "uses" | "orbit" | "job" | "id" => json!(v),
+                    | "query" | "produces" | "uses" | "orbit" | "job" | "id" | "label"
+                    | "catalog" => json!(v),
+                    k if RANK_INPUT.contains(&k) => json!(v),
                     _ => json!(number(&v, flag)?),
                 }
             };
@@ -318,6 +413,18 @@ impl Args {
         if only && out.verify {
             return Err("--layout-only 与 --verify 不能一起使用".into());
         }
+        if out.op == "regularize"
+            && !out.verify
+            && (out.runtime != json!({}) || out.options.is_some())
+        {
+            return Err("规整的实测参数需要启用 --verify".into());
+        }
+        if out.op == "rank"
+            && out.config.get("policy").is_some()
+            && (out.config.get("objective").is_some() || out.config.get("area_slack").is_some())
+        {
+            return Err("--policy 自带排序目标和面积容差".into());
+        }
         if !out.verify && FEEDBACK.iter().any(|key| out.runtime.get(key).is_some()) {
             return Err("--candidates 和 --no-repair 需要启用 --verify".into());
         }
@@ -327,7 +434,8 @@ impl Args {
             .iter()
             .chain(out.options.iter())
             .filter(|p| p.as_os_str() == "-")
-            .count();
+            .count()
+            + RANK_INPUT.iter().filter(|&&k| out.config[k] == "-").count();
         if count > 1 {
             return Err("标准输入只能读取一次".into());
         }
@@ -351,6 +459,8 @@ impl Args {
             let allowed = match self.op.as_str() {
                 "generate" => common || self.verify && FEEDBACK.contains(&key),
                 "microbenchmark" => FIXTURE.contains(&key),
+                "probe" | "phase" => ARMS.contains(&key),
+                "book" => accepts("book", key),
                 "benchmark" => common || ARRAY.contains(&key),
                 "coverage" => {
                     common
