@@ -40,9 +40,21 @@
 
 在“配置文件 → 预览蓝图串”中粘贴交换串或选择 TXT 文件，可以查看已有单张蓝图。导入预览保留生产表单的设置，不从建筑反推目标速率。预览和归档都可以复制、下载交换串或保存全图，只有带生产目标和端口信息的生成结果可以导出验证用布局。
 
-## 数据与发布
+## 数据与隐私
 
 静态站点从站点目录读取脚本、样例和 WebAssembly 模块。工艺计算和布局搜索在本机的 Web Worker 中完成。配置、蓝图和测算结果不会上传。关闭页面前请导出要保留的配置和布局。
+
+## 部署到 GitHub Pages
+
+仓库包含[构建与发布工作流](../.github/workflows/pages.yml)。GitHub Free 支持公开仓库的 Pages 站点。请确认仓库已启用 GitHub Actions，并允许使用 GitHub 官方发布的操作。
+
+1. 进入仓库的 **Settings → Pages**，在 **Build and deployment → Source** 选择 **GitHub Actions**。详见 [GitHub 的发布源设置](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)。
+2. 将代码推送到 `main`。如果工作流已在 `main` 上，打开 **Actions → Deploy GitHub Pages → Run workflow**，选择 `main` 手动运行。
+3. 在本次运行中打开 `deploy` 给出的站点链接。项目站点的默认地址是 `https://USER.github.io/REPO/`，其中 `USER` 为账号或组织名，`REPO` 为仓库名。按[生成第一张蓝图](#生成第一张蓝图)的步骤修改钢材产量，再生成并下载蓝图串，即可检查部署结果。
+
+每个分支推送后都会构建并检查网页。只有 `main` 会上传 `dist/web/` 并部署到 `github-pages` 环境。工作流使用 GitHub 提供的短期凭据，无需配置个人令牌或提交构建产物。脚本、Worker 和计算模块都使用相对路径，仓库改名后可沿用相同的构建设置。
+
+## 本机构建与离线分发
 
 维护者在仓库根目录使用 Rust 工具链构建静态站点和离线文件。构建器用同一版本的生成器计算普通示例，并校验论文归档的交换串与测量记录。
 
@@ -52,4 +64,8 @@ cargo build --locked --release --lib --target wasm32-unknown-unknown
 cargo run --locked --release --bin fbg-web
 ```
 
-将 `dist/web/` 的全部内容按原目录结构发布到 GitHub Pages 或其他静态站点。可先用 `python -m http.server 8000 --directory dist/web` 在本机预览。离线分发只需 `dist/Factorio-Blueprint-Generator.html`，其中已嵌入脚本、示例和计算模块。若使用自定义 Cargo 输出目录，请给最后一条命令追加 `-- --wasm <fbg_core.wasm 的路径>`。
+若使用自定义 Cargo 输出目录，请给最后一条命令追加 `-- --wasm <fbg_core.wasm 的路径>`。
+
+要在本机预览项目子路径，用 `python -m http.server 8000 --bind 127.0.0.1 --directory dist` 启动服务，再打开 `http://127.0.0.1:8000/web/`。其他静态主机也可按原目录结构发布 `dist/web/` 中的文件。
+
+离线分发只需 `dist/Factorio-Blueprint-Generator.html`，其中已嵌入脚本、示例和计算模块。
