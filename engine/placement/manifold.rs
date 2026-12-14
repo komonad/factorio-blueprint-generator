@@ -8,6 +8,8 @@ use crate::plan::EPS;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod lanes;
+
 const CAPACITY: f64 = 240.;
 
 #[derive(Clone, Debug)]
@@ -145,12 +147,13 @@ impl Network {
         for i in self.first..self.first + self.count {
             b.port(P(0, start + i as i32), item, false)?;
         }
-        for (i, &x) in self.columns.iter().enumerate() {
+        let fields = lanes::fields(self, demand, shared);
+        for ((i, &x), attrs) in self.columns.iter().enumerate().zip(fields) {
             if x == 0 {
                 continue;
             }
             let p = P(x, start + i as i32 + 1);
-            b.add("turbo-splitter", p, E, self.priority(i, demand, shared))?;
+            b.add("turbo-splitter", p, E, attrs)?;
             b.tag(p, item);
         }
         let mut pins = Vec::new();
