@@ -283,7 +283,9 @@ pub(crate) fn negotiate(
         let seed = job.seed.wrapping_add((trial + pass) as u32);
         rounds += crate::fabric::priced(&mut next, size, links, seed, &prices)?;
         crossings::open(&mut next)?;
-        crate::power::construction(&mut next, size, job)?;
+        if compact_tree {
+            crate::power::construction(&mut next, size, job)?;
+        }
         let movable = next
             .occ
             .keys()

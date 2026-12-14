@@ -245,6 +245,7 @@ pub(crate) fn place(
     let mut costs = Vec::new();
     let mut blocked = BTreeSet::new();
     let mut clearance = None;
+    let require_heat = !b.heat_clearance.is_empty();
     for pass in 0..2 {
         if pass == 1 {
             if !movable || b.entities.iter().any(|e| e.name == TOWER) {
@@ -277,6 +278,14 @@ pub(crate) fn place(
             if clearance
                 .as_ref()
                 .is_some_and(|c| c.conflict(&square(p, SIDE).collect()).is_some())
+            {
+                continue;
+            }
+            if require_heat
+                && !square(p, SIDE + 2).any(|q| {
+                    b.get(q)
+                        .is_some_and(|e| matches!(e.name.as_str(), HEAT | TOWER))
+                })
             {
                 continue;
             }
@@ -348,6 +357,23 @@ pub(crate) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_cold_start_uses_only_heated_construction_pads() -> Answer<()> {
+        let mut b = Board::default();
+        let size = P(70, 40);
+        let warm = P(19, 12);
+        b.add(HEAT, warm, N, serde_json::json!({}))?;
+        b.heat_clearance.extend(warm.neighbors());
+        let empty = BTreeSet::new();
+        let chosen = place(&mut b, size, &empty, &empty, &empty, true)?;
+        assert_eq!(chosen.len(), 1);
+        let port = b.get(chosen[0]).unwrap();
+        assert!(port.contact().any(|q| q == warm));
+        assert!(rect(P(0, 0), size)
+            .all(|q| (q - port.pos + P(BUILD, BUILD)).inside(P(BUILD * 2, BUILD * 2))));
+        Ok(())
+    }
+
     #[test]
     fn a_bridge_port_is_required_even_when_the_ends_cover_every_tile() {
         let size = P(154, 105);

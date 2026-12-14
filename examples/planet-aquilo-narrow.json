@@ -5,6 +5,6 @@
   "recycle": ["solid-fuel"],
   "planner": "auto",
   "objective": "inputs",
-  "constraints": {"max_interface_width": 70},
+  "constraints": {"max_interface_width": 70, "construction": "connected"},
   "productivity_modules": {"solid-fuel-from-ammonia": 0}
 }

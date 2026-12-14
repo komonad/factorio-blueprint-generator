@@ -205,6 +205,9 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
         )
     };
 
+    // Routing reservations expire when the headers are complete. A construction
+    // port can now reuse an empty pad touching the commissioned heat network.
+    crate::power::construction(&mut b, size, job)?;
     crate::power::install(&mut b, size, job, &plan.surface)?;
     b.open_spans()?;
     let heating = crate::heat::self_fueled::finish(&mut b)?;
