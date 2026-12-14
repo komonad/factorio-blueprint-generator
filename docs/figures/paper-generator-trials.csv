@@ -1,0 +1,15 @@
+case,variant,order,status,validation,reason,wall_limit_s,elapsed_s,returncode,A_attempts,A_solved,A_selected,B_completed,B_stages,B_min_route_conflicts,B_min_route_detail
+q01,A,1,built,below_target,strict_rejection,300,5.641,0,128,19,86,,,,
+q01,B,2,no_layout,na,no_feasible_layout,300,247.031,0,,,,6,"{""beacons"":1,""route"":4,""validate"":1}",1,"copper-cable x1 near (18,43)"
+q02,A,2,built,below_target,strict_rejection,300,3.235,0,128,4,71,,,,
+q02,B,1,timeout,na,wall_timeout,300,300.062,,,,,1,"{""route"":1}",3,"copper-cable/copper-plate x3 near (42,2)"
+q03,A,1,built,below_target,strict_rejection,300,2.359,0,128,1,119,,,,
+q03,B,2,timeout,na,wall_timeout,300,300.062,,,,,1,"{""route"":1}",45,"copper-cable/electronic-circuit x12 near (4,34), copper-cable/iron-plate x7 near (83,52), electronic-circuit/processing-unit x4 near (47,81)"
+q04,A,2,built,below_target,strict_rejection,300,6.719,0,128,16,31,,,,
+q04,B,1,timeout,na,wall_timeout,300,300.063,,,,,1,"{""route"":1}",15,"copper-cable/copper-plate x8 near (6,25), copper-cable x2 near (7,4), copper-cable/iron-plate x2 near (53,27)"
+q05,A,1,built,below_target,strict_rejection,300,4.094,0,128,2,55,,,,
+q05,B,2,no_layout,na,no_feasible_layout,300,271.937,0,,,,2,"{""route"":2}",2,"transport-belt x2 near (69,98)"
+q06,A,2,built,below_target,strict_rejection,300,2.656,0,128,1,119,,,,
+q06,B,1,timeout,na,wall_timeout,300,300.047,,,,,0,{},,
+q07,A,1,generation_error,na,nonzero_exit,300,2.828,1,,,,,,,
+q07,B,2,timeout,na,wall_timeout,300,300.062,,,,,0,{},,

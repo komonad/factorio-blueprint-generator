@@ -1,0 +1,8 @@
+case,per_min,raw,process_count,planned_towers,B_planned,flow_match
+q01,"{""automation-science-pack"":5760,""chemical-science-pack"":5760,""logistic-science-pack"":5760}","iron-plate,copper-plate,steel-plate,plastic-bar,sulfur",11,3,60,1
+q02,"{""automation-science-pack"":8640,""production-science-pack"":6720}","iron-plate,copper-plate,steel-plate,plastic-bar,stone,stone-brick",10,5,62,1
+q03,"{""advanced-circuit"":2880,""low-density-structure"":2880,""processing-unit"":4320}","iron-plate,copper-plate,steel-plate,plastic-bar,sulfuric-acid",5,3,57,1
+q04,"{""chemical-science-pack"":5760,""electric-engine-unit"":6480,""flying-robot-frame"":3840}","iron-plate,copper-plate,steel-plate,plastic-bar,sulfur,battery,lubricant",9,4,85,1
+q05,"{""logistic-science-pack"":8640,""utility-science-pack"":6720}","iron-plate,copper-plate,steel-plate,plastic-bar,battery,sulfuric-acid,lubricant",14,5,66,1
+q06,"{""efficiency-module"":1440,""productivity-module"":1440,""speed-module"":1440}","iron-plate,copper-plate,plastic-bar",6,4,73,1
+q07,"{""advanced-circuit"":3840,""electric-furnace"":4320,""engine-unit"":4320}","iron-plate,copper-plate,steel-plate,plastic-bar,stone-brick",7,4,75,

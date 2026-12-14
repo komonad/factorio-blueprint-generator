@@ -1,0 +1,15 @@
+case,variant,generation,validation,performance,elapsed_s,flow_match,depth,interface,area,used,occupancy,cost_index,machines,beacons,arms,belts,poles,array_us,port_pass,combined_pass,measured_ports,port_misses
+q01,A,built,below_target,na,5.641,1,65,43,2795,1856,0.664043,208829.1,50,46,139,781,14,,0,0,3,118
+q01,B,no_layout,na,na,247.031,1,,,,,,,,,,,,,,,,
+q02,A,built,below_target,na,3.235,1,116,80,9280,4747,0.51153,338737.6,74,89,222,2871,33,,0,0,2,117
+q02,B,timeout,na,na,300.062,1,,,,,,,,,,,,,,,,
+q03,A,built,below_target,na,2.359,1,118,87,10266,4885,0.475843,272034.24,56,74,166,3236,36,,0,0,3,131
+q03,B,timeout,na,na,300.062,1,,,,,,,,,,,,,,,,
+q04,A,built,below_target,na,6.719,1,175,64,11200,5172,0.461786,463948.23,79,166,223,2455,40,,0,0,3,311
+q04,B,timeout,na,na,300.063,1,,,,,,,,,,,,,,,,
+q05,A,built,below_target,na,4.094,1,136,70,9520,4636,0.486975,352518.56,75,95,209,2620,32,,0,0,2,177
+q05,B,no_layout,na,na,271.937,1,,,,,,,,,,,,,,,,
+q06,A,built,below_target,na,2.656,1,116,94,10904,5372,0.492663,372635.25,78,106,221,3282,38,,0,0,3,287
+q06,B,timeout,na,na,300.047,1,,,,,,,,,,,,,,,,
+q07,A,generation_error,na,na,2.828,,,,,,,,,,,,,,,,,
+q07,B,timeout,na,na,300.062,,,,,,,,,,,,,,,,,

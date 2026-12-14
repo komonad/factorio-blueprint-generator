@@ -1,0 +1,94 @@
+# 论文构建与实验复现
+
+以下命令从仓库根目录运行。编译论文和复算已归档的时间数据都可以离线完成。生成新方案和在游戏中重测需要另行安装[项目依赖](../../docs/getting-started.md)。
+
+## 编译中英文论文
+
+[中文主文件](../../docs/paper/main.typ)和[英文主文件](../../docs/paper/main-en.typ)分别加载 [sections](../../docs/paper/sections/) 和 [en](../../docs/paper/en/) 下的 Typst 原稿。两版共用[文献记录](../../docs/paper/references.bib)、[数据表](../../docs/paper/results.typ)与[实验附件](../../docs/figures/)。
+
+使用 Python 3.12 及以上版本，安装固定版本的 Typst 编译器绑定。编译脚本核对 Compact 交换串、中文字体、编译诊断和编号对象的标签。任何一项失败都会中止该版输出。
+
+```sh
+python -m pip install -r tools/paper/requirements.txt
+python tools/paper/build.py --lang both
+```
+
+- `--lang zh` 为默认值，生成 `output/pdf/factorio-blueprint-generator.pdf`。`--lang en` 生成 `output/pdf/factorio-blueprint-generator-en.pdf`。单独编译一种语言时可用 `--out` 指定输出文件。
+- 中文正文使用衬线体。`--font-path` 可以重复指定字体目录。程序依次查找 Noto Serif SC Static、Noto Serif CJK SC、Source Han Serif SC、Noto Serif SC、Songti SC 与 SimSun。建议使用同一字体的常规和粗体静态文件。
+- 英文版使用 Typst 内置的 Libertinus Serif、DejaVu Sans Mono 和本地的 [Libertinus Math](../../docs/paper/fonts/LibertinusMath-Regular.otf)。数学字体来自 [CTAN 的 Libertinus 7.051 发行包](https://ctan.org/pkg/libertinus-fonts)，按 [SIL Open Font License 1.1](../../docs/paper/fonts/OFL.txt) 分发。编译英文版无需安装中文字体。
+- `SOURCE_DATE_EPOCH` 控制生成时间，默认为 0。复现分页还需要相同的字体文件、Typst 版本和图表。
+
+也可以用 Typst 0.15 系列命令行程序直接编译。下面的中文命令假定系统已安装 Noto Serif SC，有其他中文字体时相应修改 `serif` 的值。命令行编译跳过 Python 脚本的数据和版式检查。
+
+```sh
+typst compile --root . --input "serif=Noto Serif SC" docs/paper/main.typ
+typst compile --root . --ignore-system-fonts --font-path docs/paper/fonts docs/paper/main-en.typ
+```
+
+发布前可用 Poppler 的 `pdfinfo` 确认页数，用 `pdfdetach -list` 核对附件，再用 `pdftoppm -scale-to 1400 -png output/pdf/factorio-blueprint-generator.pdf page` 逐页查看公式、表头、图题和参考文献。
+
+## 从需求求解
+
+下列命令比较钢材任务的固定工艺、连续规划和整数规划结果，再读取双产品与六产品的材料计划。
+
+```bash
+fbg plan examples/steel.json --planner fixed --objective inputs
+fbg plan examples/steel.json --planner auto --objective inputs
+fbg plan examples/steel.json --planner auto --objective cost
+fbg plan examples/steel.json --planner milp --objective inputs
+fbg plan examples/steel.json --planner milp --objective cost
+fbg plan examples/duo.json
+fbg plan examples/science.json
+```
+
+下列命令分别生成双产品、铜缆、六产品、低温科技包和跨地表铁板供应方案。`generate` 加 `--layout-only` 时只构造几何。游戏实测需要安装对应版本的游戏与扩展并配置路径，详见[实验测量说明](../../docs/measurement.md)。
+
+```bash
+fbg generate examples/duo.json --strict --copies 32 -o output/duo
+fbg generate examples/mixed-supply.json -o output/copper
+fbg generate examples/science.json --copies 32 -o output/science
+fbg generate examples/aquilo.json -o output/aquilo
+fbg network examples/iron-imports.json --generate --warmup 240 --seconds 250 -o output/iron
+fbg verify output/iron --native --warmup 240 --seconds 250 --out output/iron/native.json
+```
+
+`plan.json` 记录物料计划，`manifest.json` 记录单元与连接，`trials.json` 记录候选及失败信息，`validation.json` 保存运行观测，`blueprint.txt` 为可导入的交换串。论文中的布局来自多次搜索。种子、时限或求解器版本不同，搜索可能选择不同的候选。对同一设计复测时，应先将删除首尾空白的交换串与归档记录比较，确保布局和测点均相同。
+
+下列命令用网页内核的原生入口执行双产品任务，输出 JSON。对比结果前应核对原料边界、工艺、设备、产量目标和候选预算。
+
+```bash
+cargo run --release --bin fbg -- generate examples/duo.json
+```
+
+## 复测固定布局并绘制插图
+
+`paper-duo-designs.csv` 保存 D00、D01、D10 和 D11 的交换串及测点。下列命令跳过结构搜索，重新运行单厂和阵列试验。输出依次为方案名、机自和物流科技包单厂缺额秒数，以及两种产品合计的阵列缺额观测数。
+
+```bash
+python -m tools.paper.replay duo
+```
+
+归档结果为 `D00 [6, 9] 992`、`D01 [6, 0] 480`、`D10 [0, 9] 512` 和 `D11 [0, 0] 0`。该试验只用于复测产量。图中逐刻观测可用下列两条命令重新采集。第一条将八份逐刻记录和汇总表写入 `output/discharge/`，第二条从追踪记录提取示例并更新 `docs/figures/paper-discharge-example.csv`。
+
+```sh
+python -m fbg.benchmarks.discharge
+python tools/paper/discharge.py --traces output/discharge
+```
+
+直接使用已归档的观测时，运行下列命令即可核对示例时间偏移并从交换串和观测表生成中英文矢量图。
+
+```sh
+python tools/paper/discharge.py
+cargo run --release --example paper-figures
+```
+
+## 从配对观测复算更新用时
+
+这两条命令读取归档的进程级数据，无须启动游戏。第一条处理十份生成方案，第二条处理包含人工设计的四份方案。每份档案均包含 48 对同存档对照。
+
+```bash
+python -m tools.paper.replay timing
+python -m tools.paper.replay timing docs/figures/paper-reference-timing.csv
+```
+
+`median_ms` 以毫秒/游戏刻计，`comparisons` 给出区组配对差值和区间。两次实验的 `median_noise_pct` 与 `noise_pct` 分别为 3.14% 与 15.44%、4.62% 与 19.67%。对应的出口复测记录位于 `paper-output.csv` 和 `paper-reference-output.csv`。

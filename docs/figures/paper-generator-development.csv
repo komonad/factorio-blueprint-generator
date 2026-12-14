@@ -1,0 +1,46 @@
+group,cohort,case,variant,status,plan_match,search_s,attempts,depth,interface,area,used,occupancy,entities,machines,beacons,arms,direct,belts,poles,cost_index,port_pass,combined_pass,reason,port_windows,port_misses
+large,paired,duo-60-4,A,below_target,1,0.09706,"{""trials"":12}",35,23,805,525,0.652174,317,14,9,31,0,257,6,52227.65,0,0,,240,17
+large,paired,duo-60-4,B,below_target,1,152.206626,"{""ok"":12,""beacons"":106,""route"":2}",32,32,1024,566,0.552734,265,14,21,55,0,169,6,70802.0,0,0,,240,35
+large,paired,duo-120-4,A,below_target,1,0.177358,"{""trials"":12}",35,37,1295,860,0.664093,456,22,25,52,0,350,7,97827.05,0,0,,240,128
+large,paired,duo-120-4,B,below_target,1,181.920234,"{""ok"":13,""beacons"":51,""route"":2}",57,50,2850,1216,0.426667,599,26,46,110,0,405,12,142573.6,0,0,,240,112
+large,paired,duo-240-4,A,below_target,1,0.35305,"{""trials"":12}",123,47,5781,2427,0.419824,1449,40,73,96,0,1220,20,217702.1,0,0,,240,117
+large,paired,duo-240-4,B,no_layout,1,251.059737,"{""beacons"":2,""route"":1}",,,,,,,,,,,,,,,,"[  249.2s]   86x86: 3 tries, 0 ok, closest 2 conflicts (inserter/transport-belt x1 near (34,16), electronic-circuit/inserter x1 near (23,44))",,
+large,paired,rgb-60-4,A,no_layout,1,0.160047,{},,,,,,,,,,,,,,,,未找到满足约束的布局。硫酸 找不到可用的连接路径；布置后的插件塔可用位置无法满足生产负荷；集成电路 找不到可用的连接路径,,
+large,paired,rgb-60-4,B,timeout,1,225.094669,"{""route"":1}",,,,,,,,,,,,,,,,进程超过 225 s 时限，未输出蓝图,,
+large,paired,rgb-120-4,A,no_layout,1,0.814365,{},,,,,,,,,,,,,,,,未找到满足约束的布局。布置后的插件塔可用位置无法满足生产负荷；铜缆 找不到可用的连接路径；铜板 找不到可用的连接路径,,
+large,paired,rgb-120-4,B,no_layout,1,275.192357,"{""route"":2}",,,,,,,,,,,,,,,,"[  273.4s]   102x102: 2 tries, 0 ok, closest 261 conflicts (advanced-circuit/electronic-circuit x10 near (43,1), copper-cable/electronic-circuit x8 near (14,3), electronic-circuit/plastic-bar x7 near ",,
+large,paired,six-240-6,A,no_layout,1,1.760501,{},,,,,,,,,,,,,,,,未找到满足约束的布局。集成电路 · 单机容量不足；布置后的插件塔可用位置无法满足生产负荷；铜板 找不到可用的连接路径,,
+large,paired,six-240-6,B,timeout,1,345.140156,{},,,,,,,,,,,,,,,,进程超过 345 s 时限，未输出蓝图,,
+large,original,duo-60-4,N,below_target,1,152.206626,"{""ok"":12,""beacons"":106,""route"":2}",32,32,1024,566,0.552734,265,14,21,55,0,169,6,66322.0,0,0,,240,8
+large,original,duo-120-4,N,below_target,1,181.920234,"{""ok"":13,""beacons"":51,""route"":2}",57,50,2850,1216,0.426667,599,26,46,110,0,405,12,133613.6,0,0,,240,76
+large,original,duo-240-4,N,no_layout,1,251.059737,"{""beacons"":2,""route"":1}",,,,,,,,,,,,,,,,"[  249.2s]   86x86: 3 tries, 0 ok, closest 2 conflicts (inserter/transport-belt x1 near (34,16), electronic-circuit/inserter x1 near (23,44))",,
+large,original,rgb-60-4,N,timeout,1,225.094669,"{""route"":1}",,,,,,,,,,,,,,,,进程超过 225 s 时限，未输出蓝图,,
+large,original,rgb-120-4,N,no_layout,1,275.192357,"{""route"":2}",,,,,,,,,,,,,,,,"[  273.4s]   102x102: 2 tries, 0 ok, closest 261 conflicts (advanced-circuit/electronic-circuit x10 near (43,1), copper-cable/electronic-circuit x8 near (14,3), electronic-circuit/plastic-bar x7 near ",,
+large,original,six-240-6,N,timeout,1,345.140156,{},,,,,,,,,,,,,,,,进程超过 345 s 时限，未输出蓝图,,
+large,extra,duo-120-4,A128,below_target,1,1.341774,"{""trials"":128}",49,23,1127,710,0.629991,376,22,16,52,0,278,8,84947.45,0,0,,240,8
+large,extra,duo-240-4,A128,below_target,1,1.826391,"{""trials"":128}",90,57,5130,2297,0.447758,1324,40,73,96,0,1097,18,217640.1,0,0,,240,146
+large,extra,rgb-60-4,A128,no_layout,1,2.7567,{},,,,,,,,,,,,,,,,未找到满足约束的布局。硫酸 找不到可用的连接路径；布置后的插件塔可用位置无法满足生产负荷；集成电路 找不到可用的连接路径,,
+large,extra,rgb-120-4,A128,no_layout,1,10.618754,{},,,,,,,,,,,,,,,,未找到满足约束的布局。布置后的插件塔可用位置无法满足生产负荷；铜缆 找不到可用的连接路径；铜板 找不到可用的连接路径,,
+large,extra,six-240-6,A128,no_layout,1,21.670845,{},,,,,,,,,,,,,,,,未找到满足约束的布局。集成电路 · 单机容量不足；布置后的插件塔可用位置无法满足生产负荷；铜板 找不到可用的连接路径,,
+blocks,paired,duo-240-4-blocks,A,below_target,1,0.35305,"{""trials"":12}",123,47,5781,2427,0.419824,1449,40,73,96,0,1220,20,217702.1,0,0,,240,117
+blocks,paired,duo-240-4-blocks,B,below_target,1,212.723839,{},69,69,4761,2357,0.495064,1240,51,80,210,0,878,21,264766.8,0,0,,480,147
+blocks,paired,rgb-60-4-blocks,A,no_layout,1,0.160047,{},,,,,,,,,,,,,,,,未找到满足约束的布局。硫酸 找不到可用的连接路径；布置后的插件塔可用位置无法满足生产负荷；集成电路 找不到可用的连接路径,,
+blocks,paired,rgb-60-4-blocks,B,timeout,1,285.055927,{},,,,,,,,,,,,,,,,进程超过 285 s 时限，未输出蓝图,,
+blocks,paired,six-240-6-blocks,A,no_layout,1,1.760501,{},,,,,,,,,,,,,,,,未找到满足约束的布局。集成电路 · 单机容量不足；布置后的插件塔可用位置无法满足生产负荷；铜板 找不到可用的连接路径,,
+blocks,paired,six-240-6-blocks,B,timeout,1,345.161918,{},,,,,,,,,,,,,,,,进程超过 345 s 时限，未输出蓝图,,
+blocks,paired,rgb-120-4-blocks,A,no_layout,1,0.814365,{},,,,,,,,,,,,,,,,未找到满足约束的布局。布置后的插件塔可用位置无法满足生产负荷；铜缆 找不到可用的连接路径；铜板 找不到可用的连接路径,,
+blocks,paired,rgb-120-4-blocks,B,timeout,1,345.148526,{},,,,,,,,,,,,,,,,进程超过 345 s 时限，未输出蓝图,,
+blocks,paired,duo-120-4-blocks,A,below_target,1,0.177358,"{""trials"":12}",35,37,1295,860,0.664093,456,22,25,52,0,350,7,97827.05,0,0,,240,128
+blocks,paired,duo-120-4-blocks,B,below_target,1,163.833012,{},41,44,1804,1099,0.609202,560,26,38,107,0,381,8,130734.4,0,0,,240,118
+blocks,original,duo-240-4-blocks,N,below_target,1,212.723839,{},69,69,4761,2357,0.495064,1240,51,80,210,0,878,21,247756.8,0,0,,480,91
+blocks,original,rgb-60-4-blocks,N,timeout,1,285.055927,{},,,,,,,,,,,,,,,,进程超过 285 s 时限，未输出蓝图,,
+blocks,original,six-240-6-blocks,N,timeout,1,345.161918,{},,,,,,,,,,,,,,,,进程超过 345 s 时限，未输出蓝图,,
+blocks,original,rgb-120-4-blocks,N,timeout,1,345.148526,{},,,,,,,,,,,,,,,,进程超过 345 s 时限，未输出蓝图,,
+blocks,original,duo-120-4-blocks,N,below_target,1,163.833012,{},41,44,1804,1099,0.609202,560,26,38,107,0,381,8,122082.4,0,0,,240,73
+em,paired,rgb-60-3-em,A,no_layout,1,0.143836,{},,,,,,,,,,,,,,,,未找到满足约束的布局。铜缆 找不到可用的连接路径；铜板 找不到可用的连接路径；集成电路 找不到可用的连接路径,,
+em,paired,rgb-60-3-em,B,below_target,1,235.19907,"{""ok"":1,""route"":2}",60,57,3420,1551,0.453509,1018,19,25,170,0,754,11,121567.94,0,0,,840,241
+em,paired,rgb-120-3-em,A,below_target,1,0.783288,"{""trials"":12}",126,66,8316,4355,0.523689,3125,50,42,158,0,2727,29,261787.43,0,0,,360,161
+em,paired,rgb-120-3-em,B,timeout,1,285.074313,{},,,,,,,,,,,,,,,,进程超过 285 s 时限，未输出蓝图,,
+em,original,rgb-60-3-em,N,below_target,1,235.19907,"{""ok"":1,""route"":2}",60,57,3420,1551,0.453509,1018,19,25,170,0,754,11,107427.94,0,0,,840,263
+em,original,rgb-120-3-em,N,timeout,1,285.074313,{},,,,,,,,,,,,,,,,进程超过 285 s 时限，未输出蓝图,,
+em,extra,rgb-60-3-em,A128,below_target,1,1.745745,"{""trials"":128}",56,47,2632,1548,0.588146,1010,25,13,79,0,836,10,118690.24,0,0,,360,269

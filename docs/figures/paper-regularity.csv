@@ -1,0 +1,11 @@
+name,substations,two_axes,grid_columns,grid_rows,power_links,axial_links,beacons,interior,in_run
+undertow,65,65,13,5,112,112,481,317,382
+compact,75,0,66,42,74,9,411,161,244
+slender,80,0,72,40,79,4,409,162,236
+balance,72,1,55,47,71,3,361,128,210
+minimum,79,1,66,50,78,8,412,134,221
+packed-cadence,81,1,70,47,80,9,407,160,220
+packed,81,1,70,47,80,9,407,132,188
+feeder,80,0,68,49,79,6,392,129,181
+automatic,82,0,69,45,81,11,395,135,193
+aligned,120,120,15,8,217,217,559,115,229

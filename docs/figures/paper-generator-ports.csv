@@ -1,0 +1,17 @@
+case,variant,outlet,item,target_s,mean_s,min_s,max_s,misses,seconds,warmup
+q01,A,1,chemical-science-pack,96,79.866667,68,96,118,120,120
+q01,A,2,automation-science-pack,96,119.866667,116,120,0,120,120
+q01,A,3,logistic-science-pack,96,112.3,104,120,0,120,120
+q02,A,1,production-science-pack,112,85.766667,60,124,117,120,120
+q02,A,2,automation-science-pack,144,166.266667,148,192,0,120,120
+q03,A,1,low-density-structure,48,49.458333,48,52,0,120,120
+q03,A,2,processing-unit,72,60.0,60,60,120,120,120
+q03,A,3,advanced-circuit,48,55.433333,36,68,11,120,120
+q04,A,1,electric-engine-unit,108,100.133333,68,148,72,120,120
+q04,A,2,flying-robot-frame,64,30.0,30,30,120,120,120
+q04,A,3,chemical-science-pack,96,84.333333,76,96,119,120,120
+q05,A,1,logistic-science-pack,144,119.966667,100,144,119,120,120
+q05,A,2,utility-science-pack,112,109.066667,80,120,58,120,120
+q06,A,1,speed-module,24,20.116667,16,26,113,120,120
+q06,A,2,efficiency-module,24,17.541667,13,22,120,120,120
+q06,A,3,productivity-module,24,23.808333,20,28,54,120,120

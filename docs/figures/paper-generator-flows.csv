@@ -1,0 +1,17 @@
+case,variant,item,ports,target_s,mean_s,min_s,max_s,misses,port_misses,seconds,warmup
+q01,A,automation-science-pack,1,96,119.866667,116,120,0,0,120,120
+q01,A,chemical-science-pack,1,96,79.866667,68,96,118,118,120,120
+q01,A,logistic-science-pack,1,96,112.3,104,120,0,0,120,120
+q02,A,automation-science-pack,1,144,166.266667,148,192,0,0,120,120
+q02,A,production-science-pack,1,112,85.766667,60,124,117,117,120,120
+q03,A,advanced-circuit,1,48,55.433333,36,68,11,11,120,120
+q03,A,low-density-structure,1,48,49.458333,48,52,0,0,120,120
+q03,A,processing-unit,1,72,60.0,60,60,120,120,120,120
+q04,A,chemical-science-pack,1,96,84.333333,76,96,119,119,120,120
+q04,A,electric-engine-unit,1,108,100.133333,68,148,72,72,120,120
+q04,A,flying-robot-frame,1,64,30.0,30,30,120,120,120,120
+q05,A,logistic-science-pack,1,144,119.966667,100,144,119,119,120,120
+q05,A,utility-science-pack,1,112,109.066667,80,120,58,58,120,120
+q06,A,efficiency-module,1,24,17.541667,13,22,120,120,120,120
+q06,A,productivity-module,1,24,23.808333,20,28,54,54,120,120
+q06,A,speed-module,1,24,20.116667,16,26,113,113,120,120

@@ -1,0 +1,158 @@
+#import "template.typ": section, formula, resource
+
+= Problem formulation <sec:problem>
+
+== Scope and units <sec:scope>
+
+An instance specifies demand, allowed sources of supply, production rules and design objectives. In Factorio a _surface_ is a world on which entities can be placed, such as a planet or a space platform. Pressure, gravity and temperature constrain which equipment and recipes are available. Even on a single surface a product can have several recipes, and a recipe can run on several machines. We call a recipe, a machine type and a choice of installed modules a _configuration_. Nearby beacons can further modify the speed of each machine.
+
+The input rates are in units per minute. We use units per simulated second throughout the model, counting solids in items and fluids in game volume units. A simulated second consists of 60 updates, or ticks. We measure the computational cost of an update in wall-clock time per tick. Coordinates are in tiles, with $x$ increasing to the right and $y$ increasing downwards.
+
+Unlimited sources and sinks supplied by Editor Extensions isolate the factory from fluctuations in its surroundings. An external connection supplies power. For the six-product case the inputs are stone, coal, molten iron, molten copper, water and crude oil. The comparison excludes mining, production of the two molten metals and power generation.
+
+We use two rule sets extracted from Factorio 2.1.25. The #resource("fbg/resources/base.json")[base game] contains 217 recipe prototypes and #resource("fbg/resources/rules.json")[Space Age] contains 662. These counts include hidden, conditional and placeholder records. Machine categories, surface conditions and the treatment of random products determine which records can enter a plan. The physical designs use Space Age equipment and belt stacking. Production machines, beacons, modules and production inserters are of legendary quality. Belts, pipes, chests, combinators and substations are of normal quality. The grid equipment can be selected separately. Productivity research levels for processing units, low density structures, plastic bars and steel plates are $(1,1,0,6)$, respectively.
+
+== Variables and feasibility <sec:decisions>
+
+#ref(<tab:symbols>) distinguishes a production configuration from a physical machine. Several machines may execute the same recipe concurrently. Conversely, a single machine may alternate between recipes, in which case their processing times share one budget.
+
+#figure(
+  table(
+    columns: (19%, 56%, 25%),
+    inset: (x: 3.5pt, y: 3pt), align: left,
+    table.header([Symbol], [Meaning], [Unit or domain]),
+    [$I,R,V,S$], [Materials, recipes, configurations, surfaces], [Finite sets],
+    [$v=(r,m,p)$], [Recipe, machine type, productivity module count], [$v in V$],
+    [$a_(i v),y_(i v)$], [Gross input and effective yield per craft], [Units per craft],
+    [$x_v,c_v (k)$], [Planned rate and machine capacity under $k$ beacons], [Crafts per second],
+    [$b_i,d_i,u_i$], [External supply, demand and by-product discharge], [Units per second],
+    [$n_v$], [Number of machines with configuration $v$], [Machines],
+    [$X_e,O_e,F_e$], [Position, orientation and footprint of entity $e$], [Point, direction, tiles],
+    [$f_(i ell), C_ell$], [Flow and capacity of directed link $ell$], [Units per second],
+    [$D,W,A,rho$], [Depth, interface width, area and occupancy], [Lengths, area, ratio],
+    [$Y_(o i t)$], [Delivery of $i$ by copy $o$ in simulated second $t$], [Units],
+  ),
+  caption: [Notation. The unit of a material is one item or one unit of fluid.],
+) <tab:symbols>
+
+The footprints $F_e (X_e,O_e)$ must be pairwise disjoint. An underground span occupies only its two endpoints on the surface. A separate pairing constraint determines whether these endpoints connect to each other. Each machine must receive the required materials, power and speed bonuses. On some surfaces it also needs protection against freezing or lightning.
+
+Solids move along directed belt lanes and through inserters. Fluids move through connected ports and pipe networks. For each solid transport link with finite capacity,
+
+$ f_(i ell) >= 0, quad sum_(i in I) f_(i ell) <= C_ell . $ <eq:capacity>
+
+A positive flow requires compatible materials and orientations. Flow is conserved at every node except a producer, a consumer or a boundary port. This constraint limits the average rate. We check the network obtained from placed entities in #section(<sec:simplification>) and introduce delivery constraints for individual seconds in #section(<sec:verification>).
+
+== Measures of layout quality <sec:metrics>
+
+Inputs occupy the left edge and outputs the right. Both edge columns are reserved for their respective ports. Inlets carrying the same solid form a contiguous group. Groups may be separated, and the router can choose the order of outlets. For measurement we remove the external supply, sink and power interfaces and ignore decorative paving. Let $F$ be the union of the remaining entity footprints. Take $D$ and $W$ to be the horizontal and vertical lengths of its smallest enclosing axis-aligned rectangle, including both extreme tiles. We record
+
+$
+  A = D W, quad rho = frac(abs(F), D W), quad K = sum_(e,q) N_(e q) pi_(e q), quad J = sum_i w_i b_i .
+$ <eq:geometry>
+
+We report floor occupancy $rho$, area $A$, update time for an equal number of factories and construction cost $K$. A detour can raise occupancy without reducing area or increasing delivery. Inserter counts describe the equipment, and in-game timing measures computational cost.
+
+The construction index $K$ counts $N_(e q)$ entities or installed modules of type $e$ and quality $q$ at unit price $pi_(e q)$. The default #resource("fbg/resources/prices.json")[price schedule] applies factors of 1, 2, 4, 8 and 15 to the five quality grades. A foundry and a tier-three productivity module have base prices of 52 and 38. A legendary foundry with four legendary modules thus costs $15(52+4 times 38)=3060$.
+
+The operating input index $J$ weights the external flows. Each unit of coal or stone carries weight 1, each unit of molten metal or crude oil 0.1 and each unit of water 0.001. These weights are configurable. The two indices can favor different routes even when demand is fixed.
+
+A candidate must first satisfy all hard constraints. The remaining designs can be ranked by a single objective or a sequence of priorities. One composite score, with $H$ inserters and $U$ underground belt pairs, is
+
+$ L = A + 30 H + 0.009 K + 4 U . $ <eq:score>
+
+The coefficients express preferences over land and equipment. The comparison in #section(<sec:geometry>) ranks designs by $A$. To favor narrow interfaces at similar area, we can fix $A_(min)$ at the smallest area found and minimize $W$ among designs satisfying $A <= (1+epsilon) A_(min)$.
+
+== Interfaces between stages <sec:stages>
+
+Each stage preserves decisions needed by the next one (#ref(<tab:stages>)). If an intermediate comes from two sources, for example, the routing problem must retain their individual rates. Passing only the total demand could force one source to carry the entire load.
+
+#figure(
+  table(
+    columns: (18%, 41%, 41%),
+    inset: (x: 3.5pt, y: 3pt), align: left,
+    table.header([Stage], [Decisions or observations], [Checks]),
+    [Planning], [Configurations, rates, imports and surplus], [Balance, supply limits, startup dependencies],
+    [Cell design], [Machine groups, transfers, buffers and port rates], [Capacity, access to machine faces, matching port flows],
+    [Placement], [Order, position, reflection and shared beacons], [Overlap, coverage, channels and boundaries],
+    [Routing], [Belts, pipes, electricity and environmental protection], [Adjacency, pairing, capacity and service coverage],
+    [Simulation], [Deliveries, inventories, blocking and machine states], [Single-factory and replicated delivery criteria],
+    [Comparison], [Dimensions, equipment, cost and wall-clock time], [Boundary, blueprint identity and timing protocol],
+  ),
+  caption: [Information passed between stages of the search.],
+) <tab:stages>
+
+= Production planning <sec:planning>
+
+== Yield and processing rate <sec:yield>
+
+A productivity module increases the yield of a craft while slowing the machine. To keep these effects separate, let $alpha_m$ be the built-in productivity of machine type $m$, $beta_r l_r$ the research bonus and $eta$ the bonus of one normal tier-three productivity module. At quality level $q$ the multiplier is $Q=1+0.3q$. The recipe sets a productivity cap $L_r$ and can exempt part of a product from the bonus #cite(<recipe>) #cite(<item-product>) #cite(<fluid-product>). The resulting multiplier and effective gross output are
+
+$
+  G_v &= 1 + min {L_r, alpha_m + beta_r l_r + p Q eta}, \
+  y_(i v) &= op("Pr")(i thin bar.v thin r) thin [e_(i r) + (g_(i r) - e_(i r)) G_v] .
+$ <eq:productivity>
+
+Here $g_(i r)$ is the quantity conditional on a successful output event, or its conditional mean for a random quantity. The exempt amount $e_(i r)$ is recorded as `ignored_by_productivity`. The event probability is one for deterministic products. In the expected-value model, outcomes that share a random draw use the widths of their respective intervals. The marginal means do not capture correlations that affect short-term stocks.
+
+For example, a coal liquefaction cycle consumes 25 units of heavy oil and returns 90, of which 25 are exempt. With $G_v=1.75$ the gross yield is $25+65 times 1.75=138.75$ and the net increase is 113.75. Applying the bonus to all 90 units would overstate the net increase by 18.75. Recording only the net increase would hide the 25 units required for the first cycle. The planner retains both gross quantities as well as their difference.
+
+Let $t_r$ be the base recipe time, $s_m$ the base machine speed, $h$ the number of installed speed modules and $delta_p,delta_s$ the productivity penalty and speed bonus. A beacon with $h_b$ module slots has base transmission efficiency $gamma_0$ and quality increment $gamma_1$. The prototype specifies a profile $phi_k$ for simultaneous coverage by $k$ beacons #cite(<beacon>). The equivalent number of transmitted speed modules and the resulting capacity are
+
+$
+  B(0) &= 0, quad B(k) = k h_b (gamma_0 + q gamma_1) phi_k quad (k>0), \
+  c_v (k) &= frac(Q s_m, t_r) max {0.2, 1 + p delta_p + (h+B(k)) Q delta_s} .
+$ <eq:speed>
+
+For a receiver that cannot benefit from beacons we set $B(k)=0$. The experiments use $Q=2.5$ at legendary quality, $eta=0.1$, $delta_p=-0.15$ and $delta_s=0.5$. Evaluating the discrete profile gives the smallest beacon count that serves a proposed load. For a fuel-driven machine the planner also converts its nominal power demand to fuel per craft using the heating value, efficiency and nominal craft rate.
+
+== Joint products, recirculation and startup <sec:balance>
+
+The net production matrix $M_(i v)=y_(i v)-a_(i v)$ has one row per material and one column per configuration. A single coal liquefaction column supplies heavy oil, light oil and petroleum gas. The heavy oil row also accounts for downstream refining. Conservation requires
+
+$
+  sum_(v in V) M_(i v) x_v + b_i = d_i + u_i quad (i in I), quad x_v,u_i >= 0, quad 0 <= b_i <= overline(b)_i .
+$ <eq:balance>
+
+Set $overline(b)_i=0$ for any material that cannot be purchased. Without surplus outlets $u_i=0$. When the model permits external disposal of joint products, each positive $u_i$ creates a physical outlet requirement. Recirculating flows such as the return of heavy oil are valid solutions to #formula(<eq:balance>). A closed cycle may still lack the material needed to start.
+
+We initialize $I_0$ with materials supplied at positive external rates. We repeatedly add the outputs of active configurations whose gross inputs are available, stopping at a fixed point.
+
+$
+  I_(j+1) = I_j union union.big_(v: x_v > 0 \
+  {i: a_(i v)>0} subset.eq I_j) {i: y_(i v)>0} .
+$ <eq:reachability>
+
+For each blocked recipe the program reports which quantities are missing for one craft. Several recipes may share the same initial stock, so the sum of those deficits need not be the minimum startup inventory. The subsequent layout stage tests the active solid dependency graph for cycles. Only an acyclic subgraph can be expanded in topological order. A recirculating fluid is represented by a connected pipe network with separate supply and return ports.
+
+== Process selection and installed capacity <sec:capacity-selection>
+
+We construct compatible columns for the chosen surface, remove unreachable inputs and redundant reverse conversions, and trace net suppliers backwards from demand. External materials usually terminate the search. When a joint product can be converted into another useful fluid, its conversion and any additional inputs enter the system as well. Three planning modes differ in the decisions left to the solver.
+
+*Fixed process selection.* The `fixed` mode starts with specified or preferred routes, favoring casting and recipes named after their products. It treats oil processing as a joint production problem. A uniquely determined balance can be solved by rational elimination. If the preferred routes cannot close the balance, the candidate set may expand. Remaining degrees of freedom or surplus outlets lead to a linear program.
+
+*Equipment selection.* The `auto` mode enumerates machine types and productivity module counts. Among configurations with identical material columns, it removes alternatives dominated in both speed and cost. A process with rate $x_v$ uses a continuous load of $x_v slash c_v (k_0)$ machines at nominal beacon count $k_0$. At most one equipment configuration may be active per recipe.
+
+*Integer capacity.* The `milp` mode fixes a specified or default equipment configuration for each recipe and chooses among process routes. For allowed utilization $lambda$, the machine count must satisfy
+
+$ 0 <= x_v <= n_v lambda c_v (k_0), quad n_v in ZZ_(>=0) . $ <eq:machine-limit>
+
+We set $k_0=8$ and $lambda=1$. Actual coverage is recomputed for each machine during placement. A fractional load, an integer count at nominal speed and the number of machines ultimately placed may all differ. The equipment and integer modes can also operate on different sets of columns.
+
+The objective may be $J$ in #formula(<eq:geometry>) or a charge $p_v$ per machine, giving
+
+$
+  min sum_v p_v nu_v, quad nu_v = cases(x_v slash (lambda c_v (k_0)) & "continuous", n_v & "integer") .
+$ <eq:machine-cost>
+
+For a machine count we set $p_v=1$. For an equipment cost we include the machine and its installed modules. Before placement, we estimate the area of a square machine of side $s$ with an access strip as $s(s+7)$, and count one inserter per input type plus one for discharge. To break ties, the planner fixes the recovered primary objective value and minimizes a secondary cost.
+
+The production planning experiments used HiGHS through SciPy #cite(<highs>) for linear and mixed-integer subproblems. If the continuous relaxation activates two mutually exclusive configurations $v_1$ and $v_2$, we branch on $x_(v_1)=0$ and $x_(v_2)=0$. Every admissible solution belongs to at least one child. We cache excluded column sets and prune by the relaxation bound. Each solve had a 15-second limit and a requested relative mixed-integer gap of zero.
+
+The solver identifies active variables at a threshold of $10^(-9)$ and, where necessary, binding capacities at $10^(-8)$. Rational elimination recovers the flows for an exact check against the balance equations and upper bounds. Optimality depends on the candidate columns, numerical tolerances and completion of the branching search.
+
+== A two-product balance <sec:duo>
+
+The #resource("examples/duo.json")[two-product instance] requires 120 automation science packs and 120 logistic science packs per second. We refer to them as red and green packs. With four legendary productivity modules per assembling machine 3, each craft yields two packs. Both recipes must therefore run 60 times per second. The red line consumes 60 iron gear wheels per second. The green line consumes 60 inserters and 60 transport belts per second. The inserters require a further 60 gears. A foundry produces three belts per craft, adding a demand of 20 gears per second.
+
+The combined demand of 140 gears per second requires 56 foundry crafts at 2.5 gears per craft and 560 units of molten iron per second. Including iron plate, copper plate, copper cable and electronic circuits brings external consumption to $10640 slash 11$ units of molten iron and $3360 slash 11$ units of molten copper per second. The balance leaves open how to deliver gears to three different users. One belt with branches and a dedicated foundry beside one consumer can both be consistent with these same totals.
