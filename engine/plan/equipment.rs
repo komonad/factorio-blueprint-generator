@@ -121,17 +121,21 @@ impl Setup {
             fuel: None,
         };
         if let Some(fuel) = &m.burner {
+            let (item, joules) = match job.furnace_fuel.as_ref().filter(|_| m.automatic) {
+                Some(k) => (k, db.furnace_fuels[k]),
+                None => (&fuel.item, fuel.joules),
+            };
             let power = Q::one()
                 + whole(prod) * decimal(db.modules[job.modules.productivity_id()]["consumption"])
                 + whole(speed) * decimal(db.modules[job.modules.speed_id()]["consumption"])
                 + setup.transmitted(db, job.towers)
                     * decimal(db.modules[job.modules.beacon_id()]["consumption"]);
             let amount = decimal(fuel.watts) * power.max(frac(1, 5))
-                / decimal(fuel.joules)
+                / decimal(joules)
                 / decimal(fuel.effectivity)
                 / setup.capacity(db, job.towers);
-            *setup.inputs.entry(fuel.item.clone()).or_default() += &amount;
-            setup.fuel = Some((fuel.item.clone(), amount));
+            *setup.inputs.entry(item.clone()).or_default() += &amount;
+            setup.fuel = Some((item.clone(), amount));
         }
         setup.net = setup.outputs.clone();
         for (k, v) in &setup.inputs {
@@ -219,7 +223,8 @@ impl<'a> Scope<'a> {
                     let machine = &db.machines[m];
                     !machine.planning_only
                         && machine.burner.as_ref().is_none_or(|fuel| {
-                            job.raw.as_ref().is_none_or(|raw| raw.contains(&fuel.item))
+                            machine.automatic
+                                || job.raw.as_ref().is_none_or(|raw| raw.contains(&fuel.item))
                         })
                 };
                 if layout && machines.iter().any(physical) {
@@ -373,28 +378,25 @@ impl<'a> Scope<'a> {
     }
 
     pub fn explain(&self, item: &str) -> String {
-        let routes = self
+        let active = self
+            .choices
+            .iter()
+            .filter(|(_, op)| op.outputs.contains_key(item))
+            .map(|(r, op)| {
+                let inputs = op.inputs.keys().cloned().collect::<Vec<_>>().join(", ");
+                format!("{r} ({}) needs {inputs}", op.machine)
+            });
+        let blocked = self
             .db
             .recipes
             .iter()
             .filter(|(_, r)| r.outputs.iter().any(|(k, _)| k == item))
-            .map(|(r, record)| {
-                if let Some(reason) = self.excluded.get(r) {
-                    format!("{r}: {}", reason.join(", "))
-                } else {
-                    format!(
-                        "{r} needs {}",
-                        record
-                            .inputs
-                            .iter()
-                            .map(|(k, _)| k.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
-            })
-            .take(7)
-            .collect::<Vec<_>>();
+            .filter_map(|(r, _)| {
+                self.excluded
+                    .get(r)
+                    .map(|why| format!("{r}: {}", why.join(", ")))
+            });
+        let routes = active.chain(blocked).take(7).collect::<Vec<_>>();
         format!(
             "{} 无可用生产路径（{item}） {}",
             crate::catalog::label(item),

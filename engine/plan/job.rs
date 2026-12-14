@@ -209,6 +209,7 @@ pub struct Job {
     pub levels: Map<u32>,
     pub recipes: Map<String>,
     pub buildings: Map<String>,
+    pub furnace_fuel: Option<String>,
     pub(crate) quality: crate::quality::Quality,
     pub(crate) inserters: crate::inserters::Allowed,
     #[serde(skip)]
@@ -487,6 +488,11 @@ impl Job {
 
     fn validate(&mut self, site: bool) -> Answer<()> {
         let db = profile(&self.game)?;
+        if let Some(fuel) = &self.furnace_fuel {
+            if !db.furnace_fuels.contains_key(fuel) {
+                return Err(format!("{} 中的燃料炉不能使用 {fuel}", self.game));
+            }
+        }
         if self.game == "base"
             && (self.quality != crate::quality::Quality::uniform(crate::quality::Grade::Normal)
                 || [

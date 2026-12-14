@@ -20,6 +20,7 @@ pub(crate) fn defaults(db: &Catalog) -> Value {
     json!({
         "grades":grades,"quality":Quality::default(),"modules":crate::quality::Modules::default(),"levels":job::defaults(),
         "research":research,"poles":poles,"beacon_slots":db.beacon.slots,
+        "furnace_fuel":"coal","furnace_fuels":db.furnace_fuels,
         "beacons":true, "machine_modules":true,
         "power":{"pole":"substation","quality":"normal","alignment":"adaptive"}
     })
@@ -52,16 +53,25 @@ pub(crate) fn equipment(job: &Job) -> Answer<Value> {
                     let m = &db.machines[name];
                     if m.planning_only
                         || m.burner.as_ref().is_some_and(|b| {
-                            job.raw.as_ref().is_some_and(|raw| !raw.contains(&b.item))
+                            !m.automatic
+                                && job.raw.as_ref().is_some_and(|raw| !raw.contains(&b.item))
                         })
                     {
                         return None;
                     }
-                    Some(json!({
+                    let mut option = json!({
                         "machine":name, "slots":m.slots, "beacons":m.beacons,
                         "max_prod":if recipe.prod {m.slots} else {0},
                         "speed":m.speed, "productivity":m.prod
-                    }))
+                    });
+                    if m.automatic {
+                        option["automatic"] = json!(true);
+                        if let Some(burner) = &m.burner {
+                            option["fuel"] =
+                                json!(job.furnace_fuel.as_ref().unwrap_or(&burner.item));
+                        }
+                    }
+                    Some(option)
                 })
                 .collect::<Vec<_>>();
             let chosen = active

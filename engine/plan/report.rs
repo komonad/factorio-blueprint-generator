@@ -137,7 +137,7 @@ impl Ledger {
             if machine.planning_only {
                 issues.push(format!("{} has no physical layout model", op.machine));
             }
-            if let Some(fuel) = &machine.burner {
+            if let Some(fuel) = machine.burner.as_ref().filter(|_| !machine.automatic) {
                 if !self.inputs.contains_key(&fuel.item) {
                     issues.push(format!(
                         "{r} requires an externally supplied fuel belt for {}",
