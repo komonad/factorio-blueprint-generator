@@ -674,6 +674,14 @@ local function track(c)
     if ref.set_recipe or ref.automatic then
       local recipe=ref.e.get_recipe()
       local done=ref.e.products_finished
+      -- A fast furnace can start, finish and clear a batch between tick samples.
+      if ref.automatic and not recipe and done>ref.count then
+        local previous=ref.e.previous_recipe
+        if previous then
+          local id=previous.name
+          recipe=type(id)=="string" and {name=id} or id
+        end
+      end
       local active=recipe and recipe.name or ref.prev
       if active and done>ref.count then
         ref.completions[active]=(ref.completions[active] or 0)+done-ref.count

@@ -30,6 +30,7 @@ pub(super) enum Distribution {
 
 /// Coordinates are relative to the fuel conveyor. Opposing output arms put
 /// the two banks of machines on different lanes of the delivery belt.
+#[derive(Clone)]
 pub(super) struct Frame {
     pub mid: i32,
     pub offset: i32,
@@ -40,6 +41,7 @@ pub(super) struct Frame {
     pub supply: i32,
     pub count: i32,
     pub buffered: bool,
+    pub spread_headers: bool,
     pub panels: usize,
     pub pitch: i32,
     pub distribution: Distribution,
@@ -103,6 +105,7 @@ impl Frame {
             supply,
             count,
             buffered,
+            spread_headers: false,
         })
     }
     pub fn extent(&self) -> Answer<P> {
@@ -120,24 +123,44 @@ impl Frame {
     }
 }
 
-fn header(b: &mut Board, xs: &[i32], y: i32, s: i32, item: &str) -> Answer<()> {
+fn header(b: &mut Board, xs: &[i32], y: i32, s: i32, item: &str, reach: i32) -> Answer<()> {
     let d = forward(s);
     for &x in xs {
         b.pipe(P(x, y + 2 * s), item)?;
-        tube(b, P(x, y + 3 * s), P(x, y + 8 * s), d, item)?;
-        b.pipe(P(x, y + 9 * s), item)?;
+        tube(b, P(x, y + 3 * s), P(x, y + (reach - 1) * s), d, item)?;
+        b.pipe(P(x, y + reach * s), item)?;
     }
     for pair in xs.windows(2) {
         let (x, z) = (pair[0], pair[1]);
-        let row = y + 9 * s;
+        let row = y + reach * s;
         // The open interval carries heat into the gaps between two beacons.
         tube(b, P(x + 1, row), P(z - 1, row), E, item)?;
     }
     Ok(())
 }
 
-fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
-    let y = f.mid + s * f.offset;
+pub(super) fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
+    aligned(b, c, f, s, f.mid + s * f.offset, Bank::Single)
+}
+
+mod paired;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Bank {
+    Single,
+    Inner,
+    Outer,
+}
+
+pub(super) fn aligned(
+    b: &mut Board,
+    c: &Cycle<'_>,
+    f: &Frame,
+    s: i32,
+    y: i32,
+    bank: Bank,
+) -> Answer<()> {
+    let paired = bank != Bank::Single;
     let machine_dir = |j: i32| if j % 2 == 0 { W } else { E };
     let mut supply = vec![];
     let mut returns = vec![];
@@ -151,8 +174,12 @@ fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
             machine_dir(j)
         };
         b.machine(op, P(x, y), d)?;
-        for sign in [-1, 1] {
-            b.beacon(P(x, y + 6 * sign))?;
+        if paired {
+            paired::beacons(b, f, P(x, y), j, s, bank)?;
+        } else {
+            for sign in [-1, 1] {
+                b.beacon(P(x, y + 6 * sign))?;
+            }
         }
         if !end {
             let item = solid(op)?;
@@ -160,12 +187,22 @@ fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
             let raw = solid(c.smelt)?;
             let outside = forward(s);
             let inside = forward(-s);
-            let arm = if f.buffered && j == f.count { x + 2 } else { x };
+            let arm = if paired {
+                paired::release(f, x, j)
+            } else if f.buffered && j == f.count {
+                x + 2
+            } else {
+                x
+            };
             hand(b, P(arm, y + 3 * s), inside, item, true, false)?;
             hand(b, P(x, y - 3 * s), inside, a, false, true)?;
             hand(b, P(x + 1, y - 3 * s), inside, raw, false, true)?;
             for sign in [-1, 1] {
                 let line = y + 4 * sign;
+                if paired && sign == s {
+                    paired::discharge(b, f, P(x, line), j, s)?;
+                    continue;
+                }
                 if f.buffered && j == f.count && sign == s {
                     // Feed only the last producer through the gap between beacons.
                     // The main lane retains priority over the short side buffer.
@@ -195,12 +232,19 @@ fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
         }
     }
     returns.push(f.last + 3);
-    header(b, &returns, y, -s, c.back)?;
-    header(b, &supply, y, s, c.flow)?;
+    if paired {
+        paired::return_line(b, f, &returns, y, -s, c.back)?;
+        if bank == Bank::Inner {
+            paired::common(b, &supply, y, s, c.flow)?;
+        }
+    } else {
+        header(b, &returns, y, -s, c.back, 9)?;
+        header(b, &supply, y, s, c.flow, 9)?;
+    }
     Ok(())
 }
 
-fn delivery(b: &mut Board, f: &Frame, item: &str) -> Answer<()> {
+pub(super) fn delivery(b: &mut Board, f: &Frame, item: &str) -> Answer<()> {
     let merge = f.last + 5;
     for s in [-1, 1] {
         let y = f.mid + s * (f.offset + 4);

@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 mod rows;
 mod start;
+mod strip;
 
 mod supply;
 
@@ -194,8 +195,15 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     };
     let mut b = Board::default();
     let frame = rows::Frame::new(&panel, trial, job, partitions)?;
-    let size = frame.extent()?;
-    let rounds = supply::place(&mut b, &panel, &frame, job, plan, trial)?;
+    let packed = frame.extent()?;
+    let (size, rounds) = if partitions > 1 && job.max_interface.is_some_and(|h| h < packed.1 - 2) {
+        strip::place(&mut b, &panel, &frame, job, plan, trial)?
+    } else {
+        (
+            packed,
+            supply::place(&mut b, &panel, &frame, job, plan, trial)?,
+        )
+    };
 
     crate::power::install(&mut b, size, job, &plan.surface)?;
     b.open_spans()?;

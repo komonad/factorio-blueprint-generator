@@ -34,13 +34,13 @@ fn attach(
     Ok(())
 }
 
-enum Tap {
+pub(super) enum Tap {
     First,
     Through,
     Last,
 }
 
-fn half(
+pub(super) fn half(
     b: &mut Board,
     c: &Cycle<'_>,
     f: &Frame,
@@ -147,7 +147,7 @@ fn half(
     Ok(())
 }
 
-fn span(b: &mut Board, line: P, stops: &[i32], _trial: usize) -> Answer<()> {
+pub(super) fn span(b: &mut Board, line: P, stops: &[i32], _trial: usize) -> Answer<()> {
     let mut x = stops[0];
     for (i, &target) in stops.iter().enumerate().skip(1) {
         while x < target {
@@ -202,7 +202,7 @@ fn join_output(b: &mut Board, inlet: P, recipe: &str, fluid: &str) -> Answer<()>
     Ok(())
 }
 
-fn header(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
+pub(super) fn header(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
     let p = |x, y| f.at(x, s, y);
     let y = f.offset - 9;
     let center = p(f.supply - 3, y - 1);
@@ -258,6 +258,46 @@ fn fuel(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> {
     Ok(())
 }
 
+pub(super) fn fluids(b: &mut Board, plan: &Plan, height: i32, shift: i32) -> Answer<()> {
+    let fluids = plan
+        .inputs_s
+        .keys()
+        .filter(|k| data().is_fluid(k))
+        .collect::<Vec<_>>();
+    for (i, k) in fluids.iter().enumerate() {
+        let y = 2 + (i as i32 * 2 + 1) * (height - 4) / (fluids.len() as i32 * 2);
+        if !b.ports.iter().any(|(_, name, out)| !out && name == *k) {
+            b.port(P(0, y + shift), k, false)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn raw_links(b: &Board, c: &Cycle<'_>, taps: Vec<Pin>) -> Answer<Vec<Link>> {
+    let raw = feed(c.refining)?;
+    let per_tap = c.refining.runs_s * c.refining.inputs[raw] / 2.;
+    let mut links = Vec::new();
+    let mut from = Pin::new(
+        b.ports
+            .iter()
+            .find(|(_, k, out)| !out && k == raw)
+            .ok_or("缺少贯通进料入口")?
+            .0,
+        E,
+    );
+    let count = taps.len();
+    for (i, to) in taps.into_iter().enumerate() {
+        links.push(Link {
+            from,
+            to,
+            item: raw.into(),
+            rate: per_tap * (count - i) as f64,
+        });
+        from = Pin::new(to.p, S);
+    }
+    Ok(links)
+}
+
 fn panel(
     b: &mut Board,
     c: &Cycle<'_>,
@@ -279,16 +319,8 @@ fn panel(
         };
         half(b, c, f, s, &mut taps, trial, tap)?;
     }
-    let fluids = plan
-        .inputs_s
-        .keys()
-        .filter(|k| data().is_fluid(k))
-        .collect::<Vec<_>>();
-    for (i, k) in fluids.iter().enumerate() {
-        let y = 2 + (i as i32 * 2 + 1) * (f.size().1 - 4) / (fluids.len() as i32 * 2);
-        if first && !b.ports.iter().any(|(_, name, out)| !out && name == *k) {
-            b.port(P(0, y), k, false)?;
-        }
+    if first {
+        fluids(b, plan, f.size().1, 0)?;
     }
     for s in [-1, 1] {
         for x in f.supply - 7..f.first - 2 {
@@ -387,27 +419,7 @@ pub(super) fn place(
         b.append(&part, ys)?;
         taps.extend(row.into_iter().map(|p| p.shift(ys)));
     }
-    let raw = feed(c.refining)?;
-    let per_tap = c.refining.runs_s * c.refining.inputs[raw] / 2.;
-    let mut links = Vec::new();
-    let mut from = Pin::new(
-        b.ports
-            .iter()
-            .find(|(_, k, out)| !out && k == raw)
-            .ok_or("缺少贯通进料入口")?
-            .0,
-        E,
-    );
-    let count = taps.len();
-    for (i, to) in taps.into_iter().enumerate() {
-        links.push(Link {
-            from,
-            to,
-            item: raw.into(),
-            rate: per_tap * (count - i) as f64,
-        });
-        from = Pin::new(to.p, S);
-    }
+    let links = raw_links(b, c, taps)?;
     let manual = [c.back, c.flow].map(|k| (k, b.pipes.remove(k).unwrap()));
     let rounds = crate::heat::negotiate(b, size, &links, job, trial, false).map_err(|message| {
         circuits

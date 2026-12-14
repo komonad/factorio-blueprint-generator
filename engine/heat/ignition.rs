@@ -139,7 +139,7 @@ impl Delivery {
             .filter(|p| p.1 == line)
             .min()
             .ok_or("点火单元缺少接力塔取料点")?;
-        let donors = b
+        let mut donors = b
             .entities
             .iter()
             .enumerate()
@@ -159,6 +159,9 @@ impl Delivery {
             .ok_or("供热主线缺少主燃料投放点")?
             .0
             .step(W, 1);
+        // Only the first donor bank senses the starter handover. A later
+        // bank may replenish the same trunk after a recycling branch.
+        donors.retain(|(p, _)| p.0 - before.0 <= WIRE_REACH + 1);
         let last = donors.iter().max().unwrap().0;
         let &gate = b
             .occ
