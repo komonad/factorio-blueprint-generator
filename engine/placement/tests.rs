@@ -92,7 +92,9 @@ fn adjacent_rows_share_a_beacon_and_retain_all_routable_terminals() {
         size,
         links,
         offsets,
+        rebalanced,
     } = place(&job, &plan, &g, 0).unwrap();
+    assert!(!rebalanced);
     assert_eq!(links.len(), g.edges.len() + 1);
     assert_eq!(b.ports.len(), 2);
     for (p, _, out) in &b.ports {

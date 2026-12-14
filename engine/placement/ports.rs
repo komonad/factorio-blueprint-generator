@@ -65,7 +65,7 @@ pub(super) fn estimate(a: Pin, z: Pin) -> i32 {
 
 /// Rectangular assignment by shortest augmenting paths. Visiting free slots
 /// last on equal costs makes symmetric pin groups deterministic.
-fn assign(cost: &[Vec<i64>]) -> Option<Vec<usize>> {
+pub(super) fn assign(cost: &[Vec<i64>]) -> Option<Vec<usize>> {
     let n = cost.len();
     if n == 0 {
         return Some(Vec::new());

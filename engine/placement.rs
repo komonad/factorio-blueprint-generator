@@ -23,6 +23,7 @@ mod junction;
 mod manifold;
 mod orientation;
 mod ports;
+mod redistribute;
 mod strips;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ pub(crate) struct Placement {
     pub size: P,
     pub offsets: Vec<P>,
     pub links: Vec<Link>,
+    pub rebalanced: bool,
 }
 
 struct Settings {
@@ -248,6 +250,7 @@ pub(crate) fn place(job: &Job, plan: &Plan, g: &Graph, trial: usize) -> Answer<P
         size,
         offsets,
         links,
+        rebalanced: false,
     })
 }
 
@@ -276,6 +279,10 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
         .get("hand_use")
         .and_then(|x| x.as_f64())
         .unwrap_or(0.93);
+    let rebalance = setting(job, "rebalance", 0.)?;
+    if !(0.0..=1.0).contains(&rebalance) {
+        return Err("floor.rebalance 需要 0 到 1 之间的负荷调节比例".into());
+    }
     let residual = setting(job, "residual", String::from("off"))?;
     let collect = setting(job, "collect", false)?;
     let mut inlets = setting(job, "inlets", BTreeMap::<String, usize>::new())?;
@@ -348,6 +355,7 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
     if f.rematch {
         ports::match_pins(g, &offsets, hand_use)?;
     }
+    let rebalanced = rebalance > 0. && redistribute::reassign(g, &offsets, plan, job, rebalance)?;
     if f.pivot && through != false {
         feeds::cascade(g, &mut b, size, &mut offsets, false)?;
     }
@@ -408,6 +416,7 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
         size,
         offsets,
         links,
+        rebalanced,
     })
 }
 

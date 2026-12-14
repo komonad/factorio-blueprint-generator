@@ -102,7 +102,18 @@ fn compact(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
         links: p.links,
         offsets: p.offsets,
     };
-    let mut candidate = finish(job, plan, trial, cells, draft, joint)?;
+    let mut candidate = match finish(job, plan, trial, cells, draft, joint) {
+        Ok(result) => result,
+        Err(first) if p.rebalanced => {
+            // A shorter outlet assignment can consume a critical beacon pad.
+            // Zeroing the allowance retries the same floor with its original
+            // loads exactly once and records the resolved choice in the replay.
+            let mut original = job.clone();
+            original.floor.insert("rebalance".into(), json!(0));
+            return compact(&original, plan, trial).map_err(|_| first);
+        }
+        Err(e) => return Err(e),
+    };
     // A replay starts from the resolved topology and floor proposal. Keeping the
     // geometry variant separate lets it run without the other search trials.
     let mut replay = json!({"design":job.design,"floor":job.floor,"allocation":job.allocation,"attempts":1,"keep":1});
