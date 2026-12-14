@@ -185,6 +185,7 @@ impl<'a> Scope<'a> {
         let mut options = Map::new();
         let mut choices = Map::new();
         let mut excluded = Map::new();
+        let recovery = crate::salvage::recovery_paths(job, db, site);
         for (name, r) in &db.recipes {
             let mut machines = db.options(r, Some(site));
             let domain = job.equipment.get(name);
@@ -202,7 +203,13 @@ impl<'a> Scope<'a> {
                     machines.retain(physical);
                 }
             }
-            let reasons = db.exclusion(r, Some(site), job.expected, &machines);
+            let reasons = db.exclusion_with_recovery(
+                r,
+                Some(site),
+                job.expected,
+                &machines,
+                recovery.contains(name),
+            );
             if !reasons.is_empty() {
                 excluded.insert(name.clone(), reasons);
                 continue;

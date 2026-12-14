@@ -27,6 +27,7 @@ pub mod regularity;
 mod report;
 #[path = "../fbg/native/router.rs"]
 mod router;
+mod salvage;
 mod search;
 mod switching;
 mod synthesis;

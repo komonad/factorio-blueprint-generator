@@ -50,7 +50,9 @@ pub(super) fn load(game: &str) -> Catalog {
 
 impl Recipe {
     pub fn random(&self) -> bool {
-        self.independent_probability.is_some() || self.shared_probability.is_some()
+        self.independent_probability.is_some()
+            || self.shared_probability.is_some()
+            || self.extra_count_fraction.is_some()
     }
 
     pub fn chance(&self, item: &str) -> Q {
@@ -70,7 +72,13 @@ impl Recipe {
             .copied()
             .map(decimal)
             .unwrap_or_default();
-        let actual = (decimal(gross) - &exempt) * factor + exempt;
+        let extra = self
+            .extra_count_fraction
+            .as_ref()
+            .and_then(|p| p.get(item))
+            .and_then(Value::as_f64)
+            .unwrap_or_default();
+        let actual = (decimal(gross) + approximate(&decimal(extra)) - &exempt) * factor + exempt;
         if self.random() {
             actual * self.chance(item)
         } else {
@@ -102,17 +110,27 @@ impl Catalog {
         expected: bool,
         options: &[&str],
     ) -> Vec<String> {
+        self.exclusion_with_recovery(r, site, expected, options, false)
+    }
+    pub(crate) fn exclusion_with_recovery(
+        &self,
+        r: &Recipe,
+        site: Option<&str>,
+        expected: bool,
+        options: &[&str],
+        recovery: bool,
+    ) -> Vec<String> {
         let mut reasons = Vec::new();
         if r.parameter || r.outputs.is_empty() {
             reasons.push("placeholder".to_owned());
         }
-        if r.hidden {
+        if r.hidden && !recovery {
             reasons.push("hidden".to_owned());
         }
         if r.random() && !expected {
             reasons.push("random output".to_owned());
         }
-        if r.probability.is_some() || r.extra_count_fraction.is_some() {
+        if r.probability.is_some() || (r.extra_count_fraction.is_some() && !recovery) {
             reasons.push("unsupported probability model".to_owned());
         }
         if let Some(s) = site.filter(|&s| !permits(&r.surface_conditions, &self.surfaces[s])) {
