@@ -313,6 +313,36 @@ pub struct Board {
 }
 
 impl Board {
+    /// Delete unwired anchors. Occupancy is zero-based and wire endpoints are one-based.
+    pub(crate) fn remove_unwired(&mut self, removed: &BTreeSet<P>) {
+        if removed.is_empty() {
+            return;
+        }
+        let mut ids = Vec::with_capacity(self.entities.len());
+        let mut next = 0;
+        self.entities.retain(|e| {
+            let keep = !removed.contains(&e.pos);
+            if keep {
+                next += 1;
+            }
+            ids.push(if keep { next } else { 0 });
+            keep
+        });
+        self.occ.retain(|_, i| {
+            let id = ids[*i];
+            if id == 0 {
+                return false;
+            }
+            *i = id - 1;
+            true
+        });
+        for [a, _, z, _] in &mut self.wires {
+            *a = ids[*a - 1];
+            *z = ids[*z - 1];
+            debug_assert!(*a > 0 && *z > 0);
+        }
+    }
+
     pub fn get(&self, p: P) -> Option<&Entity> {
         self.occ.get(&p).map(|&i| &self.entities[i])
     }

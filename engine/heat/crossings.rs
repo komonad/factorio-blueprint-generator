@@ -296,34 +296,8 @@ impl Crossings {
     }
 }
 
-/// Occupancy uses zero-based vector indices; circuit endpoints use entity numbers.
 pub(super) fn remove(b: &mut Board, removed: &BTreeSet<P>) {
-    if removed.is_empty() {
-        return;
-    }
-    let mut ids = Vec::with_capacity(b.entities.len());
-    let mut next = 0;
-    b.entities.retain(|e| {
-        let keep = !removed.contains(&e.pos);
-        if keep {
-            next += 1;
-        }
-        ids.push(if keep { next } else { 0 });
-        keep
-    });
-    b.occ.retain(|_, i| {
-        let id = ids[*i];
-        if id == 0 {
-            return false;
-        }
-        *i = id - 1;
-        true
-    });
-    for [a, _, z, _] in &mut b.wires {
-        *a = ids[*a - 1];
-        *z = ids[*z - 1];
-        debug_assert!(*a > 0 && *z > 0);
-    }
+    b.remove_unwired(removed);
 }
 
 /// An otherwise clear tunnel cannot be opened if a lateral belt would then feed

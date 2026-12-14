@@ -216,7 +216,7 @@ fn finish(
         }
     }
     let metrics = report::estimate(b, job, plan, &heating);
-    Ok(Candidate {
+    let candidate = Candidate {
         b: draft.b,
         metrics,
         trial,
@@ -224,7 +224,8 @@ fn finish(
         heating,
         loads: Value::Array(loads),
         replay: Value::Null,
-    })
+    };
+    Ok(crate::inserters::shorten(candidate, plan, job))
 }
 
 // Keep scalar scores for selection under relative tolerances. A later trial

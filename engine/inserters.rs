@@ -6,7 +6,30 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 mod commission;
+mod long;
 pub(crate) use commission::fit;
+pub(crate) use long::shorten;
+
+pub(crate) const LONG: &str = "long-handed-inserter";
+
+/// The calibrated long hand takes four stackable items per swing.
+/// Reserve the same fraction of pickup time as for bulk arms, including on
+/// moving single-layer belts and the slower side of a two-lane feed.
+pub(crate) fn long_feed(rate: f64, stack: usize) -> bool {
+    let limit = [
+        "feed",
+        "feed-running",
+        "feed-near",
+        "feed-far",
+        "feed-filtered",
+        "feed-single-stack",
+        "feed-running-single",
+    ]
+    .into_iter()
+    .map(|mode| throughput(LONG, mode))
+    .fold(f64::INFINITY, f64::min);
+    rate > 0. && rate <= limit * stack.min(4) as f64 / 4. * (5.5 / 6.)
+}
 
 pub(crate) fn throughput(arm: &str, mode: &str) -> f64 {
     static RATES: OnceLock<BTreeMap<(&'static str, &'static str), Rates>> = OnceLock::new();
