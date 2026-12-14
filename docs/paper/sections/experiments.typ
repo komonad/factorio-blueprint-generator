@@ -36,11 +36,12 @@
 
 == 两条输出路径的交叉对照 <sec:pairing>
 
-对#section(<sec:duo>)的双产品任务固定随机种子 104，在第一批候选中按估计代价依次布线。首个能接通所有端口并通过车道最大流检查的布局编号为 3。保留其中的 159 个非传送带实体及 23 条导线，在红瓶和绿瓶生产排的末端各设置两种落料路径。用 D$x y$ 表示四种组合，$x$ 对应红瓶，$y$ 对应绿瓶。0 表示直接落料，1 表示末端机械臂将成品放入短支带，再由支带侧向汇入主带。#ref(<fig:discharge>)给出红瓶一侧的两种布置。
+对#section(<sec:duo>)的双产品任务固定随机种子 104，在第一批候选中按估计代价依次布线。首个能接通所有端口并通过车道最大流检查的布局编号为 3。保留其中的 159 个非传送带实体及 23 条导线，在红瓶和绿瓶生产排的末端各设置两种落料路径。用 D$x y$ 表示四种组合，$x$ 对应红瓶，$y$ 对应绿瓶。0 表示直接落料，1 表示末端机械臂将成品放入短支带，再由支带侧向汇入主带。在末臂落料点 B 记录车道状态，在上游 A、落料点下游一格 C 和出口 D 追踪物品堆。#ref(<fig:discharge>)比较两种接法下红瓶抵达出口的时刻。
 
 #figure(
-  drawing(read("../../figures/paper-discharge.svg"), zh: true, alt: "末端落料路径及红瓶逐刻记录"),
-  caption: [直接落料与侧入时的红瓶到达时刻#legend[A 是上游测点，B 是落料点，C 在下游一格。D 为出口，每点代表一堆四件，绿点来自支带。第 1、2 堆在第 231、233 刻通过 A。]],
+  scope: "column",
+  drawing(read("../../figures/paper-discharge.svg"), zh: true, single: true, alt: "红瓶直接落料时两堆相隔三刻到达出口，支带侧入时相隔两刻"),
+  caption: [红瓶在出口 D 的到达时刻#legend[每个标记代表一堆四件，菱形表示来自支带的堆。第 1、2 堆分别在第 231、233 刻通过 A。底色从第 301 刻开始，右列统计第 301 至 360 刻的总件数。]],
 ) <fig:discharge>
 
 每种布局先单独运行，预热 120 秒后连续测量 70 秒。随后分别将四种布局复制到同一组位置，每次组成四列八行的阵列，横向间距 384 格，纵向间距 224 格。各阵列同样预热 120 秒，随后连续测量 166 秒。两项实验均要求每个出口每秒至少交付 120 件。#resource("docs/figures/paper-duo-designs.csv")[四份交换串与测点]和#resource("docs/figures/paper-duo.csv")[逐副本记录]保留了位置、每秒交付量和两组切换单元的最低库存。观测中只有 116 件和 120 件两种结果，因而用列 `indices_116` 记录前者出现的秒序号即可恢复整条序列。
@@ -125,8 +126,8 @@ D00 阵列中，每份副本的红瓶有 15 秒、绿瓶有 16 秒少交一堆�
 ) <tab:geometry>
 
 #figure(
-  drawing(read("../../figures/paper-compact.svg"), zh: true, alt: "左图为电磁工厂两侧的直插机械臂，右图为两排机器共用一排塔"),
-  caption: [Compact 的双侧直插与共享塔排#legend[两图同向、同尺度。绿板为电路板，蓝瓶为化工科技包。蓝图见#link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[公开存档]及附件 `compact.txt`。]],
+  drawing(read("../../figures/paper-compact.svg"), zh: true, alt: "Compact 整厂与两处局部。A 为电磁工厂两侧的直插机械臂，B 为两排机器共用的一排塔"),
+  caption: [Compact 的双侧直插与共享塔排#legend[A、B 两处局部同向、同尺度。绿板为电路板，蓝瓶为化工科技包。蓝图见#link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[公开存档]及附件 `compact.txt`。]],
 ) <fig:compact>
 
 #include "compact.typ"

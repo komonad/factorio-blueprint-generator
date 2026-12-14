@@ -1,9 +1,7 @@
-//! The two belt paths share their station coordinates. The lower plot uses
-//! the same tick scale for both runs and follows stack IDs from the inlet.
-use super::{label, line, rect, DiagramSvg, BLUE, GRID, INK, RUST, SUB, TEAL, WHITE};
-use fbg_core::exchange;
-use std::{collections::BTreeMap, fmt::Write};
-use std::{fs, path::Path};
+//! Match two stacks by upstream crossing times within each run. The right
+//! column uses the full one-second count, not a rate fitted to the excerpt.
+use super::{english, label, line, rect, DiagramSvg, BLUE, GRID, INK, RUST, SUB, TEAL, WHITE};
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 #[derive(Clone, Copy)]
 struct Event {
@@ -34,172 +32,121 @@ fn dot(svg: &mut String, x: f64, y: f64, r: f64, fill: &str) {
     write!(svg, r#"<circle cx="{x}" cy="{y}" r="{r}" fill="{fill}"/>"#).unwrap();
 }
 
-fn panel(figure: &mut DiagramSvg, index: usize, root: &Path, en: bool) {
-    let layout = ["D00", "D10"][index];
-    let designs = fs::read_to_string(root.join("paper-duo-designs.csv")).unwrap();
-    let encoded = designs
+fn red_packs(totals: &str, layout: &str, second: u32) -> u32 {
+    let row = totals
         .lines()
-        .find(|row| row.starts_with(layout))
-        .unwrap()
-        .split(',')
-        .nth(14)
+        .skip(1)
+        .map(|r| r.split(',').collect::<Vec<_>>())
+        .find(|r| r[0] == layout && r[1] == "single" && r[5] == "automation-science-pack")
         .unwrap();
-    let bp = exchange::decode(encoded).unwrap();
-    let positions = fs::read_to_string(root.join("paper-discharge.csv")).unwrap();
-    let stats = positions
-        .lines()
-        .find(|row| row.starts_with(&format!("{layout},automation-science-pack,")))
-        .unwrap();
-    // The trailing scalar fields follow a quoted JSON histogram containing commas.
-    let coord = |field: &str| {
-        let i = positions
-            .lines()
-            .next()
-            .unwrap()
-            .rsplit(',')
-            .position(|v| v == field)
-            .unwrap();
-        stats.rsplit(',').nth(i).unwrap().parse::<f64>().unwrap()
-    };
-    let (x, y) = (coord("arm_x"), coord("arm_y"));
-    let entities = bp["blueprint"]["entities"].as_array().unwrap();
-    for (dx, dy, name) in [
-        (-6., 0., "stack-inserter"),
-        (-3., 0., "stack-inserter"),
-        (0., 0., "stack-inserter"),
-        (6., 0., "ee-infinity-loader"),
-    ] {
-        assert!(
-            entities.iter().any(|v| v["position"]["x"] == x + dx
-                && v["position"]["y"] == y + dy
-                && v["name"] == name),
-            "{layout}: invalid station coordinates"
-        );
-    }
-    let (x0, y0) = (x - 7.5, y - 3.5);
-    let left = 2. + index as f64 * 615.;
-    let tile = 41.5;
-    let top = 37.;
-    let title = match (en, index) {
-        (false, 0) => "(a)   D00    直接落料",
-        (false, _) => "(b)   D10    短支带侧入",
-        (true, 0) => "(a)   D00    Direct discharge",
-        (true, _) => "(b)   D10    Side belt",
-    };
-    label(&mut figure.svg, [left, 14.], title, 24., INK, "start");
-    figure.panel(&bp, [left, top], tile, [x0, y0, 14., 5.]);
-    for (dx, key) in [(-3., "A"), (0., "B"), (1., "C"), (5., "D")] {
-        let x = left + (x + dx - x0) * tile;
-        let (y, dir) = if key == "D" {
-            (top + 3. * tile, -1.)
-        } else {
-            (top + 5. * tile, 1.)
-        };
-        line(&mut figure.svg, &format!("M{x} {y}v{}", dir * 8.), SUB, 1.6);
-        label(&mut figure.svg, [x, y + dir * 22.], key, 22., INK, "middle");
+    let get = |i: usize| row[i].parse::<u32>().unwrap();
+    assert!(second > 0 && second <= get(7));
+    let deficits = row[13]
+        .split_whitespace()
+        .map(|s| s.parse::<u32>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        get(7) * get(11) - (get(11) - get(10)) * deficits.len() as u32,
+        get(9)
+    );
+    if deficits.contains(&second) {
+        get(10)
+    } else {
+        get(11)
     }
 }
-fn timeline(svg: &mut String, data: &str, en: bool) {
-    let x = |i: i32| 189. + i as f64 * 76.;
-    for j in 0..14 {
-        let at = x(j);
-        line(svg, &format!("M{at} 316V445"), GRID, 1.6);
-        label(svg, [at, 300.], &(292 + j).to_string(), 21., SUB, "middle");
-    }
-    label(
-        svg,
-        [2., 300.],
-        if en {
-            "Outlet D (tick)"
-        } else {
-            "出口 D（刻）"
-        },
-        21.,
-        SUB,
-        "start",
+
+pub(super) fn figure(root: &Path, data: &str, en: bool) -> String {
+    let totals = fs::read_to_string(root.join("paper-duo.csv")).unwrap();
+    let mut f = DiagramSvg::sized(530, 125, "红瓶出口的到达时刻与第六秒总量");
+    let s = &mut f.svg;
+    let x = |t: i32| 116. + (t - 296) as f64 * 34.8;
+    // The first five ticks of second six are visible after tick 300.
+    rect(
+        s,
+        [x(300) + 17.4, 1., 174., 122.],
+        "#eef3f6",
+        "none",
+        0.,
+        0.,
     );
-    for (n, k) in ["D00", "D10"].iter().enumerate() {
-        let obs = observations(data, k);
-        let next = |tick| obs[&tick].outlet;
-        let y = 361. + 72. * n as f64;
-        let labelname = match (en, n) {
-            (true, 0) => "D00  Direct",
-            (true, _) => "D10  Side belt",
-            (false, 0) => "D00  直接落料",
-            (false, _) => "D10  支带侧入",
-        };
-        label(svg, [2., y], labelname, 21., INK, "start");
-        line(svg, &format!("M170 {y}H1196"), "#91a5b9", 1.4);
-        let mut tracked = Vec::new();
-        for j in 0..14 {
-            let t = 292 + j;
-            let id = next(t);
+    for t in 296..=305 {
+        let at = x(t);
+        line(s, &format!("M{at} 23V121"), GRID, 1.1);
+        label(s, [at, 10.], &t.to_string(), 15., SUB, "middle");
+    }
+    label(s, [2., 10.], "出口 D（刻）", 15.5, SUB, "start");
+    line(s, "M456 0V122", GRID, 1.2);
+    label(s, [493., 10.], "第 6 秒", 15.5, SUB, "middle");
+    for (layout, name, y, color) in [
+        ("D00", "D00  直接落料", 57., RUST),
+        ("D10", "D10  支带侧入", 108., TEAL),
+    ] {
+        let obs = observations(data, layout);
+        label(s, [2., y], name, 15.5, INK, "start");
+        line(s, &format!("M108 {y}H446"), "#94a8b5", 1.2);
+        let mut pair = Vec::new();
+        for t in 296..=305 {
+            let id = obs[&t].outlet;
             if id == 0 {
                 continue;
             }
-            let source = if obs[&231].upstream.contains(&id) {
-                Some("1")
-            } else if obs[&233].upstream.contains(&id) {
-                Some("2")
+            let at = x(t);
+            if let Some(n) = [231, 233]
+                .iter()
+                .position(|stamp| obs[stamp].upstream.contains(&id))
+            {
+                assert_eq!(pair.len(), n);
+                pair.push(t);
+                dot(s, at, y, 11., BLUE);
+                label(
+                    s,
+                    [at, y - 0.4],
+                    &(n + 1).to_string(),
+                    15.5,
+                    WHITE,
+                    "middle",
+                );
+            } else if layout == "D10" && obs.values().any(|e| e.after == id) {
+                write!(
+                    s,
+                    r#"<path d="M{at} {y}m0 -8l8 8-8 8-8-8Z" fill="{TEAL}"/>"#
+                )
+                .unwrap();
             } else {
-                None
-            };
-            let branch = n == 1 && obs.values().any(|e| e.after == id);
-            if let Some(number) = source {
-                tracked.push(j);
-                dot(svg, x(j), y, 16., BLUE);
-                label(svg, [x(j), y - 0.5], number, 21., WHITE, "middle");
-            } else {
-                dot(svg, x(j), y, 9.5, if branch { TEAL } else { BLUE });
+                dot(s, at, y, 6.1, BLUE);
             }
         }
-        assert_eq!(tracked.len(), 2);
-        let (a, b) = (tracked[0], tracked[1]);
-        let (x1, x2) = (x(a), x(b));
-        let color = if n == 0 { RUST } else { TEAL };
-        let h = y - 28.;
-        line(
-            svg,
-            &format!("M{x1} {}V{h}H{x2}V{}", h + 7., h + 7.),
-            color,
-            2.5,
-        );
-        let duration = (b - a).to_string() + if en { " ticks" } else { " 刻" };
-        rect(
-            svg,
-            [(x1 + x2) / 2. - 41., h - 16., 82., 32.],
-            WHITE,
-            "none",
-            0.,
-            0.,
-        );
+        let [a, b] = pair[..] else {
+            panic!("missing stack in {layout}")
+        };
+        let (left, right) = (x(a), x(b));
+        let center = (left + right) / 2.;
+        let h = y - 24.;
+        line(s, &format!("M{left} {}V{h}H{right}v8", h + 8.), color, 1.8);
+        rect(s, [center - 24., h - 10., 48., 20.], WHITE, "none", 0., 2.);
+        let duration = format!("{} {}", b - a, if en { "ticks" } else { "刻" });
+        label(s, [center, h - 0.5], &duration, 15., color, "middle");
         label(
-            svg,
-            [(x1 + x2) / 2., h - 1.],
-            &duration,
-            23.,
+            s,
+            [493., y],
+            &red_packs(&totals, layout, 6).to_string(),
+            17.,
             color,
             "middle",
         );
     }
-}
-pub(super) fn figure(root: &Path, data: &str, en: bool) -> String {
-    let family = if en {
-        "Arial, Liberation Sans, Noto Sans, sans-serif"
-    } else {
-        "Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, PingFang SC, SimHei, Noto Sans SC"
-    };
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="452" viewBox="0 0 1200 452" font-family="{family}"><rect width="1200" height="452" fill="white"/>"#
-    );
-    let mut f = DiagramSvg { svg, panels: 0 };
-    for i in 0..2 {
-        panel(&mut f, i, root, en);
-    }
     if en {
-        f.svg = f.svg.replace(">红瓶<", ">Red packs<");
+        english(f.finish())
+            .replace(
+                ">红瓶出口的到达时刻与第六秒总量<",
+                ">Red pack arrivals and totals in the sixth second<",
+            )
+            .replace(">出口 D（刻）<", ">Outlet D (tick)<")
+            .replace(">第 6 秒<", ">Second 6<")
+            .replace(">D00  直接落料<", ">D00  Direct<")
+            .replace(">D10  支带侧入<", ">D10  Spur<")
+    } else {
+        f.finish()
     }
-    line(&mut f.svg, "M2 282H1198", GRID, 1.5);
-    timeline(&mut f.svg, data, en);
-    f.finish()
 }

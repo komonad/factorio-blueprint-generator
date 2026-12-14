@@ -36,11 +36,12 @@ One observation counts the items delivered at one outlet of one factory during o
 
 == Paired discharge experiment <sec:pairing>
 
-For the two products in #section(<sec:duo>) we fix seed 104 and route the first batch in order of estimated cost. Candidate 3 is the first to connect all ports and pass the lane flow check. We preserve its 159 non-belt entities and 23 wires. At the end of each production row we choose between direct discharge (0) and discharge onto a short spur that feeds the main belt from the side (1). In D$x y$, $x$ selects the path for automation science packs (red) and $y$ the path for logistic science packs (green). #ref(<fig:discharge>) shows the two paths on the red row.
+For the two products in #section(<sec:duo>) we fix seed 104 and route the first batch in order of estimated cost. Candidate 3 is the first to connect all ports and pass the lane flow check. We preserve its 159 non-belt entities and 23 wires. At the end of each production row we choose between direct discharge (0) and discharge onto a short spur that feeds the main belt from the side (1). In D$x y$, $x$ selects the path for automation science packs (red) and $y$ the path for logistic science packs (green). We track stacks upstream (A), one tile past the last drop (C) and at the outlet (D). We also record the lane state at the drop tile (B). #ref(<fig:discharge>) compares arrivals on the red row.
 
 #figure(
-  drawing(read("../../figures/paper-discharge-en.svg"), alt: "Two discharge paths with the arrival times of individual red science packs"),
-  caption: [Direct discharge and side loading of red packs#legend[A lies upstream of the drop tile B. C is one tile downstream. Each dot at outlet D marks a stack of four packs. Green dots came from the spur. Stacks 1 and 2 passed A at ticks 231 and 233.]],
+  scope: "column",
+  drawing(read("../../figures/paper-discharge-en.svg"), single: true, alt: "The same upstream crossing times lead to outlet intervals of three ticks with direct discharge and two ticks with a spur."),
+  caption: [Red pack arrivals at outlet D#legend[Each mark represents four packs. Diamonds indicate stacks from the spur. Stacks 1 and 2 passed A at ticks 231 and 233. Shading begins at tick 301. The right column counts packs from ticks 301 through 360.]],
 ) <fig:discharge>
 
 We run each layout alone for 70 seconds after a 120-second warm-up. We then place 32 copies in the same four columns and eight rows, with horizontal and vertical pitches of 384 and 224 tiles. Each array runs for 166 measured seconds after the same warm-up. Each outlet must deliver at least 120 items every second. The attached designs and observations give placements, delivery counts and minimum inventories at both switching cells. Since every count is either 116 or 120, the list `indices_116` suffices to reconstruct the series.
@@ -126,8 +127,8 @@ Under the boundary in #section(<sec:metrics>), Balance occupies the least area a
 ) <tab:geometry>
 
 #figure(
-  drawing(read("../../figures/paper-compact-en.svg"), alt: "Direct insertion from two foundries at left and a shared beacon row at right"),
-  caption: [Direct insertion and shared beacons in Compact#legend[Both panels use the same scale. Blue denotes chemical science and LDS denotes low density structures. The #link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[blueprint] is attached as `compact.txt`.]],
+  drawing(read("../../figures/paper-compact-en.svg"), alt: "The complete Compact factory, with two enlarged regions showing direct insertion and a shared row of beacons."),
+  caption: [Direct insertion and shared beacons in Compact#legend[Details A and B use the same scale. EM denotes electromagnetic, Blue denotes chemical science and LDS denotes low density structures. The #link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[blueprint] is attached as `compact.txt`.]],
 ) <fig:compact>
 
 Compact takes three belts of coal and nine of stone, with adjacent inlets for each material. Four pipe inlets supply molten iron, molten copper, water and crude oil at planned rates of 22,697.34, 14,568.01, 2,736.09 and 1,038.29 units per second. In detail A the electromagnetic plant centered at $(72, 7)$ receives iron plates from a foundry on the left through one stack inserter and copper cable from a foundry on the right through three. Both intermediates bypass belts entirely. Detail B shows six of the beacons shared by two rows. The beacon at $(161.5, 11.5)$ reaches an engine assembler above and a foundry making low density structures below. Coordinates are measured in tiles from the upper left of the blueprint.

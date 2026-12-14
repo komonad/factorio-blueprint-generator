@@ -32,8 +32,9 @@ $bold(e)_j$ 为第 $j$ 个单位向量。剩余向量相同的两种分配具有
 #resource("examples/mixed-supply.json")[铜缆实例]说明了这一差别。在祝融星上，目标为 240 根/秒，铜板输入上限为 20 件/秒。电磁工厂每秒以 20 块铜板生产 110 根铜缆，铸造厂每秒以 130 单位熔融铜生产 130 根。若将两条输出车道各分配给一个来源，会分别短缺和富余 10 根/秒。#formula(<eq:assignment>)在两个 120 根/秒的端口上无法整分，于是把 130 拆成 120 和 10，后者与 110 合流。#ref(<fig:cable>)中的两台电磁工厂和两台铸造厂由此共用一条输出带。
 
 #figure(
-  drawing(read("../../figures/paper-cable.svg"), zh: true, alt: "铜缆工厂的两条生产路线及其输出车道"),
-  caption: [祝融星两条铜缆生产线的合流#legend[两个运算器控制侧入支路，目标流量为每秒 10 根铜缆。工厂蓝图见附件 `mixed-supply.txt`。]],
+  scope: "column",
+  drawing(read("../../figures/paper-cable.svg"), zh: true, single: true, alt: "铸造厂每秒分出 10 根铜缆补足上方车道，两条车道各输出 120 根"),
+  caption: [祝融星铜缆工厂的车道分配#legend[色带宽度表示铜缆流量（根/秒）。两个运算器控制侧入量。蓝图见附件 `mixed-supply.txt`。]],
 ) <fig:cable>
 
 == 机器排、直插与机械臂 <sec:machine-rows>

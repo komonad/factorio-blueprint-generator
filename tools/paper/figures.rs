@@ -504,8 +504,11 @@ impl Tracks {
 
 impl DiagramSvg {
     fn new(h: usize, title: &str) -> Self {
+        Self::sized(1060, h, title)
+    }
+    fn sized(w: usize, h: usize, title: &str) -> Self {
         let svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 {h}" width="1060" height="{h}" font-family="Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, PingFang SC, SimHei, Noto Sans SC, Arial"><title>{title}</title><rect width="1060" height="{h}" fill="white"/>"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, PingFang SC, SimHei, Noto Sans SC, Arial"><title>{title}</title><rect width="{w}" height="{h}" fill="white"/>"#
         );
         Self { svg, panels: 0 }
     }
@@ -599,60 +602,46 @@ fn cable(data: &Value) -> String {
         count("arithmetic-combinator") + count("decider-combinator"),
         2
     );
-    let mut f = DiagramSvg::new(208, "祝融星上两种工艺合流生产铜缆");
+
+    // Ribbon height encodes cable flow at 0.3 units per item/s. The metered
+    // foundry branch occupies the bottom 3 units of the upper 36-unit lane.
+    let mut f = DiagramSvg::sized(530, 162, "祝融星上两种工艺合流生产铜缆");
     let s = &mut f.svg;
-    // Each outgoing stroke represents a lane. The final pair shares a belt.
-    let mut tracks = Tracks {
-        belt: concat!(
-            "M0.5 2.35H38 Q39 2.35 39 3.35 Q39 4.75 40.4 4.75 H52.5 ",
-            "M19 8.35H38 Q39 8.35 39 7.35 Q39 5.95 40.4 5.95 H52.5 ",
-            "M24.5 8.35 V6.35 Q24.5 5.35 25.5 5.35 H33 Q34 5.35 34 4.35 V2.35"
-        )
-        .into(),
-        pipe: "M0.7 8.35H10".into(),
-        ..Tracks::default()
-    };
-    for (start, end, y) in [
-        (1, 8, 2.35),
-        (20, 37, 2.35),
-        (20, 37, 8.35),
-        (41, 52, 4.75),
-        (41, 52, 5.95),
+    for (path, color) in [
+        (
+            "M143 7H212C285 7 284 42 361 42H438V75H361C284 75 285 40 212 40H143Z",
+            TEAL,
+        ),
+        (
+            concat!(
+                "M143 116H212C285 116 284 75 361 75H438V78H361C284 78 285 119 212 119",
+                "C285 119 284 84 361 84H438V120H361C284 120 285 155 212 155H143Z"
+            ),
+            RUST,
+        ),
     ] {
-        for i in start..=end {
-            let x = i as f64 - 0.1;
-            if (x - 24.5).abs() < 0.6 || (x - 34.).abs() < 0.6 {
-                continue;
-            }
-            write!(tracks.arrows, "M{x:.2} {y:.2}m0 -.18l.2 .18-.2 .18").unwrap();
-        }
+        write!(s, r#"<path d="{path}" fill="{color}"/>"#).unwrap();
     }
-    tracks
-        .arrows
-        .push_str("M24.32 7.05l.18-.2 .18 .2 M33.82 3.81l.18-.2 .18 .2");
-    s.push_str(r#"<g transform="scale(20)">"#);
-    tracks.render(s, 20.);
-    s.push_str("</g>");
-    for (y, name, fill, stroke) in [
-        (47., "电磁工厂 × 2", GREEN, TEAL),
-        (167., "铸造厂 × 2", PEACH, RUST),
+    for (y, line1, line2) in [
+        (23.5, "电磁工厂 × 2", "铜板 20/s"),
+        (135.5, "铸造厂 × 2", "熔融铜 130/s"),
     ] {
-        rect(s, [170., y - 24., 220., 48.], fill, stroke, 1.55, 3.);
-        label(s, [280., y], name, 16.5, INK, "middle");
+        label(s, [132., y - 10.], line1, 16.5, INK, "end");
+        label(s, [132., y + 10.], line2, 15.5, SUB, "end");
     }
-    rect(s, [510., 89., 150., 36.], "#efeaf9", "#675391", 1.5, 3.);
-    label(s, [585., 107.], "计量侧入  10/s", 16., INK, "middle");
-    for (x, y, txt) in [
-        (85., 18., "铜板  20/s"),
-        (85., 139., "熔融铜  130/s"),
-        (447., 18., "110/s"),
-        (447., 139., "130/s"),
-        (722., 18., "110 + 10 = 120/s"),
-        (722., 139., "120/s"),
-        (926., 64., "铜缆  240/s"),
+    for (x, y, value) in [
+        (179., 23.5, "110"),
+        (179., 135.5, "130"),
+        (400., 60., "120"),
+        (400., 102., "120"),
     ] {
-        label(s, [x, y], txt, 16.5, INK, "middle");
+        label(s, [x, y], value, 17., WHITE, "middle");
     }
+    line(s, "M235 78H260L288 96", RUST, 1.5);
+    label(s, [226., 78.], "计量侧入 10/s", 16.5, RUST, "end");
+    line(s, "M446 43h6v76h-6 M452 81h8", SUB, 1.55);
+    label(s, [495., 69.], "铜缆", 16., INK, "middle");
+    label(s, [495., 92.], "240/s", 17., INK, "middle");
     f.finish()
 }
 
@@ -680,25 +669,124 @@ fn heating(data: &Value) -> String {
 }
 
 fn compact(data: &Value) -> String {
-    let mut f = DiagramSvg::new(472, "Compact 的两侧直插与共享塔排");
-    // Both crops retain the original orientation and the same tile pitch.
-    let views = [
-        ([63., 0., 18., 15.], "A", "两侧直插", TEAL, 1.),
+    let mut f = DiagramSvg::new(709, "Compact 的两侧直插与共享塔排");
+    let (x0, y0, tile) = (115.28, 404., 3.84);
+    let bounds = standalone::extent(data).unwrap();
+    assert_eq!(bounds, [0., 0., 216., 78.]);
+    f.panel(data, [x0, y0], tile, bounds);
+
+    // Both details face the same way as the factory. Their leaders enter from
+    // the top edge so neither line runs through the selected machines.
+    let pitch = 22.;
+    for (region, tag, title, col, left) in [
+        ([63., 0., 18., 15.], "A", "两侧直插", TEAL, 2.),
         (
             [154., 5., 18., 15.],
             "B",
             "相邻生产排共用插件塔",
             RUST,
-            544.,
+            662.,
         ),
-    ];
-    for (bounds, tag, title, color, left) in views {
-        f.heading(left, 16., tag, title, color);
-        f.panel(data, [left, 42.], 28.6, bounds);
+    ] {
+        let [x, y, w, h] = region;
+        let frame = [x0 + x * tile, y0 + y * tile, w * tile, h * tile];
+        let top = frame[1];
+        let anchor = frame[0] + frame[2] / 2.;
+        let center = left + pitch * w / 2.;
+        f.heading(left, 16., tag, title, col);
+        f.panel(data, [left, 36.], pitch, region);
+        let bottom = 36. + pitch * h;
+        let elbow = (bottom + y0) / 2.;
+        let leader = format!("M{center:.1} {bottom:.1}V{elbow:.1}H{anchor:.1}V{top:.1}");
+        line(&mut f.svg, &leader, WHITE, 5.5);
+        rect(
+            &mut f.svg,
+            [left, 36., pitch * w, pitch * h],
+            "none",
+            col,
+            2.,
+            1.,
+        );
+        rect(&mut f.svg, frame, "none", WHITE, 6., 1.5);
+        line(&mut f.svg, &leader, col, 2.);
+        rect(&mut f.svg, frame, "none", col, 3., 1.5);
+    }
+
+    let s = &mut f.svg;
+    label(s, [530., 54.], "局部图例", 21., INK, "middle");
+    for (i, (color, name)) in [
+        (GREEN, "组装机、电磁工厂"),
+        (PEACH, "铸造厂"),
+        ("#d6e0ed", "插件塔"),
+        ("#f4ae82", "机械臂"),
+        (STEEL, "传送带"),
+        (SKY, "流体管"),
+        ("#f1f3f6", "变电站"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let y = 98. + i as f64 * 39.;
+        if matches!(*color, SKY | STEEL) {
+            line(
+                s,
+                &format!("M434 {y}h19"),
+                color,
+                if *color == SKY { 7. } else { 14. },
+            );
+        } else {
+            rect(s, [431., y - 10., 24., 20.], color, SUB, 1.2, 2.);
+        }
+        label(s, [467., y], name, 19., INK, "start");
+    }
+    let side = x0 + 216. * tile;
+    for (output, labels) in [
+        (
+            false,
+            [
+                (5.5, 5.5, "煤 × 3"),
+                (12.5, 13.5, "水"),
+                (22.5, 21.5, "原油"),
+                (28.5, 29.5, "熔融铁"),
+                (35.5, 37.5, "石矿 × 9"),
+                (41.5, 45.5, "熔融铜"),
+            ],
+        ),
+        (
+            true,
+            [
+                (23.5, 19.5, "物流"),
+                (30.5, 28.5, "化工"),
+                (35.5, 37.5, "机自"),
+                (43.5, 46.5, "军备"),
+                (54.5, 55.5, "生产"),
+                (68.5, 68.5, "效能"),
+            ],
+        ),
+    ] {
+        let start = if output { side } else { x0 };
+        let step = if output { 1. } else { -1. };
+        for (actual, shown, name) in labels {
+            let py = y0 + tile * actual;
+            let ly = y0 + tile * shown;
+            line(
+                s,
+                &format!("M{start} {py}L{} {ly}h{}", start + step * 12., step * 6.),
+                SUB,
+                1.25,
+            );
+            label(
+                s,
+                [start + 23. * step, ly],
+                name,
+                18.,
+                INK,
+                if output { "start" } else { "end" },
+            );
+        }
     }
     f.finish()
 }
-
 fn english(mut svg: String) -> String {
     for (term, translation) in [
         ("轻质框架", "LDS"),
@@ -719,12 +807,11 @@ fn english(mut svg: String) -> String {
             "祝融星上两种工艺合流生产铜缆",
             "Copper cable from two processes on Vulcanus",
         ),
-        ("电磁工厂 × 2", "Electromagnetic plant × 2"),
-        ("铸造厂 × 2", "Foundry × 2"),
-        ("铜板  20/s", "Copper plates  20/s"),
-        ("熔融铜  130/s", "Molten copper  130/s"),
-        ("计量侧入  10/s", "Metered  10/s"),
-        ("铜缆  240/s", "Copper cable  240/s"),
+        ("电磁工厂 × 2", "2 EM plants"),
+        ("铸造厂 × 2", "2 foundries"),
+        ("铜板 20/s", "20 Cu plates/s"),
+        ("熔融铜 130/s", "130 molten Cu/s"),
+        ("计量侧入 10/s", "Metered feed  10/s"),
         ("接口", "Port"),
         ("传送带", "Belt"),
         ("地下带口", "Tunnel"),
@@ -746,6 +833,22 @@ fn english(mut svg: String) -> String {
             "Direct insertion and shared beacons in Compact",
         ),
         ("两侧直插", "Direct insertion from both sides"),
+        ("局部图例", "Detail key"),
+        ("组装机、电磁工厂", "Assembler, EM plant"),
+        ("铸造厂", "Foundry"),
+        ("变电站", "Substation"),
+        ("煤 × 3", "Coal × 3"),
+        ("水", "Water"),
+        ("原油", "Crude oil"),
+        ("熔融铁", "Molten Fe"),
+        ("熔融铜", "Molten Cu"),
+        ("石矿 × 9", "Stone × 9"),
+        ("物流", "Logistic"),
+        ("化工", "Chemical"),
+        ("机自", "Automation"),
+        ("军备", "Military"),
+        ("生产", "Production"),
+        ("效能", "Utility"),
         ("相邻生产排共用插件塔", "Beacons shared by adjacent rows"),
     ] {
         svg = svg.replace(&format!(">{term}<"), &format!(">{translation}<"));

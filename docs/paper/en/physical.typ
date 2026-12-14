@@ -32,8 +32,9 @@ Here $bold(e)_j$ is the $j$th unit vector. Partial assignments with identical re
 In the #resource("examples/mixed-supply.json")[copper cable instance] on Vulcanus, the target is 240 cables per second and at most 20 copper plates per second are available. Electromagnetic plants convert those plates to 110 cables per second. Foundries use 130 units of molten copper per second to make the other 130. Assigning one source to each 120-item lane would leave one 10 items short and the other 10 over. We split the foundry stream into 120 and 10, merging the latter with the 110 from the electromagnetic plants (#ref(<fig:cable>)).
 
 #figure(
-  drawing(read("../../figures/paper-cable-en.svg"), alt: "Two electromagnetic plants and two foundries supply a single copper cable outlet."),
-  caption: [Allocation of two copper cable streams on Vulcanus#legend[Two combinators regulate the side feed to a target of 10 cables per second. The attached `mixed-supply.txt` contains the factory blueprint.]],
+  scope: "column",
+  drawing(read("../../figures/paper-cable-en.svg"), single: true, alt: "A metered flow of ten cables per second from the foundries fills the upper lane. Both lanes carry 120 cables per second."),
+  caption: [Copper cable allocation on Vulcanus#legend[Ribbon widths show cables per second. Two combinators meter the flow into the lane fed by electromagnetic (EM) plants. The blueprint is attached as `mixed-supply.txt`.]],
 ) <fig:cable>
 
 == Machine rows and direct insertion <sec:machine-rows>
