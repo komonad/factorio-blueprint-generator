@@ -260,10 +260,14 @@ fn pipe_network(b: &Board, anchors: &Value, survey: bool) -> Result<Connections>
         let end = (1..=reach)
             .map(|i| p.step(d, i))
             .find(|&q| {
-                b.get(q)
-                    .is_some_and(|other| other.name == e.name && other.d == d)
+                b.get(q).is_some_and(|other| {
+                    other.name == e.name && (other.d == d || under && other.d == (d ^ 2))
+                })
             })
-            .filter(|q| under || b.get(*q).is_some_and(|e| e.attrs["type"] == "output"));
+            .filter(|q| {
+                b.get(*q)
+                    .is_some_and(|e| e.d == d && (under || e.attrs["type"] == "output"))
+            });
         let Some(end) = end else {
             if survey {
                 continue;
@@ -556,6 +560,30 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_survey_pairs_only_the_nearest_aligned_mouth() -> Result<()> {
+        for d in [E, S] {
+            let mut b = Board::default();
+            let at = |n| P(4, 8).step(d, n);
+            b.underground(at(3), at(10), d, 3)?;
+            b.add("pipe-to-ground", at(0), d ^ 2, json!({}))?;
+            b.port(at(2), "water", false)?;
+            let survey = pipe_network(&b, &Value::Null, true)?;
+            assert_eq!(survey.meters.len(), 3);
+            assert_eq!(survey.diagnostics["unpaired_pipe_ends"], 1);
+            assert!(pipe_network(&b, &Value::Null, false).is_err());
+
+            let mut b = Board::default();
+            b.underground(at(0), at(10), d, 3)?;
+            let across = d ^ 1;
+            b.underground(at(3), at(3).step(across, 10), across, 3)?;
+            b.port(at(-1), "water", false)?;
+            b.port(at(3).step(across, -1), "steam", false)?;
+            assert_eq!(pipe_network(&b, &Value::Null, false)?.meters.len(), 6);
+        }
+        Ok(())
+    }
 
     #[test]
     fn pressure_limit_counts_the_footprint_including_buried_spans() {
