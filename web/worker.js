@@ -14,10 +14,16 @@ function progress(label, amount) {
 let engine;
 self.onmessage = async ({ data: { operation, input, wasm } }) => {
   try {
+    let module;
     if (!engine) {
       progress("载入生成器", 0);
-      const { instance } = await WebAssembly.instantiate(await load(wasm), {});
-      engine = instance.exports;
+      if (wasm instanceof WebAssembly.Module) {
+        engine = (await WebAssembly.instantiate(wasm, {})).exports;
+      } else {
+        const compiled = await WebAssembly.instantiate(await load(wasm), {});
+        engine = compiled.instance.exports;
+        module = compiled.module;
+      }
     }
     const { memory, fbg_alloc, fbg_run, fbg_output } = engine;
     if (input) {
@@ -29,7 +35,17 @@ self.onmessage = async ({ data: { operation, input, wasm } }) => {
     const size = fbg_run(operation);
     const bytes = new Uint8Array(memory.buffer, fbg_output(), size);
     // Solver errors leave the search available. A Wasm exception invalidates the worker.
-    postMessage({ result: JSON.parse(utf8.decode(bytes)) });
+    const result = JSON.parse(utf8.decode(bytes));
+    // Each worker owns its memory. Some browsers cannot clone compiled modules.
+    if (module) {
+      try {
+        postMessage({ result, module });
+        return;
+      } catch (error) {
+        if (error.name !== "DataCloneError") throw error;
+      }
+    }
+    postMessage({ result });
   } catch (error) {
     postMessage({ error: error.message || String(error) });
   }

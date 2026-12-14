@@ -1,0 +1,239 @@
+export function threadOptions(cores = globalThis.navigator?.hardwareConcurrency) {
+  const max = Number.isInteger(cores) && cores > 0 ? Math.min(cores, 16) : 4;
+  const auto = Math.max(1, Math.min(4, Math.floor(max / 2)));
+  return { auto, max };
+}
+
+async function call(client, op, input, signal, progress) {
+  signal.throwIfAborted();
+  const value = await client.call(op, input, signal, progress);
+  signal.throwIfAborted();
+  if (value.error) throw new Error(value.error);
+  return value;
+}
+
+// Throttle open-ended runs whose trials fail before doing expensive geometry work.
+async function throttle(started) {
+  const remaining = 50 - (performance.now() - started);
+  if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+}
+
+export function searchSession(config, coordinator, requested) {
+  const limit = config.attempts ?? null;
+  const { auto, max } = threadOptions();
+  const count = Number.isInteger(requested) && requested > 0 ? requested : auto;
+  const workers = new Set();
+  let threads = coordinator.fork ? Math.min(count, max, limit ?? Infinity) : 1;
+  let parallel = threads > 1;
+  let fallback = false;
+  let step = 0;
+  let completed = 0;
+  let steps = 0;
+  let paused = false;
+  let running = false;
+  let trial = null;
+  let solved = 0;
+  let reason = "";
+  const state = () => ({
+    step,
+    completed,
+    limit,
+    trial,
+    solved,
+    reason,
+    paused,
+    threads,
+    fallback,
+  });
+
+  function retire(worker) {
+    worker.close?.();
+    workers.delete(worker);
+    threads = Math.max(workers.size, 1);
+    fallback = true;
+  }
+
+  async function start(signal, report) {
+    ({ steps } = await call(coordinator, 3, config, signal, report));
+    if (!parallel) return;
+    try {
+      for (let i = 0; i < threads; i++) workers.add(coordinator.fork());
+      await Promise.all([...workers].map((worker) => call(worker, 3, config, signal)));
+    } catch {
+      signal.throwIfAborted();
+      // No tasks have been issued yet. The coordinator can use its serial cursor.
+      for (const worker of workers) retire(worker);
+      threads = 1;
+      fallback = true;
+      parallel = false;
+    }
+  }
+
+  async function extend(signal) {
+    const extra = { attempts: Math.max(steps, 16) };
+    ({ steps } = await call(coordinator, 9, extra, signal));
+    await Promise.all(
+      [...workers].map(async (worker) => {
+        try {
+          await call(worker, 9, extra, signal);
+        } catch {
+          signal.throwIfAborted();
+          retire(worker);
+        }
+      }),
+    );
+  }
+
+  async function publish(summary, signal, report, cached) {
+    if (!summary.search && !Object.hasOwn(summary, "best_trial"))
+      throw new Error("计算模块与网页版本不匹配，请刷新页面。");
+    const winner = summary.search?.trial ?? summary.best_trial;
+    let layout;
+    if (winner != null && winner !== trial) {
+      if (cached) {
+        try {
+          const hit = await call(
+            cached,
+            14,
+            {
+              id: summary.best_id,
+              trial: winner,
+              committed: step,
+              solved: summary.solved,
+            },
+            signal,
+          );
+          if (hit.search?.trial === winner) layout = hit;
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
+      if (!layout) layout = summary.search ? summary : await call(coordinator, 10, null, signal);
+      trial = winner;
+    }
+    solved = summary.search?.solved ?? summary.solved;
+    reason = summary.reason || "";
+    report({ layout });
+  }
+
+  async function serial(signal, report) {
+    while (!paused && (limit === null || step < limit)) {
+      const started = performance.now();
+      // The last serial step materializes the winner even when it has not changed.
+      if (limit === null && step + 1 >= steps) {
+        await extend(signal);
+        if (paused) break;
+      }
+      const summary = await call(coordinator, 4, null, signal);
+      completed = ++step;
+      await publish(summary, signal, report);
+      if (limit === null && !paused) await throttle(started);
+    }
+  }
+
+  async function dispatch(signal, report) {
+    const pending = new Map();
+    const cached = new Map();
+    let answers = [];
+    while (!paused || pending.size || answers.length) {
+      const started = performance.now();
+      if (step === steps && !pending.size && !answers.length) {
+        if (limit !== null) return;
+        await extend(signal);
+        if (paused) return;
+      }
+      const idle = [...workers].filter((worker) => !pending.has(worker));
+      // A pause drains issued tickets. Rust keeps any out-of-order scores until resume.
+      const slots = paused ? 0 : workers.size ? idle.length : 1;
+      const status = await call(coordinator, 12, { slots, answers }, signal);
+      if (status.tasks.length > slots) throw new Error("并行搜索返回了过多任务。");
+      function evaluate(worker, task) {
+        pending.set(
+          worker,
+          call(worker, 13, task, signal).then(
+            (answer) => ({ worker, answer }),
+            () => ({ worker, task }),
+          ),
+        );
+      }
+      // A winner read occupies one compute slot even if Rust must replay it.
+      const winner = status.best_trial != null && status.best_trial !== trial;
+      const owner =
+        winner && status.best_id != null
+          ? idle.find((worker) => cached.get(worker) === status.best_id)
+          : null;
+      const reserved = winner ? idle.indexOf(owner || idle[0]) : -1;
+      for (const [i, task] of status.tasks.entries()) {
+        if (i !== reserved && idle[i]) evaluate(idle[i], task);
+      }
+      if (answers.length) {
+        step = status.committed;
+        completed = status.completed;
+        await publish(status, signal, report, owner);
+      }
+      if (reserved >= 0 && status.tasks[reserved]) evaluate(idle[reserved], status.tasks[reserved]);
+      answers = [];
+      if (status.done && limit !== null) {
+        // Ask Rust for the full diagnostic when the finite budget has no feasible winner.
+        if (trial === null) await call(coordinator, 10, null, signal);
+        return;
+      }
+      if (limit === null && !paused) await throttle(started);
+      if (status.done) continue;
+      if (!workers.size && status.tasks.length) {
+        answers.push(await call(coordinator, 13, status.tasks[0], signal));
+      } else if (pending.size) {
+        const { worker, answer, task } = await Promise.race(pending.values());
+        signal.throwIfAborted();
+        pending.delete(worker);
+        if (task) {
+          // Evaluations are pure. Recompute only the lost ticket, then commit its ID once.
+          retire(worker);
+          answers.push(await call(coordinator, 13, task, signal));
+        } else {
+          if (answer.cached) cached.set(worker, answer.id);
+          answers.push(answer);
+        }
+      } else if (!paused) {
+        throw new Error("并行搜索未能分配下一轮任务。");
+      }
+    }
+  }
+
+  function close() {
+    coordinator.close?.();
+    for (const worker of workers) worker.close?.();
+    workers.clear();
+  }
+
+  return {
+    close,
+    pause() {
+      paused = true;
+    },
+    get state() {
+      return state();
+    },
+    async run(onProgress, signal) {
+      if (running) throw new Error("搜索正在运行。");
+      running = true;
+      paused = false;
+      const report = (update) => {
+        signal.throwIfAborted();
+        onProgress({ ...state(), ...update });
+      };
+      try {
+        if (!steps) await start(signal, report);
+        report();
+        await (parallel ? dispatch : serial)(signal, report);
+        signal.throwIfAborted();
+        return state();
+      } catch (error) {
+        close();
+        throw error;
+      } finally {
+        running = false;
+      }
+    },
+  };
+}

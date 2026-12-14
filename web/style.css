@@ -938,6 +938,7 @@ h1 svg.icon {
   grid-column: 1 / -1;
 }
 #attempts-info {
+  grid-column: 1 / -1;
   align-self: end;
   line-height: 1.65;
 }
@@ -993,11 +994,43 @@ h1 svg.icon {
   color: var(--accent);
 }
 #progress {
+  position: relative;
   display: block;
   width: 100%;
   height: 6px;
   margin-top: 5px;
-  accent-color: var(--accent);
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+#progress[aria-valuenow]::before,
+#progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+}
+#progress[aria-valuenow]::before {
+  transform-origin: left;
+  transform: scaleX(var(--fraction, 0));
+  transition: transform 180ms ease-out;
+}
+#progress::after {
+  width: 32%;
+  animation: search-sweep 1.6s linear infinite;
+  will-change: transform;
+}
+#progress[aria-valuenow]::after {
+  background: linear-gradient(90deg, var(--accent), white, var(--accent));
+  opacity: 0.4;
+}
+@keyframes search-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(312.5%);
+  }
 }
 #search-reason {
   margin: 5px 0 0;
@@ -2208,5 +2241,14 @@ noscript {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+  }
+  #progress::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.45;
+    will-change: auto;
+  }
+  #progress[aria-valuenow]::after {
+    display: none;
   }
 }

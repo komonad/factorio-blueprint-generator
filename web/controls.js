@@ -11,15 +11,25 @@ export const worlds = {
 
 export const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 });
 
-export function searchStatus({ step, limit, trial, label, reason }, phase) {
+export function searchStatus(state, phase) {
+  const { step, completed, limit, trial, label, reason, threads, fallback } = state;
   const running = phase === "搜索中";
-  const count = number.format(running ? Math.min(step + 1, limit ?? Infinity) : step);
+  const count = number.format(completed ?? step);
   const total = limit == null ? "" : " / " + number.format(limit);
+  const workers = threads ? " · " + threads + " 线程" : "";
+  const notes = [];
+  if (fallback) notes.push("部分线程不可用，已自动调低并发数");
+  if (running && limit != null && completed === limit && threads > 1) {
+    notes.push(
+      step < limit
+        ? "正在核对剩余 " + number.format(limit - step) + " 轮的结果"
+        : "正在结束并行任务",
+    );
+  } else if (trial == null && reason && running) notes.push("暂未找到布局 · " + reason);
   return {
-    title:
-      label || (running ? "正在搜索第 " + count + total + " 轮" : phase + " · " + count + " 轮"),
+    title: label || (running ? "已计算 " : phase + " · ") + count + total + " 轮" + workers,
     winner: trial == null ? "" : "最佳 · 第 " + number.format(trial + 1) + " 轮",
-    note: trial == null && reason && running ? "暂未找到布局 · " + reason : "",
+    note: notes.join("。"),
   };
 }
 

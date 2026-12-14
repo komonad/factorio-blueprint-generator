@@ -244,7 +244,11 @@
                   /><small>轮</small>
                 </div>
               </div>
-              <small id="attempts-info">留空持续搜索。填写总轮数可按相同种子重复搜索。</small>
+              <div>
+                <label for="threads">搜索线程</label>
+                <select class="field" id="threads" aria-describedby="attempts-info"></select>
+              </div>
+              <small id="attempts-info">所有线程共用轮数上限。轮数留空时持续搜索。</small>
             </div>
           </details>
         </fieldset>
@@ -258,7 +262,7 @@
               <span id="search-rounds"></span>
               <span id="search-best" role="status"></span>
             </div>
-            <progress id="progress" max="1" aria-label="布局搜索进度" hidden></progress>
+            <span id="progress" role="progressbar" aria-label="布局搜索进度" hidden></span>
             <p id="search-reason" hidden></p>
           </div>
           <div class="search-actions">
@@ -761,7 +765,7 @@
         <h3>生成与查看</h3>
         <p>
           选择优化目标后点击“生成蓝图”，或按 Ctrl +
-          Enter。默认持续搜索，找到更好的布局后自动更新预览，搜索中也能复制或下载。暂停在本轮结束后生效，继续会从下一轮开始。停止或修改配置会结束搜索，已生成的图会保留。要在指定轮次结束，请在“布局条件”中填写“轮数上限”。
+          Enter。默认持续搜索，找到更好的布局后自动更新预览，搜索中也能复制或下载。在“布局条件”中可以选择搜索线程数和总轮数。线程越多，占用的内存越大。暂停时，已分配的任务会先完成，继续搜索沿用同一进度。停止或修改配置会结束搜索，已生成的图会保留。
         </p>
         <p>
           缩放栏里的“自动”会根据每格的大小切换显示模式。也可固定为“缩略图”或“完整图”，保存 PNG

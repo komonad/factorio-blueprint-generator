@@ -243,6 +243,9 @@ function renderOptions() {
 }
 
 function setupOptions() {
+  const { auto, max } = engine.threadOptions();
+  $("threads").add(new Option("自动（" + auto + "）", "0"));
+  for (let i = 1; i <= max; i++) $("threads").add(new Option(String(i), String(i)));
   for (const field of bounds) {
     const input = $(field.key);
     input.oninput = () => {
@@ -612,8 +615,11 @@ function drawForm() {
 
 function editorConfig(source) {
   const config = normalized(source.config);
-  // A bundled example records its build budget. Only a submitted configuration sets a limit.
-  if (data.examples.includes(source)) delete config.attempts;
+  // The attempt and area budgets of a bundled preview apply only to its saved build.
+  if (data.examples.includes(source)) {
+    delete config.attempts;
+    delete config.constraints?.max_area;
+  }
   return config;
 }
 
@@ -1125,17 +1131,31 @@ function setupResult() {
   };
 }
 
+function updateText(id, text) {
+  const node = $(id);
+  if (!node.firstChild) node.append(new Text(text));
+  else if (node.firstChild.nodeValue !== text) node.firstChild.nodeValue = text;
+}
+
 function showProgress(state, phase) {
   const { title, winner, note } = searchStatus(state, phase);
-  $("search-state").hidden = false;
-  $("search-rounds").textContent = title;
-  if ($("search-best").textContent !== winner) $("search-best").textContent = winner;
-  $("search-reason").hidden = !note;
-  $("search-reason").textContent = note;
+  if ($("search-state").hidden) $("search-state").hidden = false;
+  updateText("search-rounds", title);
+  updateText("search-best", winner);
+  if ($("search-reason").hidden !== !note) $("search-reason").hidden = !note;
+  updateText("search-reason", note);
   const bar = $("progress");
-  bar.hidden = !request;
-  if (state.limit) bar.value = state.step / state.limit;
-  else bar.removeAttribute("value");
+  if (bar.hidden !== !request) bar.hidden = !request;
+  if (state.limit) {
+    if (bar.ariaValueMax !== String(state.limit) || bar.ariaValueNow !== String(state.completed)) {
+      bar.ariaValueMax = String(state.limit);
+      bar.ariaValueNow = String(state.completed);
+      bar.style.setProperty("--fraction", state.completed / state.limit);
+    }
+  } else if (bar.hasAttribute("aria-valuenow")) {
+    bar.removeAttribute("aria-valuenow");
+    bar.removeAttribute("aria-valuemax");
+  }
 }
 
 function endSearch(phase) {
@@ -1151,6 +1171,8 @@ function busy(controller) {
   request = controller;
   const running = Boolean(controller);
   $("settings").disabled = $("config-menu").disabled = false;
+  $("threads").disabled = Boolean(session);
+  $("threads").title = session ? "停止搜索后可调整线程数" : "";
   $("examples").disabled = !data.examples.length;
   $("generate").disabled = false;
   $("generate").classList.toggle("busy", running);
@@ -1162,7 +1184,7 @@ function busy(controller) {
   $("pause").hidden = !session;
   $("pause").disabled = false;
   $("pause").textContent = running ? "暂停" : "停止";
-  $("pause").title = running ? "在当前轮次结束后暂停" : "结束搜索，保留已生成的蓝图";
+  $("pause").title = running ? "已分配的任务完成后暂停" : "结束搜索，保留已生成的蓝图";
   $("search-state").hidden = !session;
   if (session) showProgress(session.search.state, running ? "搜索中" : "已暂停");
   $("generate")
@@ -1180,7 +1202,7 @@ function updateSearch(state) {
     const stats = session.best.value.search;
     stats.attempts = state.step;
     stats.solved = state.solved;
-    $("search-count").textContent = stats.solved + " / " + stats.attempts;
+    updateText("search-count", stats.solved + " / " + stats.attempts);
   }
   if (!$("pause").disabled) showProgress(state, "搜索中");
 }
@@ -1197,7 +1219,10 @@ async function solve(event) {
     return feedback(issue);
   }
   feedback();
-  session ??= { signature: signature(draft), search: engine.createSearch(structuredClone(draft)) };
+  session ??= {
+    signature: signature(draft),
+    search: engine.createSearch(structuredClone(draft), undefined, Number($("threads").value)),
+  };
   const task = new AbortController();
   busy(task);
   if (matchMedia("(max-width:860px)").matches) window.scrollTo({ top: 0 });
@@ -1243,7 +1268,7 @@ async function start() {
       }
       session.search.pause();
       $("pause").disabled = true;
-      $("search-rounds").textContent = "本轮结束后暂停";
+      $("search-rounds").textContent = "已分配的任务完成后暂停";
     };
     planning = configurePlanner({
       engine,
