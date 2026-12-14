@@ -50,6 +50,7 @@ const DESIGN: &[&str] = &[
     "feed_mode",
 ];
 const FLOOR: &[&str] = &[
+    "variant",
     "rows",
     "gap",
     "aisle",
@@ -597,6 +598,13 @@ impl Job {
             if let Some(k) = map.keys().find(|k| !allowed.contains(&k.as_str())) {
                 return Err(format!("未知布局设置 {k}"));
             }
+        }
+        if self
+            .floor
+            .get("variant")
+            .is_some_and(|v| v.as_u64().is_none_or(|n| n > u32::MAX as u64))
+        {
+            return Err("floor.variant 需要非负 32 位整数".into());
         }
         if let Some(inlets) = self.floor.get("inlets") {
             let requested = inlets.as_object().ok_or("入口限制需要物品数量表")?;

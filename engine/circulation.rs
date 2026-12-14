@@ -197,6 +197,7 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
         trial,
         rounds,
         heating,
+        replay: Value::Null,
         loads,
     };
     result.check(job, plan)?;

@@ -7,6 +7,14 @@ use crate::{cell, fabric, floor, heat, plan, power, report};
 use serde_json::{json, Value};
 
 fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
+    let trial = trial
+        .checked_add(
+            job.floor
+                .get("variant")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize,
+        )
+        .ok_or("布局序号超出范围")?;
     if !plan.recycle_s.is_empty() {
         return crate::circulation::synthesize(job, plan, trial);
     }
@@ -94,7 +102,23 @@ fn compact(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
         links: p.links,
         offsets: p.offsets,
     };
-    finish(job, plan, trial, cells, draft, joint)
+    let mut candidate = finish(job, plan, trial, cells, draft, joint)?;
+    // A replay starts from the resolved topology and floor proposal. Keeping the
+    // geometry variant separate lets it run without the other search trials.
+    let mut replay = json!({"design":job.design,"floor":job.floor,"allocation":job.allocation,"attempts":1,"keep":1});
+    replay["floor"]["variant"] = json!(trial);
+    replay["design"]["shared"] = json!(true);
+    if !job.equipment.is_empty() {
+        let mut equipment = serde_json::to_value(&job.equipment).map_err(|e| e.to_string())?;
+        for op in &plan.processes {
+            if job.equipment.contains_key(&op.recipe) {
+                equipment[&op.recipe] = json!({(op.machine.clone()):[op.prod]});
+            }
+        }
+        replay["equipment"] = equipment;
+    }
+    candidate.replay = replay;
+    Ok(candidate)
 }
 
 fn finish(
@@ -161,6 +185,7 @@ fn finish(
         rounds,
         heating,
         loads: Value::Array(loads),
+        replay: Value::Null,
     };
     result.check(job, plan)?;
     Ok(result)
@@ -400,6 +425,7 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
     let Some(changes) = crate::discharge::repair(&mut candidate.b, previous, feedback)? else {
         return Ok(None);
     };
+    candidate.replay = Value::Null;
     candidate.metrics = report::estimate(&candidate.b, &job, &plan, &candidate.heating);
     candidate.check(&job, &plan)?;
     let mut result = candidate.report(
@@ -419,6 +445,38 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_proposals_replay_without_the_search_prefix() {
+        let job = json!({"per_min":{"iron-gear-wheel":120},"raw":["iron-plate"],"design":{"shared":true},"attempts":3});
+        let mut run = Search::new(&job.to_string()).unwrap();
+        for _ in 0..run.steps {
+            run.step();
+        }
+        let ix = run
+            .passes
+            .iter()
+            .position(|p| p.trial > 0)
+            .expect("later feasible trial");
+        let result = run.layout(ix).unwrap();
+        let replay = &result["search"]["replay"];
+        assert_eq!(replay["floor"]["variant"], result["search"]["trial"]);
+        let mut reduced = job;
+        reduced
+            .as_object_mut()
+            .unwrap()
+            .extend(replay.as_object().unwrap().clone());
+        let mut single = Search::new(&reduced.to_string()).unwrap();
+        single.step();
+        let duplicate: Value = serde_json::from_str(&single.finish().unwrap()).unwrap();
+        assert_eq!(
+            duplicate["blueprint"].as_str().map(str::len),
+            result["blueprint"].as_str().map(str::len)
+        );
+        assert!(duplicate["blueprint"] == result["blueprint"]);
+        assert_eq!(duplicate["metrics"], result["metrics"]);
+        assert_eq!(duplicate["search"]["replay"], *replay);
+    }
 
     fn alternatives(n: usize) -> String {
         json!({

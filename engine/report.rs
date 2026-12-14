@@ -7,9 +7,9 @@ use crate::plan::{Answer, Job, Plan};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
-mod physical;
+pub(crate) mod physical;
 
-fn cost(bill: &Map<usize>, overrides: &Rates) -> (f64, Rates) {
+pub(crate) fn cost(bill: &Map<usize>, overrides: &Rates) -> (f64, Rates) {
     static PRICES: OnceLock<Map<Rates>> = OnceLock::new();
     let prices = PRICES.get_or_init(|| {
         serde_json::from_str(include_str!("../fbg/resources/prices.json")).unwrap()
@@ -93,7 +93,7 @@ pub(crate) fn estimate(b: &Board, job: &Job, plan: &Plan, heating: &Value) -> Va
     m
 }
 
-fn body(b: &Board, prices: &Rates) -> Value {
+pub(crate) fn body(b: &Board, prices: &Rates) -> Value {
     let machine = |e: &Entity| !e.recipe.is_empty() || data().machines.contains_key(&e.name);
     let (mut lo, mut hi) = (P(i32::MAX, i32::MAX), P(i32::MIN, i32::MIN));
     let mut used = 0;
@@ -193,6 +193,7 @@ pub struct Candidate {
     pub trial: usize,
     pub rounds: usize,
     pub loads: Value,
+    pub replay: Value,
 }
 
 impl Candidate {
@@ -335,10 +336,15 @@ impl Candidate {
             *inputs.entry(k.to_owned()).or_default() +=
                 self.heating["fuel_per_s"].as_f64().unwrap();
         }
+        let mut search =
+            json!({"trial":self.trial,"rounds":self.rounds,"attempts":attempts,"solved":solved});
+        if !self.replay.is_null() {
+            search["replay"] = self.replay.clone();
+        }
         json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":preview(b),
           "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
           "surface":p.surface,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
-          "pipes":fluids,"search":{"trial":self.trial,"rounds":self.rounds,"attempts":attempts,"solved":solved}})
+          "pipes":fluids,"search":search})
     }
 }
 
