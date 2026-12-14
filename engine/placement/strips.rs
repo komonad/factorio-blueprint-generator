@@ -4,8 +4,52 @@
 use super::anneal::{Band, Cell as Core};
 use super::{contour, estimate, Answer, Job, Plan, Settings, Topology, P};
 use crate::catalog::data;
+use crate::fabric::{check_grid, GRID_TILES};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+const DRAFT_TILES: i64 = 2 * GRID_TILES;
+
+/// Prune only this band assignment. Other assignments can have a different
+/// width, a different inlet count, or an interlocking vertical profile.
+fn check_draft(
+    P(w, h): P,
+    minimum: i32,
+    f: &Settings,
+    cores: impl Iterator<Item = Core>,
+) -> Answer<()> {
+    let area = i64::from(w) * i64::from(h);
+    if area > DRAFT_TILES {
+        return Err(format!(
+            "本轮分带预排 {w}×{h}（{area} 格），超过预排预算 {DRAFT_TILES} 格。压缩后单区布线预算为 {GRID_TILES} 格。"
+        ));
+    }
+    if area <= GRID_TILES {
+        return Ok(());
+    }
+    let [west, north, east, south] = f.crop;
+    let width = (w - f.trim - west - east).max(0);
+    let depth = if !f.stitch && !f.squeeze {
+        i64::from(h)
+    } else if f.interlock {
+        i64::from(minimum)
+    } else {
+        // In contour::vertical every shared column separates consecutive
+        // rectangles by three tiles. Horizontal trimming runs afterwards.
+        let tiled: i64 = cores
+            .map(|c| i64::from(c.width) * i64::from(c.height + 3))
+            .sum();
+        (tiled + i64::from(w) - 1) / i64::from(w) - 3 + 2 * i64::from(f.border)
+    };
+    let height = (depth - i64::from(north + south)).max(i64::from(minimum));
+    let bound = i64::from(width) * height;
+    if bound > GRID_TILES {
+        return Err(format!(
+            "本轮分带预排 {w}×{h}，按当前分带和裁边压缩后至少 {width}×{height}（{bound} 格），超过单区布线预算 {GRID_TILES} 格。"
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 struct Tall {
@@ -197,8 +241,10 @@ pub(super) fn initial(
         };
         length += weights[id] as i64 * span[id] as i64;
     }
-    if length > 240_000 {
-        return Err("生产单元超出布线网格".into());
+    if length > DRAFT_TILES {
+        return Err(format!(
+            "本轮生产单元分带总长 {length} 格，超过预排预算 {DRAFT_TILES} 格。"
+        ));
     }
     let pitch = 7 + f.aisle;
     let mut rows = f.rows;
@@ -215,8 +261,10 @@ pub(super) fn initial(
         }
     }
     rows = rows.min(t.shelves.len()).max(*span.iter().max().unwrap());
-    if rows as i64 * pitch as i64 > 240_000 {
-        return Err("分带高度超出网格".into());
+    if rows as i64 * i64::from(pitch) > DRAFT_TILES {
+        return Err(format!(
+            "本轮预排 {rows} 行，行距 {pitch} 格，超过预排预算 {DRAFT_TILES} 格。"
+        ));
     }
     let inlet_height = g.external.len() as i32
         + 2 * plan.inputs_s.keys().filter(|k| data().is_fluid(k)).count() as i32
@@ -380,9 +428,12 @@ pub(super) fn initial(
     let width = longest - f.gap + 2 * f.border + 8;
     let height =
         (levels.iter().sum::<i32>() + f.aisle * (rows as i32 - 1) + 2 * f.border).max(min_height);
-    if width as i64 * height as i64 > 240_000 {
-        return Err("分带布局超出网格".into());
-    }
+    check_draft(
+        P(width, height),
+        min_height,
+        f,
+        t.shelves.iter().map(|&id| dims[id]),
+    )?;
     let mut offsets = vec![P::default(); n];
     let mut order = Vec::with_capacity(t.shelves.len());
     for p in tall {
@@ -473,8 +524,59 @@ pub(super) fn finish(
     if f.crop != [0; 4] {
         contour::fit(t, f, &mut size, &mut offsets, min_height)?;
     }
-    if size.0 < 4 || size.1 < 3 || size.0 as i64 * size.1 as i64 > 120_000 {
-        return Err("布局超出可用网格".into());
+    if size.0 < 4 {
+        return Err(format!("布局深度仅 {} 格，含接口至少需要 4 格。", size.0));
     }
+    check_grid(size)?;
     Ok((size, offsets))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> Settings {
+        let job = Job::parse(r#"{"spm":60}"#).unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        Settings::new(&job, &plan, &crate::synthesis::Graph::default(), 0).unwrap()
+    }
+
+    #[test]
+    fn draft_and_routing_budgets_apply_at_different_stages() {
+        let mut f = settings();
+        f.trim = 0;
+        f.squeeze = false;
+        f.stitch = false;
+        let message = check_draft(P(600, 401), 5, &f, std::iter::empty()).unwrap_err();
+        assert!(
+            message.contains("600×401") && message.contains("240600") && message.contains("240000")
+        );
+        let size = P(600, 201);
+        let message = check_draft(size, 5, &f, std::iter::empty()).unwrap_err();
+        assert!(message.contains("120600") && message.contains("120000"));
+        f.crop = [0, 1, 0, 0];
+        check_draft(size, 5, &f, std::iter::empty()).unwrap();
+        f.crop = [0; 4];
+        f.trim = 3;
+        check_draft(size, 5, &f, std::iter::empty()).unwrap();
+    }
+
+    #[test]
+    fn rectangular_clearance_does_not_constrain_interlocking_strips() {
+        let mut f = settings();
+        f.squeeze = true;
+        f.interlock = false;
+        f.trim = 0;
+        let row = Core {
+            width: 586,
+            height: 7,
+            ..Core::default()
+        };
+        let size = P(600, 230);
+        let cores = [row; 21];
+        assert!(check_draft(size, 5, &f, cores.into_iter()).is_err());
+        f.interlock = true;
+        check_draft(size, 5, &f, cores.into_iter()).unwrap();
+        assert!(check_draft(size, 201, &f, cores.into_iter()).is_err());
+    }
 }
