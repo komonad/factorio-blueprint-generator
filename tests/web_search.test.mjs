@@ -28,9 +28,9 @@ test("automatic search uses half the cores, up to four, with at least one thread
   assert.equal(threadOptions(64).max, 16);
 });
 
-// The mock commits only a contiguous prefix. A delayed first answer makes
-// completion count and ranking progress observable at different times.
-function pool({ attempts, failAtStart, failDuring, miss, noWinner, threads = 4 } = {}) {
+// One slow root overlaps independent branches. Scores take effect as they
+// arrive, and only a completed parent can release a dependent trial.
+function pool({ attempts, failAtStart, failDuring, miss, noWinner, interrupt, threads = 4 } = {}) {
   const events = {
     issued: [],
     received: [],
@@ -43,13 +43,19 @@ function pool({ attempts, failAtStart, failDuring, miss, noWinner, threads = 4 }
   const config = { seed: 17 };
   if (attempts) config.attempts = attempts;
   const answered = new Set();
+  let releaseFirst;
+  const firstReply = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
   const payload = '{"seed":12593690847326152453,"rate":1.0}';
   let steps = attempts ?? 4,
-    next = 0,
     committed = 0,
     clients = 0,
     active = 0;
-  const best = () => (committed && !noWinner ? Math.min(committed - 1, 2) : null);
+  const best = () => {
+    if (!committed || noWinner) return null;
+    return answered.has(2) ? 2 : answered.values().next().value;
+  };
   const layout = () => ({ search: { trial: best(), solved: committed, attempts: committed } });
   const coordinator = {
     fork() {
@@ -73,14 +79,19 @@ function pool({ attempts, failAtStart, failDuring, miss, noWinner, threads = 4 }
             events.reads.push(op);
             assert.equal(value.id, cached);
             assert.equal(value.trial, best());
+            assert.equal(value.committed, answered.size);
+            assert.equal(value.solved, answered.size);
             return miss ? { miss: true } : layout();
           }
           assert.equal(op, 13);
           assert.equal(value.payload, payload);
           events.peak = Math.max(++active, events.peak);
-          await new Promise((resolve) => setTimeout(resolve, value.trial === 0 ? 18 : 1));
+          if (value.trial === 0 && threads > 1) await firstReply;
+          else await Promise.resolve();
+          if (interrupt && value.trial === 1) stop.abort();
           active--;
-          if (failDuring && value.trial === 1) throw new Error("worker crash");
+          if (failDuring === "all" || (failDuring && value.trial === 1))
+            throw new Error("worker crash");
           cached = value.id;
           return { ...value, cached: true };
         },
@@ -96,7 +107,10 @@ function pool({ attempts, failAtStart, failDuring, miss, noWinner, threads = 4 }
         steps += input.attempts;
         return { steps };
       }
-      if (op === 4) return { step: ++committed, best_trial: best(), solved: committed };
+      if (op === 4) {
+        answered.add(committed++);
+        return { step: committed, best_trial: best(), solved: committed };
+      }
       if (op === 10) {
         events.reads.push(op);
         return noWinner ? { error: "未找到可行布局" } : layout();
@@ -111,13 +125,16 @@ function pool({ attempts, failAtStart, failDuring, miss, noWinner, threads = 4 }
         assert.ok(!answered.has(answer.trial));
         answered.add(answer.trial);
         events.received.push(answer.trial);
+        releaseFirst();
       }
-      while (answered.has(committed)) committed++;
+      committed = answered.size;
       const tasks = [];
-      while (next < steps && tasks.length < input.slots) {
-        events.issued.push(next);
-        tasks.push({ trial: next, id: next + 100, payload });
-        next++;
+      for (let trial = 0; trial < steps && tasks.length < input.slots; trial++) {
+        if (events.issued.includes(trial)) continue;
+        const parent = trial < 4 ? null : trial - 4;
+        if (parent !== null && !answered.has(parent)) continue;
+        events.issued.push(trial);
+        tasks.push({ trial, id: trial + 100, payload, parent, refinement: parent !== null });
       }
       return {
         tasks,
@@ -141,24 +158,40 @@ function pool({ attempts, failAtStart, failDuring, miss, noWinner, threads = 4 }
   return { search, events, progress, stop, run };
 }
 
-test("workers share a finite budget and only the ordered coordinator chooses the winner", async () => {
+test("independent branches publish cached winners before a lower-numbered trial finishes", async () => {
   const { search, events, progress, run } = pool({ attempts: 11 });
   const result = await run();
   assert.equal(events.peak, 4);
   assert.deepEqual(
-    events.issued,
+    [...events.issued].sort((a, b) => a - b),
     Array.from({ length: 11 }, (_, i) => i),
   );
   assert.equal(events.received.length, 11);
-  assert.ok(progress.some((s) => s.step === 0 && s.completed > 0 && !s.layout));
+  assert.equal(events.received[0], 1);
+  assert.equal(progress[1].step, 1);
+  assert.equal(progress[1].layout.search.trial, 1);
+  assert.equal(
+    progress.every((s) => s.step === s.completed),
+    true,
+  );
   assert.equal(result.trial, 2);
   assert.equal(result.step, 11);
   assert.deepEqual(
     progress.filter((s) => s.layout).map((s) => s.layout.search.trial),
-    [2],
+    [1, 2],
   );
   search.close();
   assert.equal(events.closed.length, 5);
+});
+
+test("a single explicit trial runs on the coordinator without allocating extra workers", async () => {
+  const { run, search, events } = pool({ attempts: 1 });
+  const state = await run();
+  assert.equal(state.threads, 1);
+  assert.equal(state.fallback, false);
+  assert.equal(state.trial, 0);
+  search.close();
+  assert.deepEqual(events.closed, [0]);
 });
 
 test("a live winner comes from its worker with replay only on a cache miss", async () => {
@@ -167,7 +200,7 @@ test("a live winner comes from its worker with replay only on a cache miss", asy
     const result = await run();
     assert.equal(result.threads, 3);
     assert.equal(events.peak, 3);
-    assert.deepEqual(events.reads, miss ? [14, 10] : [14]);
+    assert.deepEqual(events.reads, miss ? [14, 10, 14, 10] : [14, 14]);
     search.close();
   }
 });
@@ -217,6 +250,20 @@ test("startup failure falls back to serial and a later crash retries only the lo
   crash.search.close();
 });
 
+test("the coordinator completes the remaining tickets after all compute workers fail", async () => {
+  const { run, search, events } = pool({ attempts: 10, failDuring: "all" });
+  const state = await run();
+  assert.equal(state.threads, 1);
+  assert.equal(state.step, 10);
+  assert.equal(state.trial, 2);
+  assert.deepEqual(
+    [...events.recovered].sort((a, b) => a - b),
+    Array.from({ length: 10 }, (_, i) => i),
+  );
+  search.close();
+  assert.equal(events.closed.length, 5);
+});
+
 test("a failed finite search returns the coordinator diagnostic", async () => {
   const { run, events } = pool({ attempts: 4, noWinner: true });
   await assert.rejects(run(), /未找到可行布局/);
@@ -225,13 +272,8 @@ test("a failed finite search returns the coordinator diagnostic", async () => {
 });
 
 test("aborting parallel evaluation closes every worker and suppresses stale winners", async () => {
-  const { stop, run, events, progress } = pool({ attempts: 8 });
-  await assert.rejects(
-    run((s) => {
-      if (s.completed) stop.abort();
-    }),
-    { name: "AbortError" },
-  );
+  const { run, events, progress } = pool({ attempts: 8, interrupt: true });
+  await assert.rejects(run(), { name: "AbortError" });
   assert.equal(events.closed.length, 5);
   assert.equal(progress.filter((s) => s.layout).length, 0);
 });

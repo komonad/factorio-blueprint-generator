@@ -257,7 +257,7 @@
                 <label for="threads">搜索线程</label>
                 <select class="field" id="threads" aria-describedby="attempts-info"></select>
               </div>
-              <small id="attempts-info">所有线程共用轮数上限。轮数留空时持续搜索。</small>
+              <small id="attempts-info">所有线程共用轮数上限，留空时持续搜索。各轮按完成顺序参与比较。</small>
             </div>
           </details>
         </fieldset>
@@ -269,7 +269,7 @@
           <div id="search-state" hidden>
             <div>
               <span id="search-rounds"></span>
-              <span id="search-best" role="status"></span>
+              <span id="search-best" role="status" title="轮次按候选编号，完成顺序可能不同"></span>
             </div>
             <span id="progress" role="progressbar" aria-label="布局搜索进度" hidden></span>
             <p id="search-reason" hidden></p>

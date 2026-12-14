@@ -13,8 +13,9 @@ async function call(client, op, input, signal, progress) {
 }
 
 // Throttle open-ended runs whose trials fail before doing expensive geometry work.
-async function throttle(started) {
-  const remaining = 50 - (performance.now() - started);
+async function throttle(started, threads = 1) {
+  const interval = Math.max(1000 / 60, 50 / threads);
+  const remaining = interval - (performance.now() - started);
   if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
 }
 
@@ -22,7 +23,9 @@ export function searchSession(config, coordinator, requested) {
   const limit = config.attempts ?? null;
   const { auto, max } = threadOptions();
   const count = Number.isInteger(requested) && requested > 0 ? requested : auto;
-  const workers = new Set();
+  // The latest successful ticket stays in its worker's Wasm memory until replaced.
+  const workers = new Map();
+  const clients = () => [...workers.keys()];
   let threads = coordinator.fork ? Math.min(count, max, limit ?? Infinity) : 1;
   let parallel = threads > 1;
   let fallback = false;
@@ -57,12 +60,12 @@ export function searchSession(config, coordinator, requested) {
     ({ steps } = await call(coordinator, 3, config, signal, report));
     if (!parallel) return;
     try {
-      for (let i = 0; i < threads; i++) workers.add(coordinator.fork());
-      await Promise.all([...workers].map((worker) => call(worker, 3, config, signal)));
+      for (let i = 0; i < threads; i++) workers.set(coordinator.fork(), null);
+      await Promise.all(clients().map((worker) => call(worker, 3, config, signal)));
     } catch {
       signal.throwIfAborted();
       // No tasks have been issued yet. The coordinator can use its serial cursor.
-      for (const worker of workers) retire(worker);
+      for (const worker of workers.keys()) retire(worker);
       threads = 1;
       fallback = true;
       parallel = false;
@@ -73,7 +76,7 @@ export function searchSession(config, coordinator, requested) {
     const extra = { attempts: Math.max(steps, 16) };
     ({ steps } = await call(coordinator, 9, extra, signal));
     await Promise.all(
-      [...workers].map(async (worker) => {
+      clients().map(async (worker) => {
         try {
           await call(worker, 9, extra, signal);
         } catch {
@@ -84,16 +87,16 @@ export function searchSession(config, coordinator, requested) {
     );
   }
 
-  async function publish(summary, signal, report, cached) {
+  async function publish(summary, signal, report, owner) {
     if (!summary.search && !Object.hasOwn(summary, "best_trial"))
       throw new Error("计算模块与网页版本不匹配，请刷新页面。");
     const winner = summary.search?.trial ?? summary.best_trial;
     let layout;
     if (winner != null && winner !== trial) {
-      if (cached) {
+      if (owner) {
         try {
           const hit = await call(
-            cached,
+            owner,
             14,
             {
               id: summary.best_id,
@@ -132,9 +135,25 @@ export function searchSession(config, coordinator, requested) {
   }
 
   async function dispatch(signal, report) {
-    const pending = new Map();
-    const cached = new Map();
+    const pending = new Set();
+    const ready = [];
+    let wake;
     let answers = [];
+
+    // Each worker holds at most one ticket. Queue its answer once, even when
+    // the same long-running branch overlaps many short independent trials.
+    function evaluate(worker, task) {
+      pending.add(worker);
+      const finish = (event) => {
+        ready.push({ worker, ...event });
+        wake?.();
+      };
+      call(worker, 13, task, signal).then(
+        (answer) => finish({ answer }),
+        () => finish({ task }),
+      );
+    }
+
     while (!paused || pending.size || answers.length) {
       const started = performance.now();
       if (step === steps && !pending.size && !answers.length) {
@@ -142,25 +161,16 @@ export function searchSession(config, coordinator, requested) {
         await extend(signal);
         if (paused) return;
       }
-      const idle = [...workers].filter((worker) => !pending.has(worker));
-      // A pause drains issued tickets. Rust keeps any out-of-order scores until resume.
+      const idle = clients().filter((worker) => !pending.has(worker));
+      // Draining issued tickets preserves the branch frontier across pauses.
       const slots = paused ? 0 : workers.size ? idle.length : 1;
       const status = await call(coordinator, 12, { slots, answers }, signal);
       if (status.tasks.length > slots) throw new Error("并行搜索返回了过多任务。");
-      function evaluate(worker, task) {
-        pending.set(
-          worker,
-          call(worker, 13, task, signal).then(
-            (answer) => ({ worker, answer }),
-            () => ({ worker, task }),
-          ),
-        );
-      }
       // A winner read occupies one compute slot even if Rust must replay it.
       const winner = status.best_trial != null && status.best_trial !== trial;
       const owner =
         winner && status.best_id != null
-          ? idle.find((worker) => cached.get(worker) === status.best_id)
+          ? idle.find((worker) => workers.get(worker) === status.best_id)
           : null;
       const reserved = winner ? idle.indexOf(owner || idle[0]) : -1;
       for (const [i, task] of status.tasks.entries()) {
@@ -178,20 +188,25 @@ export function searchSession(config, coordinator, requested) {
         if (trial === null) await call(coordinator, 10, null, signal);
         return;
       }
-      if (limit === null && !paused) await throttle(started);
+      if (limit === null && !paused && status.completed) await throttle(started, threads);
       if (status.done) continue;
       if (!workers.size && status.tasks.length) {
         answers.push(await call(coordinator, 13, status.tasks[0], signal));
       } else if (pending.size) {
-        const { worker, answer, task } = await Promise.race(pending.values());
+        if (!ready.length)
+          await new Promise((resolve) => {
+            wake = resolve;
+          });
+        wake = undefined;
         signal.throwIfAborted();
+        const { worker, answer, task } = ready.shift();
         pending.delete(worker);
         if (task) {
           // Evaluations are pure. Recompute only the lost ticket, then commit its ID once.
           retire(worker);
           answers.push(await call(coordinator, 13, task, signal));
         } else {
-          if (answer.cached) cached.set(worker, answer.id);
+          if (answer.cached) workers.set(worker, answer.id);
           answers.push(answer);
         }
       } else if (!paused) {
@@ -202,7 +217,7 @@ export function searchSession(config, coordinator, requested) {
 
   function close() {
     coordinator.close?.();
-    for (const worker of workers) worker.close?.();
+    for (const worker of workers.keys()) worker.close?.();
     workers.clear();
   }
 

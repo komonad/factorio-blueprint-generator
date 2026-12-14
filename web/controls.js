@@ -19,13 +19,7 @@ export function searchStatus(state, phase) {
   const workers = threads ? " · " + threads + " 线程" : "";
   const notes = [];
   if (fallback) notes.push("部分线程不可用，已自动调低并发数");
-  if (running && limit != null && completed === limit && threads > 1) {
-    notes.push(
-      step < limit
-        ? "正在核对剩余 " + number.format(limit - step) + " 轮的结果"
-        : "正在结束并行任务",
-    );
-  } else if (trial == null && reason && running) notes.push("暂未找到布局 · " + reason);
+  if (trial == null && reason && running) notes.push("暂未找到布局 · " + reason);
   return {
     title: label || (running ? "已计算 " : phase + " · ") + count + total + " 轮" + workers,
     winner: trial == null ? "" : "最佳 · 第 " + number.format(trial + 1) + " 轮",
