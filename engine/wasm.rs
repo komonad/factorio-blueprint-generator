@@ -1,19 +1,20 @@
 //! One byte buffer and one incremental search per worker. Clients copy the
 //! response before the next call, as any export can grow the linear memory.
 
-use crate::search::Search;
+use crate::search::{Queue, Search};
 use serde_json::json;
 use std::cell::RefCell;
 
 const MAX_REQUEST: usize = 1 << 20;
+const MAX_BATCH: usize = 8 << 20;
 thread_local! {
     static IO: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static RUN: RefCell<Option<Search>> = const { RefCell::new(None) };
+    static RUN: RefCell<Option<(Search, Queue)>> = const { RefCell::new(None) };
 }
 
 #[no_mangle]
 pub extern "C" fn fbg_alloc(n: usize) -> *mut u8 {
-    if n > MAX_REQUEST {
+    if n > MAX_BATCH {
         return std::ptr::null_mut();
     }
     IO.with(|buf| {
@@ -30,8 +31,11 @@ fn dispatch(op: u32) -> Result<String, String> {
     if matches!(op, 4 | 10) {
         return RUN.with(|run| {
             let mut state = run.borrow_mut();
-            let job = state.as_mut().ok_or("没有正在运行的任务")?;
+            let (job, queue) = state.as_mut().ok_or("没有正在运行的任务")?;
             if op == 4 {
+                if !queue.idle() {
+                    return Err("并行任务尚未合入，无法执行串行步骤".into());
+                }
                 job.step();
             }
             if op == 4 && job.n < job.steps {
@@ -42,6 +46,9 @@ fn dispatch(op: u32) -> Result<String, String> {
     }
     IO.with(|buf| {
         let s = buf.borrow();
+        if !matches!(op, 12 | 13) && s.len() > MAX_REQUEST {
+            return Err("配置大小超过 1 MiB".into());
+        }
         let config = std::str::from_utf8(&s).map_err(|_| "配置需要 UTF-8 编码")?;
         match op {
             1 => crate::plan(config),
@@ -50,7 +57,7 @@ fn dispatch(op: u32) -> Result<String, String> {
             3 => {
                 let job = Search::new(config)?;
                 let steps = job.steps;
-                RUN.with(|v| v.replace(Some(job)));
+                RUN.with(|v| v.replace(Some((job, Queue::default()))));
                 Ok(json!({"step":0,"steps":steps}).to_string())
             }
             5 => crate::recipes(config),
@@ -69,11 +76,25 @@ fn dispatch(op: u32) -> Result<String, String> {
                 let more: More = serde_json::from_str(config).map_err(|_| "请指定追加轮数")?;
                 RUN.with(|run| {
                     let mut state = run.borrow_mut();
-                    let job = state.as_mut().ok_or("没有正在运行的任务")?;
+                    let (job, queue) = state.as_mut().ok_or("没有正在运行的任务")?;
+                    if !queue.idle() {
+                        return Err("并行任务尚未合入，无法追加轮数".into());
+                    }
                     job.extend(more.attempts)?;
                     Ok(json!({"step":job.n,"steps":job.steps}).to_string())
                 })
             }
+            // The coordinator owns the frontier. Compute workers only read
+            // the job and the explicit dependency carried by each message.
+            12..=14 => RUN.with(|run| {
+                let mut state = run.borrow_mut();
+                let (job, queue) = state.as_mut().ok_or("没有正在运行的任务")?;
+                match op {
+                    12 => queue.dispatch(job, config),
+                    13 => queue.worker(job, config),
+                    _ => queue.fetch(job, config),
+                }
+            }),
             _ => Err("未知操作".into()),
         }
     })

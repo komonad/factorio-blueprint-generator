@@ -8,6 +8,10 @@ use crate::{cell, fabric, floor, heat, plan, power, report};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod parallel;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use parallel::Queue;
+
 fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     job.quality.build(job.modules, || build(job, plan, trial))
 }
@@ -230,7 +234,11 @@ fn finish(
 
 // Keep scalar scores for selection under relative tolerances. A later trial
 // can move the admissible boundary, so discarding past non-winners is unsafe.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Score {
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[serde(skip)]
+    task_id: Option<u64>,
     trial: usize,
     metrics: Value,
     replay: Value,
@@ -238,6 +246,7 @@ struct Score {
 
 // A physical layout can exceed a geometric limit and still yield a feasible
 // neighbor. Keep this frontier separate from layouts eligible for selection.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Pending {
     replay: Value,
     movement: Refinement,
@@ -371,42 +380,38 @@ impl Search {
     }
 
     pub fn step(&mut self) {
-        if self.n >= self.steps {
-            return;
+        if self.n < self.steps {
+            let plans = self.plans.len();
+            let parent = self.pending.get(&(self.n % plans));
+            let (outcome, candidate) = parallel::evaluate(&self.job, &self.plans, self.n, parent);
+            self.accept(outcome, candidate);
         }
+    }
+
+    fn accept(&mut self, outcome: parallel::Outcome, candidate: Option<Candidate>) {
         let index = self.n % self.plans.len();
-        let result = self.candidate(self.n);
-        let parent = self.pending.remove(&index);
-        let plan = &self.plans[index];
-        let result = result.and_then(|v| {
-            let source = parent.map(|s| (s.area, s.movement));
-            if let Some(movement) = Refinement::next(&self.job, plan, &v, source) {
-                self.pending.insert(
-                    index,
-                    Pending {
-                        replay: v.replay.clone(),
-                        movement,
-                        area: v.metrics["area"].as_u64().unwrap(),
-                    },
-                );
-            }
-            v.check(&self.job, plan)?;
-            Ok(v)
-        });
-        self.last_error = result.as_ref().err().cloned();
-        match result {
-            Ok(v) => {
+        if let Some(parent) = outcome.next {
+            self.pending.insert(index, parent);
+        } else {
+            self.pending.remove(&index);
+        }
+        self.last_error = outcome.result.as_ref().err().cloned();
+        match outcome.result {
+            Ok(score) => {
+                debug_assert_eq!(score.trial, self.n);
                 self.solved += 1;
-                let mut metrics = v.metrics.clone();
-                if let Some(obj) = metrics.as_object_mut() {
-                    obj.retain(|_, v| v.is_number());
+                self.passes.push(score);
+                if let Some(v) = candidate {
+                    if self.cached.is_none()
+                        || self
+                            .best_index()
+                            .ok()
+                            .flatten()
+                            .is_some_and(|i| self.passes[i].trial == v.trial)
+                    {
+                        self.cached = Some(v);
+                    }
                 }
-                self.passes.push(Score {
-                    trial: v.trial,
-                    metrics,
-                    replay: v.replay.clone(),
-                });
-                self.cached = Some(v);
             }
             Err(e) => {
                 if self.errors.len() < 3 && !self.errors.contains(&e) {
@@ -469,19 +474,20 @@ impl Search {
             candidate.check(&self.job, &self.plans[trial % self.plans.len()])?;
             self.cached = Some(candidate);
         }
+        Ok(self.present(self.cached.as_ref().unwrap(), self.n, self.solved))
+    }
+
+    fn present(&self, candidate: &Candidate, attempts: usize, solved: usize) -> Value {
         let count = self.plans.len();
+        let trial = candidate.trial;
         let selected = trial % count;
-        let mut result =
-            self.cached
-                .as_ref()
-                .unwrap()
-                .report(&self.plans[selected], self.n, self.solved);
+        let mut result = candidate.report(&self.plans[selected], attempts, solved);
         if !self.job.equipment.is_empty() {
             result["search"]["plan_count"] = json!(count);
             result["search"]["plan_index"] = json!(selected);
             result["search"]["layout_trial"] = json!(trial / count);
         }
-        Ok(result)
+        result
     }
 
     #[cfg(not(target_arch = "wasm32"))]

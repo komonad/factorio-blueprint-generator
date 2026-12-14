@@ -46,6 +46,26 @@ fn explicit_targets_replace_the_previous_set_without_rounding() {
 }
 
 #[test]
+fn placement_threads_stay_out_of_layout_and_game_settings() {
+    let a = parse("generate --threads=3 --attempts 7 --verify --seconds 20").unwrap();
+    assert_eq!(a.threads, Some(3));
+    assert_eq!(a.config, json!({"attempts":7}));
+    assert_eq!(a.runtime, json!({"seconds":20}));
+    assert_eq!(parse("generate --threads 1").unwrap().threads, Some(1));
+    assert_eq!(parse("generate").unwrap().threads, None);
+    for bad in [
+        "generate --threads",
+        "generate --threads 0",
+        "generate --threads 2.3",
+        "generate --threads 2 --threads=3",
+        "validate --threads 2",
+        "plan --threads 2",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn command_selection_separates_layout_and_simulation() {
     let task=parse("generate - --verify --native --warmup auto --seconds=20 --stall 5 10 --strict --copies 4 -o out").unwrap();
     assert!(task.verify);

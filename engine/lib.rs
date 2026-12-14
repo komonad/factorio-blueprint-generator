@@ -69,6 +69,15 @@ pub fn generate(config: &str) -> Answer<String> {
     task.finish()
 }
 
+/// Evaluate a fixed logical trial budget on native worker threads. Selection
+/// and local refinements follow the serial trial order.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn generate_parallel(config: &str, threads: usize) -> Answer<String> {
+    let mut task = search::Search::new(config)?;
+    task.run(threads)?;
+    task.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

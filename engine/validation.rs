@@ -20,7 +20,7 @@ mod coverage;
 pub(crate) mod delivery;
 pub use coverage::{coverage, coverage_csv};
 mod feedback;
-pub use feedback::generate_verified;
+pub use feedback::{generate_verified, generate_verified_parallel};
 mod fixtures;
 pub use fixtures::microbenchmark;
 mod lab;

@@ -48,8 +48,9 @@ fn design(args: &Args) -> Result<u8> {
     let mut runtime = args::measurement_options(&options);
     runtime.as_object_mut().unwrap().remove("id");
     files::runtime_merge(&mut config, &runtime)?;
+    let threads = args.threads.unwrap_or(1);
     let (layout, validation) = if args.verify {
-        let mut result = validation::generate_verified(&config, &options)?;
+        let mut result = validation::generate_verified_parallel(&config, &options, threads)?;
         let fields = result.as_object_mut().ok_or("缺少候选验收记录")?;
         let mut layout = fields.remove("layout").ok_or("缺少候选布局")?;
         let report = fields.remove("measurement").ok_or("缺少候选实测")?;
@@ -58,7 +59,7 @@ fn design(args: &Args) -> Result<u8> {
         (layout, Some((report, settings)))
     } else {
         (
-            files::parse(&fbg_core::generate(&config.to_string())?)?,
+            files::parse(&fbg_core::generate_parallel(&config.to_string(), threads)?)?,
             None,
         )
     };

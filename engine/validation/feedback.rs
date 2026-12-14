@@ -74,12 +74,20 @@ impl Policy {
 /// Select the first candidate meeting all requested game checks. The returned
 /// measurement is always a full run, also when the candidate budget runs out.
 pub fn generate_verified(config: &Value, options: &Value) -> Result<Value> {
+    generate_verified_parallel(config, options, 1)
+}
+
+/// Only placement runs in parallel. Every simulation uses the same isolated
+/// game lab and completes before the next candidate can be measured.
+pub fn generate_verified_parallel(
+    config: &Value,
+    options: &Value,
+    threads: usize,
+) -> Result<Value> {
     let policy = Policy::parse(config, options)?;
     let source = config.to_string();
     let mut search = search::Search::new(&source)?;
-    while search.n < search.steps {
-        search.step();
-    }
+    search.run(threads)?;
     select(
         policy,
         || search.take_best(),

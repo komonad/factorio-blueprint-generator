@@ -7,7 +7,7 @@ use crate::report::Candidate;
 use crate::towers::DEFAULT_PRICE;
 use serde_json::json;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Refinement {
     Contract {
         gap: u64,

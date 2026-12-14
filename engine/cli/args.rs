@@ -84,7 +84,7 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg prototypes -o DIR [--fresh]
   fbg recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]
   fbg plan [FILE] [--target ITEM=RATE ...] [--planner fixed|auto|milp] [--objective NAME]
-  fbg generate [FILE] [--attempts N] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
+  fbg generate [FILE] [--attempts N] [--threads N] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
   fbg network FILE [--generate] [--verify] [-o DIR]
   fbg inspect BLUEPRINT                 Substation and beacon geometry
   fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR]
@@ -104,6 +104,8 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
 Use - for standard input. Unless -o is given, output goes to standard output.
 Use fbg help COMMAND for examples. A generated directory includes replay.json
 when the selected search trial supplies reproducible stage settings.
+Generate uses one search thread by default. --threads N keeps the same total
+trial budget and ranking order. Game verification runs one candidate at a time.
 An ARCHIVE contains layout.json, measurement.json and options.json, or one verified JSON result.
 Regularize (alias normalize) preserves beacon recipients. A changed blueprint needs fresh
 verification. A standalone exchange string has no production targets for --verify.
@@ -193,6 +195,7 @@ pub struct Args {
     pub runtime: Value,
     pub verify: bool,
     pub generate: bool,
+    pub threads: Option<usize>,
 }
 
 fn number(s: &str, flag: &str) -> Result<u64> {
@@ -269,6 +272,7 @@ impl Args {
             runtime: json!({}),
             verify: false,
             generate: false,
+            threads: None,
         };
         let mut only = false;
         while let Some(arg) = iter.next() {
@@ -303,6 +307,15 @@ impl Args {
                 }
                 "--options" if accepts(&out.op, "job") => {
                     single(&mut out.options, PathBuf::from(next()?), flag)?;
+                    continue;
+                }
+                "--threads" if out.op == "generate" => {
+                    let n = next()?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("--threads 需要正整数")?;
+                    single(&mut out.threads, n, flag)?;
                     continue;
                 }
                 "--verify"
