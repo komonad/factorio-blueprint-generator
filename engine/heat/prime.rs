@@ -12,13 +12,19 @@ use std::{
 struct Front {
     hot: BTreeSet<P>,
     sockets: BTreeSet<P>,
+    band: Option<(i32, i32)>,
 }
 
 impl Front {
+    fn local(&self, p: P) -> bool {
+        self.band
+            .is_none_or(|(first, end)| p.1 >= first && p.1 < end)
+    }
+
     fn flood(&mut self, b: &Board, seeds: impl IntoIterator<Item = P>) {
         let mut queue = VecDeque::from_iter(seeds);
         while let Some(p) = queue.pop_front() {
-            if b.get(p).is_some_and(|e| e.name == HEAT) && self.hot.insert(p) {
+            if self.local(p) && b.get(p).is_some_and(|e| e.name == HEAT) && self.hot.insert(p) {
                 queue.extend(p.neighbors());
             }
         }
@@ -43,6 +49,7 @@ impl Front {
         let mut visit = |q: P, prev: P, cost: usize, depth: usize, heap: &mut BinaryHeap<_>| {
             if q.0 <= lo.0
                 || q.0 >= hi.0 - 1
+                || !self.local(q)
                 || !(q - lo).inside(hi - lo)
                 || b.get(q).is_some_and(|e| e.name != HEAT)
                 || b.heat_clearance.contains(&q)
@@ -88,38 +95,51 @@ impl Front {
 }
 
 pub(super) fn connect(b: &mut Board) -> Answer<()> {
-    let Some(gate) = ignition::export_gate(b) else {
-        return Ok(());
-    };
-    let mut start = Front::default();
-    for e in &b.entities {
-        if e.name == TOWER && e.attrs["items"].is_array() {
-            start.ignite(b, e.pos);
+    let mut gates = ignition::export_gates(b);
+    gates.sort_unstable_by_key(|pin| pin.p.1);
+    for (i, gate) in gates.iter().enumerate() {
+        // Neighboring rows may exchange heat after startup. Each feeder
+        // still needs to thaw its pickups without heat from another row.
+        let middle = |other: &Pin| (gate.p.1 + other.p.1 + 1).div_euclid(2);
+        let lo = if i == 0 {
+            i32::MIN
+        } else {
+            middle(&gates[i - 1])
+        };
+        let hi = gates.get(i + 1).map_or(i32::MAX, middle);
+        let mut start = Front {
+            band: Some((lo, hi)),
+            ..Front::default()
+        };
+        for e in &b.entities {
+            if start.local(e.pos) && e.name == TOWER && e.attrs["items"].is_array() {
+                start.ignite(b, e.pos);
+            }
         }
-    }
-    let mut taps = BTreeMap::<P, Vec<P>>::new();
-    for e in b.entities.iter().filter(|e| e.name == "burner-inserter") {
-        let pickup = e.pos.step(e.d, 1);
-        if pickup.1 != gate.p.1 {
-            continue;
+        let mut taps = BTreeMap::<P, Vec<P>>::new();
+        for e in b.entities.iter().filter(|e| e.name == "burner-inserter") {
+            let pickup = e.pos.step(e.d, 1);
+            if pickup.1 != gate.p.1 {
+                continue;
+            }
+            if let Some(tower) = b.get(e.pos.step(e.d, -1)).filter(|v| v.name == TOWER) {
+                taps.entry(pickup).or_default().push(tower.pos);
+            }
         }
-        if let Some(tower) = b.get(e.pos.step(e.d, -1)).filter(|v| v.name == TOWER) {
-            taps.entry(pickup).or_default().push(tower.pos);
-        }
-    }
-    let Some((first, _)) = taps.first_key_value() else {
-        return Err("自供料带缺少接力塔".into());
-    };
-    let last = taps.last_key_value().unwrap().0;
-    for x in first.0..=last.0 {
-        let p = P(x, gate.p.1);
-        if b.get(p)
-            .is_some_and(|e| e.name.ends_with("belt") && e.d == gate.d)
-        {
-            start.supply(b, p)?;
-        }
-        for &center in taps.get(&p).into_iter().flatten() {
-            start.ignite(b, center);
+        let Some((first, _)) = taps.first_key_value() else {
+            return Err("自供料带缺少接力塔".into());
+        };
+        let last = taps.last_key_value().unwrap().0;
+        for x in first.0..=last.0 {
+            let p = P(x, gate.p.1);
+            if b.get(p)
+                .is_some_and(|e| e.name.ends_with("belt") && e.d == gate.d)
+            {
+                start.supply(b, p)?;
+            }
+            for &center in taps.get(&p).into_iter().flatten() {
+                start.ignite(b, center);
+            }
         }
     }
     Ok(())
@@ -129,6 +149,23 @@ pub(super) fn connect(b: &mut Board) -> Answer<()> {
 mod tests {
     use super::*;
     use crate::board::{E, S};
+    #[test]
+    fn a_long_cross_panel_detour_does_not_verify_a_local_pickup() -> Answer<()> {
+        let mut b = Board::default();
+        b.add(TOWER, P(5, 3), N, json!({}))?;
+        for p in [P(5, 5), P(5, 6), P(6, 6), P(7, 6), P(7, 5)] {
+            b.add(HEAT, p, N, json!({}))?;
+        }
+        let mut start = Front {
+            band: Some((0, 6)),
+            ..Front::default()
+        };
+        start.ignite(&b, P(5, 3));
+        assert!(start.hot.contains(&P(5, 5)));
+        assert!(!start.hot.contains(&P(7, 5)));
+        Ok(())
+    }
+
     #[test]
     fn an_unlit_tower_cannot_thaw_its_own_pickup() -> Answer<()> {
         let mut b = Board::default();

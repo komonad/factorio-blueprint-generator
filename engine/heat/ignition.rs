@@ -212,66 +212,69 @@ pub(crate) fn handover(b: &mut Board, line: i32) -> Answer<()> {
     Ok(())
 }
 
-pub(super) fn export_gate(b: &Board) -> Option<Pin> {
+pub(super) fn export_gates(b: &Board) -> Vec<Pin> {
     let condition = export_condition();
     b.entities
         .iter()
-        .find(|e| e.name == TURBO && e.attrs["control_behavior"] == condition)
+        .filter(|e| e.name == TURBO && e.attrs["control_behavior"] == condition)
         .map(|e| Pin::new(e.pos, e.d))
+        .collect()
 }
 
 pub(super) fn monitor(b: &mut Board) -> Answer<()> {
-    let Some(gate) = export_gate(b) else {
-        return Ok(());
-    };
-    let feed = Delivery::locate(b, gate.p.1)?;
-    let mut prev = feed.arm;
-    for reader in feed.readers(b)? {
-        b.entities[reader].attrs["control_behavior"] = hold();
-        b.wire(prev, reader, 2);
-        prev = reader;
+    for gate in export_gates(b) {
+        let feed = Delivery::locate(b, gate.p.1)?;
+        let mut prev = feed.arm;
+        for reader in feed.readers(b)? {
+            b.entities[reader].attrs["control_behavior"] = hold();
+            b.wire(prev, reader, 2);
+            prev = reader;
+        }
     }
     Ok(())
 }
 
 /// Reconstruct the circuit from physical pickup, drop and belt positions.
 /// Decoded blueprints retain their own entity numbers.
-pub(super) fn inspect(b: &Board) -> Answer<Option<Pin>> {
-    let Some(gate) = export_gate(b) else {
-        return Ok(None);
-    };
-    let feed = Delivery::locate(b, gate.p.1)?;
-    let mut ids = vec![feed.gate, feed.arm];
-    ids.extend(feed.readers(b)?);
-    let number = |i: usize| {
-        b.entities[i].attrs["entity_number"]
-            .as_u64()
-            .map_or(i + 1, |n| n as usize)
-    };
-    for (index, &id) in ids.iter().enumerate() {
-        let control = match index {
-            0 => export_condition(),
-            1 => pulse(),
-            _ => hold(),
-        };
-        if b.entities[id].attrs["control_behavior"] != control {
-            return Err("燃料接力回路读数模式不匹配".into());
+pub(super) fn inspect(b: &Board) -> Answer<Vec<Pin>> {
+    let gates = export_gates(b);
+    for gate in &gates {
+        let feed = Delivery::locate(b, gate.p.1)?;
+        if b.entities[feed.gate].pos != gate.p {
+            return Err("燃料接力闸门位置与生产行不符".into());
         }
-        let n = number(id);
-        let connected = b.wires.iter().filter(|w| w[0] == n || w[2] == n).count();
-        let expected = usize::from(index > 0) + usize::from(index + 1 < ids.len());
-        if connected != expected
-            || (index > 0 && {
-                let p = number(ids[index - 1]);
-                !b.wires
-                    .iter()
-                    .any(|&w| w == [n, 2, p, 2] || w == [p, 2, n, 2])
-            })
-        {
-            return Err("燃料接力回路接线不匹配".into());
+        let mut ids = vec![feed.gate, feed.arm];
+        ids.extend(feed.readers(b)?);
+        let number = |i: usize| {
+            b.entities[i].attrs["entity_number"]
+                .as_u64()
+                .map_or(i + 1, |n| n as usize)
+        };
+        for (index, &id) in ids.iter().enumerate() {
+            let control = match index {
+                0 => export_condition(),
+                1 => pulse(),
+                _ => hold(),
+            };
+            if b.entities[id].attrs["control_behavior"] != control {
+                return Err("燃料接力回路读数模式不匹配".into());
+            }
+            let n = number(id);
+            let connected = b.wires.iter().filter(|w| w[0] == n || w[2] == n).count();
+            let expected = usize::from(index > 0) + usize::from(index + 1 < ids.len());
+            if connected != expected
+                || (index > 0 && {
+                    let p = number(ids[index - 1]);
+                    !b.wires
+                        .iter()
+                        .any(|&w| w == [n, 2, p, 2] || w == [p, 2, n, 2])
+                })
+            {
+                return Err("燃料接力回路接线不匹配".into());
+            }
         }
     }
-    Ok(Some(gate))
+    Ok(gates)
 }
 
 #[cfg(test)]
@@ -321,13 +324,19 @@ mod tests {
         assert_eq!(b.entities[arm].attrs["control_behavior"], pulse());
         assert!(b.get(last.p).unwrap().attrs["control_behavior"].is_null());
         monitor(&mut b)?;
-        assert_eq!(inspect(&b)?.unwrap().p, p.step(W, 1));
+        assert_eq!(inspect(&b)?[0].p, p.step(W, 1));
         for n in 0..3 {
             assert_eq!(
                 b.get(p.step(E, n)).unwrap().attrs["control_behavior"],
                 hold()
             );
         }
+        let mut both = Board::default();
+        both.append(&b, P(0, 0))?;
+        both.append(&b, P(0, 20))?;
+        assert_eq!(inspect(&both)?.len(), 2);
+        both.wires.pop();
+        assert!(inspect(&both).is_err());
         b.wires.pop();
         assert!(inspect(&b).is_err());
         Ok(())

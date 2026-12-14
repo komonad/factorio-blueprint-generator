@@ -1,5 +1,33 @@
 use super::*;
 
+/// Partition complete process balances. The two opposed banks in a panel
+/// have one lane each for every solid ingredient and the finished product.
+pub(super) fn partitions(c: &Cycle<'_>) -> Answer<usize> {
+    let db = data();
+    let mut needed = 1.;
+    let p = c.product;
+    for (k, v) in p.inputs.iter().chain(&p.outputs) {
+        if !db.is_fluid(k) {
+            needed = f64::max(needed, v * p.runs_s / db.belt_rate(k));
+        }
+    }
+    let fuel = c.combustible;
+    needed = needed.max(c.fuel.runs_s * c.fuel.outputs[fuel] / db.belt_rate(fuel));
+    needed = needed.max(c.cooling.runs_s / (4. * c.cooling.capacity(4)));
+    let raw = feed(c.refining)?;
+    if c.refining.runs_s * c.refining.inputs[raw] > db.belt_rate(raw) / 2. + EPS {
+        return Err(format!("{raw} 超出贯通进料车道能力"));
+    }
+    Ok((needed - EPS).ceil().max(1.) as usize)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Distribution {
+    Common,
+    LocalReturn,
+    LocalFeed,
+}
+
 /// Coordinates are relative to the fuel conveyor. Opposing output arms put
 /// the two banks of machines on different lanes of the delivery belt.
 pub(super) struct Frame {
@@ -12,10 +40,13 @@ pub(super) struct Frame {
     pub supply: i32,
     pub count: i32,
     pub buffered: bool,
+    pub panels: usize,
+    pub pitch: i32,
+    pub distribution: Distribution,
 }
 
 impl Frame {
-    pub fn new(c: &Cycle<'_>, trial: usize, job: &Job) -> Answer<Self> {
+    pub fn new(c: &Cycle<'_>, trial: usize, job: &Job, panels: usize) -> Answer<Self> {
         let p = c.product;
         let ratio = p.runs_s / 2.;
         let product = solid(p)?;
@@ -40,14 +71,30 @@ impl Frame {
         // Lateral and transverse clearances compete for the same fluid socket.
         let offset = 3 * side + (trial / 3 % 3) as i32;
         let separator = start::WIDTH + 4 * side + i32::from(offset < 3 * side + 2);
-        let supply = separator + 3 * side + 3 + (trial / 9 % 3) as i32;
+        // The outer header occupies the ninth tile from the machine center.
+        // Adjacent headers can touch, leave a thermal aisle or route apart.
+        let mid = offset + 10;
+        let (distribution, clearance) = if panels == 1 || (trial / 6) % 3 == 2 {
+            (Distribution::Common, 2)
+        } else {
+            match trial % 3 {
+                0 => (Distribution::LocalReturn, 2),
+                1 => (Distribution::LocalFeed, 0),
+                _ => (Distribution::LocalFeed, 1),
+            }
+        };
+        let pitch = 2 * (offset + 9) + 1 + clearance;
+        let supply = separator + 3 * side + 3 + (trial / 9 % 3) as i32 - i32::from(clearance == 0);
         let buffered = job.discharge != "straight"
             && p.outputs[product] * p.runs_s + EPS >= data().belt_rate(product);
         let first = supply + 4 * furnaces + 1;
         let last = first + (count + 1) * 6;
 
         Ok(Self {
-            mid: offset + 10,
+            mid,
+            panels,
+            pitch,
+            distribution,
             offset,
             separator,
             first,
@@ -57,6 +104,13 @@ impl Frame {
             count,
             buffered,
         })
+    }
+    pub fn extent(&self) -> Answer<P> {
+        let size = self.size();
+        if self.panels > 120_000 / size.area() as usize {
+            return Err("区域超过可用网格".into());
+        }
+        Ok(P(size.0, size.1 + (self.panels as i32 - 1) * self.pitch))
     }
     pub fn at(&self, x: i32, s: i32, y: i32) -> P {
         P(x, self.mid + s * y)

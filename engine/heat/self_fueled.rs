@@ -233,7 +233,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
             }
         }
     }
-    let gate = super::ignition::inspect(b)?;
+    let gates = super::ignition::inspect(b)?;
     let mut arms = Vec::new();
     let mut ignition = Vec::new();
     let mut fuel = None;
@@ -302,7 +302,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
         let pickup = arm.pos.step(arm.d, 1);
         // Once the delivery line is warm, the main towers can back-feed
         // a relay. Its own target only needs to cover its local branch.
-        let backup = gate.is_some_and(|pin| {
+        let backup = gates.iter().any(|pin| {
             amount > 0
                 || (counts[groups[&center]] > 1
                     && pickup.step(pin.d, pickup.distance(pin.p)) == pin.p)
@@ -318,7 +318,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
         }
         seed += amount as u64;
         ignition.push(json!({"x":center.0,"y":center.1,"count":amount,"network":groups[&center],"arm":[arm.pos.0,arm.pos.1]}));
-        if gate.is_some() {
+        if !gates.is_empty() {
             ignition.last_mut().unwrap()["setpoint_c"] = json!(setpoint);
         }
         arms.push((arm_id, setpoint));
@@ -338,7 +338,19 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
     }
     let joules = t.fuels[fuel];
     let heat = joules * t.effectivity;
-    let estimated = startup(watts, n, pipes.iter().map(|p| distance[p]));
+    // Feeders start in parallel. The capacity denominator covers the whole
+    // factory while the temperature gradient belongs to a single feed.
+    let paths = pipes.iter().map(|p| distance[p]);
+    let estimated = if gates.len() > 1 {
+        super::compact::startup_gradient(
+            watts * 0.75,
+            n,
+            paths,
+            1. + watts / gates.len() as f64 / 15e6,
+        )
+    } else {
+        startup(watts, n, paths)
+    };
     Ok((
         json!({"self_fueled":true,"ignition":ignition,"seed":seed,"networks":counts.len(),
         "consumers":consumers,"watts":watts,"capacity_watts":n as f64*t.watts,"sources":n,

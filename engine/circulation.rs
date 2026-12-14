@@ -181,10 +181,21 @@ fn loads(b: &Board, plan: &Plan) -> Answer<Value> {
 
 pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let cycle = Cycle::match_graph(plan).ok_or("余料回收需要可连接的供料、回流及自供热单元")?;
+    let partitions = rows::partitions(&cycle)?;
+    let mut local;
+    let panel = if partitions > 1 {
+        local = plan.clone();
+        for proc in &mut local.processes {
+            proc.runs_s /= partitions as f64;
+        }
+        Cycle::match_graph(&local).ok_or("无法拆分回流生产区")?
+    } else {
+        cycle
+    };
     let mut b = Board::default();
-    let frame = rows::Frame::new(&cycle, trial, job)?;
-    let size = frame.size();
-    let rounds = supply::place(&mut b, &cycle, &frame, job, plan, trial)?;
+    let frame = rows::Frame::new(&panel, trial, job, partitions)?;
+    let size = frame.extent()?;
+    let rounds = supply::place(&mut b, &panel, &frame, job, plan, trial)?;
 
     crate::power::install(&mut b, size, job, &plan.surface)?;
     b.open_spans()?;
@@ -202,4 +213,43 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     };
     result.check(job, plan)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_count_tracks_each_solid_lane_and_cooling_capacity() -> Answer<()> {
+        let job = Job::parse(include_str!("../examples/planet-aquilo.json"))?;
+        let plan = crate::plan::for_layout(&job)?;
+        let cycle = Cycle::match_graph(&plan).unwrap();
+        assert_eq!(rows::partitions(&cycle)?, 2);
+        let mut split = plan.clone();
+        for op in &mut split.processes {
+            op.runs_s *= 0.5;
+        }
+        let cycle = Cycle::match_graph(&split).unwrap();
+        assert_eq!(rows::partitions(&cycle)?, 1);
+        for k in [
+            &cycle.product.recipe,
+            &cycle.fuel.recipe,
+            &cycle.cooling.recipe,
+        ] {
+            let mut spike = split.clone();
+            let operation = spike
+                .processes
+                .iter_mut()
+                .find(|op| op.recipe == *k)
+                .unwrap();
+            operation.runs_s = if *k == cycle.cooling.recipe {
+                operation.capacity(4) * 4. + 1.
+            } else {
+                let (item, per_run) = operation.solid_output().unwrap();
+                (data().belt_rate(item) + 1.) / per_run
+            };
+            assert_eq!(rows::partitions(&Cycle::match_graph(&spike).unwrap())?, 2);
+        }
+        Ok(())
+    }
 }

@@ -1,4 +1,4 @@
-use super::rows::Frame;
+use super::rows::{Distribution, Frame};
 use super::*;
 use crate::fabric::Link;
 use crate::heat::regulator::{self, Mode};
@@ -34,13 +34,20 @@ fn attach(
     Ok(())
 }
 
+enum Tap {
+    First,
+    Through,
+    Last,
+}
+
 fn half(
     b: &mut Board,
     c: &Cycle<'_>,
     f: &Frame,
     s: i32,
-    links: &mut Vec<Link>,
+    taps: &mut Vec<Pin>,
     trial: usize,
+    tap: Tap,
 ) -> Answer<()> {
     let p = |x, y| f.at(x, s, y);
     let out = forward(s);
@@ -88,27 +95,17 @@ fn half(
     )?;
     b.underground(p(refine, lithium - 4), p(refine, 8), inside, 1)?;
     hand(b, p(refine - 3, lithium), W, solid_feed, false, false)?;
-    b.belt(p(refine - 4, lithium), if s < 0 { S } else { E })?;
+    b.belt(
+        p(refine - 4, lithium),
+        if matches!(tap, Tap::Last) { E } else { S },
+    )?;
     for dx in [-5, 5] {
         b.beacon(p(refine + dx, lithium + 6))?;
     }
-    let demand = c.refining.runs_s * c.refining.inputs[solid_feed];
-    if demand > data().belt_rate(solid_feed) / 2. + EPS {
-        return Err(format!("{} 超出共用车道能力", solid_feed));
+    if matches!(tap, Tap::First) {
+        b.port(P(0, f.mid - 13), solid_feed, false)?;
     }
-    let start = if s < 0 {
-        let edge = P(0, f.mid - 13);
-        b.port(edge, solid_feed, false)?;
-        Pin::new(edge, E)
-    } else {
-        Pin::new(f.at(refine - 4, -1, lithium), S)
-    };
-    links.push(Link {
-        from: start,
-        to: Pin::new(p(refine - 4, lithium), E),
-        item: solid_feed.into(),
-        rate: demand / (if s < 0 { 1. } else { 2. }),
-    });
+    taps.push(Pin::new(p(refine - 4, lithium), E));
     let track = f.offset + 2;
     let bend = f.supply - 4;
     hand(
@@ -252,7 +249,7 @@ fn fuel(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> {
     stops.push(limit);
     span(b, P(0, f.mid), &stops, trial)?;
     let rate = c.fuel.runs_s * c.fuel.outputs[k];
-    if rate > 120. {
+    if rate > data().belt_rate(k) * 0.5 {
         crate::recovery::install(b, P(limit, f.mid), E, -1, k, rate / 2. * 1.25)?;
         crate::recovery::absorb(b, P(limit + 1, f.mid), E, 1, k, rate / 2. * 1.25)?;
     } else {
@@ -261,18 +258,26 @@ fn fuel(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> {
     Ok(())
 }
 
-pub(super) fn place(
+fn panel(
     b: &mut Board,
     c: &Cycle<'_>,
     f: &Frame,
-    job: &Job,
     plan: &Plan,
     trial: usize,
-) -> Answer<usize> {
+    first: bool,
+    last: bool,
+) -> Answer<Vec<Pin>> {
     start::reserve(b, f.mid)?;
-    let mut links = vec![];
+    let mut taps = vec![];
     for s in [-1, 1] {
-        half(b, c, f, s, &mut links, trial)?;
+        let tap = if first && s < 0 {
+            Tap::First
+        } else if last && s > 0 {
+            Tap::Last
+        } else {
+            Tap::Through
+        };
+        half(b, c, f, s, &mut taps, trial, tap)?;
     }
     let fluids = plan
         .inputs_s
@@ -281,7 +286,7 @@ pub(super) fn place(
         .collect::<Vec<_>>();
     for (i, k) in fluids.iter().enumerate() {
         let y = 2 + (i as i32 * 2 + 1) * (f.size().1 - 4) / (fluids.len() as i32 * 2);
-        if !b.ports.iter().any(|(_, name, out)| !out && name == *k) {
+        if first && !b.ports.iter().any(|(_, name, out)| !out && name == *k) {
             b.port(P(0, y), k, false)?;
         }
     }
@@ -301,11 +306,120 @@ pub(super) fn place(
         header(b, c, f, s)?;
     }
     rows::place(b, c, f, trial)?;
+    Ok(taps)
+}
+
+/// The router connects all terminals carrying a particular key. Give
+/// independent loops distinct keys until the physical pipes are installed.
+#[derive(Default)]
+struct Circuits(std::collections::BTreeMap<String, String>);
+
+impl Circuits {
+    fn isolate(&mut self, part: &mut Board, c: &Cycle<'_>, f: &Frame, index: usize) {
+        if index == 0 || f.distribution == Distribution::Common {
+            return;
+        }
+        let mut names = vec![c.exhaust.to_owned()];
+        if f.distribution == Distribution::LocalFeed {
+            names.extend(
+                part.ports
+                    .iter()
+                    .filter(|(_, k, out)| !out && data().is_fluid(k))
+                    .map(|(_, k, _)| k.clone()),
+            );
+        }
+        for name in names {
+            let Some(sites) = part.pipes.remove(&name) else {
+                continue;
+            };
+            let key = format!("{name}#{index}");
+            part.pipes.insert(key.clone(), sites);
+            for f in part
+                .openings
+                .values_mut()
+                .chain(part.faces.iter_mut().map(|v| &mut v.2))
+            {
+                if *f == name {
+                    *f = key.clone();
+                }
+            }
+            self.0.insert(key, name);
+        }
+    }
+    fn restore(&self, b: &mut Board) {
+        for (key, name) in &self.0 {
+            for map in [&mut b.pipes, &mut b.terminals] {
+                if let Some(cells) = map.remove(key) {
+                    map.entry(name.clone()).or_default().extend(cells);
+                }
+            }
+        }
+        for v in b
+            .openings
+            .values_mut()
+            .chain(b.faces.iter_mut().map(|v| &mut v.2))
+            .chain(b.entities.iter_mut().flat_map(|e| e.cargo.iter_mut()))
+        {
+            if let Some(name) = self.0.get(v) {
+                v.clone_from(name);
+            }
+        }
+    }
+}
+
+pub(super) fn place(
+    b: &mut Board,
+    c: &Cycle<'_>,
+    f: &Frame,
+    job: &Job,
+    plan: &Plan,
+    trial: usize,
+) -> Answer<usize> {
+    let size = f.extent()?;
+    let mut circuits = Circuits::default();
+    let n = f.panels;
+    let mut taps = Vec::new();
+    for i in 0..n {
+        let mut part = Board::default();
+        let ys = P(0, i as i32 * f.pitch);
+        let row = panel(&mut part, c, f, plan, trial, i == 0, i + 1 == n)?;
+        circuits.isolate(&mut part, c, f, i);
+        b.append(&part, ys)?;
+        taps.extend(row.into_iter().map(|p| p.shift(ys)));
+    }
+    let raw = feed(c.refining)?;
+    let per_tap = c.refining.runs_s * c.refining.inputs[raw] / 2.;
+    let mut links = Vec::new();
+    let mut from = Pin::new(
+        b.ports
+            .iter()
+            .find(|(_, k, out)| !out && k == raw)
+            .ok_or("缺少贯通进料入口")?
+            .0,
+        E,
+    );
+    let count = taps.len();
+    for (i, to) in taps.into_iter().enumerate() {
+        links.push(Link {
+            from,
+            to,
+            item: raw.into(),
+            rate: per_tap * (count - i) as f64,
+        });
+        from = Pin::new(to.p, S);
+    }
     let manual = [c.back, c.flow].map(|k| (k, b.pipes.remove(k).unwrap()));
-    let rounds = crate::heat::negotiate(b, size, &links, job, trial, false)?;
+    let rounds = crate::heat::negotiate(b, size, &links, job, trial, false).map_err(|message| {
+        circuits
+            .0
+            .iter()
+            .rev()
+            .fold(message, |text, (key, name)| text.replace(key, name))
+    })?;
     for (k, v) in manual {
         b.pipes.insert(k.into(), v);
     }
+    circuits.restore(b);
     b.reserved.clear();
     Ok(rounds)
 }
