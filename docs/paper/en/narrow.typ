@@ -1,5 +1,5 @@
 #import "template.typ": section, formula, tabular, legend
-#import "../narrow-data.typ": footprint, same-scale, array-results
+#import "../narrow-data.typ": footprint, area-bars, array-results
 
 == Interface length and floor area <sec:narrow>
 
@@ -14,8 +14,8 @@ Raw materials enter on the left and products leave on the right. When copies are
 The layout with a 70-tile bound used six bands. A second layout with a 61-tile bound placed the same number of machines in five bands. Depth increased by 47 tiles and area by 752. Only three of the additional tiles were vacant. Belts and pipes accounted for 709 tiles, or 94.3% of the increase. The narrower layout had higher occupancy despite its larger footprint.
 
 #figure(
-  same-scale(),
-  caption: [Five-band layouts with 61- and 59-tile interfaces#legend[Both drawings use the same scale and include the test interfaces. Labels give dimensions without them. Green, orange and purple buildings denote machines. Gray-blue squares are beacons. Light and dark blue paths denote belts and pipes, respectively.]],
+  area-bars(),
+  caption: [Area composition under three interface limits#legend[All values are in tiles on a common scale. Other equipment includes machines, beacons, inserters and power infrastructure.]],
 ) <fig:narrow>
 
 Changing how the production cells were combined allowed a shorter interface and a smaller footprint together. In #ref(<fig:narrow>) the 59-tile layout used 23 fewer machines, 91 fewer inserters and 41 more beacons than the 61-tile layout. Belts and pipes saved 735 and 139 tiles, respectively. Other equipment occupied 87 additional tiles and vacant area fell by 190. The net saving was 977 tiles (5.68%). One area-minimizing search attempt with seed 49 reproduced the same blueprint under limits of 59 tiles on the interface and 16,384 tiles on area. Cell structures and search parameters differ among these feasible designs.

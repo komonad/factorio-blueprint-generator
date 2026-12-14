@@ -64,6 +64,7 @@ fn panel(figure: &mut DiagramSvg, index: usize, root: &Path, en: bool) {
     let (x, y) = (coord("arm_x"), coord("arm_y"));
     let entities = bp["blueprint"]["entities"].as_array().unwrap();
     for (dx, dy, name) in [
+        (-6., 0., "stack-inserter"),
         (-3., 0., "stack-inserter"),
         (0., 0., "stack-inserter"),
         (6., 0., "ee-infinity-loader"),
@@ -75,79 +76,60 @@ fn panel(figure: &mut DiagramSvg, index: usize, root: &Path, en: bool) {
             "{layout}: invalid station coordinates"
         );
     }
-    let (x0, y0) = (x - 4.5, y - 3.5);
-    let left = 22. + index as f64 * 605.;
+    let (x0, y0) = (x - 7.5, y - 3.5);
+    let left = 2. + index as f64 * 615.;
+    let tile = 41.5;
+    let top = 37.;
     let title = match (en, index) {
         (false, 0) => "(a)   D00    直接落料",
         (false, _) => "(b)   D10    短支带侧入",
         (true, 0) => "(a)   D00    Direct discharge",
         (true, _) => "(b)   D10    Side belt",
     };
-    label(&mut figure.svg, [left, 22.], title, 28., INK, "start");
-    figure.panel(&bp, [left, 57.], 50., [x0, y0, 11., 5.]);
-    for (n, key) in [(1.5, "A"), (4.5, "B"), (5.5, "C"), (9.5, "D")] {
-        let x = left + n * 50.;
-        let (y, dir) = if key == "D" { (210., -1.) } else { (307., 1.) };
-        line(
-            &mut figure.svg,
-            &format!("M{x} {y}v{}", dir * 12.),
-            SUB,
-            1.6,
-        );
-        label(&mut figure.svg, [x, y + dir * 29.], key, 24., INK, "middle");
+    label(&mut figure.svg, [left, 14.], title, 24., INK, "start");
+    figure.panel(&bp, [left, top], tile, [x0, y0, 14., 5.]);
+    for (dx, key) in [(-3., "A"), (0., "B"), (1., "C"), (5., "D")] {
+        let x = left + (x + dx - x0) * tile;
+        let (y, dir) = if key == "D" {
+            (top + 3. * tile, -1.)
+        } else {
+            (top + 5. * tile, 1.)
+        };
+        line(&mut figure.svg, &format!("M{x} {y}v{}", dir * 8.), SUB, 1.6);
+        label(&mut figure.svg, [x, y + dir * 22.], key, 22., INK, "middle");
     }
 }
 fn timeline(svg: &mut String, data: &str, en: bool) {
-    label(
-        svg,
-        [16., 296.],
-        if en {
-            "(c)   Arrivals at the outlet (D)"
-        } else {
-            "(c)   出口 D 的到达时刻"
-        },
-        28.,
-        INK,
-        "start",
-    );
-    label(
-        svg,
-        [1182., 296.],
-        if en {
-            "One dot per stack of four packs"
-        } else {
-            "每个圆点代表一堆红瓶（4 件）"
-        },
-        22.,
-        SUB,
-        "end",
-    );
-    let x = |i: i32| 210. + i as f64 * 71.;
+    let x = |i: i32| 189. + i as f64 * 76.;
     for j in 0..14 {
         let at = x(j);
-        line(svg, &format!("M{at} 364V536"), GRID, 1.6);
-        label(svg, [at, 340.], &(292 + j).to_string(), 22., SUB, "middle");
+        line(svg, &format!("M{at} 316V445"), GRID, 1.6);
+        label(svg, [at, 300.], &(292 + j).to_string(), 21., SUB, "middle");
     }
     label(
         svg,
-        [18., 340.],
-        if en { "Game tick" } else { "游戏刻" },
-        22.,
+        [2., 300.],
+        if en {
+            "Outlet D (tick)"
+        } else {
+            "出口 D（刻）"
+        },
+        21.,
         SUB,
         "start",
     );
     for (n, k) in ["D00", "D10"].iter().enumerate() {
         let obs = observations(data, k);
         let next = |tick| obs[&tick].outlet;
-        let y = 420. + 102. * n as f64;
+        let y = 361. + 72. * n as f64;
         let labelname = match (en, n) {
             (true, 0) => "D00  Direct",
             (true, _) => "D10  Side belt",
             (false, 0) => "D00  直接落料",
             (false, _) => "D10  支带侧入",
         };
-        label(svg, [18., y], labelname, 22., INK, "start");
-        line(svg, &format!("M193 {y}H1150"), "#91a5b9", 1.4);
+        label(svg, [2., y], labelname, 21., INK, "start");
+        line(svg, &format!("M170 {y}H1196"), "#91a5b9", 1.4);
         let mut tracked = Vec::new();
         for j in 0..14 {
             let t = 292 + j;
@@ -175,7 +157,7 @@ fn timeline(svg: &mut String, data: &str, en: bool) {
         let (a, b) = (tracked[0], tracked[1]);
         let (x1, x2) = (x(a), x(b));
         let color = if n == 0 { RUST } else { TEAL };
-        let h = y - 31.;
+        let h = y - 28.;
         line(
             svg,
             &format!("M{x1} {}V{h}H{x2}V{}", h + 7., h + 7.),
@@ -208,7 +190,7 @@ pub(super) fn figure(root: &Path, data: &str, en: bool) -> String {
         "Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, PingFang SC, SimHei, Noto Sans SC"
     };
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660" font-family="{family}"><rect width="1200" height="660" fill="white"/>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="452" viewBox="0 0 1200 452" font-family="{family}"><rect width="1200" height="452" fill="white"/>"#
     );
     let mut f = DiagramSvg { svg, panels: 0 };
     for i in 0..2 {
@@ -217,9 +199,7 @@ pub(super) fn figure(root: &Path, data: &str, en: bool) -> String {
     if en {
         f.svg = f.svg.replace(">红瓶<", ">Red packs<");
     }
-    f.svg.push_str(r#"<g transform="translate(0 110)">"#);
-    line(&mut f.svg, "M16 262H1184", GRID, 1.5);
+    line(&mut f.svg, "M2 282H1198", GRID, 1.5);
     timeline(&mut f.svg, data, en);
-    f.svg.push_str("</g>");
     f.finish()
 }

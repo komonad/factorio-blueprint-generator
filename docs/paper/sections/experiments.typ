@@ -40,7 +40,7 @@
 
 #figure(
   drawing(read("../../figures/paper-discharge.svg"), zh: true, alt: "末端落料路径及红瓶逐刻记录"),
-  caption: [两种落料路径与红瓶到达时刻#legend[A 为上游测点，B 为末臂落料点，C 在 B 下游一格。深色端点标出地下带出入口，绿色圆点表示支带来货。出口 D 的第 1、2 堆分别于第 231、233 刻通过 A。]],
+  caption: [直接落料与侧入时的红瓶到达时刻#legend[A 是上游测点，B 是落料点，C 在下游一格。D 为出口，每点代表一堆四件，绿点来自支带。第 1、2 堆在第 231、233 刻通过 A。]],
 ) <fig:discharge>
 
 每种布局先单独运行，预热 120 秒后连续测量 70 秒。随后分别将四种布局复制到同一组位置，每次组成四列八行的阵列，横向间距 384 格，纵向间距 224 格。各阵列同样预热 120 秒，随后连续测量 166 秒。两项实验均要求每个出口每秒至少交付 120 件。#resource("docs/figures/paper-duo-designs.csv")[四份交换串与测点]和#resource("docs/figures/paper-duo.csv")[逐副本记录]保留了位置、每秒交付量和两组切换单元的最低库存。观测中只有 116 件和 120 件两种结果，因而用列 `indices_116` 记录前者出现的秒序号即可恢复整条序列。
@@ -110,7 +110,7 @@ D00 阵列中，每份副本的红瓶有 15 秒、绿瓶有 16 秒少交一堆�
 
 == 六产品工厂与人工参考的面积差异 <sec:geometry>
 
-#ref(<tab:geometry>)按#section(<sec:metrics>)的边界比较历史实验中的六产品工厂。九个生成布局中，以 Balance 的面积最小。表中接口边不超过 78 格的有 Compact 和 Slender，前者面积较小。#ref(<fig:compact>)展示 Compact 的整体布局及两处局部连接。
+#ref(<tab:geometry>)按#section(<sec:metrics>)的边界比较历史实验中的六产品工厂。九个生成布局中，以 Balance 的面积最小。表中接口边不超过 78 格的有 Compact 和 Slender，前者面积较小。#ref(<fig:compact>)展示 Compact 的两处局部连接。
 
 #tabular(
   table(
@@ -125,8 +125,8 @@ D00 阵列中，每份副本的红瓶有 15 秒、绿瓶有 16 秒少交一堆�
 ) <tab:geometry>
 
 #figure(
-  drawing(read("../../figures/paper-compact.svg"), zh: true, alt: "六产品工厂及两处局部连接"),
-  caption: [Compact 的整体布局、双侧供料与共享塔排#legend[两处放大图保持原方向。左图的电磁工厂从两侧分别接收铁板和铜缆。右图的塔排同时覆盖上方的化工科技包产线和下方的轻质框架产线。蓝图见#link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[公开存档]和附件 `compact.txt`。]],
+  drawing(read("../../figures/paper-compact.svg"), zh: true, alt: "左图为电磁工厂两侧的直插机械臂，右图为两排机器共用一排塔"),
+  caption: [Compact 的双侧直插与共享塔排#legend[两图同向、同尺度。绿板为电路板，蓝瓶为化工科技包。蓝图见#link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[公开存档]及附件 `compact.txt`。]],
 ) <fig:compact>
 
 #include "compact.typ"
@@ -236,7 +236,7 @@ Compact 和 Slender 各有 150,720 个连续出口观测，其余七个生成方
 
 #figure(
   drawing(read("../../figures/paper-heating.svg"), zh: true, alt: "启动单元位于左侧，供热塔沿中部燃料带分布，两排低温工厂各负责一条输出车道"),
-  caption: [玄冥星低温科技包工厂的供热与出料#legend[两排机器从相反方向向同一条成品带供货。橙线为热管，蓝线为流体管。蓝图和逐秒记录见附件。]],
+  caption: [玄冥星低温科技包工厂的供热与出料#legend[两排机器分别向同一条成品带的两侧车道供货。橙色细线为热管，蓝色为流体管。]],
   scope: "parent",
 ) <fig:heating>
 

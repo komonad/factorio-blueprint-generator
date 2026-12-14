@@ -40,7 +40,7 @@ For the two products in #section(<sec:duo>) we fix seed 104 and route the first 
 
 #figure(
   drawing(read("../../figures/paper-discharge-en.svg"), alt: "Two discharge paths with the arrival times of individual red science packs"),
-  caption: [Two discharge paths and arrival times for red packs#legend[A is upstream, B is the drop tile and C is one tile farther along. Dark ends mark underground entrances and exits. Green dots denote stacks from the spur. Stacks 1 and 2 at outlet D passed A at ticks 231 and 233.]],
+  caption: [Direct discharge and side loading of red packs#legend[A lies upstream of the drop tile B. C is one tile downstream. Each dot at outlet D marks a stack of four packs. Green dots came from the spur. Stacks 1 and 2 passed A at ticks 231 and 233.]],
 ) <fig:discharge>
 
 We run each layout alone for 70 seconds after a 120-second warm-up. We then place 32 copies in the same four columns and eight rows, with horizontal and vertical pitches of 384 and 224 tiles. Each array runs for 166 measured seconds after the same warm-up. Each outlet must deliver at least 120 items every second. The attached designs and observations give placements, delivery counts and minimum inventories at both switching cells. Since every count is either 116 or 120, the list `indices_116` suffices to reconstruct the series.
@@ -111,7 +111,7 @@ With a spur, the stacks that crossed A at the same times reach D at 300 and 302.
 
 == Area relative to the human reference <sec:geometry>
 
-Under the boundary in #section(<sec:metrics>), Balance occupies the least area among the nine layouts from the earlier study (#ref(<tab:geometry>)). Of these, Compact and Slender have an interface no longer than 78 tiles. Compact is the smaller of the two. #ref(<fig:compact>) locates two of its internal connections.
+Under the boundary in #section(<sec:metrics>), Balance occupies the least area among the nine layouts from the earlier study (#ref(<tab:geometry>)). Of these, Compact and Slender have an interface no longer than 78 tiles. Compact is the smaller of the two. #ref(<fig:compact>) shows two of its internal connections.
 
 #tabular(
   table(
@@ -126,8 +126,8 @@ Under the boundary in #section(<sec:metrics>), Balance occupies the least area a
 ) <tab:geometry>
 
 #figure(
-  drawing(read("../../figures/paper-compact-en.svg"), alt: "Generated Compact layout with details of direct insertion and a shared row of beacons"),
-  caption: [Compact with two-sided supply and a shared beacon row#legend[The left detail shows an electromagnetic plant drawing plates and cable from opposite sides. At right a single row of beacons serves chemical science above and low density structures below. Both details preserve the original orientation. The #link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[public blueprint] is also attached as `compact.txt`.]],
+  drawing(read("../../figures/paper-compact-en.svg"), alt: "Direct insertion from two foundries at left and a shared beacon row at right"),
+  caption: [Direct insertion and shared beacons in Compact#legend[Both panels use the same scale. Blue denotes chemical science and LDS denotes low density structures. The #link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[blueprint] is attached as `compact.txt`.]],
 ) <fig:compact>
 
 Compact takes three belts of coal and nine of stone, with adjacent inlets for each material. Four pipe inlets supply molten iron, molten copper, water and crude oil at planned rates of 22,697.34, 14,568.01, 2,736.09 and 1,038.29 units per second. In detail A the electromagnetic plant centered at $(72, 7)$ receives iron plates from a foundry on the left through one stack inserter and copper cable from a foundry on the right through three. Both intermediates bypass belts entirely. Detail B shows six of the beacons shared by two rows. The beacon at $(161.5, 11.5)$ reaches an engine assembler above and a foundry making low density structures below. Coordinates are measured in tiles from the upper left of the blueprint.
@@ -245,7 +245,7 @@ The Aquilo factory delivers 240 cryogenic science packs per second from holmium 
 
 #figure(
   drawing(read("../../figures/paper-heating-en.svg"), alt: "Starter on the left, heating towers along a central belt, one row of cryogenic plants for each output lane"),
-  caption: [Heating and discharge for cryogenic science on Aquilo#legend[Two banks feed opposite lanes of one belt. Orange lines denote heat pipes and blue lines denote fluid pipes. The blueprint and one-second counts are attached.]],
+  caption: [Heating and discharge for cryogenic science on Aquilo#legend[Two rows feed opposite lanes of one belt. Orange lines denote heat pipes and blue lines denote fluid pipes.]],
   scope: "parent",
 ) <fig:heating>
 

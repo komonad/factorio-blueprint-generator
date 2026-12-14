@@ -64,7 +64,7 @@
 
 ## 论文与测量归档
 
-页面右上角的“论文”菜单提供[中文论文](paper/factorio-blueprint-generator.pdf)和[英文论文](paper/factorio-blueprint-generator-en.pdf)，两份 PDF 介绍工艺规划、布局布线和游戏验证方法。单文件版可以离线生成蓝图，打开菜单中的论文链接需要联网。
+页面右上角的“论文”菜单提供[中文论文](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf)和[英文论文](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator-en.pdf)，两份 PDF 介绍工艺规划、布局布线和游戏验证方法。单文件版可以离线生成蓝图，打开菜单中的论文链接需要联网。
 
 示例库中的“六色科技包 · 论文归档”打开[论文测量的固定蓝图](figures/compact.txt)。点击“游戏实测”可查看各产物的逐秒最低产量、平均产量以及整组更新耗时。点击“生成蓝图”会按生产配置重新搜索，归档的实测记录只适用于原图。
 
@@ -80,7 +80,7 @@
 2. 将代码推送到 `main`。如果工作流已在 `main` 上，打开 **Actions → Deploy GitHub Pages → Run workflow**，选择 `main` 手动运行。
 3. 在本次运行中打开 `deploy` 给出的站点链接。项目站点的默认地址是 `https://USER.github.io/REPO/`，其中 `USER` 为账号或组织名，`REPO` 为仓库名。按[蓝图生成与导入](#蓝图生成与导入)的步骤修改钢的产量，再生成并下载蓝图串，即可检查部署结果。
 
-每个分支推送后都会构建并检查网页。只有 `main` 会上传 `dist/web/` 并部署到 `github-pages` 环境。工作流使用 GitHub 提供的短期凭据，无需配置个人令牌或提交构建产物。脚本、Worker 和计算模块都使用相对路径，仓库改名后可沿用相同的构建设置。
+每次推送时，GitHub Actions 从同一份提交编译中英文论文和网页，并逐个核对 PDF 附件。只有 `main` 会上传 `dist/web/` 并部署到 `github-pages` 环境。工作流使用 GitHub 提供的短期凭据，无需配置个人令牌或提交构建产物。脚本、Worker 和计算模块都使用相对路径，仓库改名后可沿用相同的构建设置。
 
 ## 本机构建与离线分发
 
@@ -91,6 +91,8 @@ rustup target add wasm32-unknown-unknown
 cargo build --locked --release --lib --target wasm32-unknown-unknown
 cargo run --locked --release --bin fbg-web
 ```
+
+如果 `output/pdf/` 中有[本地编译的论文](../tools/paper/README.md)，打包时会将它们复制到 `dist/web/paper/`。缺少的版本链接到已发布的网页。
 
 若使用自定义 Cargo 输出目录，请给最后一条命令追加 `-- --wasm <fbg_core.wasm 的路径>`。
 

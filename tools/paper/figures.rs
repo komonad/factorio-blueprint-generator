@@ -206,7 +206,7 @@ fn draw_machine(s: &mut String, e: &Value, x: f64, y: f64, t: f64, visible: bool
             let n = txt.chars().count() as f64;
             (t * (w - 0.42) / n).min(if tower { t * 0.50 } else { t * 0.68 })
         } else if tower {
-            18.
+            20.
         } else {
             (t * (w - 0.34) / txt.chars().count() as f64).min(24.)
         };
@@ -680,57 +680,25 @@ fn heating(data: &Value) -> String {
 }
 
 fn compact(data: &Value) -> String {
-    let mut f = DiagramSvg::new(946, "每种科技包每分钟 14,400 件的六产品工厂");
-    let tile = 4.8;
-    let x = 11.6;
-    let y = 44.;
-    label(&mut f.svg, [x, 23.], "左侧进料", 21., SUB, "start");
-    label(
-        &mut f.svg,
-        [530., 23.],
-        "Compact    主体 214 × 78",
-        23.,
-        INK,
-        "middle",
-    );
-    label(&mut f.svg, [1048., 23.], "右侧出货", 21., SUB, "end");
-    f.panel(data, [x, y], tile, [0., 0., 216., 78.]);
-    let crops = [
-        ([62., 0., 20., 18.], "A", "两侧直插", TEAL, 12.),
+    let mut f = DiagramSvg::new(472, "Compact 的两侧直插与共享塔排");
+    // Both crops retain the original orientation and the same tile pitch.
+    let views = [
+        ([63., 0., 18., 15.], "A", "两侧直插", TEAL, 1.),
         (
-            [154., 3., 20., 18.],
+            [154., 5., 18., 15.],
             "B",
             "相邻生产排共用插件塔",
             RUST,
-            548.,
+            544.,
         ),
     ];
-    for (bounds, tag, title, col, left) in crops {
-        let [i, j, w, h] = bounds;
-        let panel = [x + i * tile, y + j * tile, w * tile, h * tile];
-        rect(&mut f.svg, panel, "none", WHITE, 6., 2.);
-        rect(&mut f.svg, panel, "none", col, 3.5, 2.);
-        let center = x + (i + w / 2.) * tile;
-        rect(
-            &mut f.svg,
-            [center - 17., 8., 34., 32.],
-            col,
-            "none",
-            0.,
-            3.,
-        );
-        label(&mut f.svg, [center, 23.], tag, 22., WHITE, "middle");
-        line(
-            &mut f.svg,
-            &format!("M{center:.1} 40V{:.1}", y + j * tile),
-            col,
-            2.5,
-        );
-        f.heading(left, 453., tag, title, col);
-        f.panel(data, [left, 483.], 25., bounds);
+    for (bounds, tag, title, color, left) in views {
+        f.heading(left, 16., tag, title, color);
+        f.panel(data, [left, 42.], 28.6, bounds);
     }
     f.finish()
 }
+
 fn english(mut svg: String) -> String {
     for (term, translation) in [
         ("轻质框架", "LDS"),
@@ -745,7 +713,7 @@ fn english(mut svg: String) -> String {
         ("氟酮冷却", "Cooling"),
         ("低温科技包", "Cryogenic"),
         ("电炉", "Iron"),
-        ("塔", "B"),
+        ("塔", "Beacon"),
         ("供热", "Heat"),
         (
             "祝融星上两种工艺合流生产铜缆",
@@ -774,12 +742,9 @@ fn english(mut svg: String) -> String {
         ("流体管", "Pipe"),
         ("插件塔", "Beacon"),
         (
-            "每种科技包每分钟 14,400 件的六产品工厂",
-            "Six packs at 14,400 per minute each",
+            "Compact 的两侧直插与共享塔排",
+            "Direct insertion and shared beacons in Compact",
         ),
-        ("Compact    主体 214 × 78", "Compact   214 × 78"),
-        ("左侧进料", "Inputs on the left"),
-        ("右侧出货", "Outputs on the right"),
         ("两侧直插", "Direct insertion from both sides"),
         ("相邻生产排共用插件塔", "Beacons shared by adjacent rows"),
     ] {

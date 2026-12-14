@@ -4,6 +4,7 @@
 __pycache__/
 *.py[cod]
 output/
+/docs/paper/*.pdf
 dist/
 results/
 *.log

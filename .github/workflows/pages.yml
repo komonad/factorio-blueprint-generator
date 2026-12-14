@@ -21,6 +21,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Compile both editions of the paper
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            fonts-noto-cjk fonts-texgyre fonts-liberation fonts-dejavu-core poppler-utils
+          python3 -m venv "$RUNNER_TEMP/paper"
+          "$RUNNER_TEMP/paper/bin/pip" install -r tools/paper/requirements.txt
+          "$RUNNER_TEMP/paper/bin/python" tools/paper/build.py --lang both
+
       - name: Build the WebAssembly engine and static site
         run: |
           rustup target add wasm32-unknown-unknown
@@ -30,8 +39,21 @@ jobs:
       - name: Check the web distribution
         run: |
           node --test tests/web_*.test.mjs
-          cmp docs/paper/factorio-blueprint-generator.pdf dist/web/paper/factorio-blueprint-generator.pdf
-          cmp docs/paper/factorio-blueprint-generator-en.pdf dist/web/paper/factorio-blueprint-generator-en.pdf
+          for suffix in "" "-en"; do
+            file="factorio-blueprint-generator${suffix}.pdf"
+            pdf="dist/web/paper/$file"
+            cmp "output/pdf/$file" "$pdf"
+            grep -Fq "href=\"./paper/$file\"" dist/web/index.html
+            pdfinfo "$pdf"
+            attachments="$(mktemp -d)"
+            pdfdetach -saveall -o "$attachments" "$pdf"
+            test -s "$attachments/compact.txt"
+            for entry in "$attachments"/*; do
+              cmp "docs/figures/$(basename "$entry")" "$entry"
+            done
+            ls -1 "$attachments" > "$RUNNER_TEMP/paper${suffix}.txt"
+          done
+          cmp "$RUNNER_TEMP/paper.txt" "$RUNNER_TEMP/paper-en.txt"
           test -s dist/web/index.html
           test -s dist/web/fbg.wasm
           test -s dist/web/examples.json

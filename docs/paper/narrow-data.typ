@@ -25,16 +25,38 @@
   )
 }
 
-#let same-scale() = {
-  let row(label, plan, title, ratio) = grid(
-    columns: (12%, 88%), align: (left + horizon, left + horizon),
-    text(size: 0.97em)[#strong(label) #linebreak() #title],
-    image(plan, width: ratio, alt: title),
+#let area-bars(zh: false) = {
+  let colors = (rgb("#a5c6df"), rgb("#f2c284"), rgb("#b9dccc"), rgb("#e6e9ee"))
+  let labels = if zh { ("传送带", "管道", "其余设备", "空地") } else { ("Belts", "Pipes", "Other equipment", "Vacant") }
+  let max-area = calc.max(..layouts.map(r => int(r.area)))
+  let bar(r) = {
+    let belts = int(r.belt_entities) + int(r.splitters)
+    let pipes = int(r.pipe_entities)
+    let other = int(r.used) - belts - pipes
+    let values = (belts, pipes, other, int(r.empty_tiles))
+    assert(values.sum() == int(r.area) and other >= 0)
+    grid(
+      columns: values.map(n => 100% * n / max-area),
+      rows: 14pt,
+      align: center + horizon,
+      fill: (x, y) => colors.at(x),
+      ..values.map(n => number(n)),
+    )
+  }
+  let key = grid(
+    columns: (1fr,) * 4,
+    align: center + horizon,
+    ..colors.zip(labels).map(((shade, name)) => [
+      #box(width: 10pt, height: 6pt, fill: shade)#h(3pt)#name
+    ]),
   )
-  stack(
-    dir: ttb, spacing: 5pt,
-    row([(a)], "../figures/paper-narrow-61.svg", "282 × 61", 100%),
-    row([(b)], "../figures/paper-narrow-59.svg", "275 × 59", 100% * 1336.51 / 1370.11),
+  set text(size: if zh { 7.65pt } else { 7.9pt }, fill: rgb("#173147"))
+  grid(
+    columns: (9%, 83%, 8%),
+    row-gutter: 3pt,
+    align: (left + horizon, left + horizon, right + horizon),
+    if zh { [接口边] } else { [Interface] }, key, if zh { [总面积] } else { [Area] },
+    ..layouts.map(r => (r.interface_width, bar(r), number(r.area))).flatten(),
   )
 }
 

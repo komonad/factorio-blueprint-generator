@@ -8,8 +8,9 @@ use std::{fs, path::Path};
 #[path = "site/reference.rs"]
 mod reference;
 
+const PAPER_URL: &str = "https://komonad.github.io/factorio-blueprint-generator/paper/";
+
 const ASSETS: &[&str] = &[
-    "index.html",
     "style.css",
     "equipment.css",
     "icons.svg",
@@ -97,10 +98,7 @@ fn inline(
     Ok(read("index.html")?
         .replace("./favicon.svg", &favicon)
         .replace(r#"<link rel="stylesheet" href="./equipment.css" />"#, "")
-        .replace(
-            "./paper/",
-            "https://komonad.github.io/factorio-blueprint-generator/paper/",
-        )
+        .replace("./paper/", PAPER_URL)
         .replace(
             r#"<link rel="stylesheet" href="./style.css" />"#,
             &format!("<style>{css}</style>"),
@@ -129,14 +127,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let wasm = fs::read(path)
         .map_err(|e| format!("build wasm32-unknown-unknown --lib --release first · {e}"))?;
-    let papers = site.join("paper");
-    fs::create_dir_all(&papers)?;
+    fs::create_dir_all(&site)?;
+    let mut index = fs::read_to_string("web/index.html")?;
     for file in [
         "factorio-blueprint-generator.pdf",
         "factorio-blueprint-generator-en.pdf",
     ] {
-        fs::copy(Path::new("docs/paper").join(file), papers.join(file))?;
+        let source = Path::new("output/pdf").join(file);
+        if source.try_exists()? {
+            let papers = site.join("paper");
+            fs::create_dir_all(&papers)?;
+            fs::copy(source, papers.join(file))?;
+        } else {
+            index = index.replace(&format!("./paper/{file}"), &format!("{PAPER_URL}{file}"));
+        }
     }
+    fs::write(site.join("index.html"), index)?;
     for name in ASSETS {
         fs::copy(Path::new("web").join(name), site.join(name))?;
     }

@@ -1,5 +1,9 @@
 # 论文构建与实验复现
 
+[中文 PDF](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf) · [English PDF](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator-en.pdf)
+
+[Pages 工作流](../../.github/workflows/pages.yml)从 Typst 源文件构建两版论文，核对附件后与网页一同发布。Ubuntu 构建使用 Noto Serif CJK SC、TeX Gyre Termes 和 TeX Gyre Pagella。PDF 生成在 `output/pdf/`。
+
 以下命令从仓库根目录运行。编译论文和复算已归档的时间数据都可以离线完成。生成新方案和在游戏中重测需要另行安装[项目依赖](../../docs/getting-started.md)。
 
 ## 编译中英文论文
