@@ -134,3 +134,30 @@ fn keeps_original_surface_obstruction() {
         .inside()
         .any(|t| b.get(t).is_some_and(|e| e.name == BEACON)));
 }
+
+#[test]
+fn replay_applies_beacon_passes_before_scoring() {
+    let job = include_str!("../../examples/duo.json");
+    let original: Value = serde_json::from_str(&crate::generate(job).unwrap()).unwrap();
+    let regular = regularize(&original, 3).unwrap();
+    assert!(regular["normalization"]["moved"].as_u64().unwrap() > 0);
+    let replay = &regular["search"]["replay"];
+    assert_eq!(replay["beacon_passes"], json!([3]));
+    let mut order: Value = serde_json::from_str(job).unwrap();
+    order
+        .as_object_mut()
+        .unwrap()
+        .extend(replay.as_object().unwrap().clone());
+    order["constraints"] = json!({"min_beacon_joins": regular["metrics"]["beacon_joins"]});
+    let result: Value =
+        serde_json::from_str(&crate::generate(&order.to_string()).unwrap()).unwrap();
+    assert!(result["blueprint"] == regular["blueprint"]);
+    assert_eq!(result["metrics"], regular["metrics"]);
+    assert_eq!(result["search"]["replay"], *replay);
+    assert_eq!(
+        regularize(&regular, 0).unwrap()["search"]["replay"],
+        *replay
+    );
+    order["beacon_passes"] = json!([17]);
+    assert!(crate::generate(&order.to_string()).is_err());
+}

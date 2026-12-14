@@ -101,7 +101,9 @@ fn choices(b: &Board, radius: i32) -> Vec<Beacon> {
         .iter()
         .flat_map(|&[i, _, j, _]| [i - 1, j - 1])
         .collect::<BTreeSet<_>>();
-    let mut occupied = b.reserved.clone();
+    // Replays and imported blueprints share the final footprints and arm contacts.
+    // Temporary routing reservations end when the factory has been wired.
+    let mut occupied = BTreeSet::new();
     let mut arms = BTreeSet::new();
     for e in b.entities.iter().filter(|e| e.name != BEACON) {
         occupied.extend(e.tiles());
@@ -439,12 +441,41 @@ fn restore_outlets(b: &mut Board, layout: &Value) {
     }
 }
 
-/// Return a layout from a generated result, exchange string or decoded blueprint.
-/// A changed exchange string requires a new physical measurement.
-pub fn regularize(input: &Value, radius: usize) -> Answer<Value> {
+pub(crate) fn validate_radius(radius: usize) -> Answer<()> {
     if radius > 16 {
         return Err("插件塔规整半径不能超过 16 格".into());
     }
+    Ok(())
+}
+
+pub(crate) fn align(b: &mut Board, radius: usize) -> Vec<(usize, P)> {
+    let beacons = choices(b, radius as i32);
+    let sites = optimize(b, &beacons);
+    let moves = beacons
+        .iter()
+        .zip(sites)
+        .filter_map(|(e, p)| (e.old != p).then_some((e.id, p)))
+        .collect::<Vec<_>>();
+    // Joint exchanges may occupy footprints released by another participant.
+    for &(id, _) in &moves {
+        for q in b.entities[id].tiles() {
+            b.occ.remove(&q);
+        }
+    }
+    for &(id, p) in &moves {
+        b.entities[id].pos = p;
+        for q in b.entities[id].tiles() {
+            let old = b.occ.insert(q, id);
+            debug_assert!(old.is_none());
+        }
+    }
+    moves
+}
+
+/// Return a layout from a generated result, exchange string or decoded blueprint.
+/// A changed exchange string requires a new physical measurement.
+pub fn regularize(input: &Value, radius: usize) -> Answer<Value> {
+    validate_radius(radius)?;
     let mut doc = if let Some(text) = input.as_str().or_else(|| input["blueprint"].as_str()) {
         exchange::decode(text)?
     } else if input["entities"].is_array() {
@@ -461,23 +492,25 @@ pub fn regularize(input: &Value, radius: usize) -> Answer<Value> {
     restore_cargo(&mut b, &layout);
     restore_outlets(&mut b, &layout);
     let before = report::metrics(&b);
-    let beacons = choices(&b, radius as i32);
-    let sites = optimize(&b, &beacons);
-    let mut moved = 0;
-    for (e, q) in beacons.iter().zip(sites) {
-        if e.old != q {
-            moved += 1;
-            doc["blueprint"]["entities"][e.id]["position"] =
-                json!({"x":q.0 as f64+0.5,"y":q.1 as f64+0.5});
-        }
+    let moves = align(&mut b, radius);
+    let moved = moves.len();
+    for (id, q) in moves {
+        doc["blueprint"]["entities"][id]["position"] =
+            json!({"x":q.0 as f64+0.5,"y":q.1 as f64+0.5});
     }
     let mut metrics = if moved > 0 {
-        let mut after = board(&doc)?;
-        for (e, old) in after.entities.iter_mut().zip(b.entities) {
-            e.cargo = old.cargo;
+        if let Some(replay) = layout
+            .get_mut("search")
+            .and_then(|s| s.get_mut("replay"))
+            .and_then(Value::as_object_mut)
+        {
+            replay
+                .entry("beacon_passes")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or("插件塔规整记录需要数组")?
+                .push(json!(radius));
         }
-        after.ports = b.ports;
-        b = after;
         let meta = layout.as_object_mut().ok_or("布局不是对象")?;
         for key in [
             "measurement",

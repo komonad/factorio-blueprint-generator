@@ -230,6 +230,7 @@ pub struct Job {
     pub discharge: String,
     pub design: Map<Value>,
     pub floor: Map<Value>,
+    pub beacon_passes: Vec<usize>,
     pub allocation: Map<Value>,
     pub area_slack: f64,
     pub towers: usize,
@@ -465,6 +466,9 @@ impl Job {
 
     fn validate(&mut self, site: bool) -> Answer<()> {
         let db = profile(&self.game)?;
+        for &radius in &self.beacon_passes {
+            crate::normalize::validate_radius(radius)?;
+        }
         if !(db.surfaces.contains_key(&self.surface) || (!site && self.surface == "auto")) {
             return Err(format!("未知地表 {}", self.surface));
         }

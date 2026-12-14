@@ -9,6 +9,20 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
+    let mut result = assemble(job, plan, trial)?;
+    if !job.beacon_passes.is_empty() {
+        for &radius in &job.beacon_passes {
+            crate::normalize::align(&mut result.b, radius);
+        }
+        result.metrics = report::estimate(&result.b, job, plan, &result.heating);
+        if result.replay.is_object() {
+            result.replay["beacon_passes"] = json!(job.beacon_passes);
+        }
+    }
+    Ok(result)
+}
+
+fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let trial = trial
         .checked_add(
             job.floor
