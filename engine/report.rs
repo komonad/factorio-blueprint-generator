@@ -1,0 +1,351 @@
+//! Exchange strings, neutral preview geometry, and comparable body metrics.
+
+use crate::board::*;
+use crate::catalog::{data, label, Map, Rates};
+use crate::exchange;
+use crate::plan::{Answer, Job, Plan};
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+fn cost(bill: &Map<usize>) -> f64 {
+    static PRICES: OnceLock<Map<Rates>> = OnceLock::new();
+    let prices = PRICES.get_or_init(|| {
+        serde_json::from_str(include_str!("../fbg/resources/prices.json")).unwrap()
+    });
+    let index = bill
+        .iter()
+        .map(|(key, &n)| {
+            let (name, quality) = key.split_once('@').unwrap();
+            n as f64
+                * prices["unit"].get(name).copied().unwrap_or(1.)
+                * prices["quality"].get(quality).copied().unwrap_or(1.)
+        })
+        .sum::<f64>();
+    (index * 1e4).round() / 1e4
+}
+
+fn void(b: &Board, start: P, end: P) -> i32 {
+    let n = (end.0 - start.0) as usize;
+    let mut best = 0;
+    let mut heights = vec![0; n + 1];
+    for y in start.1..end.1 {
+        let mut stack = Vec::<usize>::new();
+        for i in 0..=n {
+            if i < n {
+                let p = P(start.0 + i as i32, y);
+                heights[i] = if b.get(p).is_some_and(|e| !e.external() && e.name != POWER) {
+                    0
+                } else {
+                    heights[i] + 1
+                };
+            }
+            while stack.last().is_some_and(|&j| heights[j] > heights[i]) {
+                let top = stack.pop().unwrap();
+                let left = stack.last().map_or(0, |k| k + 1);
+                best = best.max((i - left) as i32 * heights[top]);
+            }
+            stack.push(i);
+        }
+    }
+    best
+}
+
+pub fn metrics(b: &Board) -> Value {
+    let machine = |e: &Entity| !e.recipe.is_empty() || data().machines.contains_key(&e.name);
+    let (mut lo, mut hi) = (P(i32::MAX, i32::MAX), P(i32::MIN, i32::MIN));
+    let mut used = 0;
+    let mut counts = Map::<usize>::new();
+    let mut bill = Map::<usize>::new();
+    let mut machines = 0;
+    let mut direct = 0;
+    for e in b
+        .entities
+        .iter()
+        .filter(|e| !e.external() && e.name != POWER)
+    {
+        *counts.entry(e.name.clone()).or_default() += 1;
+        let quality = e.attrs["quality"].as_str().unwrap_or("normal");
+        *bill.entry(format!("{}@{quality}", e.name)).or_default() += 1;
+        if let Some(items) = e.attrs["items"].as_array() {
+            for t in items {
+                let Some(k) = t["id"]["name"].as_str() else {
+                    continue;
+                };
+                if data().thermal.fuels.contains_key(k) {
+                    continue;
+                }
+                let q = t["id"]["quality"].as_str().unwrap_or("normal");
+                *bill.entry(format!("{k}@{q}")).or_default() +=
+                    t["items"]["in_inventory"].as_array().map_or(0, Vec::len);
+            }
+        }
+        if machine(e) {
+            machines += 1;
+        }
+        if e.name.ends_with("inserter")
+            && [-1, 1]
+                .iter()
+                .all(|&n| b.get(e.pos.step(e.d, n)).is_some_and(machine))
+        {
+            direct += 1;
+        }
+        for P(x, y) in e.tiles() {
+            used += 1;
+            lo = P(lo.0.min(x), lo.1.min(y));
+            hi = P(hi.0.max(x + 1), hi.1.max(y + 1));
+        }
+    }
+    let size = hi - lo;
+    let count = |kind: &str| counts.get(kind).copied().unwrap_or_default();
+    let total = |suffix: &str| {
+        counts
+            .iter()
+            .filter_map(|(k, &n)| k.ends_with(suffix).then_some(n))
+            .sum::<usize>()
+    };
+    let external = b
+        .ports
+        .iter()
+        .filter(|(_, k, out)| !*out && !data().is_fluid(k))
+        .count();
+    let mut diagonal = 0;
+    for &[i, k, j, _] in &b.wires {
+        let (a, z) = (b.entities[i - 1].pos, b.entities[j - 1].pos);
+        if k == 5 && a.0 != z.0 && a.1 != z.1 {
+            diagonal += 1;
+        }
+    }
+    json!({"width":size.0,"depth":size.0,"height":size.1,"interface_width":size.1,"area":size.area(),
+        "aspect_ratio":size.0.max(size.1)as f64/size.0.min(size.1)as f64,
+        "used":used,"empty_tiles":size.area()-used,"occupancy":used as f64/size.area()as f64,
+        "used_fraction":used as f64/size.area()as f64,"largest_void":void(b,lo,hi),
+        "arms":total("inserter"),"machines":machines,"beacons":count(BEACON),"roboports":count("roboport"),
+        "splitters":total("splitter"),"surface_belts":total("transport-belt"),"underground_pairs":total("underground-belt")/2,
+        "underground_ends":total("underground-belt"),"belt_entities":total("belt")+total("splitter"),
+        "pipe_entities":count("pipe")+count("pipe-to-ground"),"heat_sources":count(TOWER),"heat_pipes":count(HEAT),
+        "regularity":crate::regularity::from_board(b),
+        "diagonal_wires":diagonal,"input_belts":external,"direct":direct,"entities":counts.values().sum::<usize>(),
+        "counts":counts,"bill":bill,"cost_index":cost(&bill)})
+}
+
+pub struct Candidate {
+    pub b: Board,
+    pub metrics: Value,
+    pub heating: Value,
+    pub trial: usize,
+    pub rounds: usize,
+    pub loads: Value,
+}
+
+impl Candidate {
+    pub fn check(&self, job: &Job, plan: &Plan) -> Answer<()> {
+        let m = &self.metrics;
+        if let Some(k) = self.heating["fuel"]
+            .as_str()
+            .filter(|_| self.heating["self_fueled"] != true)
+        {
+            let use_s = plan.inputs_s.get(k).copied().unwrap_or_default()
+                + self.heating["fuel_per_s"].as_f64().unwrap();
+            if job
+                .input_limits_s
+                .get(k)
+                .is_some_and(|&limit| use_s > limit + crate::plan::EPS)
+            {
+                return Err(format!("{} 供热需求超出输入上限", label(k)));
+            }
+        }
+        for (key, val) in &job.constraints {
+            if key == "construction" || key == "minimum_input_belts" || key == "switches" {
+                continue;
+            }
+            let (op, k) = key
+                .split_once('_')
+                .ok_or_else(|| format!("未知约束 {key}"))?;
+            let limit = val.as_f64().ok_or_else(|| format!("{key} 需要数值"))?;
+            let got = m[k].as_f64().ok_or_else(|| format!("无法估计指标 {k}"))?;
+            match op {
+                "max" if got <= limit => (),
+                "min" if got >= limit => (),
+                "max" | "min" => {
+                    return Err(match k {
+                        "occupancy" => format!(
+                            "地面利用率 {:.1}% 未达到要求的 {:.1}%",
+                            got * 100.,
+                            limit * 100.
+                        ),
+                        "area" => format!("占地面积无法满足 {limit} 格的上限"),
+                        "depth" | "width" => format!("工厂进深无法满足 {limit} 格的上限"),
+                        "interface_width" | "height" => {
+                            format!("接口边长无法满足 {limit} 格的上限")
+                        }
+                        _ => format!("布局约束 {key} 要求 {limit}，当前 {got:.2}"),
+                    })
+                }
+                _ => return Err(format!("未知约束 {key}")),
+            }
+        }
+        for (key, limit) in [
+            ("height", job.max_interface.map(|x| x as usize)),
+            ("width", job.max_depth.map(|x| x as usize)),
+            ("arms", job.max_arms),
+            ("entities", job.max_entities),
+        ] {
+            if let Some(v) = limit {
+                if m[key].as_f64().unwrap() > v as f64 {
+                    return Err(format!("{key} 超出 {v} 的上限"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn score(m: &Value, key: &str) -> Answer<f64> {
+    let n = |k: &str| m[k].as_f64().unwrap_or_default();
+    Ok(match key {
+        "balanced" | "inputs" => {
+            n("area") + 30. * n("arms") + 0.009 * n("cost_index") + 4. * n("underground_pairs")
+        }
+        "cost" => n("cost_index"),
+        "wiring" => n("diagonal_wires"),
+        "underground" => n("underground_pairs"),
+        "used_fraction" | "occupancy" | "direct" => -n(key),
+        _ => m[key]
+            .as_f64()
+            .ok_or_else(|| format!("未知优化指标 {key}"))?,
+    })
+}
+
+impl Candidate {
+    pub fn report(&self, p: &Plan, attempts: usize, solved: usize) -> Value {
+        let b = &self.b;
+        let icons = p
+            .outputs_s
+            .keys()
+            .take(4)
+            .enumerate()
+            .map(|(i, k)| {
+                let kind = if data().is_fluid(k) { "fluid" } else { "item" };
+                json!({"index":i+1,"signal":{"type":kind,"name":k}})
+            })
+            .collect::<Vec<_>>();
+        let title = p
+            .outputs_s
+            .keys()
+            .map(|s| label(s))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let entities = b
+            .entities
+            .iter()
+            .enumerate()
+            .map(|(i, e)| e.serialized(i))
+            .collect::<Vec<_>>();
+        let version = (2u64 << 48) | (1u64 << 32) | (25u64 << 16) | 10u64;
+        let blueprint =
+            exchange::encode(&json!({"blueprint":{"item":"blueprint","version":version,
+            "label":title,"entities":entities,"wires":b.wires,"icons":icons}}));
+        let fluids = b
+            .pipes
+            .iter()
+            .flat_map(|(k, ps)| ps.iter().map(move |q| json!([q.0, q.1, k])))
+            .collect::<Vec<_>>();
+        let mut inputs = p.inputs_s.clone();
+        if let Some(k) = self.heating["fuel"]
+            .as_str()
+            .filter(|_| self.heating["self_fueled"] != true)
+        {
+            *inputs.entry(k.to_owned()).or_default() +=
+                self.heating["fuel_per_s"].as_f64().unwrap();
+        }
+        json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":preview(b),
+          "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
+          "surface":p.surface,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
+          "pipes":fluids,"search":{"trial":self.trial,"rounds":self.rounds,"attempts":attempts,"solved":solved}})
+    }
+}
+
+pub(crate) fn preview(b: &Board) -> Value {
+    let (lo, hi) = b.bounds();
+    let preview = b
+        .entities
+        .iter()
+        .map(|e| {
+            let (x, y) = e.center();
+            let kind = if e.attrs["infinity_settings"]["mode"] == "at-most" {
+                "input"
+            } else {
+                e.attrs["type"].as_str().unwrap_or_default()
+            };
+            json!([
+                x - lo.0 as f64,
+                y - lo.1 as f64,
+                e.size.0,
+                e.size.1,
+                e.d * 4,
+                e.name,
+                e.recipe,
+                e.color(),
+                kind,
+                e.attrs["quality"].as_str().unwrap_or("normal"),
+                e.cargo
+            ])
+        })
+        .collect::<Vec<_>>();
+    let links = b
+        .tunnels
+        .iter()
+        .map(|t| {
+            let (a, z) = (t.a - lo, t.b - lo);
+            json!([
+                a.0 as f64 + 0.5,
+                a.1 as f64 + 0.5,
+                z.0 as f64 + 0.5,
+                z.1 as f64 + 0.5,
+                u8::from(t.layer == 3)
+            ])
+        })
+        .collect::<Vec<_>>();
+    let mut faces = Vec::new();
+    let mut heat_ports = Vec::new();
+    for e in &b.entities {
+        let P(x, y) = e.pos - lo;
+        let socket = |dx, dy| ((x + dx) as f64 + 0.5, (y + dy) as f64 + 0.5);
+        if e.name == TOWER {
+            for (dx, dy, dir) in crate::geometry::heating_sockets() {
+                let (u, v) = socket(dx, dy);
+                heat_ports.push(json!([u, v, dir * 4]));
+            }
+        } else if !e.recipe.is_empty() {
+            let ports = crate::geometry::fluid_sockets(&e.name, &e.recipe, e.d).unwrap_or_default();
+            for port in ports {
+                let (u, v) = socket(port.dx, port.dy);
+                faces.push(json!([u, v, port.direction * 4, port.fluid, port.inlet]));
+            }
+        }
+    }
+    let wires = b
+        .wires
+        .iter()
+        .map(|&[i, kind, j, _]| {
+            let (x, y) = b.entities[i - 1].center();
+            let (u, v) = b.entities[j - 1].center();
+            json!([
+                x - lo.0 as f64,
+                y - lo.1 as f64,
+                u - lo.0 as f64,
+                v - lo.1 as f64,
+                kind
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    json!({"width":hi.0-lo.0,"height":hi.1-lo.1,"entities":preview,"links":links,"wires":wires,"fluid_ports":faces,"heat_ports":heat_ports})
+}
+
+pub(crate) fn ports(b: &Board) -> Vec<Value> {
+    let (lo, _) = b.bounds();
+    b.ports.iter().map(|(p,k,out)|{
+            json!({"x":(p.0-lo.0) as f64+0.5,"y":(p.1-lo.1) as f64+0.5,"item":k,"role":if *out{"output"}else{"input"}})
+        }).collect::<Vec<_>>()
+}

@@ -1,0 +1,291 @@
+//! Native JSON and file interface to the same planner and generator used by the web worker.
+use fbg_core::validation;
+use serde_json::{json, Value};
+use std::{path::Path, process::ExitCode};
+
+#[path = "cli/args.rs"]
+mod args;
+#[path = "cli/files.rs"]
+mod files;
+use args::Args;
+
+type Result<T> = std::result::Result<T, String>;
+const ACCEPTED: u8 = 0;
+const SHORTFALL: u8 = 2;
+
+fn status(report: &Value) -> u8 {
+    if report["passed"] == true {
+        ACCEPTED
+    } else {
+        SHORTFALL
+    }
+}
+
+fn design(args: &Args) -> Result<u8> {
+    let path = args.at_most_one()?;
+    let mut config = if args.op == "recipes"
+        && path.is_some_and(|p| !p.exists() && p.as_os_str() != "-" && p.extension().is_none())
+    {
+        json!({"query":path.unwrap().to_string_lossy()})
+    } else {
+        let targets = args.config.get("spm").is_some() || args.config.get("per_min").is_some();
+        files::source(path, "job.json", targets || args.options.is_some())?
+    };
+    args.apply(&mut config)?;
+    if args.op == "recipes" || args.op == "plan" {
+        let source = config.to_string();
+        let result = if args.op == "plan" {
+            fbg_core::plan(&source)?
+        } else {
+            fbg_core::recipes(&source)?
+        };
+        files::plain(args, &format!("{}.json", args.op), &result)?;
+        return Ok(ACCEPTED);
+    }
+    let options = files::options(args, args::measurement_options(&config))?;
+    let mut runtime = args::measurement_options(&options);
+    runtime.as_object_mut().unwrap().remove("id");
+    files::merge(&mut config, &runtime)?;
+    let (layout, validation) = if args.verify {
+        let mut result = validation::generate_verified(&config, &options)?;
+        let fields = result.as_object_mut().ok_or("缺少候选验收记录")?;
+        let mut layout = fields.remove("layout").ok_or("缺少候选布局")?;
+        let report = fields.remove("measurement").ok_or("缺少候选实测")?;
+        let settings = fields.remove("options").ok_or("缺少候选验收参数")?;
+        layout["verification"] = result;
+        (layout, Some((report, settings)))
+    } else {
+        (
+            files::parse(&fbg_core::generate(&config.to_string())?)?,
+            None,
+        )
+    };
+    let code = validation.as_ref().map_or(ACCEPTED, |(r, _)| status(r));
+    files::generated(args, layout, &config, validation)?;
+    Ok(code)
+}
+
+fn network(args: &Args, mut config: Value) -> Result<u8> {
+    let verify = args.verify || args.op != "network";
+    let generate = args.generate || verify;
+    let attempts = args.config.get("attempts");
+    let network = if config["shipments"].is_array() {
+        if !args.config.as_object().unwrap().is_empty() {
+            return Err("已求解的联运方案不能再覆盖规划参数".into());
+        }
+        config.clone()
+    } else {
+        args.apply(&mut config)?;
+        config.as_object_mut().unwrap().remove("attempts");
+        let source = fbg_core::network(&config.to_string(), generate && attempts.is_none())?;
+        let mut network = files::parse(&source)?;
+        if let Some(n) = attempts {
+            for r in network["sites"]
+                .as_object_mut()
+                .ok_or("联运方案缺少地表")?
+                .values_mut()
+            {
+                if r["job"].is_null() {
+                    continue;
+                }
+                r["job"]["attempts"] = n.clone();
+                if generate {
+                    match fbg_core::generate(&r["job"].to_string()) {
+                        Ok(v) => r["result"] = files::parse(&v)?,
+                        Err(e) => r["layout_error"] = json!(e),
+                    }
+                }
+            }
+        }
+        network
+    };
+    let check = if verify {
+        let options = files::options(args, json!({"native":true}))?;
+        Some((validation::verify_network(&network, &options)?, options))
+    } else {
+        None
+    };
+    let code = check.as_ref().map_or(ACCEPTED, |(r, _)| status(r));
+    if args.op == "network" {
+        files::generated(args, network, &config, check)?;
+    } else if let Some((report, options)) = check {
+        files::measured(args, &report, &[network], &options)?;
+    }
+    Ok(code)
+}
+
+fn measurement(args: &Args) -> Result<u8> {
+    let single = matches!(args.op.as_str(), "validate" | "verify");
+    if single {
+        if let Some(p) = args
+            .at_most_one()?
+            .filter(|p| p.is_dir() && p.join("network.json").is_file())
+        {
+            return network(args, files::file(&p.join("network.json"))?);
+        }
+    }
+    let layouts = files::layouts(&args.paths)?;
+    if layouts.is_empty() || single && layouts.len() != 1 {
+        return Err("需要单张布局，批量测量请使用 measure".into());
+    }
+    if single && layouts[0]["sites"].is_object() {
+        return network(args, layouts[0].clone());
+    }
+    let options = files::options(args, json!({}))?;
+    let report = match args.op.as_str() {
+        "benchmark" => validation::benchmark(&layouts, &options)?,
+        "measure" => validation::measure(&layouts, &options)?,
+        _ => validation::validate(&layouts[0], &options)?,
+    };
+    files::measured(args, &report, &layouts, &options)?;
+    Ok(status(&report))
+}
+
+fn replay(args: &Args) -> Result<u8> {
+    let (source, rest) = args.paths.split_first().ok_or("需要测量报告或归档目录")?;
+    let mut raw = files::source(Some(source), "measurement.json", false)?;
+    let embedded = raw["blueprint"].is_string() && raw["measurement"].is_object();
+    let saved = source.join("options.json");
+    let settings = if embedded {
+        raw["options"].take()
+    } else if source.is_dir() && saved.is_file() {
+        files::file(&saved)?
+    } else {
+        json!({})
+    };
+    let options = files::options(args, settings)?;
+    let report = if embedded {
+        raw["measurement"].take()
+    } else {
+        raw.take()
+    };
+    let layouts = if !rest.is_empty() {
+        files::layouts(rest)?
+    } else if embedded {
+        vec![raw]
+    } else if source.is_dir() {
+        files::layouts(std::slice::from_ref(source))?
+    } else {
+        return Err("请在报告文件后指定对应布局或使用归档目录".into());
+    };
+    let summary = validation::review(&layouts, &report, &options)?;
+    files::result(args, &format!("{}.json", args.op), &summary)?;
+    Ok(if args.op == "audit" {
+        status(&summary)
+    } else {
+        ACCEPTED
+    })
+}
+
+fn experiment(args: &Args) -> Result<u8> {
+    let base = files::source(
+        args.at_most_one()?,
+        "options.json",
+        args.options.is_some() || args.runtime != json!({}),
+    )?;
+    let mut options = files::options(args, base)?;
+    if args.op == "microbenchmark" {
+        let report = validation::microbenchmark(&options)?;
+        files::measured(args, &report, &[], &options)?;
+        return Ok(ACCEPTED);
+    }
+    let checkpoint = files::directory(args);
+    if let Some(path) = checkpoint {
+        options["checkpoint"] = json!(path);
+    }
+    let result = validation::coverage(&options)?;
+    if checkpoint.is_none() {
+        files::result(args, "coverage.json", &result)?;
+    }
+    let ok = if result["offline"] == true {
+        result["counts"]["draft"] == result["total"]
+    } else {
+        result["passed"] == true
+    };
+    Ok(if ok { ACCEPTED } else { SHORTFALL })
+}
+
+fn run(args: Args) -> Result<u8> {
+    match args.op.as_str() {
+        "help" | "-h" | "--help" => files::plain(&args, "help.txt", args::HELP)?,
+        "--version" | "-V" => files::plain(
+            &args,
+            "version.txt",
+            concat!("fbg ", env!("CARGO_PKG_VERSION")),
+        )?,
+        "catalog" | "doctor" => {
+            if !args.paths.is_empty() {
+                return Err(format!("{} 无需输入文件", args.op));
+            }
+            if args.op == "catalog" {
+                files::plain(&args, "catalog.json", &fbg_core::catalog())?;
+            } else {
+                let game = validation::locate()?;
+                files::result(
+                    &args,
+                    "installation.json",
+                    &json!({"executable":game.executable,"data":game.data,"mods":game.mods}),
+                )?;
+            }
+        }
+        "inspect" => {
+            let path = args.at_most_one()?.unwrap_or_else(|| Path::new("-"));
+            let text = if path.is_dir() {
+                files::read(&path.join("blueprint.txt"))?
+            } else {
+                files::read(path)?
+            };
+            let doc = files::blueprint(&text)?;
+            let metrics = fbg_core::regularity::measure(&doc["blueprint"])?;
+            files::result(&args, "regularity.json", &metrics)?;
+        }
+        "payload" => {
+            let item = args
+                .at_most_one()?
+                .and_then(Path::to_str)
+                .ok_or("需要物品名称")?;
+            files::result(
+                &args,
+                "payload.json",
+                &json!({"item":item,"per_launch":fbg_core::payload(item)?}),
+            )?;
+        }
+        "recipes" | "plan" | "generate" => return design(&args),
+        "network" | "verify-network" => {
+            return network(
+                &args,
+                files::source(args.at_most_one()?, "network.json", false)?,
+            )
+        }
+        "validate" | "verify" | "measure" | "benchmark" => return measurement(&args),
+        "audit" | "review" => return replay(&args),
+        "coverage" | "microbenchmark" => return experiment(&args),
+        "coverage-csv" => {
+            let root = args.at_most_one()?.ok_or("请指定全地表测量归档目录")?;
+            files::plain(&args, "recipes.csv", &validation::coverage_csv(root)?)?;
+        }
+        op => return Err(format!("未知命令 {op}，运行 fbg --help 查看用法")),
+    }
+    Ok(ACCEPTED)
+}
+
+fn main() -> ExitCode {
+    let argv = std::env::args_os()
+        .skip(1)
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| "命令行参数需要 UTF-8".to_owned())
+        })
+        .collect::<Result<Vec<_>>>();
+    match argv.and_then(Args::parse).and_then(run) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "cli/tests.rs"]
+mod tests;

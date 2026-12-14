@@ -1,0 +1,458 @@
+//! A contiguous bank uses one splitter for each non-zero transfer across
+//! neighboring rows. Prefix imbalance determines transfer direction and size.
+//! The remaining optimization places those splitters in the fewest columns.
+
+use super::{Answer, Board, Pin, P};
+use crate::board::E;
+use crate::plan::EPS;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+const CAPACITY: f64 = 240.;
+
+#[derive(Clone, Debug)]
+pub(super) struct Network {
+    first: usize,
+    count: usize,
+    columns: Vec<i32>,
+    flux: Vec<f64>,
+}
+
+fn key(q: f64) -> i64 {
+    (q * 1e8).round_ties_even() as i64
+}
+
+impl Network {
+    fn col(&self, i: usize) -> i32 {
+        if i == 0 {
+            0
+        } else {
+            self.columns.get(i - 1).copied().unwrap_or(0)
+        }
+    }
+    fn transfer(&self, i: usize) -> f64 {
+        if i == 0 {
+            0.
+        } else {
+            self.flux.get(i - 1).copied().unwrap_or(0.)
+        }
+    }
+    fn terminal(&self, i: usize) -> i32 {
+        self.col(i).max(self.col(i + 1))
+    }
+    fn length(&self) -> i32 {
+        (0..=self.columns.len()).map(|i| self.terminal(i)).sum()
+    }
+    fn depth(&self) -> i32 {
+        self.columns.iter().copied().max().unwrap_or(0)
+    }
+    fn active(&self, i: usize) -> bool {
+        (self.first..self.first + self.count).contains(&i)
+    }
+    fn peak(&self, demand: &[f64], between: bool) -> f64 {
+        let mut peak = 0f64;
+        for (i, &need) in demand.iter().enumerate() {
+            let (x, y) = (self.transfer(i), self.transfer(i + 1));
+            let source = need + y - x;
+            peak = peak.max(source);
+            if between {
+                peak = peak.max(x.abs()).max(y.abs());
+                let (a, b) = (self.col(i), self.col(i + 1));
+                if a > 0 && b > 0 {
+                    peak = peak.max(source + if a < b { x } else { -y });
+                }
+            }
+        }
+        peak
+    }
+    fn priority(&self, i: usize, demand: &[f64]) -> Value {
+        let mut fields = json!({});
+        let x = self.columns[i];
+        let sides = [(i, "left", self.col(i)), (i + 1, "right", self.col(i + 2))];
+        let mut fresh = Vec::new();
+        let mut incoming = 0;
+        for (j, side, other) in sides {
+            let upstream = other > 0 && other < x;
+            if self.active(j) && !upstream {
+                fresh.push(side);
+            }
+            if self.active(j) || upstream {
+                incoming += 1;
+            }
+        }
+        if incoming == 2 && fresh.len() == 1 {
+            fields["input_priority"] = json!(fresh[0]);
+        }
+        if incoming == 1 {
+            for (j, side, other) in sides {
+                if other < x && demand[j] > CAPACITY / 2. + EPS {
+                    fields["output_priority"] = json!(side);
+                }
+            }
+        }
+        fields
+    }
+    pub(super) fn fits(&self, b: &Board, start: i32) -> bool {
+        (0..=self.columns.len()).all(|i| {
+            (1..=self.terminal(i) + 1).all(|x| {
+                let p = P(x, start + i as i32);
+                !b.occ.contains_key(&p) && !b.reserved.contains(&p)
+            })
+        })
+    }
+    pub(super) fn place(
+        &self,
+        b: &mut Board,
+        item: &str,
+        start: i32,
+        demand: &[f64],
+    ) -> Answer<Vec<Pin>> {
+        for i in self.first..self.first + self.count {
+            b.port(P(0, start + i as i32), item, false)?;
+        }
+        for (i, &x) in self.columns.iter().enumerate() {
+            if x == 0 {
+                continue;
+            }
+            let p = P(x, start + i as i32 + 1);
+            b.add("turbo-splitter", p, E, self.priority(i, demand))?;
+            b.tag(p, item);
+        }
+        let mut pins = Vec::new();
+        for i in 0..demand.len() {
+            let y = start + i as i32;
+            let stop = self.terminal(i);
+            let first = if self.active(i) {
+                1
+            } else {
+                let x = (1..=stop)
+                    .find(|&x| b.occ.contains_key(&P(x, y)))
+                    .ok_or("外供支路没有分流器")?;
+                b.reserved.insert(P(x - 1, y));
+                x
+            };
+            for x in first..=stop {
+                let p = P(x, y);
+                if b.get(p).is_none() {
+                    b.belt(p, E)?;
+                    b.tag(p, item);
+                }
+            }
+            pins.push(Pin::new(P(stop, y), E));
+        }
+        Ok(pins)
+    }
+}
+
+fn patterns(demand: &[f64], count: usize) -> Vec<Network> {
+    let n = demand.len();
+    if count == 0 || count > n || demand.iter().any(|&q| q <= 0. || q > CAPACITY + EPS) {
+        return vec![];
+    }
+    let rate = demand.iter().sum::<f64>() / count as f64;
+    if rate > CAPACITY + EPS {
+        return vec![];
+    }
+    let mut answer = Vec::new();
+    for first in 0..=n - count {
+        let supply = |i: usize| {
+            if (first..first + count).contains(&i) {
+                rate
+            } else {
+                0.
+            }
+        };
+        let mut net = 0.;
+        let flux = demand
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                net += supply(i) - v;
+                if net.abs() < EPS {
+                    net = 0.;
+                }
+                net
+            })
+            .collect::<Vec<_>>();
+        if flux.iter().any(|v| v.abs() > CAPACITY + EPS) {
+            continue;
+        }
+        for depth in 1..=n as i32 {
+            let mut states = BTreeMap::from([(0, (0, Vec::<i32>::new()))]);
+            for (i, &flow) in flux.iter().enumerate() {
+                let mut next = BTreeMap::<i32, (i32, Vec<i32>)>::new();
+                let range = if flow.abs() < EPS { 0..=0 } else { 1..=depth };
+                for (p, (score, cols)) in &states {
+                    for q in range.clone() {
+                        if *p != 0 && q != 0 {
+                            if *p == q {
+                                continue;
+                            }
+                            let mid = supply(i) + if *p < q { flux[i - 1] } else { -flow };
+                            if !(-EPS..=CAPACITY + EPS).contains(&mid) {
+                                continue;
+                            }
+                        }
+                        let cost = score + q.max(*p);
+                        let mut row = cols.clone();
+                        row.push(q);
+                        let candidate = (cost, row);
+                        if next.get(&q).is_none_or(|old| candidate < *old) {
+                            next.insert(q, candidate);
+                        }
+                    }
+                }
+                states = next;
+                if states.is_empty() {
+                    break;
+                }
+            }
+            if let Some((_, mut columns)) = states.remove(&0) {
+                columns.pop();
+                answer.push(Network {
+                    first,
+                    count,
+                    columns,
+                    flux: flux[..n - 1].to_vec(),
+                });
+                break;
+            }
+        }
+    }
+    answer
+}
+
+type Section = (usize, Vec<i32>, Vec<f64>);
+
+fn edge_groups(
+    demand: &[f64],
+    count: usize,
+    skip: usize,
+    other: usize,
+    reverse: bool,
+) -> Vec<Section> {
+    if skip == 0 {
+        return vec![(0, vec![], vec![])];
+    }
+    let mut groups = Vec::new();
+    for k in 1..=count - usize::from(other > 0) {
+        let width = skip + k;
+        let slice = if reverse {
+            &demand[demand.len() - width..]
+        } else {
+            &demand[..width]
+        };
+        for plan in patterns(slice, k) {
+            if plan.first == if reverse { 0 } else { skip } {
+                groups.push((width, plan.columns, plan.flux));
+            }
+        }
+    }
+    groups
+}
+
+fn networks(demand: &[f64], count: usize) -> Vec<Network> {
+    let n = demand.len();
+    let mut plans = patterns(demand, count);
+    if count >= 2 && count < n {
+        for head in 0..=n - count {
+            let tail = n - count - head;
+            let bottom = edge_groups(demand, count, tail, head, true);
+            for (a, upper, up) in edge_groups(demand, count, head, tail, false) {
+                for (z, lower, down) in &bottom {
+                    if a + z > n || a.max(*z) == n {
+                        continue;
+                    }
+                    let mut columns = upper.clone();
+                    let mut flux = up.clone();
+                    columns.resize(n - 1 - lower.len(), 0);
+                    columns.extend(lower);
+                    flux.resize(n - 1 - down.len(), 0.);
+                    flux.extend(down);
+                    plans.push(Network {
+                        first: head,
+                        count,
+                        columns,
+                        flux,
+                    });
+                }
+            }
+        }
+    }
+    plans.sort_by_key(|p| {
+        let skew = (2 * p.first + count) as i32 - n as i32;
+        (
+            key(p.peak(demand, false)),
+            p.depth(),
+            p.length(),
+            skew.abs(),
+            skew,
+        )
+    });
+    plans
+}
+
+fn compact(rates: &[f64], count: usize, reserve: f64) -> Option<(Vec<usize>, Vec<Network>)> {
+    let n = rates.len();
+    let cap = (rates.iter().sum::<f64>() / count as f64).max(CAPACITY * (1. - reserve)) + EPS;
+    let score = |p: &Network, seq: &[f64]| {
+        let peak = p.peak(seq, true);
+        (
+            ((peak - cap).max(0.) * 1e4).round_ties_even() as i64,
+            p.columns.iter().filter(|&&v| v > 0).count(),
+            p.depth(),
+            p.length(),
+            key(peak),
+        )
+    };
+    let mut best = None;
+    let mut seen = BTreeSet::new();
+    let mut winner = None;
+    'neighbors: for dist in 0..n {
+        for i in 0..if dist == 0 { 1 } else { n - dist } {
+            if dist > 0 && key(rates[i]) == key(rates[i + dist]) {
+                continue;
+            }
+            let mut order = (0..n).collect::<Vec<_>>();
+            order.swap(i, i + dist);
+            let seq = order.iter().map(|&j| rates[j]).collect::<Vec<_>>();
+            if !seen.insert(seq.iter().copied().map(key).collect::<Vec<_>>()) {
+                continue;
+            }
+            if seen.len() > (4 * n).max(64) {
+                break 'neighbors;
+            }
+            let mut plans = networks(&seq, count);
+            if plans.is_empty() {
+                continue;
+            }
+            plans.sort_by_key(|plan| score(plan, &seq));
+            let (excess, joints, depth, length, peak) = score(&plans[0], &seq);
+            let inversions = (2 * dist).saturating_sub(1);
+            let cost = 5 * (12 * joints as i32 + depth + inversions as i32) + length;
+            let current = (excess, cost, peak, order.clone());
+            if best.as_ref().is_none_or(|old| current < *old) {
+                best = Some(current);
+                winner = Some((order, plans));
+            }
+            if excess == 0 && joints == n - count {
+                break 'neighbors;
+            }
+        }
+    }
+    winner
+}
+
+// The rows outside each end of the loader interval share a single cut.
+// Enumerate only subsets whose demand fits that cut.
+fn possible(rates: &[f64], n: usize) -> Vec<Vec<usize>> {
+    fn visit(
+        rates: &[f64],
+        lo: usize,
+        left: usize,
+        free: f64,
+        seq: &mut Vec<usize>,
+        answers: &mut Vec<Vec<usize>>,
+    ) {
+        if left == 0 {
+            answers.push(seq.clone());
+            return;
+        }
+        for i in lo..=rates.len() - left {
+            if rates[i] <= free + EPS {
+                seq.push(i);
+                visit(rates, i + 1, left - 1, free - rates[i], seq, answers);
+                seq.pop();
+            }
+        }
+    }
+    let mut sorted = rates.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mut result = Vec::new();
+    if sorted.iter().take(n).sum::<f64>() <= CAPACITY + EPS {
+        visit(rates, 0, n, CAPACITY, &mut Vec::new(), &mut result);
+    }
+    result
+}
+
+pub(super) fn ordered(
+    rates: &[f64],
+    count: usize,
+    reserve: Option<f64>,
+) -> Answer<(Vec<usize>, Vec<Network>)> {
+    let n = rates.len();
+    if count == 0 || count > n || rates.iter().sum::<f64>() > count as f64 * CAPACITY + EPS {
+        return Err("入口带宽不足".into());
+    }
+    if let Some(q) = reserve {
+        if !(0.0..1.0).contains(&q) {
+            return Err("入口余量应在 0 到 1 之间".into());
+        }
+        if let Some(result) = compact(rates, count, q) {
+            return Ok(result);
+        }
+    }
+    let mut plans = networks(rates, count);
+    if !plans.is_empty() {
+        return Ok(((0..n).collect(), plans));
+    }
+    let missing = n - count;
+    let mut candidates = Vec::new();
+    for head in 0..=missing {
+        let lower = possible(rates, missing - head);
+        if lower.is_empty() {
+            continue;
+        }
+        for upper in possible(rates, head) {
+            for last in &lower {
+                if upper.iter().any(|i| last.contains(i)) {
+                    continue;
+                }
+                let mut order = upper.clone();
+                order.extend((0..n).filter(|i| !upper.contains(i) && !last.contains(i)));
+                order.extend(last);
+                let inversions = order
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| order[i + 1..].iter().filter(|&y| y < x).count())
+                    .sum::<usize>();
+                candidates.push((inversions, order));
+            }
+        }
+    }
+    candidates.sort();
+    let mut seen = BTreeSet::new();
+    for (_, order) in candidates {
+        let seq = order.iter().map(|&i| rates[i]).collect::<Vec<_>>();
+        if !seen.insert(seq.iter().copied().map(key).collect::<Vec<_>>()) {
+            continue;
+        }
+        plans = networks(&seq, count);
+        if !plans.is_empty() {
+            return Ok((order, plans));
+        }
+    }
+    Err("无法在连续入口间分配各支路流量".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn equal_draws_can_use_two_independent_splitters() {
+        let demand = [120.; 4];
+        let (_, plans) = ordered(&demand, 2, Some(0.)).unwrap();
+        let best = &plans[0];
+        assert_eq!(best.first, 1);
+        assert_eq!(best.columns, vec![1, 0, 1]);
+        assert_eq!(best.peak(&demand, true), 240.);
+        let mut b = Board::default();
+        let ports = best.place(&mut b, "iron-plate", 3, &demand).unwrap();
+        assert_eq!(b.ports.len(), 2);
+        assert_eq!(ports.len(), 4);
+    }
+    #[test]
+    fn demand_exceeding_the_source_cut_is_rejected() {
+        assert!(ordered(&[170., 80.], 1, None).is_err());
+    }
+}

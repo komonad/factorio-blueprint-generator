@@ -1,0 +1,219 @@
+//! Select producer faces and allocate requests without erasing their consumers.
+use super::*;
+
+#[derive(Clone)]
+pub(super) struct Group {
+    pub rate: f64,
+    pub endpoints: Vec<Endpoint>,
+}
+
+fn by_rate(a: f64, b: f64) -> std::cmp::Ordering {
+    let key = |x: f64| (x * 1e8).round() as i64;
+    key(b).cmp(&key(a))
+}
+
+fn pack(
+    b: &Builder,
+    mut ports: Vec<Endpoint>,
+    limit: f64,
+    taps: usize,
+    mut fits: impl FnMut(f64) -> bool,
+) -> VecDeque<Group> {
+    ports.sort_by(|&x, &y| by_rate(b.g.sink(x).rate, b.g.sink(y).rate));
+    let mut groups: VecDeque<Group> = VecDeque::new();
+    for port in ports {
+        let q = b.g.sink(port).rate;
+        let mut best = None;
+        let mut held = -1.;
+        for (i, g) in groups.iter().enumerate() {
+            let combined = g.rate + q;
+            if g.rate > held + EPS
+                && g.endpoints.len() < taps
+                && combined <= limit + EPS
+                && fits(combined)
+            {
+                best = Some(i);
+                held = g.rate;
+            }
+        }
+        if let Some(i) = best {
+            groups[i].endpoints.push(port);
+            groups[i].rate += q;
+        } else {
+            groups.push_back(Group {
+                rate: q,
+                endpoints: vec![port],
+            });
+        }
+    }
+    groups
+}
+
+fn arms(row: &Block) -> usize {
+    row.cell
+        .board
+        .entities
+        .iter()
+        .filter(|e| e.name.ends_with("inserter"))
+        .count()
+}
+
+impl Builder {
+    fn attach(&mut self, block: Block, groups: impl IntoIterator<Item = Group>) -> Answer<()> {
+        let owner = self.add(block, true);
+        for (port, group) in groups.into_iter().enumerate() {
+            self.split_to(Endpoint { owner, port }, &group.endpoints)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn external(&mut self, policy: &Policy) -> Answer<()> {
+        let mut requests = std::mem::take(&mut self.pending)
+            .into_iter()
+            .collect::<Vec<_>>();
+        requests.sort_by_key(|(_, ports)| ports.iter().min().copied());
+        for (item, ports) in requests {
+            let limit = policy.lane.min(data().belt_rate(&item) * 0.5);
+            let groups = pack(self, ports, limit, policy.taps, |_| true);
+            for g in groups {
+                let ts = g.endpoints;
+                if ts.len() == 1 {
+                    self.g.external.push(ts[0]);
+                    continue;
+                }
+                let mid = ts.len() / 2;
+                let parts = [&ts[..mid], &ts[mid..]];
+                let owner = self.add(fork(&item, parts.map(|part| self.sum(part)))?, false);
+                self.g.external.push(Endpoint { owner, port: 0 });
+                for (port, part) in parts.into_iter().enumerate() {
+                    self.split_to(Endpoint { owner, port }, part)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Supply<'_> {
+    pub(super) fn group(&mut self, b: &Builder, ports: Vec<Endpoint>) -> VecDeque<Group> {
+        if self.independent() && self.policy.individual {
+            return ports
+                .into_iter()
+                .map(|port| Group {
+                    rate: b.g.sink(port).rate,
+                    endpoints: vec![port],
+                })
+                .collect();
+        }
+        pack(b, ports, self.limit, self.policy.taps, |q| {
+            self.row(q).is_some()
+        })
+    }
+
+    /// Adjacent requests are balanced across the minimum number of faces.
+    /// For a pair, keep separate rows if fusion saves no machines or adds arms.
+    pub(super) fn share(
+        &mut self,
+        b: &mut Builder,
+        mut bins: VecDeque<Group>,
+    ) -> Answer<VecDeque<Group>> {
+        if !self.independent() || bins.len() < 2 {
+            return Ok(bins);
+        }
+        let op = &self.plan.processes[self.step];
+        let outlets = if op.inputs.keys().any(|k| data().is_fluid(k)) {
+            self.policy.bulk_outlets
+        } else {
+            self.policy.outlets
+        };
+        let mut remaining = VecDeque::new();
+        if outlets > 2 {
+            bins.make_contiguous()
+                .sort_by_key(|g| g.endpoints.iter().map(|v| v.owner).min());
+            'again: while bins.len() > 2 {
+                let target = bins.len().div_ceil(bins.len().div_ceil(outlets));
+                for width in (3..=target).rev() {
+                    let mut group = bins.iter().take(width).cloned().collect::<Vec<_>>();
+                    group.sort_by(|a, b| by_rate(a.rate, b.rate));
+                    let rates = group.iter().map(|g| g.rate).collect::<Vec<_>>();
+                    if let Some(row) = sharing::combine(self.plan, self.item, &rates, self.trial) {
+                        b.attach(row, group)?;
+                        bins.drain(..width);
+                        continue 'again;
+                    }
+                }
+                remaining.push_back(bins.pop_front().unwrap());
+            }
+        }
+        remaining.append(&mut bins);
+        remaining
+            .make_contiguous()
+            .sort_by(|a, b| by_rate(a.rate, b.rate));
+        let mut leftover = VecDeque::new();
+        'pair: while let Some(first) = remaining.pop_front() {
+            for i in (0..remaining.len()).rev() {
+                let rates = [first.rate, remaining[i].rate];
+                if let Some(row) = sharing::combine(self.plan, self.item, &rates, self.trial) {
+                    let Some(left) = self.row(rates[0]).map(|v| (arms(v), v.cell.count)) else {
+                        continue;
+                    };
+                    let Some(right) = self.row(rates[1]) else {
+                        continue;
+                    };
+                    if arms(&row) > left.0 + arms(right)
+                        || row.cell.count >= left.1 + right.cell.count
+                    {
+                        continue;
+                    }
+                    b.attach(row, [first, remaining.remove(i).unwrap()])?;
+                    continue 'pair;
+                }
+            }
+            leftover.push_back(first);
+        }
+        Ok(leftover)
+    }
+
+    pub(super) fn independent_rows(
+        &mut self,
+        b: &Builder,
+        row: &Block,
+        ports: &[Endpoint],
+    ) -> Option<Vec<Block>> {
+        if !self.policy.independent_feeds
+            || ports.len() < 2
+            || row.kind != "row"
+            || row.cell.services.len() != 1
+            || self.plan.outputs_s.contains_key(self.item)
+            || !row
+                .full
+                .iter()
+                .any(|&i| !self.plan.inputs_s.contains_key(&row.cell.inputs[i].name))
+        {
+            return None;
+        }
+        let mut cells = ports
+            .iter()
+            .map(|&q| self.row(b.g.sink(q).rate).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        let contacts = |r: &Block| {
+            r.cell
+                .inputs
+                .iter()
+                .map(|p| p.pin.p)
+                .collect::<BTreeSet<_>>()
+                .len()
+        };
+        if cells.iter().any(|r| !r.full.is_empty())
+            || cells.iter().map(|r| r.cell.count).sum::<usize>() > row.cell.count
+            || cells.iter().map(arms).sum::<usize>() > arms(row)
+            || cells.iter().map(contacts).sum::<usize>() > row.cell.inputs.len() + ports.len() - 1
+        {
+            return None;
+        }
+        for cell in &mut cells {
+            cell.details["independent_feeds"] = json!(ports.len());
+        }
+        Some(cells)
+    }
+}

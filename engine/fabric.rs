@@ -1,0 +1,388 @@
+//! Union of belt layers, protected fluid contacts, and surface occupancy.
+
+use crate::board::*;
+use crate::catalog::{data, label};
+use crate::plan::Answer;
+use crate::router;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+mod flexible;
+pub(crate) use flexible::hand_pools;
+use flexible::Rules;
+
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub from: Pin,
+    pub to: Pin,
+    pub item: String,
+    pub rate: f64,
+}
+
+/// A shipment may occupy just one lane. Express moves at 45/60 of turbo speed.
+pub(crate) fn express_lane_capacity(item: &str) -> f64 {
+    data().belt_rate(item) * (3. / 8.)
+}
+
+fn wet_sites(b: &Board, size: P) -> Answer<BTreeMap<P, usize>> {
+    let ids: BTreeMap<_, _> = b
+        .pipes
+        .keys()
+        .enumerate()
+        .map(|(i, k)| (k, i + 1))
+        .collect();
+    let terminals: BTreeMap<_, _> = b
+        .pipes
+        .iter()
+        .flat_map(|(k, ps)| ps.iter().map(|&p| (p, ids[k])))
+        .collect();
+    let isolated = ids.len() + 1;
+    let mut wet = BTreeMap::new();
+    let mut allow = |p: P, k: usize| -> Answer<()> {
+        if terminals.get(&p).is_some_and(|&id| id != k) {
+            return Err(format!("不同流体在 {p:?} 接触"));
+        }
+        if p.inside(size) && !b.occ.contains_key(&p) {
+            let slot = wet.entry(p).or_insert(k);
+            if *slot != k {
+                *slot = isolated;
+            }
+        }
+        Ok(())
+    };
+    for (&p, &id) in &terminals {
+        for next in p.neighbors() {
+            allow(next, id)?;
+        }
+    }
+    for (&p, k) in &b.openings {
+        allow(p, ids.get(k).copied().unwrap_or(isolated))?;
+    }
+    Ok(wet)
+}
+
+pub fn route(b: &mut Board, size: P, links: &[Link], seed: u32) -> Answer<usize> {
+    priced(b, size, links, seed, &BTreeMap::new())
+}
+
+pub fn priced(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    seed: u32,
+    prices: &BTreeMap<P, i32>,
+) -> Answer<usize> {
+    match solve(b, size, links, seed, prices, None)? {
+        Run::Routed(rounds) => Ok(rounds),
+        Run::Preview(..) => Err("正式布线没有返回几何路径".into()),
+    }
+}
+
+enum Run {
+    Routed(usize),
+    Preview(BTreeSet<P>, BTreeSet<P>),
+}
+
+pub(crate) fn preview(
+    b: &Board,
+    size: P,
+    links: &[Link],
+    seed: u32,
+    prices: &BTreeMap<P, i32>,
+) -> Answer<(BTreeSet<P>, BTreeSet<P>)> {
+    let opts = Rules::new(None, true);
+    match solve(&mut b.clone(), size, links, seed, prices, Some(&opts))? {
+        Run::Preview(occupied, hot) => Ok((occupied, hot)),
+        Run::Routed(_) => Err("预布线没有返回占用图".into()),
+    }
+}
+
+pub(crate) fn negotiated(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    seed: u32,
+    prices: &BTreeMap<P, i32>,
+    job: &crate::plan::Job,
+) -> Answer<usize> {
+    let opts = Rules::new(Some(job), false);
+    let mut draft = b.clone();
+    match solve(&mut draft, size, links, seed, prices, Some(&opts))? {
+        Run::Routed(rounds) => {
+            *b = draft;
+            Ok(rounds)
+        }
+        Run::Preview(..) => Err("正式布线没有返回几何路径".into()),
+    }
+}
+
+fn solve(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    seed: u32,
+    prices: &BTreeMap<P, i32>,
+    rules: Option<&Rules>,
+) -> Answer<Run> {
+    let P(w, h) = size;
+    if w < 3 || h < 3 || w as i64 * h as i64 > 120_000 {
+        return Err("布线网格超过计算预算".into());
+    }
+    let cells = size.area() as usize;
+    let pools = if rules.is_some() {
+        hand_pools(b)
+    } else {
+        Vec::new()
+    };
+    let mobile = pools
+        .iter()
+        .flat_map(|(used, _)| used.iter().map(|&p| (p, b.occ[&p])))
+        .collect::<BTreeMap<_, _>>();
+    let mut blocked = BTreeSet::new();
+    for &p in b.occ.keys().chain(&b.reserved) {
+        if !p.inside(size) {
+            return Err(format!("端点超出网格 {p:?}"));
+        }
+        if !mobile.contains_key(&p) {
+            blocked.insert(p.index(w));
+        }
+    }
+    for t in &b.tails {
+        let layer = (1 + usize::from(t.forward % 2)) * cells;
+        for p in t.channel() {
+            blocked.insert(layer + p.index(w));
+        }
+    }
+    for t in &b.tunnels {
+        let layer = (t.layer + usize::from(t.d % 2)) * cells;
+        for i in 0..=t.a.distance(t.b) {
+            blocked.insert(layer + t.a.step(t.d, i).index(w));
+        }
+    }
+    for y in 0..h {
+        blocked.insert(P(0, y).index(w));
+        blocked.insert(P(w - 1, y).index(w));
+    }
+    let mut spec = String::new();
+    let large =
+        prices.is_empty() && links.len() >= 256 && !b.entities.iter().any(|e| e.name == TOWER);
+    let rounds = if large {
+        84
+    } else if links.len() < 75 {
+        40
+    } else {
+        24
+    };
+    let rounds = rules.map_or(rounds, |r| r.rounds);
+    let compact = usize::from(rules.is_none_or(|r| r.compact));
+    write!(spec, "{w} {h} {rounds} {compact} {seed} {} ", blocked.len()).unwrap();
+    for id in &blocked {
+        write!(spec, "{id} ").unwrap();
+    }
+    write!(spec, "{} ", prices.len()).unwrap();
+    for (&p, &penalty) in prices {
+        if !p.inside(size) || penalty < 0 {
+            return Err("布线代价超出范围".into());
+        }
+        write!(spec, "{} {} ", p.index(w), penalty.min(10000)).unwrap();
+    }
+    let terminals = if rules.is_some() && !b.terminals.is_empty() {
+        &b.terminals
+    } else {
+        &b.pipes
+    };
+    write!(spec, "{} ", terminals.len() + links.len()).unwrap();
+    let mut names = Vec::new();
+    for (k, ps) in terminals {
+        let points: BTreeSet<_> = ps.iter().collect();
+        if points.len() < 2 {
+            return Err(format!("{} 缺少流体连接端点", label(k)));
+        }
+        write!(spec, "1 {} ", points.len()).unwrap();
+        for p in points {
+            write!(spec, "{} ", p.index(w)).unwrap();
+        }
+        names.push(k.clone());
+    }
+    let fluid_count = terminals.len();
+    for link in links {
+        b.tag(link.from.p, &link.item);
+        b.tag(link.to.p, &link.item);
+        let (a, z) = (link.from, link.to);
+        let turns = rules.is_some_and(|r| r.turns)
+            && b.get(z.p)
+                .is_some_and(|e| e.name.ends_with("transport-belt") && e.d == z.d);
+        if a.next() != z.p {
+            for p in std::iter::once(a.next()).chain((!turns).then_some(z.before())) {
+                if !p.inside(size) || blocked.contains(&p.index(w)) {
+                    return Err(format!("{} 传送带入口被占用 {p:?}", label(&link.item)));
+                }
+            }
+        }
+        let express = link.rate
+            <= rules
+                .map_or(f64::INFINITY, |r| r.express)
+                .min(express_lane_capacity(&link.item))
+                + 1e-8;
+        write!(
+            spec,
+            "0 {} {} {} {} ",
+            a.p.index(w),
+            a.d,
+            z.p.index(w),
+            z.d + 4 * u8::from(turns) + 8 * u8::from(express)
+        )
+        .unwrap();
+        names.push(link.item.clone());
+    }
+    let wet = wet_sites(b, size)?;
+    write!(spec, "{} ", pools.len()).unwrap();
+    for (used, slots) in &pools {
+        write!(spec, "{} {} ", used.len(), slots.len()).unwrap();
+        for &p in slots {
+            write!(spec, "{} ", p.index(w)).unwrap();
+        }
+    }
+    write!(spec, "{} ", wet.len()).unwrap();
+    for (p, id) in wet {
+        write!(spec, "{} {id} ", p.index(w)).unwrap();
+    }
+    if let Some(opts) = rules {
+        for v in opts.options {
+            write!(spec, "{v} ").unwrap();
+        }
+    } else {
+        spec.push_str("30 1 1 1 1 2 0 0 0 8");
+    }
+    if (rules.is_none() && large) || !b.reserved.is_empty() {
+        let reserved = b
+            .reserved
+            .iter()
+            .filter(|p| !b.occ.contains_key(p))
+            .collect::<Vec<_>>();
+        // An empty reservation cannot keep a tunnel underground. Crossing
+        // an open belt end there may feed the expanded surface span.
+        let patience = if rules.is_none() && large { 18 } else { 0 };
+        write!(spec, " {patience} {}", reserved.len()).unwrap();
+        for &p in reserved {
+            let end = [N, E, S, W].into_iter().any(|d| {
+                b.get(p.step(d, -1)).is_some_and(|e| {
+                    e.d == d && e.name.ends_with("belt") && e.attrs["type"] != "input"
+                })
+            });
+            write!(spec, " {} {}", p.index(w), usize::from(end)).unwrap();
+        }
+    }
+    let out = router::solve(&spec);
+    let mut lines = out.lines();
+    let mut head = lines.next().unwrap_or_default().split_ascii_whitespace();
+    let code = head.next().unwrap_or_default();
+    let n: usize = head
+        .next()
+        .and_then(|x| x.parse().ok())
+        .ok_or("布线返回值缺失")?;
+    let point = |i: usize| P(i as i32 % w, i as i32 / w);
+    if code == "PROBE" {
+        let body = head.collect::<String>();
+        let [occupied, hot] = serde_json::from_str::<[Vec<usize>; 2]>(&body)
+            .map_err(|e| format!("无效的预布线占用图 {e}"))?;
+        return Ok(Run::Preview(
+            occupied.into_iter().map(point).collect(),
+            hot.into_iter().map(point).collect(),
+        ));
+    }
+    if code == "NO" {
+        return Err(format!("{} 找不到可用的连接路径", label(&names[n])));
+    }
+    if code != "OK" {
+        let body = head.collect::<String>();
+        let [nets, resources] = serde_json::from_str::<[Vec<usize>; 2]>(&body).unwrap_or_default();
+        let sites = resources
+            .iter()
+            .take(4)
+            .map(|i| (point(i % cells), i / cells))
+            .collect::<Vec<_>>();
+        let net_name = |i: usize| {
+            if let Some(j) = i.checked_sub(fluid_count).and_then(|id| links.get(id)) {
+                format!("{} {:?}→{:?}", j.item, j.from.p, j.to.p)
+            } else {
+                names.get(i).cloned().unwrap_or_default()
+            }
+        };
+        let offenders = nets
+            .iter()
+            .take(4)
+            .map(|&i| net_name(i))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!(
+            "布线剩余 {n} 处冲突，位置和层号 {sites:?}，涉及 {offenders}"
+        ));
+    }
+    for p in mobile.keys() {
+        b.occ.remove(p);
+    }
+    for k in names {
+        let line = lines.next().ok_or("网络数量不一致")?;
+        let ids = line
+            .split_ascii_whitespace()
+            .map(|v| v.parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        for e in ids.chunks_exact(3) {
+            let (kind, a, z) = (e[0], point(e[1]), point(e[2]));
+            match kind {
+                0..=3 => {
+                    b.belt(a, kind as u8)?;
+                    b.tag(a, &k);
+                }
+                8 => b.pipe(a, &k)?,
+                _ => {
+                    let (layer, d) = if kind >= 13 {
+                        (7, kind - 13)
+                    } else if kind >= 9 {
+                        (3, kind - 9)
+                    } else {
+                        (1, kind - 4)
+                    };
+                    b.underground(a, z, d as u8, layer)?;
+                    b.tag(a, &k);
+                    b.tag(z, &k);
+                    if layer == 3 {
+                        b.pipes
+                            .get_mut(&k)
+                            .ok_or("地下管道没有流体网络")?
+                            .extend([a, z]);
+                    }
+                }
+            }
+        }
+    }
+    flexible::relocate(b, &pools, mobile)?;
+    Ok(Run::Routed(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_end_is_not_a_surface_obstruction() {
+        let mut b = Board::default();
+        let start = P(1, 4);
+        let finish = P(11, 4);
+        b.belt(start, E).unwrap();
+        b.belt(finish, E).unwrap();
+        b.belt(P(6, 3), S).unwrap();
+        let end = P(6, 4);
+        b.reserved.insert(end);
+        let link = Link {
+            from: Pin::new(start, E),
+            to: Pin::new(finish, E),
+            item: "iron-plate".into(),
+            rate: 100.,
+        };
+        route(&mut b, P(13, 8), &[link], 0).unwrap();
+        b.open_spans().unwrap();
+        assert!(b.get(end).is_none());
+    }
+}

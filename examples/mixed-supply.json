@@ -1,5 +1,5 @@
 {
-  "surface": "fulgora",
+  "surface": "vulcanus",
   "per_min": {"copper-cable": 14400},
   "raw": ["copper-plate", "molten-copper"],
   "planner": "auto",

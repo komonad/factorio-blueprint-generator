@@ -1,0 +1,55 @@
+{
+  "per_min": {
+    "speed-module": 1440,
+    "efficiency-module": 1440,
+    "productivity-module": 1440
+  },
+  "surface": "nauvis",
+  "raw": [
+    "iron-plate",
+    "copper-plate",
+    "plastic-bar"
+  ],
+  "objective": "area",
+  "planner": "fixed",
+  "seed": 12345,
+  "attempts": 128,
+  "power": {
+    "pole": "substation",
+    "alignment": "adaptive"
+  },
+  "levels": {
+    "processing-unit": 1,
+    "low-density-structure": 1,
+    "steel-plate": 6,
+    "plastic-bar": 0
+  },
+  "buildings": {
+    "productivity-module": "assembling-machine-3",
+    "electronic-circuit": "assembling-machine-3",
+    "copper-cable": "assembling-machine-3",
+    "advanced-circuit": "assembling-machine-3",
+    "efficiency-module": "assembling-machine-3",
+    "speed-module": "assembling-machine-3"
+  },
+  "recipes": {
+    "productivity-module": "productivity-module",
+    "electronic-circuit": "electronic-circuit",
+    "copper-cable": "copper-cable",
+    "advanced-circuit": "advanced-circuit",
+    "efficiency-module": "efficiency-module",
+    "speed-module": "speed-module"
+  },
+  "productivity_modules": {
+    "productivity-module": 0,
+    "electronic-circuit": 4,
+    "copper-cable": 4,
+    "advanced-circuit": 4,
+    "efficiency-module": 0,
+    "speed-module": 0
+  },
+  "towers": 4,
+  "design": {
+    "shared": false
+  }
+}

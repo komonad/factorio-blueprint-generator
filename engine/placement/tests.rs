@@ -1,0 +1,113 @@
+use super::*;
+use crate::board::{BEACON, BULK, E, N, S};
+use crate::synthesis::Block;
+use serde_json::json;
+
+fn two_rows() -> (Job, Plan, Graph) {
+    let iron = "iron-plate";
+    let product = "iron-gear-wheel";
+    let job = Job::parse(
+        &json!({
+            "per_min":{product:1200},"raw":[iron],
+            "floor":{"rows":2,"align":true,"stitch":true,"interlock":true,"anneal":160,"border":5}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut plan = crate::plan::for_layout(&job).unwrap();
+    let step = &mut plan.processes[0];
+    let work = (step.capacity(0) + step.capacity(1)) / 2.;
+    step.runs_s = 2. * work;
+    let input = work * step.inputs[iron];
+    let output = work * step.outputs[product];
+    plan.inputs_s.insert(iron.into(), 2. * input);
+    plan.outputs_s.insert(product.into(), 2. * output);
+
+    let origin = P(0, 0);
+    let mut row = Block::new("row", 0);
+    row.machine(&plan, 0, origin, N, work).unwrap();
+    for (d, name) in [(N, iron), (S, product)] {
+        let at = origin.step(d, 3);
+        row.cell
+            .board
+            .add(BULK, origin.step(d, 2), N, json!({}))
+            .unwrap();
+        row.cell.board.belt(at, E).unwrap();
+        if d == N {
+            row.inlet(name, input, Pin::new(at, E), true);
+        } else {
+            row.outlet(name, output, Pin::new(at, E));
+        }
+    }
+    let row = row.finish().unwrap();
+    let mut fork = Block::new("fork", usize::MAX);
+    fork.cell
+        .board
+        .add("turbo-splitter", P(0, 1), E, json!({}))
+        .unwrap();
+    fork.inlet(iron, 2. * input, Pin::new(origin, E), true);
+    fork.outlet(iron, input, Pin::new(origin, E));
+    fork.outlet(iron, input, Pin::new(P(0, 1), E));
+    fork.cell.board.reserved.insert(P(-1, 1));
+
+    let mut join = Block::new("join", usize::MAX);
+    join.cell.board.belt(origin, E).unwrap();
+    join.inlet(product, output, Pin::new(origin, N), false);
+    join.inlet(product, output, Pin::new(origin, S), false);
+    join.outlet(product, 2. * output, Pin::new(origin, E));
+
+    let mut goal = Block::new("goal", usize::MAX);
+    goal.cell.board.belt(origin, E).unwrap();
+    goal.cell.board.belt(P(1, 0), E).unwrap();
+    goal.cell.board.port(P(2, 0), product, true).unwrap();
+    goal.inlet(product, 2. * output, Pin::new(origin, E), true);
+
+    let e = |owner, port| Endpoint { owner, port };
+    let graph = Graph {
+        blocks: vec![
+            row.clone(),
+            row,
+            fork.finish().unwrap(),
+            join.finish().unwrap(),
+            goal.finish().unwrap(),
+        ],
+        edges: vec![
+            (e(2, 0), e(0, 0)),
+            (e(2, 1), e(1, 0)),
+            (e(0, 0), e(3, 0)),
+            (e(1, 0), e(3, 1)),
+            (e(3, 0), e(4, 0)),
+        ],
+        external: vec![e(2, 0)],
+    };
+    (job, plan, graph)
+}
+
+#[test]
+fn adjacent_rows_share_a_beacon_and_retain_all_routable_terminals() {
+    let (job, plan, g) = two_rows();
+    let cells = g.blocks.iter().map(|b| b.cell.clone()).collect::<Vec<_>>();
+    let Placement {
+        mut b,
+        size,
+        links,
+        offsets,
+    } = place(&job, &plan, &g, 0).unwrap();
+    assert_eq!(links.len(), g.edges.len() + 1);
+    assert_eq!(b.ports.len(), 2);
+    for (p, _, out) in &b.ports {
+        assert_eq!(p.0, if *out { size.0 - 1 } else { 0 });
+    }
+    assert_eq!(b.entities.iter().filter(|e| e.name == BEACON).count(), 1);
+    let (capacity, machines) = crate::towers::capacity(&b, &plan, &cells, &offsets).unwrap();
+    assert_eq!(machines["iron-gear-wheel"], 2);
+    assert!(capacity["iron-gear-wheel"] >= plan.processes[0].runs_s);
+    crate::fabric::route(&mut b, size, &links, 0).unwrap();
+    b.open_spans().unwrap();
+    crate::power::install(&mut b, size, &job, &plan.surface).unwrap();
+    for y in 0..size.1 {
+        for x in [0, size.0 - 1] {
+            assert!(b.get(P(x, y)).is_none_or(|e| e.external()));
+        }
+    }
+}

@@ -1,0 +1,365 @@
+use super::{balance::Ledger, equipment::input_price, Amounts, Answer, Job};
+use crate::catalog::{Catalog, Map, Rates};
+use crate::linear::{frac, rounded_up, scalar, whole, Q};
+use num_traits::Zero;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+pub(super) fn floats(values: &Amounts) -> Rates {
+    values.iter().map(|(k, q)| (k.clone(), scalar(q))).collect()
+}
+
+fn scaled(values: &Amounts, rate: &Q) -> Rates {
+    values
+        .iter()
+        .map(|(k, q)| (k.clone(), scalar(&(q * rate))))
+        .collect()
+}
+
+fn ports(db: &Catalog, item: &str, q: &Q) -> u64 {
+    if db.is_fluid(item) {
+        1
+    } else {
+        rounded_up(&(q / whole(db.belt_rate(item) as u64)))
+    }
+}
+
+fn solid_cycle(edges: &Map<BTreeSet<String>>) -> Option<String> {
+    fn visit<'a>(
+        item: &'a str,
+        edges: &'a Map<BTreeSet<String>>,
+        done: &mut BTreeSet<&'a str>,
+        path: &mut Vec<&'a str>,
+    ) -> Option<String> {
+        if let Some(n) = path.iter().position(|&k| k == item) {
+            let mut nodes = path[n..].to_vec();
+            nodes.push(item);
+            return Some(nodes.join(" -> "));
+        }
+        if !done.insert(item) {
+            return None;
+        }
+        path.push(item);
+        for input in edges.get(item).into_iter().flatten() {
+            if let Some(cycle) = visit(input, edges, done, path) {
+                return Some(cycle);
+            }
+        }
+        path.pop();
+        None
+    }
+    let mut done = BTreeSet::new();
+    for item in edges.keys() {
+        if let Some(cycle) = visit(item, edges, &mut done, &mut Vec::new()) {
+            return Some(cycle);
+        }
+    }
+    None
+}
+
+impl Ledger {
+    pub fn available(&self, mut have: BTreeSet<String>) -> BTreeSet<String> {
+        loop {
+            let n = have.len();
+            for (op, _) in self.operations.values() {
+                if op.inputs.keys().all(|k| have.contains(k)) {
+                    have.extend(op.outputs.keys().cloned());
+                }
+            }
+            if have.len() == n {
+                return have;
+            }
+        }
+    }
+    pub fn blocked(&self, initial: BTreeSet<String>) -> Map<Rates> {
+        let have = self.available(initial);
+        let mut blocked = Map::new();
+        for (op, _) in self.operations.values() {
+            let needed: Rates = op
+                .inputs
+                .iter()
+                .filter(|(k, _)| !have.contains(*k))
+                .map(|(k, q)| (k.clone(), scalar(q)))
+                .collect();
+            if !needed.is_empty() {
+                blocked.insert(op.recipe.clone(), needed);
+            }
+        }
+        blocked
+    }
+    pub fn issues(&self, job: &Job, site: &str) -> Vec<String> {
+        let db = job.rules();
+        let mut issues = Vec::new();
+        if job.game != "space-age" {
+            issues.push("physical layouts use Space Age machinery, legendary modules and stacked turbo belts".to_owned());
+        }
+        if job.connected() && !db.allowed("roboport", site) {
+            issues.push(format!("roboports cannot be built on {site}"));
+        }
+        let startup = self.blocked(self.inputs.keys().cloned().collect());
+        if !startup.is_empty() {
+            issues.push(format!(
+                "startup inventory needed for the first craft: {}",
+                json!(startup)
+            ));
+        }
+        let drains = self.outlets();
+        let mut edges = Map::<BTreeSet<String>>::new();
+        for (op, _) in self.operations.values() {
+            let r = &op.recipe;
+            let machine = &db.machines[&op.machine];
+            for k in op
+                .inputs
+                .keys()
+                .filter(|k| db.is_fluid(k) && drains.contains_key(*k))
+            {
+                issues.push(format!(
+                    "shared fluid outlet needs a priority tap for {k} consumed by {r}"
+                ));
+            }
+            if db.recipes[r].random() {
+                issues.push(format!(
+                    "{r} has probabilistic outputs, expected rates only"
+                ));
+            }
+            if machine.planning_only {
+                issues.push(format!("{} has no physical layout model", op.machine));
+            }
+            if let Some(fuel) = &machine.burner {
+                if !self.inputs.contains_key(&fuel.item) {
+                    issues.push(format!(
+                        "{r} requires an externally supplied fuel belt for {}",
+                        fuel.item
+                    ));
+                }
+            }
+            if !machine.beacons {
+                issues.push(format!("{} cannot receive beacon effects", op.machine));
+            }
+            let solids: Vec<_> = op.outputs.keys().filter(|k| !db.is_fluid(k)).collect();
+            let feeds: BTreeSet<_> = op
+                .inputs
+                .keys()
+                .filter(|k| !db.is_fluid(k))
+                .cloned()
+                .collect();
+            if solids.len() > 1 || (op.outputs.len() > 1 && solids.is_empty() && !feeds.is_empty())
+            {
+                issues.push(format!(
+                    "joint outputs with solid ports require a dedicated cell for {r}"
+                ));
+            }
+            for k in solids {
+                edges
+                    .entry(k.clone())
+                    .or_default()
+                    .extend(feeds.iter().cloned());
+            }
+        }
+        if let Some(path) = solid_cycle(&edges) {
+            issues.push(format!("solid return path needed for {path}"));
+        }
+        issues
+    }
+    pub fn input_index(&self, job: &Job) -> f64 {
+        scalar(
+            &self
+                .inputs
+                .iter()
+                .map(|(item, q)| q * input_price(job, item))
+                .sum(),
+        )
+    }
+    pub fn score(&self, job: &Job, proof: &Value) -> f64 {
+        if let Some(value) = proof["value"].as_f64() {
+            return value;
+        }
+        if job.goal() == "inputs" {
+            return self.input_index(job);
+        }
+        scalar(
+            &self
+                .operations
+                .values()
+                .map(|(op, q)| q * op.cost(job, job.goal()) / op.capacity(job.rules(), job.towers))
+                .sum(),
+        )
+    }
+    pub fn check_limits(&self, job: &Job) -> Answer<()> {
+        let db = job.rules();
+        let mut belts = 0;
+        for (item, q) in &self.inputs {
+            if job.exact_caps.get(item).is_some_and(|limit| q > limit) {
+                return Err(format!("{item} 超过外部输入限额"));
+            }
+            if !db.is_fluid(item) {
+                let minimum = ports(db, item, q);
+                belts += minimum;
+                if job
+                    .floor
+                    .get("inlets")
+                    .and_then(|m| m[item].as_u64())
+                    .is_some_and(|n| n < minimum)
+                {
+                    return Err(format!("{item} 至少需要 {minimum} 条满带"));
+                }
+            }
+        }
+        if job
+            .constraints
+            .get("max_input_belts")
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n < belts as f64)
+        {
+            return Err(format!("至少需要 {belts} 条输入传送带"));
+        }
+        Ok(())
+    }
+
+    fn materials(&self, db: &Catalog) -> Value {
+        let mut rows = Map::new();
+        for (item, quantity) in &self.inputs {
+            let mut consumers = Rates::new();
+            let mut suppliers = Rates::new();
+            for (op, n) in self.operations.values() {
+                if let Some(q) = op.inputs.get(item) {
+                    consumers.insert(op.recipe.clone(), scalar(&(n * q)));
+                }
+                if let Some(q) = op.outputs.get(item) {
+                    suppliers.insert(op.recipe.clone(), scalar(&(n * q)));
+                }
+            }
+            let mut info = json!({"rate_s":scalar(quantity),"exact":quantity.to_string(),"consumers_s":consumers});
+            if !suppliers.is_empty() {
+                info["internal_supply_s"] = json!(suppliers);
+            }
+            if !db.is_fluid(item) {
+                let n = ports(db, item, quantity);
+                let capacity = db.belt_rate(item) as u64;
+                let total = whole(n) * whole(capacity);
+                info["belt_capacity"] = json!(capacity);
+                info["minimum_belts"] = json!(n);
+                info["utilization"] = json!(scalar(&(quantity / &total)));
+                info["free_s"] = json!(scalar(&(total - quantity)));
+            }
+            rows.insert(item.clone(), info);
+        }
+        json!(rows)
+    }
+    pub fn summary(&self, job: &Job, site: &str) -> Value {
+        let db = job.rules();
+        let mut operations = Map::new();
+        let mut minimum = 0u64;
+        for (name, (op, n)) in &self.operations {
+            let recipe = &db.recipes[name];
+            let capacity = op.capacity(db, job.towers);
+            let count = rounded_up(&(n / &capacity));
+            minimum = minimum.saturating_add(count);
+            let mut detail = json!({
+                "building":op.machine,
+                "productivity_modules":op.prod,
+                "speed_modules":db.machines[&op.machine].slots-op.prod,
+                "crafts_s":scalar(n),"factor":scalar(&op.factor),
+                "minimum_machines":count,"nominal_crafts_s":scalar(&capacity),
+                "inputs":scaled(&op.inputs,n),"outputs":scaled(&op.outputs,n),"net_s":scaled(&op.net,n),
+            });
+            if let Some((item, amount)) = &op.fuel {
+                detail["fuel"] = json!({"item":item,"rate_s":scalar(&(amount*n)),"per_craft":scalar(amount),"towers":job.towers});
+            }
+            if recipe.random() {
+                detail["expected_output"] = json!(true);
+            }
+            if !recipe.ignored_by_productivity.is_empty() {
+                detail["excluded_per_craft"] = json!(recipe.ignored_by_productivity);
+            }
+            operations.insert(name.clone(), detail);
+        }
+        json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,
+            "towers":job.towers,"alternatives":job.recipes,
+            "targets":floats(&self.targets),"inputs":floats(&self.inputs),
+            "materials":self.materials(db),"startup_blocked":self.blocked(self.inputs.keys().cloned().collect()),
+            "surplus_s":floats(&self.surplus),"minimum_machines":minimum,"operations":operations})
+    }
+
+    /// A 3×3 beacon reaches at most twelve non-overlapping recipient pads.
+    /// A direct inserter can satisfy one output role and one input role.
+    pub fn lower_bound(&self, job: &Job) -> Answer<Value> {
+        let db = job.rules();
+        let mut production = Q::zero();
+        let mut per_recipe = Map::new();
+        for (name, (op, rate)) in &self.operations {
+            let size = db.machines[&op.machine].size as usize;
+            if size < 3 {
+                return Err("面积松弛需要至少三格宽的生产设备".into());
+            }
+            let maximum = db.beacon.profile.len().min(4 + 4 * (size + 2).div_ceil(3));
+            let ends = [&op.inputs, &op.outputs]
+                .iter()
+                .filter(|items| items.keys().any(|k| !db.is_fluid(k)))
+                .count();
+            let (area, towers) = (0..=maximum)
+                .map(|t| {
+                    let tiles = whole(size * size) + frac(9 * t as i64, 12) + frac(ends as i64, 2);
+                    (tiles * rate / op.capacity(db, t), t)
+                })
+                .min()
+                .unwrap();
+            per_recipe.insert(name.clone(), json!({"area":scalar(&area),"beacons":towers}));
+            production += area;
+        }
+        let sources = self
+            .inputs
+            .iter()
+            .map(|(k, q)| ports(db, k, q))
+            .sum::<u64>();
+        let mut sinks = 0;
+        let mut solids = 0;
+        for (k, q) in self.outlets() {
+            if job.recycle.contains(&k) {
+                continue;
+            }
+            let n = ports(db, &k, &q);
+            sinks += n;
+            if !db.is_fluid(&k) {
+                solids += n;
+            }
+        }
+        let low = sources.max(sinks).max(1);
+        let core = rounded_up(&production) + job.grid_size()?.pow(2) + solids;
+        let best = if job.connected() {
+            connected_bound(low, core)
+        } else {
+            low.max(core)
+        };
+        Ok(
+            json!({"area":best,"fractional_production":scalar(&production),"minimum_interface":low,"per_recipe":per_recipe}),
+        )
+    }
+}
+
+/// Connected roboports cover a 110-tile span plus 50 per additional port.
+/// Skip heights that cannot reduce the number of columns at the current span.
+fn connected_bound(low: u64, core: u64) -> u64 {
+    let mut best = u64::MAX;
+    let mut height = low;
+    while height <= low.max(core) && height < best {
+        let mut width = core.div_ceil(height);
+        let total = loop {
+            let count = 1 + width.max(height).saturating_sub(110).div_ceil(50);
+            let required = core + 16 * count;
+            let columns = required.div_ceil(height);
+            if columns <= width {
+                break required;
+            }
+            width = columns;
+        };
+        best = best.min(width * height);
+        if width <= 1 {
+            break;
+        }
+        let relaxed = core + 16 * (1 + height.saturating_sub(110).div_ceil(50));
+        let lower = if height >= width { total } else { relaxed };
+        height = (height + 1).max(lower.div_ceil(width - 1));
+    }
+    best
+}

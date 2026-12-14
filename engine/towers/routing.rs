@@ -1,0 +1,637 @@
+//! Joint routing for cells that share equipment across their boundaries.
+//! Planned pads carry prices. A pad becomes a physical beacon only after
+//! routing, when its full footprint and service can be checked again.
+
+use super::{allocation as solve, Answer, Board, Cell, Link, Model, Plan, P};
+use crate::board::square;
+use crate::fabric;
+use crate::plan::Job;
+use crate::power::guard::{self, Pads};
+use solve::{Row, Solution};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Settings {
+    margin: f64,
+    price: f64,
+    share: f64,
+    reserve: usize,
+    previews: usize,
+    repairs: usize,
+    seed: u32,
+}
+
+impl Settings {
+    fn new(job: &Job, trial: usize) -> Self {
+        let option = |name: &str, otherwise: f64| {
+            job.allocation
+                .get(name)
+                .and_then(|v| v.as_f64())
+                .unwrap_or(otherwise)
+        };
+        let seed = job
+            .floor
+            .get("seed")
+            .and_then(|v| v.as_u64())
+            .map(|n| n as u32)
+            .unwrap_or(job.seed);
+        Self {
+            margin: option("margin", 0.014).clamp(0., 0.5),
+            price: option("price", 590.).clamp(0., 10_000.),
+            share: option("share", 0.41).clamp(0., 0.95),
+            reserve: option("reserve_power", 5.).clamp(0., 64.) as usize,
+            previews: option("previews", 1.).clamp(0., 4.) as usize,
+            repairs: option("repairs", 1.).clamp(0., 4.) as usize,
+            seed: seed.wrapping_add(trial as u32),
+        }
+    }
+}
+
+fn fees(
+    chosen: &Solution,
+    discount: &BTreeMap<P, f64>,
+    price: f64,
+    preview: bool,
+    penalties: &BTreeMap<P, i32>,
+) -> BTreeMap<P, i32> {
+    let mut fees = BTreeMap::new();
+    for &p in &chosen.anchors {
+        let factor = match (preview, chosen.critical.contains(&p)) {
+            (true, true) => 1.3,
+            (true, false) => 0.45,
+            (false, true) => 2.5,
+            (false, false) => 1.,
+        };
+        let fee = (price * (1. - discount.get(&p).copied().unwrap_or(0.).min(0.)) * factor)
+            .round_ties_even() as i32;
+        for t in square(p, 3) {
+            fees.insert(t, fee + penalties.get(&p).copied().unwrap_or(0));
+        }
+    }
+    fees
+}
+
+struct Layout<'a> {
+    size: P,
+    links: &'a [Link],
+    job: &'a Job,
+    plan: &'a Plan,
+    cells: &'a [Cell],
+    offsets: &'a [P],
+    settings: Settings,
+}
+
+impl Layout<'_> {
+    fn model(&self, b: &Board, links: &[Link]) -> Model {
+        let mut global = Vec::new();
+        for (cell, &offset) in self.cells.iter().zip(self.offsets) {
+            let rows = super::groups(std::slice::from_ref(cell), &[offset]);
+            let fixed = cell
+                .board
+                .entities
+                .iter()
+                .any(|e| e.name == crate::board::BEACON);
+            // A fully self-contained cell cannot gain usable throughput by
+            // reserving shared pads around it. Its loads still need power.
+            let complete = fixed
+                && rows.iter().all(|g| {
+                    let op = &self.plan.processes[g.rates[0].0];
+                    let side = crate::catalog::data().machines[&op.machine].size;
+                    let speed = g
+                        .positions
+                        .iter()
+                        .map(|&pos| op.capacity(super::coverage_at(b, pos, side)))
+                        .sum::<f64>();
+                    speed + super::EPS >= g.required(self.plan)
+                });
+            if !complete {
+                global.extend(rows);
+            }
+        }
+        Model::from_groups(b, self.size, links, self.plan, global)
+    }
+
+    fn propose(
+        &self,
+        b: &Board,
+        m: &Model,
+        rows: &[Row],
+        costs: &BTreeMap<P, f64>,
+        mut draft: Solution,
+    ) -> Solution {
+        let cfg = &self.settings;
+        if cfg.previews == 0 || draft.anchors.is_empty() {
+            return draft;
+        }
+        let mut score = f64::INFINITY;
+        let mut best = draft.clone();
+        let mut prices = costs.clone();
+        let none = Pads {
+            side: 1,
+            needs: Vec::new(),
+        };
+        for pass in 0..=cfg.previews {
+            let cost = fees(&draft, costs, cfg.price, true, &BTreeMap::new());
+            let Ok((occupied, hot)) = fabric::preview(b, self.size, self.links, cfg.seed, &cost)
+            else {
+                break;
+            };
+            let missing = draft
+                .anchors
+                .iter()
+                .filter(|&&a| square(a, 3).any(|p| occupied.contains(&p)))
+                .copied()
+                .collect::<BTreeSet<_>>();
+            let critical = missing.intersection(&draft.critical).count();
+            let value = (1. - draft.minimum).max(0.) * 550.
+                + (critical * 3 + missing.len()) as f64
+                + 0.06 * hot.len() as f64;
+            if value < score || (value == score && draft.anchors.len() < best.anchors.len()) {
+                score = value;
+                best = draft.clone();
+            }
+            if pass == cfg.previews || (missing.is_empty() && draft.valid() && hot.len() < 10) {
+                break;
+            }
+            for s in &m.sites {
+                let mut tax = if missing.contains(&s.pos) { 3. } else { 0. };
+                for p in square(s.pos, 3) {
+                    if hot.contains(&p) {
+                        tax += 1.;
+                    }
+                    if occupied.contains(&p) {
+                        tax += 0.5;
+                    }
+                }
+                *prices.entry(s.pos).or_default() += tax;
+            }
+            draft = solve::solve(
+                m,
+                rows,
+                &prices,
+                &none,
+                cfg.margin,
+                pass + 1,
+                &BTreeSet::new(),
+            );
+        }
+        best
+    }
+
+    fn finish(
+        &self,
+        b: &mut Board,
+        rows: &[Row],
+        costs: &BTreeMap<P, f64>,
+        planned: &Solution,
+    ) -> Answer<Solution> {
+        if !crate::power::ports::required(b, self.job) {
+            return self.electrify(b, rows, costs, planned);
+        }
+        let m = self.model(b, &[]);
+        let none = Pads {
+            side: 1,
+            needs: Vec::new(),
+        };
+        let candidate = solve::solve(
+            &m,
+            rows,
+            costs,
+            &none,
+            self.settings.margin,
+            0,
+            &planned.anchors,
+        );
+        if !candidate.valid() {
+            return Ok(candidate);
+        }
+        let mut avoid = BTreeSet::new();
+        let mut last = None;
+        for _ in 0..4 {
+            let mut trial = b.clone();
+            let ports = crate::power::ports::place(
+                &mut trial,
+                self.size,
+                &candidate.anchors,
+                &candidate.critical,
+                &avoid,
+                true,
+            )?;
+            let actual = self.electrify(&mut trial, rows, costs, &candidate)?;
+            if actual.valid() {
+                *b = trial;
+                return Ok(actual);
+            }
+            let n = avoid.len();
+            for &p in &ports {
+                if square(p, 4).any(|q| square(q, 3).any(|c| candidate.anchors.contains(&c))) {
+                    avoid.insert(p);
+                }
+            }
+            last = Some(actual);
+            if avoid.len() == n {
+                break;
+            }
+        }
+        Ok(last.unwrap())
+    }
+
+    fn electrify(
+        &self,
+        b: &mut Board,
+        rows: &[Row],
+        costs: &BTreeMap<P, f64>,
+        planned: &Solution,
+    ) -> Answer<Solution> {
+        let m = self.model(b, &[]);
+        let mut pads = Pads {
+            side: 1,
+            needs: Vec::new(),
+        };
+        let mut retained = planned.anchors.clone();
+        for pass in 0..=6 {
+            let result = solve::solve(
+                &m,
+                rows,
+                costs,
+                &pads,
+                self.settings.margin,
+                pass,
+                &retained,
+            );
+            if !result.valid() {
+                return Ok(result);
+            }
+            let mut draft = b.clone();
+            pads.install(&mut draft, self.job, &result.stations)?;
+            let missing = guard::requirements(&draft, self.size, self.job, &result.anchors)?;
+            if missing.needs.is_empty() {
+                for &p in &result.anchors {
+                    draft.beacon(p)?;
+                }
+                *b = draft;
+                return Ok(result);
+            }
+            if pass == 0 {
+                for &p in &result.anchors {
+                    draft.beacon(p)?;
+                }
+                if guard::relieve(&mut draft, self.size, self.job)? {
+                    *b = draft;
+                    return Ok(result);
+                }
+            }
+            retained = result.anchors;
+            pads.side = missing.side;
+            pads.needs.extend(missing.needs);
+        }
+        Err("插件塔与电网的联合覆盖未收敛".into())
+    }
+
+    /// A route may consume the last pad in a saturated machine group.
+    /// Price reversible edits, then separate joint tunnel or hand conflicts.
+    fn reclaim(
+        &self,
+        b: &mut Board,
+        rows: &[Row],
+        costs: &BTreeMap<P, f64>,
+        first: &Solution,
+    ) -> Answer<Option<Solution>> {
+        let clearance = crate::power::clearance::Clearance::new(b);
+        let mut relieved = b.clone();
+        relieved.occ.retain(|&p, _| !clearance.allows(p));
+        let mut model = self.model(&relieved, &[]);
+        let mut prices = costs.clone();
+        let mut allowed = 0;
+        model.sites.retain(|s| {
+            let footprint = square(s.pos, 3).collect::<BTreeSet<_>>();
+            let count = footprint.iter().filter(|p| b.occ.contains_key(p)).count();
+            if count == 0 {
+                return true;
+            }
+            if clearance.conflict(&footprint).is_some() {
+                return false;
+            }
+            *prices.entry(s.pos).or_default() += 3. + count as f64;
+            allowed += 1;
+            true
+        });
+        if allowed == 0 {
+            return Ok(None);
+        }
+        let none = Pads {
+            side: 1,
+            needs: Vec::new(),
+        };
+        let mut retained = first.anchors.clone();
+        let mut attempted = BTreeSet::new();
+        for pass in 0..8 {
+            let chosen = solve::solve(
+                &model,
+                rows,
+                &prices,
+                &none,
+                self.settings.margin,
+                pass,
+                &retained,
+            );
+            if !chosen.valid() {
+                return Ok(None);
+            }
+            if !attempted.insert(chosen.anchors.clone()) {
+                return Ok(None);
+            }
+            let cuts = chosen
+                .anchors
+                .iter()
+                .flat_map(|&p| square(p, 3))
+                .collect::<BTreeSet<_>>();
+            if let Some(bad) = clearance.conflict(&cuts) {
+                model.sites.retain(|s| !square(s.pos, 3).any(|q| q == bad));
+                retained = chosen.anchors;
+                continue;
+            }
+            let mut draft = b.clone();
+            clearance.apply(&mut draft, &cuts)?;
+            let result = self.finish(&mut draft, rows, costs, &chosen)?;
+            if result.valid() {
+                *b = draft;
+                return Ok(Some(result));
+            }
+            retained = result.anchors;
+        }
+        Ok(None)
+    }
+
+    /// The score of a cut accounts for entire affected routes. A shorter
+    /// geometric overlap can be costlier if it cuts several independent belts.
+    fn reroute(
+        &self,
+        base: &Board,
+        b: &mut Board,
+        rows: &[Row],
+        costs: &BTreeMap<P, f64>,
+        failed: &Solution,
+    ) -> Option<usize> {
+        let mut candidates = self.model(base, self.links);
+        let replay = super::replay::Replay::new(base, b, self.links, self.job, self.size);
+        let mut prices = costs.clone();
+        for &p in &failed.anchors {
+            prices.insert(p, -0.95);
+        }
+        let mut cuts = BTreeSet::new();
+        candidates.sites.retain(|s| {
+            let Some(add) = replay.price(s.pos) else {
+                return false;
+            };
+            if add > 0. {
+                cuts.insert(s.pos);
+                *prices.entry(s.pos).or_default() += add;
+            }
+            true
+        });
+        if cuts.is_empty() {
+            return None;
+        }
+        let none = Pads {
+            side: 1,
+            needs: Vec::new(),
+        };
+        let mut tried = BTreeSet::new();
+        for pass in 0..4 {
+            let chosen = solve::solve(&candidates, rows, &prices, &none, 0., pass, &failed.anchors);
+            if !chosen.valid() {
+                break;
+            }
+            let missing = chosen
+                .anchors
+                .intersection(&cuts)
+                .copied()
+                .collect::<BTreeSet<_>>();
+            if missing.is_empty() {
+                break;
+            }
+            for &p in &missing {
+                *prices.entry(p).or_default() += 10.;
+            }
+            if !tried.insert(missing.clone()) {
+                continue;
+            }
+            let reserve = chosen
+                .anchors
+                .iter()
+                .flat_map(|&p| square(p, 3))
+                .collect::<BTreeSet<_>>();
+            let fees = fees(&chosen, costs, self.settings.price, false, &BTreeMap::new());
+            let seed = self.settings.seed.wrapping_add(pass as u32);
+            let Some((mut draft, rounds)) = replay.run(&reserve, &fees, seed) else {
+                continue;
+            };
+            let Ok(result) = self.finish(&mut draft, rows, costs, &chosen) else {
+                continue;
+            };
+            if result.valid() {
+                *b = draft;
+                return Some(rounds);
+            }
+        }
+        None
+    }
+
+    fn run(&self, b: &mut Board) -> Answer<usize> {
+        let cfg = &self.settings;
+        let mut model = self.model(b, self.links);
+        let pool = self
+            .job
+            .design
+            .get("pool_capacity")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let rows = solve::rows(&model, self.cells, self.offsets, pool);
+        let costs = solve::preferences(&model, cfg.share);
+        let none = Pads {
+            side: 1,
+            needs: Vec::new(),
+        };
+        let mut planned = solve::solve(
+            &model,
+            &rows,
+            &costs,
+            &none,
+            cfg.margin,
+            0,
+            &BTreeSet::new(),
+        );
+        let mut base = b.clone();
+        let sites = guard::protect(
+            &mut base,
+            self.size,
+            self.job,
+            self.links,
+            &planned.anchors,
+            cfg.reserve,
+        )?;
+        if !sites.is_empty() {
+            model = self.model(&base, self.links);
+            planned = solve::solve(
+                &model,
+                &rows,
+                &costs,
+                &none,
+                cfg.margin,
+                0,
+                &BTreeSet::new(),
+            );
+        }
+        if !planned.valid() {
+            return Err(format!(
+                "预布线前最弱生产组的插件塔覆盖率为 {:.2}%",
+                planned.minimum * 100.
+            ));
+        }
+        if crate::power::ports::required(&base, self.job) {
+            let mut trial = base.clone();
+            for link in self.links {
+                trial.reserved.extend([link.from.next(), link.to.before()]);
+            }
+            for &(p, d, _) in &base.faces {
+                trial.reserved.insert(p.step(d, 1));
+            }
+            if crate::power::ports::place(
+                &mut trial,
+                self.size,
+                &planned.anchors,
+                &planned.critical,
+                &BTreeSet::new(),
+                false,
+            )
+            .is_ok()
+            {
+                trial.reserved = base.reserved.clone();
+                let next = self.model(&trial, self.links);
+                let plan =
+                    solve::solve(&next, &rows, &costs, &none, cfg.margin, 0, &planned.anchors);
+                if plan.valid() {
+                    base = trial;
+                    model = next;
+                    planned = plan;
+                }
+            }
+        }
+        planned = self.propose(&base, &model, &rows, &costs, planned);
+        let mut penalty = BTreeMap::new();
+        let mut rounds = 0;
+        let mut last = String::new();
+        for pass in 0..=cfg.repairs {
+            let cost = fees(&planned, &costs, cfg.price, false, &penalty);
+            let mut draft = base.clone();
+            let seed = cfg.seed.wrapping_add(pass as u32);
+            rounds += fabric::negotiated(&mut draft, self.size, self.links, seed, &cost, self.job)?;
+            let mut result = self.finish(&mut draft, &rows, &costs, &planned)?;
+            if !result.valid() {
+                if let Some(restored) = self.reclaim(&mut draft, &rows, &costs, &result)? {
+                    result = restored;
+                }
+            }
+            if result.valid() {
+                *b = draft;
+                return Ok(rounds);
+            }
+            if cfg.repairs > 0 {
+                if let Some(extra) = self.reroute(&base, &mut draft, &rows, &costs, &result) {
+                    *b = draft;
+                    return Ok(rounds + extra);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if std::env::var_os("FBG_TRACE_TOWERS").is_some() {
+                self.trace(&draft, &model, &planned, &result, pass);
+            }
+            last = format!(
+                "布线后最弱生产组的插件塔覆盖率为 {:.2}%，缺少 {} 处供电",
+                result.minimum * 100.,
+                result.power_missing
+            );
+            let mut blocked = false;
+            for s in &model.sites {
+                if !planned.anchors.contains(&s.pos)
+                    || !square(s.pos, 3).any(|p| draft.occ.contains_key(&p))
+                {
+                    continue;
+                }
+                if result.power_missing > 0
+                    || s.ids
+                        .iter()
+                        .any(|&j| result.weak.contains(&model.clients[j].group))
+                {
+                    *penalty.entry(s.pos).or_default() += (2. * cfg.price).round() as i32;
+                    blocked = true;
+                }
+            }
+            if !blocked {
+                break;
+            }
+        }
+        Err(last)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn trace(&self, board: &Board, m: &Model, planned: &Solution, actual: &Solution, pass: usize) {
+        eprintln!(
+            "route pass={pass} worst={:.6} unpowered={} cost={:.3}",
+            actual.minimum, actual.power_missing, actual.cost
+        );
+        for &k in &actual.weak {
+            let group = &m.groups[k];
+            let (step, _) = group.rates[0];
+            let recipe = &self.plan.processes[step].recipe;
+            let mut available = 0.;
+            for (j, c) in m.clients.iter().enumerate().filter(|(_, c)| c.group == k) {
+                let n = c.sites().filter(|p| actual.anchors.contains(p)).count() + m.fixed[j];
+                available += m.speeds[k][n];
+            }
+            eprintln!(
+                "group={k} {recipe} supplied={available:.5} required={:.5} {:?}",
+                m.demand[k], group.positions
+            );
+        }
+        for site in &m.sites {
+            if !planned.anchors.contains(&site.pos)
+                || !site
+                    .ids
+                    .iter()
+                    .any(|&j| actual.weak.contains(&m.clients[j].group))
+            {
+                continue;
+            }
+            let blocked = square(site.pos, 3)
+                .filter_map(|p| board.get(p).map(|e| (p, &e.name, &e.cargo)))
+                .collect::<Vec<_>>();
+            if !blocked.is_empty() {
+                eprintln!("beacon={:?} conflicts={blocked:?}", site.pos);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn route(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    job: &Job,
+    plan: &Plan,
+    cells: &[Cell],
+    offsets: &[P],
+    trial: usize,
+) -> Answer<usize> {
+    Layout {
+        size,
+        links,
+        job,
+        plan,
+        cells,
+        offsets,
+        settings: Settings::new(job, trial),
+    }
+    .run(b)
+}

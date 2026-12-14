@@ -11,3 +11,34 @@ path = "fbg/native/anneal.rs"
 [[bin]]
 name = "router"
 path = "fbg/native/router.rs"
+
+[lib]
+name = "fbg_core"
+path = "engine/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "fbg"
+path = "engine/cli.rs"
+
+[[bin]]
+name = "fbg-web"
+path = "engine/site.rs"
+
+[[example]]
+name = "paper-figures"
+path = "tools/paper/figures.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+data-encoding = "2"
+
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+sha2 = "0.10"
+num-rational = "0.4"
+num-bigint = "0.4"
+num-traits = "0.2"
+
+[profile.release]
+lto = "thin"

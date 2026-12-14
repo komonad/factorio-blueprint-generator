@@ -1,0 +1,658 @@
+use super::{Answer, Map, Rates};
+use crate::catalog::{profile, Catalog, BASE, BASE_RAW, PACKS};
+use crate::linear::{decimal, number, scalar, whole, Q};
+use num_traits::Zero;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+const DESIGN: &[&str] = &[
+    "objective",
+    "reserve",
+    "hand_use",
+    "lane",
+    "max_taps",
+    "towers",
+    "buffers",
+    "direct",
+    "switches",
+    "compact",
+    "shared",
+    "fold",
+    "fan_tails",
+    "fan_pitch",
+    "split_feeds",
+    "serial_feeds",
+    "recessed_feeds",
+    "paired_pickups",
+    "open_cores",
+    "star",
+    "star_pitch",
+    "bridge",
+    "rim",
+    "islands",
+    "casters",
+    "pair",
+    "share_targets",
+    "supplement",
+    "flexible",
+    "side_ports",
+    "bank",
+    "outlets",
+    "bulk_outlets",
+    "seed",
+    "choices",
+    "individual",
+    "opposed",
+    "pool_capacity",
+    "pair_bus",
+    "independent_feeds",
+    "feed_mode",
+];
+const FLOOR: &[&str] = &[
+    "rows",
+    "gap",
+    "aisle",
+    "border",
+    "aspect",
+    "rounds",
+    "seed",
+    "anneal",
+    "inventory",
+    "align",
+    "squeeze",
+    "stitch",
+    "free_outputs",
+    "bank_weight",
+    "pivot",
+    "inset",
+    "locality",
+    "restarts",
+    "contour",
+    "intake",
+    "trim",
+    "rematch",
+    "reverse",
+    "trunk",
+    "bundle",
+    "rebalance",
+    "escape",
+    "source_capacity",
+    "source_saving",
+    "crop",
+    "compact_sinks",
+    "inlets",
+    "exchange",
+    "supply_order",
+    "through",
+    "regional",
+    "inlet_reserve",
+    "balance_ports",
+    "residual",
+    "collect",
+    "spines",
+    "grid_freedom",
+    "grid_variant",
+    "interlock",
+    "repair",
+];
+const ALLOCATION: &[&str] = &[
+    "margin",
+    "price",
+    "pre_seconds",
+    "post_seconds",
+    "repairs",
+    "single",
+    "share",
+    "turns",
+    "polish",
+    "express",
+    "simplify",
+    "lock",
+    "branch",
+    "lattice",
+    "legalize",
+    "regular",
+    "shorten",
+    "nodes",
+    "pipe_passes",
+    "thin",
+    "relocate",
+    "reserve_power",
+    "belt_price",
+    "bend_price",
+    "extra_pairs",
+    "negotiate",
+    "service",
+    "previews",
+    "axis_price",
+    "early_bend",
+    "archive",
+    "guard_capacity",
+    "joint_power",
+    "exchanges",
+];
+const MINIMIZE: &[&str] = &[
+    "area",
+    "depth",
+    "interface_width",
+    "arms",
+    "beacons",
+    "machines",
+    "entities",
+    "cost",
+    "inputs",
+    "input_belts",
+    "underground_pairs",
+    "wiring",
+    "belts",
+    "pipes",
+    "poles",
+    "surface_belts",
+    "underground_ends",
+    "splitters",
+    "belt_entities",
+    "pipe_entities",
+    "largest_void",
+    "open_area",
+    "inlet_open_area",
+    "logistics_missing",
+    "roboports",
+    "construction_missing",
+    "parallel_columns",
+    "beacon_stagger",
+    "aspect_ratio",
+    "turns",
+    "belt_turns",
+    "pipe_turns",
+    "diagonal_wires",
+    "pole_axes",
+    "short_belts",
+    "short_pipes",
+    "heat_pipes",
+    "heat_sources",
+    "cost_index",
+    "input_index",
+    "routing_tiles",
+    "pipe_tiles",
+    "belt_tiles",
+    "used",
+    "empty_tiles",
+    "width",
+    "height",
+    "underground",
+];
+const MAXIMIZE: &[&str] = &[
+    "occupancy",
+    "beacon_joins",
+    "direct",
+    "shared_rows",
+    "used_fraction",
+    "across_rows",
+];
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Job {
+    pub per_min: Rates,
+    #[serde(skip)]
+    pub(crate) target_order: Vec<String>,
+    pub spm: Option<f64>,
+    pub game: String,
+    pub surface: String,
+    pub raw: Option<Vec<String>>,
+    pub objective: String,
+    pub optimize: Vec<Value>,
+    pub seed: u32,
+    pub levels: Map<u32>,
+    pub recipes: Map<String>,
+    pub buildings: Map<String>,
+    pub productivity_modules: Map<usize>,
+    pub input_prices: Rates,
+    pub build_prices: Rates,
+    pub input_limits_s: Rates,
+    pub max_interface: Option<i32>,
+    pub max_depth: Option<i32>,
+    pub max_arms: Option<usize>,
+    pub max_entities: Option<usize>,
+    pub max_cost: Option<f64>,
+    pub attempts: Option<usize>,
+    pub byproducts: bool,
+    pub recycle: Vec<String>,
+    pub expected: bool,
+    pub power: Map<Value>,
+    pub constraints: Map<Value>,
+    pub planner: String,
+    pub oil: String,
+    pub discharge: String,
+    pub design: Map<Value>,
+    pub floor: Map<Value>,
+    pub allocation: Map<Value>,
+    pub area_slack: f64,
+    pub towers: usize,
+    pub utilization: f64,
+    pub keep: usize,
+    pub warmup: Value,
+    pub period: Value,
+    pub copies: usize,
+    pub sample: usize,
+    pub seconds: usize,
+    pub stall: Vec<usize>,
+    pub strict: bool,
+    pub activity: bool,
+    pub arm_activity: bool,
+    pub surface_activity: bool,
+    pub job: String,
+    pub native: bool,
+    pub fresh: bool,
+    pub orbit: Option<String>,
+    pub clear_asteroids: bool,
+    #[serde(skip)]
+    pub(super) exact_rates: Map<Q>,
+    #[serde(skip)]
+    pub(super) exact_caps: Map<Q>,
+}
+
+pub(super) fn amount(v: &Value) -> Answer<Q> {
+    match v {
+        Value::Number(n) => number(&n.to_string()),
+        Value::String(s) => number(s),
+        _ => Err("需要整数、小数或分数".into()),
+    }
+}
+
+fn quantities(value: &mut Value, field: &str) -> Answer<Map<Q>> {
+    let mut out = Map::new();
+    if let Some(v) = value.get_mut(field) {
+        let table = v
+            .as_object_mut()
+            .ok_or_else(|| format!("{field} 应为物料数量表"))?;
+        for (k, x) in table {
+            let exact = amount(x).map_err(|msg| format!("{field} 中 {k} 的数量无效。{msg}"))?;
+            let n = scalar(&exact);
+            if !n.is_finite() || exact < Q::zero() || k.is_empty() {
+                return Err(format!("{field} 中 {k} 的数量无效"));
+            }
+            *x = json!(n);
+            out.insert(k.to_owned(), exact);
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn defaults() -> Map<u32> {
+    [
+        ("processing-unit", 1),
+        ("low-density-structure", 1),
+        ("plastic-bar", 0),
+        ("steel-plate", 6),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect()
+}
+
+/// The order of the requested products determines the initial traversal of
+/// the production network. Quantity tables themselves use sorted keys.
+#[derive(Deserialize, Default)]
+struct Targets {
+    #[serde(default, deserialize_with = "target_names")]
+    per_min: Vec<String>,
+}
+
+fn target_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    struct Keys;
+    impl<'de> serde::de::Visitor<'de> for Keys {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a table of products and rates")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut m: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut result = Vec::new();
+            while let Some(k) = m.next_key::<String>()? {
+                if result.contains(&k) {
+                    return Err(serde::de::Error::custom(format!("重复目标 {k}")));
+                }
+                result.push(k);
+                m.next_value::<serde::de::IgnoredAny>()?;
+            }
+            Ok(result)
+        }
+    }
+    d.deserialize_map(Keys)
+}
+
+impl Job {
+    pub fn parse(input: &str) -> Answer<Self> {
+        let value = serde_json::from_str(input.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("配置格式错误 · {e}"))?;
+        let mut job = Self::from_value(value, false)?;
+        if job.spm.is_none() {
+            job.target_order =
+                serde_json::from_str::<Targets>(input.trim_start_matches('\u{feff}'))
+                    .map_err(|e| format!("目标顺序无效 · {e}"))?
+                    .per_min;
+        }
+        Ok(job)
+    }
+
+    pub(super) fn from_value(mut data: Value, site: bool) -> Answer<Self> {
+        let obj = data.as_object_mut().ok_or("配置必须是 JSON 对象")?;
+        obj.remove("hand_fraction");
+        if let Some(opts) = obj.get_mut("allocation").and_then(Value::as_object_mut) {
+            opts.remove("economy");
+        }
+        if obj.contains_key("spm") && obj.contains_key("per_min") {
+            return Err("spm 与 per_min 只能选择一种目标写法".into());
+        }
+        if obj.get("raw").is_some_and(|v| !v.is_array()) {
+            return Err("raw 应为物料名称数组".into());
+        }
+        if !obj.contains_key("spm") && !obj.contains_key("per_min") {
+            if site {
+                obj.insert("per_min".into(), json!({}));
+            } else {
+                obj.insert("spm".into(), json!(14400));
+            }
+        }
+        if let Some(rate) = obj.get("spm") {
+            if !rate.is_number() {
+                return Err("spm 须为正数".into());
+            }
+            let rates: Map<_> = PACKS
+                .iter()
+                .map(|k| (k.to_string(), rate.clone()))
+                .collect();
+            obj.insert("per_min".into(), json!(rates));
+        }
+        for (k, v) in [
+            ("game", json!("space-age")),
+            ("surface", json!("nauvis")),
+            ("objective", json!("balanced")),
+            ("planner", json!("fixed")),
+            ("oil", json!("crude")),
+            ("discharge", json!("adaptive")),
+            ("warmup", json!("auto")),
+            ("period", Value::Null),
+            ("seconds", json!(105)),
+            ("sample", json!(48)),
+            ("copies", json!(1)),
+            ("keep", json!(1)),
+            ("strict", json!(true)),
+            ("activity", json!(true)),
+            ("arm_activity", json!(true)),
+            ("surface_activity", json!(true)),
+            ("job", json!("verify")),
+            ("towers", json!(8)),
+            ("utilization", json!(1.)),
+            ("area_slack", json!(0.05)),
+        ] {
+            obj.entry(k).or_insert(v);
+        }
+        let mut exact = quantities(&mut data, "per_min")?;
+        let caps = quantities(&mut data, "input_limits_s")?;
+        let mut job: Job =
+            serde_json::from_value(data).map_err(|e| format!("配置格式错误 · {e}"))?;
+        for value in exact.values_mut() {
+            *value /= whole(60);
+        }
+        job.target_order = if job.spm.is_some() {
+            PACKS.iter().map(|k| k.to_string()).collect()
+        } else {
+            job.per_min.keys().cloned().collect()
+        };
+        job.exact_rates = exact;
+        job.exact_caps = caps;
+        job.validate(site)?;
+        Ok(job)
+    }
+    pub fn rules(&self) -> &'static Catalog {
+        profile(&self.game).expect("validated game profile")
+    }
+    pub(super) fn external(&self) -> BTreeSet<String> {
+        let standard = if self.game == "base" {
+            &BASE_RAW
+        } else {
+            &BASE
+        };
+        self.raw.as_ref().map_or_else(
+            || standard.iter().map(|k| k.to_string()).collect(),
+            |v| v.iter().cloned().collect(),
+        )
+    }
+    pub(super) fn goal(&self) -> &str {
+        match self.objective.as_str() {
+            "underground" | "wiring" | "entities" | "occupancy" => "area",
+            other => other,
+        }
+    }
+    pub(super) fn connected(&self) -> bool {
+        self.constraints
+            .get("construction")
+            .is_some_and(|v| v == "connected")
+    }
+    pub(super) fn grid_size(&self) -> Answer<u64> {
+        let option = |name: &str| self.power.get(name).and_then(Value::as_str);
+        if let Some(k) = self.power.iter().find_map(|(k, v)| {
+            (!matches!(k.as_str(), "pole" | "quality" | "alignment") || !v.is_string()).then_some(k)
+        }) {
+            return Err(format!("电网设置无效 {k}"));
+        }
+        if !matches!(
+            option("alignment").unwrap_or("adaptive"),
+            "adaptive" | "free" | "strict"
+        ) {
+            return Err("未知电网对齐方式".into());
+        }
+        let pole = option("pole").unwrap_or("substation");
+        let quality = option("quality").unwrap_or("normal");
+        let poles: Value = serde_json::from_str(include_str!("../../fbg/resources/poles.json"))
+            .expect("pole prototype table");
+        poles[pole][quality]["size"]
+            .as_u64()
+            .ok_or_else(|| format!("未知供电设备或品质 {pole} / {quality}"))
+    }
+
+    fn validate(&mut self, site: bool) -> Answer<()> {
+        let db = profile(&self.game)?;
+        if !(db.surfaces.contains_key(&self.surface) || (!site && self.surface == "auto")) {
+            return Err(format!("未知地表 {}", self.surface));
+        }
+        if !matches!(
+            self.objective.as_str(),
+            "balanced"
+                | "area"
+                | "occupancy"
+                | "arms"
+                | "cost"
+                | "inputs"
+                | "machines"
+                | "entities"
+                | "underground"
+                | "wiring"
+        ) {
+            return Err(format!("未知优化目标 {}", self.objective));
+        }
+        if self.planner == "lp" {
+            self.planner = "auto".into();
+        }
+        if !matches!(self.planner.as_str(), "fixed" | "auto" | "milp") {
+            return Err(format!("未知工艺规划方式 {}", self.planner));
+        }
+        if !matches!(self.oil.as_str(), "crude" | "water") {
+            return Err("oil 需要 crude 或 water".into());
+        }
+        if !matches!(self.discharge.as_str(), "adaptive" | "straight") {
+            return Err("discharge 需要 adaptive 或 straight".into());
+        }
+        if self.towers > db.beacon.profile.len()
+            || !(self.utilization > 0. && self.utilization <= 1.)
+        {
+            return Err("名义插件塔数或设备利用率无效".into());
+        }
+        let raw = self.external();
+        if self.raw.as_ref().is_some_and(|a| a.len() != raw.len()) {
+            return Err("外部输入不能重复".into());
+        }
+        if (!site && self.per_min.is_empty())
+            || self.per_min.values().any(|n| *n <= 0. || !n.is_finite())
+        {
+            return Err("请填写产品和有效的每分钟需求量".into());
+        }
+        if self.raw.is_some() && self.per_min.keys().any(|k| raw.contains(k)) {
+            return Err("目标产品必须在厂内生产".into());
+        }
+        let materials = db.materials();
+        for k in raw.iter().chain(self.per_min.keys()) {
+            if !materials.contains(k.as_str()) {
+                return Err(format!("未知物料 {k}"));
+            }
+        }
+        let mut sinks = BTreeSet::new();
+        for k in &self.recycle {
+            if !sinks.insert(k) || raw.contains(k) || self.per_min.contains_key(k) {
+                return Err(format!("回收物料必须是互不重复的内部余料 {k}"));
+            }
+            let returns = db.recipes.get(&format!("{k}-recycling"));
+            if !returns.is_some_and(|recipe| {
+                matches!(recipe.inputs.as_slice(), [(name, amount)] if name == k && *amount == 1.)
+                    && matches!(recipe.outputs.as_slice(), [(name, amount)] if name == k && *amount == 1.)
+                    && recipe.independent_probability.as_ref().and_then(|p| p.get(k))
+                         .is_some_and(|&v| (0.0..1.0).contains(&v))
+            }) {
+                return Err(format!("物料 {k} 不支持闭环自回收"));
+            }
+        }
+        if let Some(k) = self.input_limits_s.keys().find(|k| !raw.contains(*k)) {
+            return Err(format!("输入限额需要对应外供原料 {k}"));
+        }
+        if self
+            .input_prices
+            .values()
+            .chain(self.build_prices.values())
+            .any(|n| !n.is_finite() || *n < 0.)
+        {
+            return Err("价格应为非负数".into());
+        }
+        if self.game == "space-age" {
+            for (k, v) in defaults() {
+                self.levels.entry(k).or_insert(v);
+            }
+        }
+        for (key, &count) in &self.levels {
+            let bonus = db.bonus.values().find(|(name, _)| key == name);
+            if bonus.is_none_or(|(_, v)| decimal(*v) * whole(count) > whole(3)) {
+                return Err(format!("科技等级无效 {key}"));
+            }
+        }
+        if self.attempts == Some(0)
+            || [self.keep, self.sample, self.copies, self.seconds].contains(&0)
+        {
+            return Err("搜索轮数、保留数量、样本、复制数和时长应为正整数".into());
+        }
+        let warmup = if self.warmup == "auto" {
+            340
+        } else {
+            self.warmup
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("预热时间应为 auto 或正整数")?
+        };
+        if !self.stall.is_empty()
+            && !matches!(self.stall.as_slice(),[a,b] if *a>0&&a<b&&(*b as u64)<warmup)
+        {
+            return Err("停产起止时刻必须在预热时段内".into());
+        }
+        if self.job.is_empty()
+            || !self
+                .job
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("验证任务名无效".into());
+        }
+        if self.max_arms == Some(0)
+            || self.max_entities == Some(0)
+            || self.max_cost.is_some_and(|n| n <= 0.)
+            || self.max_depth.is_some_and(|n| n < 1)
+            || self.max_interface.is_some_and(|n| n < 1)
+            || !(0.0..=1.0).contains(&self.area_slack)
+        {
+            return Err("尺寸、数量和造价限制无效".into());
+        }
+        for (map, allowed) in [
+            (&self.design, DESIGN),
+            (&self.floor, FLOOR),
+            (&self.allocation, ALLOCATION),
+        ] {
+            if let Some(k) = map.keys().find(|k| !allowed.contains(&k.as_str())) {
+                return Err(format!("未知布局设置 {k}"));
+            }
+        }
+        if let Some(inlets) = self.floor.get("inlets") {
+            let requested = inlets.as_object().ok_or("入口限制需要物品数量表")?;
+            for (item, n) in requested {
+                if !raw.contains(item)
+                    || db.is_fluid(item)
+                    || n.as_u64().is_none_or(|count| count == 0)
+                {
+                    return Err(format!("{item} 的入口限制无效"));
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for entry in &self.optimize {
+            let (key, tol) = if let Some(k) = entry.as_str() {
+                (k, 0.)
+            } else if let Some(row) = entry.as_object().filter(|r| r.len() == 1) {
+                let (k, v) = row.iter().next().unwrap();
+                (k.as_str(), v.as_f64().unwrap_or(-1.))
+            } else {
+                return Err("优化顺序需要指标名或带相对容差的指标".into());
+            };
+            if !seen.insert(key)
+                || !(0.0..=1.0).contains(&tol)
+                || !(key == "tick_us" || MINIMIZE.contains(&key) || MAXIMIZE.contains(&key))
+            {
+                return Err(format!("优化指标重复或无效 {key}"));
+            }
+            if key == "tick_us" && self.copies < 2 {
+                return Err("tick_us 需要至少两份蓝图".into());
+            }
+        }
+        for (key, value) in &self.constraints {
+            let valid = match key.as_str() {
+                "minimum_input_belts" | "switches" => value.is_boolean(),
+                "construction" => matches!(value.as_str(), Some("connected" | "perimeter")),
+                "min_occupancy" => value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
+                "max_aspect_ratio" => value.as_f64().is_some_and(|v| v >= 1.),
+                other => {
+                    value.as_f64().is_some_and(|v| v >= 0.)
+                        && (other
+                            .strip_prefix("max_")
+                            .is_some_and(|k| MINIMIZE.contains(&k))
+                            || other
+                                .strip_prefix("min_")
+                                .is_some_and(|k| MAXIMIZE.contains(&k)))
+                }
+            };
+            if !valid {
+                return Err(format!("无效布局限制 {key}"));
+            }
+        }
+        for (key, v) in [
+            ("max_interface_width", &mut self.max_interface),
+            ("max_depth", &mut self.max_depth),
+        ] {
+            if let Some(value) = self.constraints.get(key).and_then(Value::as_i64) {
+                let width = i32::try_from(value).map_err(|_| "布局尺寸无效")?;
+                *v = Some(v.map_or(width, |n| n.min(width)));
+            }
+        }
+        self.grid_size()?;
+        Ok(())
+    }
+}

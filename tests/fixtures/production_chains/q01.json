@@ -1,0 +1,72 @@
+{
+  "per_min": {
+    "automation-science-pack": 5760,
+    "logistic-science-pack": 5760,
+    "chemical-science-pack": 5760
+  },
+  "surface": "nauvis",
+  "raw": [
+    "iron-plate",
+    "copper-plate",
+    "steel-plate",
+    "plastic-bar",
+    "sulfur"
+  ],
+  "objective": "area",
+  "planner": "fixed",
+  "seed": 12345,
+  "attempts": 128,
+  "power": {
+    "pole": "substation",
+    "alignment": "adaptive"
+  },
+  "levels": {
+    "processing-unit": 1,
+    "low-density-structure": 1,
+    "steel-plate": 6,
+    "plastic-bar": 0
+  },
+  "buildings": {
+    "chemical-science-pack": "assembling-machine-3",
+    "advanced-circuit": "assembling-machine-3",
+    "copper-cable": "assembling-machine-3",
+    "electronic-circuit": "assembling-machine-3",
+    "engine-unit": "assembling-machine-3",
+    "pipe": "assembling-machine-3",
+    "iron-gear-wheel": "assembling-machine-3",
+    "logistic-science-pack": "assembling-machine-3",
+    "transport-belt": "assembling-machine-3",
+    "inserter": "assembling-machine-3",
+    "automation-science-pack": "assembling-machine-3"
+  },
+  "recipes": {
+    "chemical-science-pack": "chemical-science-pack",
+    "advanced-circuit": "advanced-circuit",
+    "copper-cable": "copper-cable",
+    "electronic-circuit": "electronic-circuit",
+    "engine-unit": "engine-unit",
+    "pipe": "pipe",
+    "iron-gear-wheel": "iron-gear-wheel",
+    "logistic-science-pack": "logistic-science-pack",
+    "transport-belt": "transport-belt",
+    "inserter": "inserter",
+    "automation-science-pack": "automation-science-pack"
+  },
+  "productivity_modules": {
+    "chemical-science-pack": 4,
+    "advanced-circuit": 4,
+    "copper-cable": 4,
+    "electronic-circuit": 4,
+    "engine-unit": 4,
+    "pipe": 0,
+    "iron-gear-wheel": 4,
+    "logistic-science-pack": 4,
+    "transport-belt": 0,
+    "inserter": 0,
+    "automation-science-pack": 4
+  },
+  "towers": 3,
+  "design": {
+    "shared": false
+  }
+}

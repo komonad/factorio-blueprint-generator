@@ -1,0 +1,115 @@
+use super::*;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+fn split(direction: u8, shortages: [i32; 2]) -> (Board, Value) {
+    let mut b = Board::default();
+    let left = P(12, 13);
+    let right = left.step(direction + 1, 1);
+    let anchor = P(left.0.max(right.0), left.1.max(right.1));
+    b.add("turbo-splitter", anchor, direction, json!({}))
+        .unwrap();
+    b.tag(anchor, "iron-plate");
+    let mut machines = Vec::new();
+    for (index, start) in [left, right].into_iter().enumerate() {
+        let end = start.step(direction, 4);
+        b.underground(
+            start.step(direction, 1),
+            end,
+            direction,
+            if index == 0 { 1 } else { 7 },
+        )
+        .unwrap();
+        for p in [start.step(direction, 1), end] {
+            b.tag(p, "iron-plate");
+        }
+        let outward = (direction + if index == 0 { 3 } else { 1 }) % 4;
+        b.add(BULK, end.step(outward, 1), (outward + 2) % 4, json!({}))
+            .unwrap();
+        let pos = end.step(outward, 3);
+        let id = b.add("assembling-machine-3", pos, N, json!({})).unwrap();
+        b.entities[id].recipe = "iron-gear-wheel".into();
+        b.tag(pos, "iron-gear-wheel");
+        let n = shortages[index];
+        machines.push(
+            json!({"position":{"x":pos.0 as f64+0.5,"y":pos.1 as f64+0.5},
+            "states":{"item_ingredient_shortage":n},"lacking":{"iron-plate":n}}),
+        );
+    }
+    (b, json!({"machines":machines}))
+}
+
+#[test]
+fn fork_priority_obeys_direction_across_both_underground_tiers() {
+    let deficits = BTreeSet::from(["iron-gear-wheel".to_string()]);
+    for d in [N, E, S, W] {
+        for (observed, expected) in [([500, 250], "left"), ([25, 200], "right")] {
+            let (mut b, case) = split(d, observed);
+            let winner = priority::choose(&b, &case, &deficits).unwrap();
+            assert_eq!(winner.output_priority, expected);
+            assert_eq!(winner.shortage_ticks, observed.map(|n| n as u64));
+            winner.apply(&mut b).unwrap();
+            assert!(priority::choose(&b, &case, &deficits).is_none());
+            assert!(winner.apply(&mut b).is_err());
+        }
+    }
+}
+
+#[test]
+fn priority_needs_an_imbalance_related_to_the_missing_output() {
+    let (b, mut case) = split(E, [150, 150]);
+    let deficits = BTreeSet::from(["iron-gear-wheel".to_string()]);
+    assert!(priority::choose(&b, &case, &deficits).is_none());
+    case["machines"][0]["lacking"]["iron-plate"] = json!(1);
+    assert!(priority::choose(&b, &case, &BTreeSet::from(["copper-plate".to_string()])).is_none());
+    assert!(priority::choose(&b, &case, &deficits).is_some());
+    case["machines"][0]["states"]["full_output"] = json!(600);
+    assert!(priority::choose(&b, &case, &deficits).is_none());
+}
+
+fn delivery(b: &mut Board, y: i32) -> Value {
+    let t = Tail {
+        drop: P(4, y),
+        forward: E,
+        toward: N,
+    };
+    for dx in -2..=2 {
+        b.belt(t.point(dx, 0), if dx == 2 { N } else { E }).unwrap();
+    }
+    b.add(STACK, t.point(0, 1), N, json!({})).unwrap();
+    b.belt(t.point(2, 1), E).unwrap();
+    let exit = t.point(3, 1);
+    b.port(exit, "iron-gear-wheel", true).unwrap();
+    b.tails.push(t);
+    json!({"name":"iron-gear-wheel","position":{"x":exit.0 as f64+0.5,"y":exit.1 as f64+0.5},"passed":true})
+}
+
+#[test]
+fn successive_repairs_restore_the_earlier_priority_and_only_the_deficient_ports() {
+    let (mut base, mut case) = split(E, [90, 0]);
+    let a = delivery(&mut base, 30);
+    let b = delivery(&mut base, 36);
+    case["outputs"] = json!([a, b]);
+    case["outputs"][0]["passed"] = json!(false);
+    let mut feedback = json!({"cases":[case],"strict":true});
+    let mut board = base.clone();
+    let first = repair(&mut board, &Value::Null, &feedback)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["kind"], "priority");
+    let next = repair(&mut base.clone(), &first, &feedback)
+        .unwrap()
+        .unwrap();
+    assert_eq!(next["changes"][1]["outlet"], json!([7, 29]));
+    feedback["cases"][0]["outputs"][0]["passed"] = json!(true);
+    feedback["replicas"] = json!({"validation":{"defects":[{"item":"iron-gear-wheel","plot":1}]},
+        "plots":[{"outputs":[{"item":"iron-gear-wheel","target":2,"samples":[2,2]},
+                             {"item":"iron-gear-wheel","target":2,"samples":[1,3]}]}]});
+    let mut rebuilt = base.clone();
+    let last = repair(&mut rebuilt, &next, &feedback).unwrap().unwrap();
+    assert_eq!(last["kind"], "combined");
+    assert_eq!(last["changes"][2]["replicas"], json!([1]));
+    assert_eq!(last["changes"][2]["outlet"], json!([7, 35]));
+    assert_eq!(rebuilt.tunnels.len(), base.tunnels.len() + 2);
+    assert!(repair(&mut base, &last, &feedback).unwrap().is_none());
+}

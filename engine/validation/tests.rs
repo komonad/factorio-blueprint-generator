@@ -1,0 +1,263 @@
+use super::*;
+use crate::board::P;
+
+fn sample(id: &str, site: &str) -> Spec {
+    Spec {
+        raw: json!({"id":id,"native":true,"surface":site,"properties":{},"entities":3,"modules":0,
+            "width":16,"height":12,"sinks":[{"name":"iron-plate","rate":2.}]}),
+        checksum: String::new(),
+        startup: 0,
+        equipment: json!({}),
+        counts: json!({}),
+        belts: BTreeSet::new(),
+        observed: Default::default(),
+    }
+}
+
+#[test]
+fn strict_delivery_counts_whole_seconds_and_both_lanes() {
+    let strict = Options::parse(&json!({})).unwrap().strict;
+    assert!(strict);
+    let misses = |samples: &[f64], target: f64, strict: bool| {
+        checks::failures("iron-plate", target, samples, None, strict).unwrap()
+    };
+    assert_eq!(misses(&[1., 3.], 2., true), 1);
+    assert_eq!(misses(&[1., 3.], 2., false), 0);
+    assert_eq!(misses(&[0., 1.], 0.25, true), 1);
+    let capacity = data().belt_rate("iron-plate");
+    assert_eq!(misses(&[capacity - 4., capacity + 4.], capacity, false), 2);
+    assert_eq!(
+        checks::failures(
+            "iron-plate",
+            capacity,
+            &[capacity],
+            Some(&[capacity, 0.]),
+            false
+        )
+        .unwrap(),
+        1
+    );
+    assert!(checks::values(&json!([1.1]), false).is_err());
+    assert_eq!(checks::values(&json!([1.1]), true).unwrap(), [1.1]);
+}
+
+#[test]
+fn explicit_warmup_is_respected_even_when_shorter_than_the_forecast() {
+    let mut s = sample("cold", "aquilo");
+    s.startup = 1000;
+    let auto = Options::parse(&json!({}))
+        .unwrap()
+        .window(std::slice::from_ref(&s))
+        .unwrap();
+    assert_eq!(auto.warmup, 1230);
+    let manual = Options::parse(&json!({"warmup":45}))
+        .unwrap()
+        .window(&[s])
+        .unwrap();
+    assert_eq!(manual.warmup, 45);
+    assert!(Options::parse(&json!({"warmup":0})).is_err());
+    assert!(Options::parse(&json!({"seconds":0})).is_err());
+}
+
+#[test]
+fn each_native_planet_has_private_production_counters() {
+    let specs = [
+        sample("a", "nauvis"),
+        sample("b", "fulgora"),
+        sample("c", "nauvis"),
+        sample("d", "space-platform"),
+        sample("e", "space-platform"),
+    ];
+    assert_eq!(batches(&specs), [vec![0, 1, 3, 4], vec![2]]);
+}
+
+#[test]
+fn replica_evidence_is_per_position_and_cannot_pool_outputs() {
+    let s = sample("a", "nauvis");
+    let w = Window {
+        strict: true,
+        warmup: 10,
+        seconds: 2,
+    };
+    let mut cfg = replicas::Settings::for_spec(2, &s.raw, w).unwrap();
+    cfg.consecutive_s = 2;
+    let plot = |x: i32, v: u64| {
+        json!({"x":x,"y":0,"environment":{"kind":"planet","name":"nauvis"},
+        "properties":{},"errors":[],"entities":3,"modules":0,"outputs":[{"item":"iron-plate","target":2.,"samples":[v,2]}]})
+    };
+    let mut report = json!({"elapsed":120,"plots":[plot(10,1),plot(30,3)]});
+    let tests = replicas::evaluate(&report, &cfg, Some(&s), 10).unwrap();
+    assert_eq!(tests["failures"], 1);
+    assert_eq!(tests["passed"], false);
+    report["plots"][1]["x"] = json!(10);
+    assert!(replicas::evaluate(&report, &cfg, Some(&s), 10).is_err());
+    cfg.rounds = 0;
+    assert!(cfg.schedule(10).is_err());
+}
+
+#[test]
+fn occupancy_is_bound_to_each_declared_surface_tile() {
+    let mut s = sample("a", "nauvis");
+    s.belts.extend([P(1, 2), P(2, 2)]);
+    let w = Window {
+        warmup: 1,
+        seconds: 1,
+        strict: true,
+    };
+    let mut c = json!({"snapshots":1,"surface_lanes":[[2.5,2.5,1,1,2,4],[1.5,2.5,1,0,1,0]]});
+    observations::lanes(&mut c, &s, w, false, true, &mut Vec::new()).unwrap();
+    assert_eq!(c["surface_usage"]["occupied_fraction"], 0.75);
+    c["surface_lanes"][0][0] = json!(2.5);
+    assert!(observations::lanes(&mut c, &s, w, false, true, &mut Vec::new()).is_err());
+}
+
+#[test]
+fn coverage_produces_an_offline_draft_without_certifying_it() {
+    let opts =
+        json!({"surface":"nauvis","offline":true,"attempts":2,"recipes":["iron-gear-wheel"]});
+    let result = coverage(&opts).unwrap();
+    let r = &result["recipes"]["iron-gear-wheel"];
+    assert_eq!(r["status"], "draft");
+    assert!(result.get("passed").is_none());
+    let mut layout = r["evidence"]["layout"].clone();
+    let data = specimen(&layout, "sample").unwrap();
+    assert_eq!(data["surface"], "nauvis");
+    layout["blueprint_sha256"] = json!("invalid");
+    assert!(specimen(&layout, "sample").is_err());
+}
+
+#[test]
+fn validation_rejects_declared_malformed_meter_or_buffer() {
+    let b = crate::board::Board::default();
+    for layout in [
+        json!({"guards":[{"consumer":[1.5,2.5]}]}),
+        json!({"meters":[{"item":"iron-plate","tile":[0,1]}]}),
+        json!({"regulators":[{}]}),
+    ] {
+        assert!(observations::bind(&b, &layout, &mut json!({})).is_err());
+    }
+}
+
+fn gear_factory() -> Value {
+    let cfg = json!({"surface":"nauvis","attempts":2,"per_min":{"iron-gear-wheel":120},"raw":["iron-plate"]});
+    let mut result: Value =
+        serde_json::from_str(&crate::generate(&cfg.to_string()).unwrap()).unwrap();
+    result["id"] = json!("gears");
+    result
+}
+
+#[test]
+fn native_entry_points_reject_incompatible_experiments_before_launch() {
+    assert!(measure(&[], &json!({})).is_err());
+    let layout = gear_factory();
+    let mut variant = layout.clone();
+    assert!(measure(&[layout.clone(), variant.clone()], &json!({})).is_err());
+    variant["id"] = json!("other");
+    variant["outputs_s"]["iron-gear-wheel"] = json!(3.);
+    assert!(benchmark(&[layout.clone(), variant], &json!({})).is_err());
+    assert!(benchmark(
+        std::slice::from_ref(&layout),
+        &json!({"cols":2,"rows":3,"copies":8})
+    )
+    .is_err());
+    assert!(validate(&layout, &json!({"levels":{"unavailable":1}})).is_err());
+    assert!(validate(&layout, &json!({"seconds":u64::MAX})).is_err());
+    assert!(validate(&layout, &json!({"copies":usize::MAX})).is_err());
+    assert!(coverage(&json!({"offline":true,"recipes":["not-in-catalog"]})).is_err());
+    assert!(verify_network(&json!({}), &json!({})).is_err());
+    let mut local = json!({"sites":{"nauvis":{}},"shipments":[]});
+    assert_eq!(
+        verify_network(&local, &json!({})).unwrap()["status"],
+        "local"
+    );
+    local["startup_blocked"] = json!({"nauvis":{"cycle":{"iron-plate":1}}});
+    assert_eq!(
+        verify_network(&local, &json!({})).unwrap()["status"],
+        "planning-only"
+    );
+}
+
+#[test]
+fn invalid_probe_positions_and_overflows_are_rejected() {
+    let mut s = sample("sample", "nauvis");
+    let p = P(3, 4);
+    s.observed.insert(
+        p,
+        crate::board::Entity::new(crate::board::BULK, p, 0, json!({})),
+    );
+    let mut case = json!({"arms":1,"no_target":0,"hands":[{"name":"bulk-inserter","quality":"legendary","position":{"x":3.5,"y":4.5}}]});
+    observations::positions(&s, &case, true).unwrap();
+    case["hands"][0]["position"]["x"] = json!(4.5);
+    assert!(observations::positions(&s, &case, true).is_err());
+    assert!(sum_counts([json!(1), json!(u64::MAX)].iter()).is_err());
+}
+
+#[test]
+fn coverage_keeps_distinct_preheating_times_for_the_same_product() {
+    let report=coverage(&json!({"surface":"all","recipes":["iron-gear-wheel"],"offline":true,"attempts":3,"evidence":false})).unwrap();
+    assert_eq!(report["total"], 6);
+    assert_eq!(report["counts"]["draft"], 6);
+    assert_eq!(report["warmup_by_surface"]["aquilo"], 660);
+    assert_eq!(report["warmup_by_surface"]["nauvis"], 90);
+    assert_eq!(report["seconds"], 60);
+    assert_eq!(report["strict"], true);
+}
+
+#[test]
+fn replay_distinguishes_shortfalls_from_changed_evidence() {
+    let layout = gear_factory();
+    let layouts = std::slice::from_ref(&layout);
+    let options = json!({"strict":true,"warmup":1,"seconds":2,"activity":false,"arm_activity":false,"surface_activity":false});
+    let cfg = Options::parse(&options).unwrap();
+    let (specs, levels) = cfg.inputs(layouts).unwrap();
+    let s = &specs[0];
+    let window = cfg.window(&specs).unwrap();
+    let mut inputs = Vec::new();
+    let mut machines = Vec::new();
+    let mut arms = 0;
+    let mut outputs = Vec::new();
+    for e in s.observed.values() {
+        let (x, y) = e.center();
+        let p = json!({"x":x,"y":y});
+        if spec::is_output(e) {
+            outputs.push(json!({"position":p,"name":"iron-gear-wheel","target":2,"total":4,"rate":2,"lanes":[4,0],"series":[0,1,3]}));
+        } else if e.external() {
+            inputs.push(json!({"position":p,"kind":"item","a":"iron-plate","b":"iron-plate"}));
+        } else if e.name.ends_with("inserter") {
+            arms += 1;
+        } else {
+            let model = &s.raw["loadouts"][0];
+            machines.push(json!({"name":e.name,"position":p,"recipe":"iron-gear-wheel","productivity_modules":model[1],"speed_modules":model[2],"crafts":4,"speed":8,"towers":[]}));
+        }
+    }
+    let n = &s.raw["modules"];
+    let module_types = if n == 0 {
+        json!({})
+    } else {
+        json!({"legendary":n})
+    };
+    let mut c = json!({"id":"gears","surface":"nauvis","properties":s.raw["properties"],"errors":[],
+        "revived":s.raw["entities"],"counts":s.counts,"equipment":s.equipment,"modules":n,"installed":n,
+        "module_qualities":module_types,"arms":arms,"no_target":0,"machines":machines,
+        "inputs":inputs,"outputs":outputs,"buffer_checks":[],"flows":{"iron-gear-wheel":{"produced":4}}});
+    checks::inspect(&mut c, s, window, &cfg, &levels).unwrap();
+    assert_eq!(c["errors"], json!([]));
+    let mut report = json!({"seconds":2,"warmup":1,"warmup_policy":1,"strict":true,"copies":1,"levels":levels,
+        "activity":false,"arm_activity":false,"surface_activity":false,"stall":[],
+        "passed":false,"strict_passed":false,"control_sha256":digest(CONTROL.as_bytes()),"cases":[c],
+        "version":{"base":data().version,"flib":"0.17.2","EditorExtensions":"2.6.1","science-eda-lab":"0.1.0"},
+        "dependencies":{"flib_0.17.2.zip":digest(&[]),"EditorExtensions_2.6.1.zip":digest(&[])}});
+    assert_eq!(review(layouts, &report, &options).unwrap()["passed"], false);
+    assert!(audit(layouts, &report, &options).is_err());
+    report["cases"][0]["outputs"][0]["series"] = json!([0, 2, 2]);
+    assert!(review(layouts, &report, &options).is_err());
+    checks::inspect(&mut report["cases"][0], s, window, &cfg, &levels).unwrap();
+    report["passed"] = json!(true);
+    report["strict_passed"] = json!(true);
+    assert_eq!(
+        audit(layouts, &report, &options).unwrap()["strict_passed"],
+        true
+    );
+    report["control_sha256"] = json!(digest(b"different"));
+    assert!(review(layouts, &report, &options).is_err());
+}

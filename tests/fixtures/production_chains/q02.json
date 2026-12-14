@@ -1,0 +1,69 @@
+{
+  "per_min": {
+    "production-science-pack": 6720,
+    "automation-science-pack": 8640
+  },
+  "surface": "nauvis",
+  "raw": [
+    "iron-plate",
+    "copper-plate",
+    "steel-plate",
+    "plastic-bar",
+    "stone",
+    "stone-brick"
+  ],
+  "objective": "area",
+  "planner": "fixed",
+  "seed": 12345,
+  "attempts": 128,
+  "power": {
+    "pole": "substation",
+    "alignment": "adaptive"
+  },
+  "levels": {
+    "processing-unit": 1,
+    "low-density-structure": 1,
+    "steel-plate": 6,
+    "plastic-bar": 0
+  },
+  "buildings": {
+    "automation-science-pack": "assembling-machine-3",
+    "iron-gear-wheel": "assembling-machine-3",
+    "production-science-pack": "assembling-machine-3",
+    "rail": "assembling-machine-3",
+    "iron-stick": "assembling-machine-3",
+    "productivity-module": "assembling-machine-3",
+    "electronic-circuit": "assembling-machine-3",
+    "copper-cable": "assembling-machine-3",
+    "advanced-circuit": "assembling-machine-3",
+    "electric-furnace": "assembling-machine-3"
+  },
+  "recipes": {
+    "automation-science-pack": "automation-science-pack",
+    "iron-gear-wheel": "iron-gear-wheel",
+    "production-science-pack": "production-science-pack",
+    "rail": "rail",
+    "iron-stick": "iron-stick",
+    "productivity-module": "productivity-module",
+    "electronic-circuit": "electronic-circuit",
+    "copper-cable": "copper-cable",
+    "advanced-circuit": "advanced-circuit",
+    "electric-furnace": "electric-furnace"
+  },
+  "productivity_modules": {
+    "automation-science-pack": 4,
+    "iron-gear-wheel": 4,
+    "production-science-pack": 4,
+    "rail": 0,
+    "iron-stick": 4,
+    "productivity-module": 0,
+    "electronic-circuit": 4,
+    "copper-cable": 4,
+    "advanced-circuit": 4,
+    "electric-furnace": 0
+  },
+  "towers": 5,
+  "design": {
+    "shared": false
+  }
+}

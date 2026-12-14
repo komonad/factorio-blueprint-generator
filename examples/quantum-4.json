@@ -1,0 +1,16 @@
+{
+  "sites": {
+    "vulcanus": {"raw": ["tungsten-ore", "carbon", "sulfuric-acid"]},
+    "fulgora": {"raw": ["holmium-plate", "copper-plate", "plastic-bar", "light-oil"]},
+    "gleba": {"raw": ["carbon", "yumako-mash", "nutrients"]},
+    "aquilo": {
+      "raw": ["processing-unit", "fluoroketone-cold", "lithium-plate"],
+      "per_min": {"quantum-processor": 660, "fluoroketone-hot": 1200}
+    }
+  },
+  "routes": [
+    {"from": "vulcanus", "to": "aquilo", "travel_s": 40},
+    {"from": "fulgora", "to": "aquilo", "travel_s": 35},
+    {"from": "gleba", "to": "aquilo", "travel_s": 30}
+  ]
+}

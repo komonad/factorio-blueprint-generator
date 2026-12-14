@@ -1,0 +1,68 @@
+{
+  "per_min": {
+    "electric-engine-unit": 6480,
+    "flying-robot-frame": 3840,
+    "chemical-science-pack": 5760
+  },
+  "surface": "nauvis",
+  "raw": [
+    "iron-plate",
+    "copper-plate",
+    "steel-plate",
+    "plastic-bar",
+    "sulfur",
+    "battery",
+    "lubricant"
+  ],
+  "objective": "area",
+  "planner": "fixed",
+  "seed": 12345,
+  "attempts": 128,
+  "power": {
+    "pole": "substation",
+    "alignment": "adaptive"
+  },
+  "levels": {
+    "processing-unit": 1,
+    "low-density-structure": 1,
+    "steel-plate": 6,
+    "plastic-bar": 0
+  },
+  "buildings": {
+    "chemical-science-pack": "assembling-machine-3",
+    "advanced-circuit": "assembling-machine-3",
+    "copper-cable": "assembling-machine-3",
+    "electronic-circuit": "assembling-machine-3",
+    "engine-unit": "assembling-machine-3",
+    "pipe": "assembling-machine-3",
+    "iron-gear-wheel": "assembling-machine-3",
+    "flying-robot-frame": "assembling-machine-3",
+    "electric-engine-unit": "assembling-machine-3"
+  },
+  "recipes": {
+    "chemical-science-pack": "chemical-science-pack",
+    "advanced-circuit": "advanced-circuit",
+    "copper-cable": "copper-cable",
+    "electronic-circuit": "electronic-circuit",
+    "engine-unit": "engine-unit",
+    "pipe": "pipe",
+    "iron-gear-wheel": "iron-gear-wheel",
+    "flying-robot-frame": "flying-robot-frame",
+    "electric-engine-unit": "electric-engine-unit"
+  },
+  "productivity_modules": {
+    "chemical-science-pack": 4,
+    "advanced-circuit": 4,
+    "copper-cable": 4,
+    "electronic-circuit": 4,
+    "engine-unit": 4,
+    "pipe": 0,
+    "iron-gear-wheel": 4,
+    "flying-robot-frame": 4,
+    "electric-engine-unit": 4
+  },
+  "towers": 4,
+  "design": {
+    "shared": false
+  }
+}

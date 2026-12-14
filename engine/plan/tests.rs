@@ -1,0 +1,272 @@
+use super::*;
+use crate::catalog;
+use crate::linear::{frac, whole};
+use num_traits::One;
+
+fn plan(spec: Value) -> Plan {
+    solve(&Job::parse(&spec.to_string()).unwrap()).unwrap()
+}
+
+fn net(spec: &str) -> Value {
+    serde_json::from_str(&network(spec, false).unwrap()).unwrap()
+}
+
+#[test]
+fn space_age_and_base_have_independent_recipe_inventory() {
+    let base = profile("base").unwrap();
+    assert_eq!(base.recipes.len(), 217);
+    assert_eq!(base.belt_rate("iron-plate"), 45.);
+    assert_eq!(data().recipes.len(), 662);
+    assert_eq!(data().belt_rate("iron-plate"), 240.);
+    let p = plan(json!({"game":"base","per_min":{"iron-gear-wheel":60}}));
+    assert!(p.inputs_s.contains_key("iron-ore"));
+    assert!(p.levels.is_empty());
+    assert_eq!(p.summary["operations"]["iron-gear-wheel"]["factor"], 1.4);
+    assert!(p.lower_bound.is_null());
+    let query = |spec: Value| -> Value {
+        serde_json::from_str(&catalog::recipes(&spec.to_string()).unwrap()).unwrap()
+    };
+    let row = query(json!({"query":"uranium-processing","game":"base"}));
+    assert_eq!(
+        row["recipes"]["uranium-processing"]["excluded"],
+        json!(["random output"])
+    );
+    let expected = query(json!({"query":"uranium-processing","expected":true}));
+    assert_eq!(
+        expected["recipes"]["uranium-processing"]["mean_outputs"]["uranium-235"],
+        0.007
+    );
+    let sites = query(json!({"surface":"auto","produces":"metallurgic-science-pack"}));
+    let destinations = &sites["recipes"]["metallurgic-science-pack"]["sites"];
+    assert!(destinations.get("vulcanus").is_some());
+    assert!(destinations.get("nauvis").is_none());
+}
+
+#[test]
+fn six_packs_close_exactly_and_count_whole_input_belts() {
+    let job = Job::parse(include_str!("../../examples/science.json")).unwrap();
+    let p = solve(&job).unwrap();
+    assert_eq!(p.summary["materials"]["stone"]["exact"], "5800/3");
+    assert_eq!(p.summary["materials"]["stone"]["minimum_belts"], 9);
+    assert_eq!(p.summary["materials"]["coal"]["minimum_belts"], 3);
+    assert_eq!(p.summary["minimum_machines"], 218);
+    assert_eq!(p.lower_bound["area"], 3515);
+    let water = plan(json!({"spm":14400,"oil":"water"}));
+    assert!(water.inputs_s["water"] < p.inputs_s["water"]);
+    assert!(water.inputs_s["crude-oil"] > p.inputs_s["crude-oil"]);
+    for planner in ["fixed", "milp"] {
+        let limited = Job::parse(
+            &json!({"spm":14400,"planner":planner,"input_limits_s":{"stone":1933}}).to_string(),
+        )
+        .unwrap();
+        assert!(solve(&limited).is_err());
+    }
+}
+
+#[test]
+fn gross_startup_and_net_consumption_are_distinct() {
+    for planner in ["fixed", "milp"] {
+        let p = plan(json!({"raw":["uranium-238"],"per_min":{"uranium-235":60},"planner":planner}));
+        let op = &p.summary["operations"]["kovarex-enrichment-process"];
+        assert_eq!(op["crafts_s"], 2. / 3.);
+        assert_eq!(op["net_s"], json!({"uranium-235":1.,"uranium-238":-2.}));
+        assert_eq!(p.inputs_s["uranium-238"], 2.);
+        assert_eq!(
+            p.summary["startup_blocked"]["kovarex-enrichment-process"]["uranium-235"],
+            40.
+        );
+        assert!(!p.layout_limitations.is_empty());
+    }
+    let p = plan(
+        json!({"raw":["coal","steam"],"per_min":{"heavy-oil":6825,"light-oil":2100,"petroleum-gas":1050}}),
+    );
+    assert_eq!(
+        p.summary["operations"]["coal-liquefaction"]["outputs"]["heavy-oil"],
+        138.75
+    );
+    assert_eq!(
+        p.summary["startup_blocked"]["coal-liquefaction"]["heavy-oil"],
+        25.
+    );
+    let p = plan(
+        json!({"surface":"aquilo","raw":["ice","lithium-plate","fluoroketone-cold"],"per_min":{"cryogenic-science-pack":1200},"byproducts":true}),
+    );
+    let op = &p.summary["operations"]["cryogenic-science-pack"];
+    assert_eq!(
+        op["outputs"]["fluoroketone-hot"].as_f64().unwrap() / op["crafts_s"].as_f64().unwrap(),
+        3.
+    );
+}
+
+#[test]
+fn blueprint_layout_requires_deterministic_self_starting_supply() {
+    for text in [
+        include_str!("../../examples/asteroids.json"),
+        include_str!("../../examples/kovarex.json"),
+        include_str!("../../examples/scrap.json"),
+        include_str!("../../examples/base.json"),
+    ] {
+        let job = Job::parse(text).unwrap();
+        assert!(solve(&job).is_ok());
+        assert!(for_layout(&job).is_err());
+    }
+    let barrels = Job::parse(r#"{"raw":["barrel"],"per_min":{"water":60}}"#).unwrap();
+    assert!(solve(&barrels).is_err());
+}
+
+#[test]
+fn continuous_setup_choices_are_exclusive_and_scale_independent() {
+    for (towers, modules) in [(0, 0), (1, 2), (2, 3), (3, 4)] {
+        let p = plan(
+            json!({"planner":"auto","objective":"machines","towers":towers,
+            "per_min":{"automation-science-pack":900},"raw":["iron-gear-wheel","copper-plate"]}),
+        );
+        assert_eq!(p.processes.len(), 1);
+        assert_eq!(p.processes[0].prod, modules);
+    }
+    for planner in ["auto", "milp"] {
+        for price in [1000., 0.1, 1e-6, 1e-12] {
+            let p = plan(
+                json!({"planner":planner,"objective":"inputs","input_prices":{"molten-iron":price},
+                    "per_min":{"steel-plate":1200},"raw":["molten-iron"]}),
+            );
+            assert_eq!(p.summary["materials"]["molten-iron"]["exact"], "4000/21");
+            assert!((p.objective / price - 4000. / 21.).abs() < 1e-8);
+        }
+    }
+    let p = solve(&Job::parse(include_str!("../../examples/mixed-supply.json")).unwrap()).unwrap();
+    assert!(p.summary["operations"].get("copper-cable").is_some());
+    assert!(p.summary["operations"]
+        .get("casting-copper-cable")
+        .is_some());
+}
+
+#[test]
+fn integer_capacity_cost_and_rate_tiebreak() {
+    let p = plan(json!({"planner":"milp","objective":"machines","spm":14400,"oil":"water"}));
+    assert_eq!(p.solver["value"], 218.);
+    assert_eq!(p.solver["bound"], p.solver["value"]);
+    for step in p.processes {
+        let n = p.solver["counts"][&step.recipe].as_u64().unwrap();
+        assert!(step.runs_s <= step.capacity(8) * n as f64 + EPS);
+    }
+}
+
+#[test]
+fn exact_fractions_and_profile_validation() {
+    let job =
+        Job::parse(r#"{"per_min":{"iron-gear-wheel":"62/3"},"constraints":{"switches":true}}"#)
+            .unwrap();
+    assert!(job.strict);
+    assert_eq!(job.exact_rates["iron-gear-wheel"], frac(31, 90));
+    assert_eq!(
+        solve(&job).unwrap().summary["materials"]["molten-iron"]["exact"],
+        "62/45"
+    );
+    for cfg in [
+        json!({"per_min":{}}),
+        json!({"levels":{"steel-plate":31}}),
+        json!({"stall":[1,3],"warmup":3}),
+        json!({"constraints":{"min_occupancy":1.1}}),
+        json!({"optimize":["area","area"]}),
+        json!({"per_min":{"iron-chest":"1/0"}}),
+        json!({"raw":["coal","coal"]}),
+        json!({"powers":{}}),
+    ] {
+        assert!(Job::parse(&cfg.to_string()).is_err(), "{cfg}");
+    }
+}
+
+#[test]
+fn every_available_recipe_closes_an_isolated_one_craft_balance() {
+    let mut total = 0;
+    for game in ["space-age", "base"] {
+        for site in &profile(game).unwrap().site_order {
+            let job = Job::parse(&json!({"game":game,"surface":site,"expected":true}).to_string())
+                .unwrap();
+            let options = Scope::new(&job, site).unwrap();
+            for (r, setup) in &options.choices {
+                let mut request = job.clone();
+                request.exact_rates = setup
+                    .net
+                    .iter()
+                    .filter(|(_, q)| *q > &whole(0))
+                    .map(|(k, q)| (k.clone(), q.clone()))
+                    .collect();
+                let inputs: Amounts = setup
+                    .net
+                    .iter()
+                    .filter(|(_, q)| *q < &whole(0))
+                    .map(|(k, q)| (k.clone(), -q))
+                    .collect();
+                let scope = Scope {
+                    db: options.db,
+                    job: &request,
+                    raw: inputs.keys().cloned().collect(),
+                    options: Map::from([(r.clone(), options.options[r].clone())]),
+                    choices: Map::from([(r.clone(), setup.clone())]),
+                    excluded: Map::new(),
+                };
+                let result = scope
+                    .solve()
+                    .unwrap_or_else(|e| panic!("{game} {site} {r}: {e}"));
+                assert_eq!(result.ledger.operations[r].1, linear::Q::one());
+                assert_eq!(result.ledger.inputs, inputs);
+                total += 1;
+            }
+        }
+    }
+    assert_eq!(total, 1952);
+}
+
+#[test]
+fn automatic_routes_respect_payload_and_can_replay_each_site() {
+    let graph = include_str!("../../examples/network.json");
+    let p = net(graph);
+    assert_eq!(p["launches_per_min"], 6.);
+    assert_eq!(p["shipments"][0]["item"], "superconductor");
+    assert_eq!(p["shipments"][1]["item"], "tungsten-plate");
+    assert_eq!(p["shipments"][0]["exact_per_min"], "1200");
+    for site in p["sites"].as_object().unwrap().values() {
+        let local = plan(site["job"].clone());
+        assert_eq!(
+            local.summary["operations"],
+            site["production"]["operations"]
+        );
+        assert_eq!(local.summary["materials"], site["production"]["materials"]);
+    }
+    let mut cycle: Value = serde_json::from_str(graph).unwrap();
+    cycle["routes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"from":"aquilo","to":"fulgora","items":["barrel"]}));
+    let blocked = net(&cycle.to_string());
+    assert_eq!(
+        blocked["startup_blocked"]["fulgora"]["light-oil-barrel"]["barrel"],
+        1.
+    );
+    assert_eq!(
+        blocked["startup_blocked"]["aquilo"]["empty-light-oil-barrel"]["light-oil-barrel"],
+        1.
+    );
+}
+
+#[test]
+fn shipping_limits_drops_and_shelf_life() {
+    let q = net(include_str!("../../examples/limited-route.json"));
+    assert_eq!(q["launches_per_min"], 0.48);
+    assert_eq!(q["shipments"][0]["per_min"], 240.);
+    assert_eq!(q["shipments"][1]["per_min"], 240.);
+    let drop = net(
+        r#"{"sites":{"space-platform":{"raw":["iron-plate"]},"nauvis":{"per_min":{"iron-chest":60}}},"routes":[{"from":"space-platform","to":"nauvis","items":["iron-plate"]}]}"#,
+    );
+    assert!(drop["shipments"][0]["per_launch"].is_null());
+    assert_eq!(drop["launches_per_min"], 0.);
+    let mut graph: Value =
+        serde_json::from_str(include_str!("../../examples/network.json")).unwrap();
+    for item in ["rocket-silo", "water", "agricultural-science-pack"] {
+        graph["routes"][0]["items"] = json!([item]);
+        graph["routes"][0]["travel_s"] = json!(3599.999);
+        assert!(network(&graph.to_string(), false).is_err(), "{item}");
+    }
+}

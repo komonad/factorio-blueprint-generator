@@ -1,0 +1,193 @@
+//! Schedule two belt tiers on one row of tiles. A hand needs an exposed belt
+//! tile or tunnel mouth inside the X interval of its own machine.
+
+use crate::board::{Board, E, EXPRESS, P, TURBO};
+use crate::catalog::data;
+use crate::plan::Answer;
+use serde_json::json;
+use std::collections::BTreeMap;
+
+pub(crate) const DORMANT: i32 = -1;
+const ENDED: i32 = -2;
+const GAP: u8 = 0;
+const BELT: u8 = 1;
+const IN: u8 = 2;
+const OUT: u8 = 3;
+
+fn moves(age: i32, limit: i32) -> Vec<(u8, i32)> {
+    if age == ENDED {
+        return vec![(GAP, ENDED)];
+    }
+    if age == DORMANT {
+        return vec![(GAP, DORMANT), (BELT, 0), (IN, 1)];
+    }
+    if age == 0 {
+        return vec![(GAP, ENDED), (BELT, 0), (IN, 1)];
+    }
+    let mut options = Vec::new();
+    if age >= 2 {
+        options.push((OUT, 0));
+    }
+    if age < limit {
+        options.push((GAP, age + 1));
+    }
+    options
+}
+
+type State = (i32, i32, usize, usize);
+type Cost = (usize, usize, Vec<u8>);
+
+fn schedule(width: i32, pitch: i32, size: i32, hands: [usize; 2], lead: i32) -> Option<Vec<u8>> {
+    let windows = (0..width)
+        .step_by(pitch as usize)
+        .map(|x| (x, x + size - 1, hands[0], hands[1]))
+        .collect::<Vec<_>>();
+    schedule_windows(0, width - 1, &windows, [0, lead], None)
+}
+
+/// The interval endpoints are inclusive. Each window requires at least the
+/// requested number of exposed tiles for each of the two independent belts.
+pub(crate) fn schedule_windows(
+    left: i32,
+    right: i32,
+    windows: &[(i32, i32, usize, usize)],
+    initial: [i32; 2],
+    through: Option<usize>,
+) -> Option<Vec<u8>> {
+    if left > right
+        || through.is_some_and(|i| i >= 2)
+        || windows.windows(2).any(|a| a[0].1 >= a[1].0)
+        || windows
+            .iter()
+            .any(|&(a, z, n, m)| a < left || a > z || z > right || n + m > (z - a + 1) as usize)
+    {
+        return None;
+    }
+    let mut states = BTreeMap::from([(
+        (initial[0], initial[1], 0usize, 0usize),
+        (0, 0, Vec::<u8>::new()),
+    )]);
+    let db = data();
+    let mut ranges = windows.iter().peekable();
+    for x in left..=right {
+        let current = ranges.peek().copied().copied();
+        let start = current.filter(|w| w.0 == x);
+        let end = current.is_some_and(|w| w.1 == x);
+        if end {
+            ranges.next();
+        }
+        let mut next = BTreeMap::<State, Cost>::new();
+        for ((a, b, n, m), (pairs, surface, path)) in states {
+            let [n, m] = start.map_or([n, m], |w| [w.2, w.3]);
+            for (i, u) in moves(a, db.belts["turbo"].reach) {
+                for (j, v) in moves(b, db.belts["express"].reach) {
+                    if i != GAP && j != GAP {
+                        continue;
+                    }
+                    let left = n.saturating_sub(usize::from(i != GAP));
+                    let right = m.saturating_sub(usize::from(j != GAP));
+                    if (left > 0 && u == ENDED) || (right > 0 && v == ENDED) {
+                        continue;
+                    }
+                    if end && left + right > 0 || through.is_some_and(|i| [u, v][i] == ENDED) {
+                        continue;
+                    }
+                    let mut steps = path.clone();
+                    steps.push(i + 4 * j);
+                    let value = (
+                        pairs + usize::from(i == IN || j == IN),
+                        surface + usize::from(i != GAP || j != GAP),
+                        steps,
+                    );
+                    let slot = next
+                        .entry((u, v, left, right))
+                        .or_insert_with(|| value.clone());
+                    if value < *slot {
+                        *slot = value;
+                    }
+                }
+            }
+        }
+        states = next;
+    }
+    states
+        .into_iter()
+        .filter(|((a, b, n, m), _)| {
+            *a <= 0 && *b <= 0 && *n + *m == 0 && through.is_none_or(|i| [*a, *b][i] == 0)
+        })
+        .map(|(_, cost)| cost)
+        .min()
+        .map(|(_, _, path)| path)
+}
+
+pub fn build(
+    b: &mut Board,
+    width: i32,
+    pitch: i32,
+    size: i32,
+    hands: [usize; 2],
+    lead: i32,
+) -> Answer<[Vec<i32>; 2]> {
+    let path =
+        schedule(width, pitch, size, hands, lead).ok_or("带子交织无法提供足够的机械臂接触面")?;
+    materialize(b, 0, -2, &path, [0, lead], [E, E])
+}
+
+pub(crate) fn materialize(
+    b: &mut Board,
+    left: i32,
+    y: i32,
+    path: &[u8],
+    initial: [i32; 2],
+    directions: [u8; 2],
+) -> Answer<[Vec<i32>; 2]> {
+    let mut exposed = [Vec::new(), Vec::new()];
+    let mut starts = initial.map(|age| (age > 0).then_some(left - age));
+    for (x, &code) in path.iter().enumerate() {
+        let x = left + x as i32;
+        for (i, kind) in [code % 4, code / 4].into_iter().enumerate() {
+            let p = P(x, y);
+            let d = directions[i];
+            if kind != GAP {
+                exposed[i].push(x);
+            }
+            match kind {
+                IN => starts[i] = Some(x),
+                OUT => {
+                    let from = starts[i].take().ok_or("地下带缺少入口")?;
+                    let (a, z) = if d == E {
+                        (P(from, y), p)
+                    } else {
+                        (p, P(from, y))
+                    };
+                    b.underground(a, z, d, if i == 0 { 1 } else { 7 })?;
+                }
+                BELT => {
+                    b.add(if i == 0 { TURBO } else { EXPRESS }, p, d, json!({}))?;
+                }
+                _ => {}
+            }
+        }
+    }
+    if starts.iter().any(Option::is_some) {
+        return Err("地下带缺少出口".into());
+    }
+    Ok(exposed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn disjoint_mouths_cover_each_machine() {
+        assert_eq!(schedule(3, 3, 3, [2, 2], 3), None);
+        let mut b = Board::default();
+        let tracks = build(&mut b, 15, 3, 3, [1, 1], 3).unwrap();
+        for x in (0..15).step_by(3) {
+            for t in &tracks {
+                assert!(t.iter().any(|i| (x..x + 3).contains(i)));
+            }
+        }
+        assert!(tracks[0].iter().all(|p| !tracks[1].contains(p)));
+    }
+}

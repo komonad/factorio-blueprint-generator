@@ -1,0 +1,198 @@
+//! Build a hypergraph of feasible activities, then close all material balances.
+//! Gross inputs determine first-craft reachability. Net columns determine rates.
+
+use crate::catalog::{data, profile, Catalog, Map, Rates};
+use crate::linear;
+use crate::linear::scalar;
+pub(crate) use equipment::Scope;
+use report::floats;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+pub const EPS: f64 = 1e-7;
+pub type Answer<T> = Result<T, String>;
+
+mod balance;
+mod equipment;
+mod job;
+mod network;
+pub use network::{network, payload};
+mod report;
+type Amounts = Map<linear::Q>;
+pub use job::Job;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Process {
+    pub recipe: String,
+    pub machine: String,
+    pub prod: usize,
+    pub inputs: Rates,
+    pub outputs: Rates,
+    pub runs_s: f64,
+    #[serde(skip)]
+    base: bool,
+}
+
+impl Process {
+    fn rules(&self) -> &'static Catalog {
+        if self.base {
+            profile("base").unwrap()
+        } else {
+            data()
+        }
+    }
+    pub fn capacity(&self, towers: usize) -> f64 {
+        let db = self.rules();
+        let m = &db.machines[&self.machine];
+        let q = db.quality_multiplier();
+        let speed = m.slots - self.prod;
+        let sent = if m.beacons {
+            db.transmission(towers)
+        } else {
+            0.
+        };
+        let factor = 1.
+            + self.prod as f64 * db.modules["productivity-module-3"]["speed"]
+            + (speed as f64 + sent) * q * db.modules["speed-module-3"]["speed"];
+        q * m.speed * factor.max(0.2) / db.recipes[&self.recipe].time
+    }
+    pub fn solid_output(&self) -> Option<(&str, f64)> {
+        self.outputs
+            .iter()
+            .find(|(k, _)| !self.rules().is_fluid(k))
+            .map(|(k, &v)| (k.as_str(), v))
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Plan {
+    pub surface: String,
+    pub outputs_s: Rates,
+    pub inputs_s: Rates,
+    #[serde(skip_serializing_if = "Rates::is_empty")]
+    pub recycle_s: Rates,
+    pub processes: Vec<Process>,
+    pub objective: f64,
+    pub levels: Map<u32>,
+    pub summary: Value,
+    pub solver: Value,
+    pub layout_limitations: Vec<String>,
+    pub lower_bound: Value,
+}
+
+fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
+    let mut scope = Scope::new(job, site)?;
+    let result = match scope.solve() {
+        Err(_) if layout && job.raw.is_none() => {
+            scope.infer_inputs();
+            scope.solve()?
+        }
+        result => result?,
+    };
+    let ledger = result.ledger;
+    ledger.check_limits(job)?;
+    let objective = ledger.score(job, &result.proof);
+    let input_index = ledger.input_index(job);
+    let issues = ledger.issues(job, site);
+    let lower_bound = if layout || !issues.is_empty() {
+        Value::Null
+    } else {
+        ledger.lower_bound(job)?
+    };
+    let summary = if layout {
+        Value::Null
+    } else {
+        ledger.summary(job, site)
+    };
+    let processes = ledger
+        .operations
+        .values()
+        .map(|(op, n)| Process {
+            recipe: op.recipe.clone(),
+            machine: op.machine.clone(),
+            prod: op.prod,
+            inputs: floats(&op.inputs),
+            outputs: floats(&op.outputs),
+            runs_s: scalar(n),
+            base: job.game == "base",
+        })
+        .collect();
+    let mut outputs_s = floats(&ledger.outlets());
+    let recycle_s = job
+        .recycle
+        .iter()
+        .filter_map(|k| outputs_s.remove(k).map(|rate| (k.clone(), rate)))
+        .collect();
+    let plan = Plan {
+        surface: site.to_owned(),
+        outputs_s,
+        recycle_s,
+        inputs_s: floats(&ledger.inputs),
+        processes,
+        objective,
+        levels: job.levels.clone(),
+        solver: result.proof,
+        summary,
+        lower_bound,
+        layout_limitations: issues,
+    };
+    Ok((plan, input_index))
+}
+
+fn select_site(job: &Job, layout: bool) -> Answer<Plan> {
+    if job.surface != "auto" {
+        return solve_at(job, &job.surface, layout).map(|p| p.0);
+    }
+    let mut options = Map::new();
+    let mut best: Option<((bool, f64, f64), Plan)> = None;
+    let mut errors = Vec::new();
+    for site in &job.rules().site_order {
+        match solve_at(job, site, layout) {
+            Err(e) => {
+                errors.push(format!("{site}: {e}"));
+                options.insert(site.clone(), json!({"error":e}));
+            }
+            Ok((plan, materials)) => {
+                options.insert(site.clone(),json!({"value":plan.objective,"input_index":materials,"layout_limitations":plan.layout_limitations}));
+                let key = (
+                    !plan.layout_limitations.is_empty(),
+                    plan.objective,
+                    materials,
+                );
+                if best.as_ref().is_none_or(|(score, _)| key < *score) {
+                    best = Some((key, plan));
+                }
+            }
+        }
+    }
+    let Some((_, mut plan)) = best else {
+        return Err(format!(
+            "没有地表能独立满足全部生产需求。{}",
+            errors.join(" / ")
+        ));
+    };
+    plan.solver["surface_options"] = json!(options);
+    Ok(plan)
+}
+
+pub fn solve(job: &Job) -> Answer<Plan> {
+    select_site(job, false)
+}
+
+pub fn for_layout(job: &Job) -> Answer<Plan> {
+    let plan = select_site(job, true)?;
+    if !plan.layout_limitations.is_empty() {
+        return Err(format!(
+            "物料平衡可解，当前布局还需满足这些条件。{}",
+            plan.layout_limitations.join(" / ")
+        ));
+    }
+    Ok(plan)
+}
+
+pub fn overview(plan: &Plan) -> Value {
+    json!(plan)
+}
+
+#[cfg(test)]
+mod tests;

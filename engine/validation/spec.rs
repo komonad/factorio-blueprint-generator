@@ -1,0 +1,470 @@
+//! Bind probe positions, product identities and module requests to the decoded exchange string.
+
+use super::{lab::digest, num, text, thermal, Result};
+use crate::board::*;
+use crate::catalog::{data, Map};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct Spec {
+    pub raw: Value,
+    pub checksum: String,
+    pub startup: u64,
+    pub equipment: Value,
+    pub counts: Value,
+    pub belts: BTreeSet<P>,
+    pub observed: BTreeMap<P, Entity>,
+}
+
+pub(super) use crate::import::is_output;
+
+fn check_edges(b: &Board) -> Result<()> {
+    let (lo, hi) = b.bounds();
+    let mut banks = Map::<Vec<i32>>::new();
+    for (&p, &i) in &b.occ {
+        let e = &b.entities[i];
+        if p.0 == lo.0 || p.0 == hi.0 - 1 {
+            if !e.external() || is_output(e) != (p.0 == hi.0 - 1) {
+                return Err(format!("接口列被占用 {p:?}"));
+            }
+        } else if e.external() {
+            return Err(format!("输入输出端口偏离边界 {p:?}"));
+        }
+        if e.name == LOAD {
+            if e.attrs
+                .get("belt_stack_size_override")
+                .is_some_and(|v| !matches!(v.as_u64(), Some(1..=4)))
+            {
+                return Err(format!("接口堆叠高度无效 {p:?}"));
+            }
+            if e.d != E {
+                return Err(format!("接口朝向错误 {p:?}"));
+            }
+            if is_output(e) {
+                if !b
+                    .get(p.step(W, 1))
+                    .is_some_and(|q| q.name == TURBO && q.d == E)
+                {
+                    return Err(format!("出口缺少直行测量带 {p:?}"));
+                }
+            } else {
+                let filters = &e.attrs["filters"];
+                let name = text(&filters[0]["name"])?;
+                if filters[1]["name"] == name {
+                    banks.entry(name.into()).or_default().push(p.1);
+                }
+            }
+        }
+    }
+    for (k, ys) in banks {
+        if ys.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+            return Err(format!("同类物料入口不连续 {k}"));
+        }
+    }
+    Ok(())
+}
+
+fn outlet_rates(layout: &Value) -> Result<Vec<(String, f64)>> {
+    if let Some(ports) = layout["sinks"].as_array() {
+        return ports
+            .iter()
+            .map(|v| Ok((text(&v["name"])?.to_string(), num(&v["rate"])?)))
+            .collect();
+    }
+    let entries = layout["ports"].as_array().ok_or("缺少输出端口表")?;
+    let mut ports = Vec::new();
+    let mut counts = Map::<usize>::new();
+    for p in entries.iter().filter(|p| p["role"] == "output") {
+        let name = text(&p["item"])?;
+        *counts.entry(name.into()).or_default() += 1;
+        ports.push((num(&p["y"])?, name));
+    }
+    let targets = layout["outputs_s"].as_object().ok_or("缺少目标速率")?;
+    if targets.len() != counts.len() {
+        return Err("产物与端口数量不符".into());
+    }
+    ports.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ports
+        .into_iter()
+        .map(|(_, k)| {
+            Ok((
+                k.to_owned(),
+                num(&layout["outputs_s"][k])? / counts[k] as f64,
+            ))
+        })
+        .collect()
+}
+
+fn outlets(layout: &Value, b: &Board, active: &BTreeSet<&str>) -> Result<Vec<Value>> {
+    let db = data();
+    let rates = outlet_rates(layout)?;
+    let mut physical = b
+        .entities
+        .iter()
+        .filter(|e| is_output(e))
+        .collect::<Vec<_>>();
+    physical.sort_by_key(|e| e.pos.1);
+    if physical.len() != rates.len() || rates.is_empty() {
+        return Err("输出端口与蓝图不一致".into());
+    }
+    let mut liquids = BTreeSet::new();
+    let mut result = Vec::new();
+    for ((item, rate), e) in rates.into_iter().zip(physical) {
+        if rate <= 0. {
+            return Err("出口目标必须为正数".into());
+        }
+        let mut port = json!({"name":item,"rate":rate});
+        if db.is_fluid(&item) {
+            let settings = &e.attrs["infinity_settings"];
+            if e.name != FLUID
+                || settings["name"] != item
+                || num(&settings["percentage"])? != 0.
+                || !liquids.insert(item.clone())
+            {
+                return Err(format!("流体出口不匹配或重复 · {item}"));
+            }
+            if b.entities.iter().any(|q| {
+                q.name == FLUID && !is_output(q) && q.attrs["infinity_settings"]["name"] == item
+            }) {
+                return Err(format!("流体出口与外部输入重叠 · {item}"));
+            }
+            let mut products = Map::new();
+            for &k in active {
+                let r = &db.recipes[k];
+                if r.inputs.iter().any(|(name, _)| name == &item) {
+                    return Err(format!("流体出口另有内部消耗 · {item}"));
+                }
+                if let Some((_, amount)) = r.outputs.iter().find(|(name, _)| name == &item) {
+                    let exempt = r.ignored_by_productivity.get(&item).copied().unwrap_or(0.);
+                    products.insert(
+                        k.into(),
+                        json!({"amount":amount,"exempt":exempt,"limit":r.limit}),
+                    );
+                }
+            }
+            if products.is_empty() {
+                return Err(format!("找不到流体生产设备 · {item}"));
+            }
+            port["fluid_products"] = json!(products);
+        } else if e.name != LOAD || rate > db.belt_rate(&item) + 1e-7 {
+            return Err(format!("物品出口类型或速率不符 · {item}"));
+        }
+        result.push(port);
+    }
+    Ok(result)
+}
+
+fn lightning(b: &Board, surface: &str) -> Result<Value> {
+    let Some(&radius) = data().lightning.get(surface) else {
+        return Ok(Value::Null);
+    };
+    let rods = b
+        .entities
+        .iter()
+        .filter(|e| e.name == "lightning-rod")
+        .map(Entity::center)
+        .collect::<Vec<_>>();
+    if rods.is_empty() {
+        return Err("缺少避雷针".into());
+    }
+    let mut farthest = 0f64;
+    for e in &b.entities {
+        let (x, y) = e.center();
+        let d = rods
+            .iter()
+            .map(|&(u, v)| (x - u).hypot(y - v))
+            .fold(f64::INFINITY, f64::min);
+        if d > radius {
+            return Err(format!("设备超出避雷针范围 {:?}", e.pos));
+        }
+        farthest = farthest.max(d);
+    }
+    Ok(json!({"rods":rods.len(),"radius":radius,"farthest":farthest}))
+}
+
+fn power(b: &Board) -> Result<Value> {
+    let poles: Value = serde_json::from_str(include_str!("../../fbg/resources/poles.json"))
+        .map_err(|e| e.to_string())?;
+    let kinds = b
+        .entities
+        .iter()
+        .filter(|e| poles.get(&e.name).is_some())
+        .map(|e| {
+            (
+                e.name.as_str(),
+                e.attrs["quality"].as_str().unwrap_or("normal"),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if kinds.len() > 1 {
+        return Err("供电设施型号或品质不一致".into());
+    }
+    let (name, quality) = kinds.into_iter().next().unwrap_or((POLE, "normal"));
+    let grid = &poles[name][quality];
+    Ok(
+        json!({"pole":name,"quality":quality,"supply":(2.*num(&grid["supply"] )?)as u64,
+        "aligned":false,"alignment":"adaptive","size":grid["size"],"reach":grid["reach"]}),
+    )
+}
+
+fn pipe_network(b: &Board, anchors: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
+    let db = data();
+    let mut edges = BTreeMap::<P, BTreeSet<P>>::new();
+    let pipe = |e: &Entity| {
+        matches!(e.name.as_str(), FLUID | "pipe" | "pipe-to-ground") || e.name.ends_with("-valve")
+    };
+    let face = |e: &Entity, d: u8| match e.name.as_str() {
+        "pipe-to-ground" => e.d == d,
+        n if n.ends_with("-valve") => e.d % 2 == d % 2,
+        _ => true,
+    };
+    let mut paired = BTreeSet::new();
+    let mut fluids = BTreeMap::<P, String>::new();
+    for e in &b.entities {
+        let p = e.pos;
+        if pipe(e) {
+            for d in [N, E, S, W] {
+                let q = p.step(d, 1);
+                if face(e, d)
+                    && b.get(q)
+                        .is_some_and(|next| pipe(next) && face(next, (d + 2) % 4))
+                {
+                    edges.entry(p).or_default().insert(q);
+                }
+            }
+            if e.name == FLUID {
+                fluids.insert(p, text(&e.attrs["infinity_settings"]["name"])?.into());
+            }
+        }
+        let under = e.name == "pipe-to-ground";
+        if !under && !e.name.ends_with("underground-belt") {
+            continue;
+        }
+        if under && !matches!(e.d, N | W) || !under && e.attrs["type"] != "input" {
+            continue;
+        }
+        let d = if under { (e.d + 2) % 4 } else { e.d };
+        let reach = if under {
+            10
+        } else {
+            let tier = e.name.strip_suffix("-underground-belt").unwrap_or("basic");
+            db.belts.get(tier).ok_or("未知地下带等级")?.reach
+        };
+        let end = (1..=reach)
+            .map(|i| p.step(d, i))
+            .find(|&q| {
+                b.get(q).is_some_and(|other| {
+                    other.name == e.name
+                        && other.d == d
+                        && (under || other.attrs["type"] == "output")
+                })
+            })
+            .ok_or_else(|| format!("地下连接没有对应出口 {p:?}"))?;
+        if !paired.insert(p) || !paired.insert(end) {
+            return Err(format!("地下连接配对重复 {end:?}"));
+        }
+        if under {
+            edges.entry(p).or_default().insert(end);
+            edges.entry(end).or_default().insert(p);
+        } else if !(1..p.distance(end)).any(|i| b.occ.contains_key(&p.step(d, i))) {
+            return Err(format!("空跨地下带 {p:?}"));
+        }
+    }
+    if b.entities.iter().any(|e| {
+        (e.name == "pipe-to-ground" || e.name.ends_with("underground-belt"))
+            && !paired.contains(&e.pos)
+    }) {
+        return Err("地下连接不完整".into());
+    }
+    let controls = super::liquids::bind(b, &mut fluids)?;
+    for a in anchors.as_array().into_iter().flatten() {
+        let coord = |v: &Value| {
+            v.as_i64()
+                .and_then(|i| i32::try_from(i).ok())
+                .ok_or("管道坐标错误")
+        };
+        let p = P(coord(&a[0])?, coord(&a[1])?);
+        let k = text(&a[2])?;
+        if !db.is_fluid(k)
+            || !b.get(p).is_some_and(pipe)
+            || fluids.insert(p, k.into()).is_some_and(|old| old != k)
+        {
+            return Err(format!("流体探针位置或物料不符 {p:?}"));
+        }
+    }
+    let mut pending = fluids.keys().copied().collect::<Vec<_>>();
+    while let Some(p) = pending.pop() {
+        for &q in edges.get(&p).into_iter().flatten() {
+            if let Some(k) = fluids.get(&q) {
+                if k != &fluids[&p] {
+                    return Err(format!("流体混接 {p:?} {q:?}"));
+                }
+            } else {
+                fluids.insert(q, fluids[&p].clone());
+                pending.push(q);
+            }
+        }
+    }
+    let mut meters = Vec::new();
+    for (&p, &i) in &b.occ {
+        let e = &b.entities[i];
+        if !pipe(e) || e.name.ends_with("-valve") {
+            continue;
+        }
+        let name = fluids
+            .get(&p)
+            .ok_or_else(|| format!("未标识的管道网段 {p:?}"))?;
+        meters.push(json!([p.0, p.1, name]));
+    }
+    Ok((meters, controls))
+}
+
+impl Spec {
+    pub fn build(layout: &Value, id: &str) -> Result<Self> {
+        let db = data();
+        let site = layout["surface"].as_str().unwrap_or("nauvis");
+        let properties = db
+            .surfaces
+            .get(site)
+            .ok_or_else(|| format!("未知地表 {site}"))?;
+        let encoded = text(layout.get("blueprint").unwrap_or(&layout["text"]))?.trim();
+        let doc = crate::exchange::decode(encoded)?;
+        let b = crate::import::read_board(&doc["blueprint"], Some(site))?;
+        check_edges(&b)?;
+        let (lo, hi) = b.bounds();
+        let size = hi - lo;
+        let active = b
+            .entities
+            .iter()
+            .filter_map(|e| {
+                db.recipes
+                    .contains_key(&e.recipe)
+                    .then_some(e.recipe.as_str())
+            })
+            .collect::<BTreeSet<_>>();
+        let mut hidden = Map::new();
+        let mut limits = Map::new();
+        for &k in &active {
+            let r = &db.recipes[k];
+            if !r.ignored_by_stats.is_empty() {
+                hidden.insert(k.into(), &r.ignored_by_stats);
+            }
+            if r.prod && (!r.ignored_by_stats.is_empty() || !r.input_ignored_by_stats.is_empty()) {
+                limits.insert(k.into(), r.limit);
+            }
+        }
+        let power = power(&b)?;
+        let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+        let mut equipment = Map::<usize>::new();
+        let mut counts = Map::<usize>::new();
+        let mut loadouts = BTreeMap::<(&str, u64, u64), usize>::new();
+        let mut modules = 0u64;
+        for e in &b.entities {
+            let (x, y) = e.center();
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            let machine = db.machines.contains_key(&e.name);
+            let expected = if machine || e.name == BEACON || e.name.ends_with("inserter") {
+                LEGENDARY
+            } else if power["pole"] == e.name {
+                text(&power["quality"])?
+            } else {
+                "normal"
+            };
+            let grade = e.attrs["quality"].as_str().unwrap_or("normal");
+            if grade != expected {
+                return Err(format!("设备品质错误 {} {:?}", e.name, e.pos));
+            }
+            *equipment.entry(grade.into()).or_default() += 1;
+            *counts.entry(e.name.clone()).or_default() += 1;
+            if e.name == TOWER && db.heating.iter().any(|k| k == site) {
+                continue;
+            }
+            let (mut prod, mut speed) = (0, 0);
+            for entry in e.attrs["items"].as_array().into_iter().flatten() {
+                if entry["id"]["quality"] != LEGENDARY {
+                    return Err(format!("插件品质错误 {:?}", e.pos));
+                }
+                let mut total = 0u64;
+                for slot in entry["items"]["in_inventory"]
+                    .as_array()
+                    .ok_or("插件槽位缺失")?
+                {
+                    total += slot
+                        .get("count")
+                        .map_or(Some(1), Value::as_u64)
+                        .filter(|&n| n <= 100)
+                        .ok_or("插件数量错误")?;
+                }
+                modules += total;
+                match text(&entry["id"]["name"])? {
+                    "productivity-module-3" => prod += total,
+                    "speed-module-3" => speed += total,
+                    _ => {}
+                }
+            }
+            if machine {
+                *loadouts.entry((&e.name, prod, speed)).or_default() += 1;
+            }
+        }
+        let loadouts = loadouts
+            .into_iter()
+            .map(|((k, p, s), n)| json!([k, p, s, n]))
+            .collect::<Vec<_>>();
+        let (heat, startup) = if db.heating.iter().any(|k| k == site) {
+            thermal::check(&b)?
+        } else {
+            (Value::Null, 0)
+        };
+        let (pipes, controls) = pipe_network(&b, &layout["pipes"])?;
+        let mut raw = json!({
+            "id":id,"surface":site,"properties":properties,"text":encoded,"width":size.0,"height":size.1,
+            "left":lo.0,"top":lo.1,"min_x":min_x,"min_y":min_y,"entities":b.entities.len(),
+            "modules":modules,"loadouts":loadouts,"power":power,"clean_edges":true,
+            "sinks":outlets(layout,&b,&active)?,"heating":heat,"lightning":lightning(&b,site)?,
+            "bonuses":db.bonus,"catalyst_limits":limits,"hidden_products":hidden,"regulators":[]
+        });
+        if !controls.is_empty() {
+            raw["liquid_controls"] = json!(controls);
+        }
+        if !pipes.is_empty() {
+            raw["pipes"] = json!(pipes);
+        }
+        super::observations::bind(&b, layout, &mut raw)?;
+        for key in ["native", "orbit", "clear_asteroids"] {
+            if let Some(value) = layout.get(key) {
+                raw[key] = value.clone();
+            }
+        }
+        let checksum = digest(encoded.as_bytes());
+        if layout
+            .get("blueprint_sha256")
+            .is_some_and(|v| v != &checksum)
+        {
+            return Err("蓝图摘要与探针记录不符".into());
+        }
+        Ok(Self {
+            raw,
+            checksum,
+            startup,
+            equipment: json!(equipment),
+            counts: json!(counts),
+            belts: b
+                .entities
+                .iter()
+                .filter(|e| e.name.ends_with("transport-belt"))
+                .map(|e| e.pos)
+                .collect(),
+            observed: b
+                .entities
+                .into_iter()
+                .filter(|e| {
+                    e.external()
+                        || e.name.ends_with("inserter")
+                        || db.machines.contains_key(&e.name)
+                })
+                .map(|e| (e.pos, e))
+                .collect(),
+        })
+    }
+}

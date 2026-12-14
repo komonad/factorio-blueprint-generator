@@ -1,0 +1,370 @@
+//! Cover a rectangle with connected construction areas. The set of ports
+//! covering a tile changes only at a projected construction boundary.
+
+use super::{clearance::Clearance, construction_sites, free, within};
+use crate::board::*;
+use crate::plan::{Answer, Job};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+const BUILD: i32 = 55;
+const LINK: i32 = 50;
+const SIDE: i32 = 4;
+
+fn slices(n: i32, coords: &[i32]) -> Vec<Vec<u64>> {
+    let mut cuts = BTreeSet::from([0]);
+    for &x in coords {
+        for q in [x - BUILD, x + BUILD] {
+            if (0..n).contains(&q) {
+                cuts.insert(q);
+            }
+        }
+    }
+    let mut masks = BTreeSet::new();
+    for x in cuts {
+        let mut m = vec![0; coords.len().div_ceil(64)];
+        for (i, &q) in coords.iter().enumerate() {
+            if q - BUILD <= x && x < q + BUILD {
+                m[i / 64] |= 1u64 << (i % 64);
+            }
+        }
+        masks.insert(m);
+    }
+    masks.into_iter().collect()
+}
+
+struct Pads {
+    points: Vec<P>,
+    costs: Vec<i32>,
+    hits: Vec<Vec<usize>>,
+    neighbors: Vec<Vec<usize>>,
+    demands: Vec<Vec<usize>>,
+}
+
+impl Pads {
+    fn new(size: P, points: Vec<P>, costs: Vec<i32>) -> Option<Self> {
+        let (x, y): (Vec<_>, Vec<_>) = points.iter().map(|p| (p.0, p.1)).unzip();
+        let xs = slices(size.0, &x);
+        let ys = slices(size.1, &y);
+        let mut masks = BTreeSet::new();
+        for x in xs {
+            for y in &ys {
+                let m = x.iter().zip(y).map(|(a, b)| a & b).collect::<Vec<u64>>();
+                let n = m.iter().map(|v| v.count_ones()).sum::<u32>();
+                if n == 0 {
+                    return None;
+                }
+                masks.insert((n, m));
+            }
+        }
+        let mut minimal = Vec::<Vec<u64>>::new();
+        let mut demands = Vec::new();
+        let mut hits = vec![Vec::new(); points.len()];
+        for (_, mask) in masks {
+            if minimal
+                .iter()
+                .any(|m| m.iter().zip(&mask).all(|(a, b)| a & b == *a))
+            {
+                continue;
+            }
+            let mut choices = Vec::new();
+            for (i, h) in hits.iter_mut().enumerate() {
+                if mask[i / 64] & (1u64 << (i % 64)) != 0 {
+                    h.push(demands.len());
+                    choices.push(i);
+                }
+            }
+            demands.push(choices);
+            minimal.push(mask);
+        }
+        let mut neighbors = vec![Vec::new(); points.len()];
+        for (i, &p) in points.iter().enumerate() {
+            for (j, &q) in points[..i].iter().enumerate() {
+                if within(p, q, LINK) && !within(p, q, SIDE - 1) {
+                    neighbors[i].push(j);
+                    neighbors[j].push(i);
+                }
+            }
+        }
+        Some(Self {
+            points,
+            costs,
+            hits,
+            neighbors,
+            demands,
+        })
+    }
+
+    fn valid(&self, selected: &[usize]) -> bool {
+        if selected.is_empty()
+            || self
+                .demands
+                .iter()
+                .any(|d| !selected.iter().any(|i| d.binary_search(i).is_ok()))
+        {
+            return false;
+        }
+        let mut stack = vec![selected[0]];
+        let mut pending = selected[1..].to_vec();
+        while let Some(id) = stack.pop() {
+            pending.retain(|&i| {
+                if within(self.points[id], self.points[i], LINK) {
+                    stack.push(i);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        pending.is_empty()
+    }
+
+    fn grow(&self, start: usize) -> Option<Vec<usize>> {
+        let mut selected = vec![start];
+        let n = self.points.len();
+        while selected.len() <= 100 {
+            let mut needed = vec![true; self.demands.len()];
+            let mut usable = vec![true; n];
+            let mut prev = vec![None; n];
+            let mut dist = vec![i32::MAX; n];
+            let mut queue = BinaryHeap::new();
+            for &i in &selected {
+                for &k in &self.hits[i] {
+                    needed[k] = false;
+                }
+                for (j, &q) in self.points.iter().enumerate() {
+                    if within(self.points[i], q, SIDE - 1) {
+                        usable[j] = false
+                    }
+                }
+                queue.push(Reverse((0, i)));
+                dist[i] = 0;
+            }
+            if needed.iter().all(|x| !*x) {
+                selected.sort_unstable_by_key(|&i| self.costs[i]);
+                for k in (0..selected.len()).rev() {
+                    let p = selected.remove(k);
+                    if !self.valid(&selected) {
+                        selected.insert(k, p);
+                    }
+                }
+                return Some(selected);
+            }
+            let weakest = self
+                .demands
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| needed[*i])
+                .min_by_key(|(_, d)| d.iter().filter(|&&i| usable[i]).count())?
+                .0;
+            let mut best = None;
+            while let Some(Reverse((d, i))) = queue.pop() {
+                if d > dist[i] {
+                    continue;
+                }
+                if self.hits[i].contains(&weakest) {
+                    let gain = self.hits[i].iter().filter(|&&k| needed[k]).count() as i32;
+                    let score = (d * 100 / (5 + gain), d, i);
+                    best = Some(best.map_or(score, |s: (i32, i32, usize)| s.min(score)));
+                }
+                for &j in &self.neighbors[i] {
+                    let cost = d + self.costs[j];
+                    if !usable[j] || cost >= dist[j] {
+                        continue;
+                    }
+                    prev[j] = Some(i);
+                    dist[j] = cost;
+                    queue.push(Reverse((cost, j)));
+                }
+            }
+            let mut current = best?.2;
+            while let Some(prev) = prev[current] {
+                if selected
+                    .iter()
+                    .any(|&i| within(self.points[i], self.points[current], SIDE - 1))
+                {
+                    return None;
+                }
+                selected.push(current);
+                current = prev;
+            }
+        }
+        None
+    }
+
+    fn solve(&self) -> Option<Vec<P>> {
+        let mut starts = self.demands.first()?.clone();
+        starts.sort_unstable_by_key(|&i| {
+            (
+                self.costs[i],
+                Reverse(self.hits[i].len()),
+                Reverse(self.neighbors[i].len()),
+            )
+        });
+        let mut chosen = Vec::new();
+        for i in starts {
+            if chosen
+                .iter()
+                .any(|&k| within(self.points[i], self.points[k], 4))
+            {
+                continue;
+            }
+            chosen.push(i);
+            if chosen.len() == 16 {
+                break;
+            }
+        }
+        let result = chosen
+            .into_iter()
+            .filter_map(|i| self.grow(i))
+            .min_by_key(|v| v.iter().map(|&i| self.costs[i]).sum::<i32>())?;
+        Some(result.into_iter().map(|i| self.points[i]).collect())
+    }
+}
+
+pub(crate) fn required(b: &Board, job: &Job) -> bool {
+    job.constraints
+        .get("construction")
+        .is_some_and(|mode| mode == "connected")
+        && !b.entities.iter().any(|e| e.name == "roboport")
+}
+
+pub(crate) fn place(
+    b: &mut Board,
+    size: P,
+    anchors: &BTreeSet<P>,
+    critical: &BTreeSet<P>,
+    avoid: &BTreeSet<P>,
+    movable: bool,
+) -> Answer<Vec<P>> {
+    let footprints = anchors
+        .iter()
+        .flat_map(|&p| square(p, 3).map(move |q| (q, p)))
+        .collect::<BTreeMap<_, _>>();
+    let mut candidates = Vec::new();
+    let mut costs = Vec::new();
+    let mut blocked = BTreeSet::new();
+    let mut clearance = None;
+    for pass in 0..2 {
+        if pass == 1 {
+            if !movable || b.entities.iter().any(|e| e.name == TOWER) {
+                break;
+            }
+            clearance = Some(Clearance::new(b));
+        }
+        for p in rect(P(3, 2), P(size.0 - 2, size.1 - 1)) {
+            let empty = free(b, size, p, SIDE);
+            if empty != (pass == 0) {
+                continue;
+            }
+            let mut displaced = 0;
+            let mut towers = BTreeSet::new();
+            if !square(p, SIDE).all(|q| {
+                if b.reserved.contains(&q) {
+                    return false;
+                }
+                if let Some(&anchor) = footprints.get(&q) {
+                    towers.insert(anchor);
+                }
+                if !b.occ.contains_key(&q) {
+                    return true;
+                }
+                displaced += 1;
+                clearance.as_ref().is_some_and(|c| c.allows(q))
+            }) {
+                continue;
+            }
+            if clearance
+                .as_ref()
+                .is_some_and(|c| c.conflict(&square(p, SIDE).collect()).is_some())
+            {
+                continue;
+            }
+            let cost = 100
+                + displaced * 18
+                + towers
+                    .iter()
+                    .map(|q| if critical.contains(q) { 500 } else { 150 })
+                    .sum::<i32>()
+                + i32::from(avoid.iter().any(|&q| within(p, q, 3))) * 2000;
+            costs.push(cost);
+            candidates.push(p);
+        }
+        for _ in 0..8 {
+            let (pts, prices): (Vec<_>, Vec<_>) = candidates
+                .iter()
+                .copied()
+                .zip(costs.iter().copied())
+                .filter(|(p, _)| !blocked.contains(p))
+                .unzip();
+            let result = if pts.len() > 1200 {
+                let open = pts
+                    .iter()
+                    .copied()
+                    .zip(&prices)
+                    .filter(|(_, c)| **c == 100)
+                    .map(|(p, _)| p)
+                    .collect();
+                construction_sites(size, open)
+                    .or_else(|_| construction_sites(size, pts))
+                    .ok()
+            } else {
+                Pads::new(size, pts, prices).and_then(|p| p.solve())
+            };
+            let Some(ports) = result else { break };
+            if movable
+                && pass == 0
+                && ports
+                    .iter()
+                    .any(|&p| square(p, SIDE).any(|q| footprints.contains_key(&q)))
+            {
+                break;
+            }
+            if let Some(c) = &clearance {
+                let cuts = ports
+                    .iter()
+                    .flat_map(|&p| square(p, SIDE))
+                    .collect::<BTreeSet<_>>();
+                if let Some(bad) = c.conflict(&cuts) {
+                    blocked.extend(
+                        ports
+                            .iter()
+                            .copied()
+                            .filter(|&p| square(p, SIDE).any(|q| q == bad)),
+                    );
+                    continue;
+                }
+                c.apply(b, &cuts)?;
+            }
+            for &p in &ports {
+                b.add("roboport", p, N, serde_json::json!({}))?;
+            }
+            return Ok(ports);
+        }
+    }
+    Err("没有可连通且覆盖全部建筑的机器人平台站址".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_bridge_port_is_required_even_when_the_ends_cover_every_tile() {
+        let size = P(154, 105);
+        let sites = vec![P(30, 53), P(78, 53), P(127, 53)];
+        let network = Pads::new(size, sites.clone(), vec![100; 3]).unwrap();
+        let positions = network.solve().unwrap();
+        assert_eq!(positions.len(), 3);
+        assert!(rect(P(0, 0), size).all(|p| positions
+            .iter()
+            .any(|&q| (p - q + P(55, 55)).inside(P(110, 110)))));
+        let endpoints = Pads::new(size, vec![sites[0], sites[2]], vec![100; 2]).unwrap();
+        assert!(endpoints.solve().is_none());
+    }
+    #[test]
+    fn a_missing_strip_between_projection_boundaries_is_detected() {
+        let size = P(113, 80);
+        let sites = vec![P(1, 40), P(112, 40)];
+        assert!(Pads::new(size, sites, vec![1, 1]).is_none());
+    }
+}

@@ -1,0 +1,490 @@
+//! Integer anchors are the floors of entity centers; rectangles have exclusive high edges.
+
+use crate::catalog::{data, Map, PACKS};
+use crate::plan::{Answer, Process};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::{Add, Sub},
+};
+
+pub const N: u8 = 0;
+pub const E: u8 = 1;
+pub const S: u8 = 2;
+pub const W: u8 = 3;
+pub const LOAD: &str = "ee-infinity-loader";
+pub const FLUID: &str = "ee-infinity-pipe";
+pub const POWER: &str = "ee-infinity-accumulator-primary-output";
+pub const POLE: &str = "substation";
+pub const TURBO: &str = "turbo-transport-belt";
+pub const EXPRESS: &str = "express-transport-belt";
+pub const STACK: &str = "stack-inserter";
+pub const BULK: &str = "bulk-inserter";
+pub const TOWER: &str = "heating-tower";
+pub const HEAT: &str = "heat-pipe";
+pub const BEACON: &str = "beacon";
+pub const LEGENDARY: &str = "legendary";
+
+#[derive(Clone, Copy, Default, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+pub struct P(pub i32, pub i32);
+impl Add for P {
+    type Output = P;
+    fn add(self, b: P) -> P {
+        P(self.0 + b.0, self.1 + b.1)
+    }
+}
+impl Sub for P {
+    type Output = P;
+    fn sub(self, b: P) -> P {
+        P(self.0 - b.0, self.1 - b.1)
+    }
+}
+impl P {
+    pub fn step(self, d: u8, n: i32) -> Self {
+        self + match d % 4 {
+            N => P(0, -n),
+            E => P(n, 0),
+            S => P(0, n),
+            _ => P(-n, 0),
+        }
+    }
+    pub fn distance(self, p: P) -> i32 {
+        (p.0 - self.0).abs() + (p.1 - self.1).abs()
+    }
+    pub fn square(self, p: P) -> i32 {
+        (p.0 - self.0).pow(2) + (p.1 - self.1).pow(2)
+    }
+    pub fn area(self) -> i32 {
+        self.0 * self.1
+    }
+    pub fn index(self, width: i32) -> usize {
+        (self.0 + self.1 * width) as usize
+    }
+    pub fn inside(self, size: P) -> bool {
+        self.0 >= 0 && self.1 >= 0 && self.0 < size.0 && self.1 < size.1
+    }
+    pub fn neighbors(self) -> [P; 4] {
+        [
+            self.step(N, 1),
+            self.step(E, 1),
+            self.step(S, 1),
+            self.step(W, 1),
+        ]
+    }
+}
+
+pub fn rect(start: P, end: P) -> impl Iterator<Item = P> {
+    (start.1..end.1).flat_map(move |y| (start.0..end.0).map(move |x| P(x, y)))
+}
+pub fn tiles(p: P, size: P) -> impl Iterator<Item = P> {
+    let start = p - P(size.0 / 2, size.1 / 2);
+    rect(start, start + size)
+}
+pub fn square(p: P, side: i32) -> impl Iterator<Item = P> {
+    tiles(p, P(side, side))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pin {
+    pub p: P,
+    pub d: u8,
+}
+impl Pin {
+    pub fn new(p: P, d: u8) -> Self {
+        Self { p, d }
+    }
+    pub fn shift(self, delta: P) -> Self {
+        Self::new(self.p + delta, self.d)
+    }
+    pub fn next(self) -> P {
+        self.p.step(self.d, 1)
+    }
+    pub fn before(self) -> P {
+        self.p.step(self.d, -1)
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Flow {
+    pub name: String,
+    pub rate: f64,
+    pub pin: Pin,
+}
+impl Flow {
+    pub fn new(k: &str, q: f64, p: P, d: u8) -> Self {
+        Self {
+            name: k.into(),
+            rate: q,
+            pin: Pin::new(p, d),
+        }
+    }
+}
+
+pub fn dimensions(name: &str, d: u8) -> P {
+    if name == "recycler" {
+        return if d % 2 == 0 { P(2, 4) } else { P(4, 2) };
+    }
+    if matches!(
+        name,
+        "pump" | "arithmetic-combinator" | "decider-combinator" | "selector-combinator"
+    ) {
+        return if d % 2 == 0 { P(1, 2) } else { P(2, 1) };
+    }
+    if name.ends_with("splitter") {
+        return if d % 2 == 1 { P(1, 2) } else { P(2, 1) };
+    }
+    let side = match name {
+        POWER | POLE | "big-electric-pole" => 2,
+        BEACON | TOWER | "storage-tank" => 3,
+        "roboport" => 4,
+        _ => data().machines.get(name).map_or(1, |m| m.size),
+    };
+    P(side, side)
+}
+
+#[derive(Clone, Debug)]
+pub struct Entity {
+    pub pos: P,
+    pub size: P,
+    pub name: String,
+    pub d: u8,
+    pub attrs: Value,
+    pub recipe: String,
+    pub cargo: Vec<String>,
+}
+impl Entity {
+    pub fn new(name: &str, pos: P, d: u8, mut attrs: Value) -> Self {
+        if name == BEACON || name.ends_with("inserter") || data().machines.contains_key(name) {
+            attrs["quality"] = json!(LEGENDARY);
+        }
+        Self {
+            pos,
+            size: dimensions(name, d),
+            name: name.into(),
+            d,
+            attrs,
+            recipe: String::new(),
+            cargo: Vec::new(),
+        }
+    }
+    pub fn tiles(&self) -> impl Iterator<Item = P> {
+        tiles(self.pos, self.size)
+    }
+    pub fn center(&self) -> (f64, f64) {
+        (
+            self.pos.0 as f64 + (self.size.0 % 2) as f64 * 0.5,
+            self.pos.1 as f64 + (self.size.1 % 2) as f64 * 0.5,
+        )
+    }
+    pub fn contact(&self) -> impl Iterator<Item = P> {
+        tiles(self.pos, self.size + P(2, 2))
+    }
+    pub fn external(&self) -> bool {
+        matches!(self.name.as_str(), LOAD | FLUID)
+    }
+    pub fn electrical(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            BEACON
+                | POWER
+                | "pump"
+                | "lightning-rod"
+                | "roboport"
+                | "decider-combinator"
+                | "arithmetic-combinator"
+                | "selector-combinator"
+        ) || (self.name.ends_with("inserter") && self.name != "burner-inserter")
+            || data()
+                .machines
+                .get(&self.name)
+                .is_some_and(|m| m.burner.is_none())
+    }
+    pub fn color(&self) -> &'static str {
+        if let Some(i) = PACKS.iter().position(|&k| k == self.recipe) {
+            return [
+                "#ff686b", "#7cde83", "#ccdae4", "#49b5ff", "#cd89ff", "#ffde60",
+            ][i];
+        }
+        match self.name.as_str() {
+            "foundry" => "#d78350",
+            "centrifuge" => "#a2bc6e",
+            "biochamber" => "#cee188",
+            "cryogenic-plant" => "#9cebf6",
+            "electromagnetic-plant" => "#5fc6a9",
+            "electric-furnace" => "#aa8997",
+            "chemical-plant" | "oil-refinery" => "#9094e3",
+            "roboport" => "#a993ff",
+            BEACON => "#3b5063",
+            POLE | POWER => "#fdc05c",
+            FLUID | LOAD => "#ffffff",
+            STACK => "#f4c25e",
+            "lightning-rod" => "#d8acff",
+            HEAT => "#ee9137",
+            TOWER => "#ef5841",
+            n if n.ends_with("inserter") => "#a1d8b2",
+            n if n.contains("pipe") => "#62b6e8",
+            n if n.starts_with("express-") => "#8095cf",
+            n if n.ends_with("splitter") => "#94f7c9",
+            n if n.ends_with("-belt") => "#479386",
+            _ => "#abc2ca",
+        }
+    }
+    pub fn serialized(&self, index: usize) -> Value {
+        let (x, y) = self.center();
+        let mut v = self.attrs.clone();
+        v["entity_number"] = json!(index + 1);
+        v["name"] = json!(self.name);
+        v["position"] = json!({"x":x,"y":y});
+        if self.d != 0 {
+            v["direction"] = json!(self.d * 4);
+        }
+        if !self.recipe.is_empty() && self.name != "electric-furnace" {
+            v["recipe"] = json!(self.recipe);
+            v["recipe_quality"] = json!("normal");
+        }
+        v
+    }
+}
+
+pub(crate) fn modules(prod: usize, total: usize, inventory: i32) -> Vec<Value> {
+    [
+        ("productivity-module-3", 0..prod),
+        ("speed-module-3", prod..total),
+    ]
+    .into_iter()
+    .filter(|(_, range)| !range.is_empty())
+    .map(|(name, range)| {
+        let slots = range
+            .map(|i| json!({"inventory":inventory,"stack":i,"count":1}))
+            .collect::<Vec<_>>();
+        json!({"id":{"name":name,"quality":LEGENDARY},"items":{"in_inventory":slots}})
+    })
+    .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct Tunnel {
+    pub a: P,
+    pub b: P,
+    pub d: u8,
+    pub layer: usize,
+}
+impl Tunnel {
+    pub fn inside(&self) -> impl Iterator<Item = P> + '_ {
+        (1..self.a.distance(self.b)).map(move |i| self.a.step(self.d, i))
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct Board {
+    pub entities: Vec<Entity>,
+    pub occ: BTreeMap<P, usize>,
+    pub wires: Vec<[usize; 4]>,
+    pub reserved: BTreeSet<P>,
+    pub power_reserve: Vec<P>,
+    /// Occupied inserter anchors and the interchangeable contacts on their working face.
+    pub hands: Vec<(Vec<P>, Vec<P>)>,
+    /// Attaching more pipes at these tiles would change a commissioned cold start.
+    pub heat_clearance: BTreeSet<P>,
+    pub pipes: Map<Vec<P>>,
+    /// One or more accessible connection points for each local fluid network.
+    pub terminals: Map<Vec<P>>,
+    pub openings: BTreeMap<P, String>,
+    pub faces: Vec<(P, u8, String)>,
+    pub tunnels: Vec<Tunnel>,
+    pub tails: Vec<crate::discharge::Tail>,
+    pub ports: Vec<(P, String, bool)>,
+}
+
+impl Board {
+    pub fn get(&self, p: P) -> Option<&Entity> {
+        self.occ.get(&p).map(|&i| &self.entities[i])
+    }
+    pub fn tag(&mut self, p: P, item: &str) {
+        let contents = &mut self.entities[self.occ[&p]].cargo;
+        if !contents.iter().any(|k| k == item) {
+            contents.push(item.to_owned());
+        }
+    }
+    pub fn insert(&mut self, e: Entity) -> Answer<usize> {
+        let id = self.entities.len();
+        for p in e.tiles() {
+            if let Some(other) = self.get(p) {
+                return Err(format!("位置重叠 {p:?} {} / {}", e.name, other.name));
+            }
+        }
+        self.occ.extend(e.tiles().map(|p| (p, id)));
+        self.entities.push(e);
+        Ok(id)
+    }
+    pub fn add(&mut self, name: &str, p: P, d: u8, attrs: Value) -> Answer<usize> {
+        self.insert(Entity::new(name, p, d, attrs))
+    }
+    pub fn wire(&mut self, a: usize, b: usize, kind: usize) {
+        self.wires.push([a + 1, kind, b + 1, kind]);
+    }
+    pub fn machine(&mut self, process: &Process, pos: P, d: u8) -> Answer<usize> {
+        let n = data().machines[&process.machine].slots;
+        let mut e = Entity::new(
+            &process.machine,
+            pos,
+            d,
+            json!({"items":modules(process.prod,n,4)}),
+        );
+        e.recipe = process.recipe.clone();
+        e.cargo.extend(process.outputs.keys().cloned());
+        self.insert(e)
+    }
+    pub fn beacon(&mut self, pos: P) -> Answer<usize> {
+        self.add(BEACON, pos, N, json!({"items":modules(0,2,1)}))
+    }
+    pub fn belt(&mut self, p: P, d: u8) -> Answer<usize> {
+        self.add(TURBO, p, d, json!({}))
+    }
+    pub fn underground(&mut self, a: P, b: P, d: u8, layer: usize) -> Answer<()> {
+        if layer == 3 {
+            self.add("pipe-to-ground", a, (d + 2) % 4, json!({}))?;
+            self.add("pipe-to-ground", b, d, json!({}))?;
+        } else {
+            let name = if layer == 7 {
+                "express-underground-belt"
+            } else {
+                "turbo-underground-belt"
+            };
+            self.add(name, a, d, json!({"type":"input"}))?;
+            self.add(name, b, d, json!({"type":"output"}))?;
+        }
+        self.tunnels.push(Tunnel { a, b, d, layer });
+        Ok(())
+    }
+    pub fn pipe(&mut self, p: P, k: &str) -> Answer<()> {
+        if self.pipes.get(k).is_some_and(|v| v.contains(&p)) {
+            return Ok(());
+        }
+        self.add("pipe", p, N, json!({}))?;
+        self.tag(p, k);
+        self.pipes.entry(k.into()).or_default().push(p);
+        self.terminals.entry(k.into()).or_default().push(p);
+        Ok(())
+    }
+    pub fn port(&mut self, p: P, k: &str, out: bool) -> Answer<usize> {
+        let id = if let Some(&temperature) = data().fluids.get(k) {
+            let amount = if out { 0. } else { 1. };
+            let mode = if out { "at-most" } else { "at-least" };
+            self.pipes.entry(k.into()).or_default().push(p);
+            self.terminals.entry(k.into()).or_default().push(p);
+            self.add(FLUID,p,N,json!({"infinity_settings":{"name":k,"percentage":amount,"temperature":temperature,"mode":mode}}))?
+        } else if out {
+            self.add(LOAD, p, E, json!({"type":"input"}))?
+        } else {
+            self.add(
+                LOAD,
+                p,
+                E,
+                json!({"type":"output","filter_mode":"whitelist","filters":[
+                {"index":1,"name":k,"quality":"normal","comparator":"="},
+                {"index":2,"name":k,"quality":"normal","comparator":"="}]}),
+            )?
+        };
+        self.tag(p, k);
+        self.ports.push((p, k.into(), out));
+        Ok(id)
+    }
+    pub fn bounds(&self) -> (P, P) {
+        let (mut lo, mut hi) = (P(i32::MAX, i32::MAX), P(i32::MIN, i32::MIN));
+        for &P(x, y) in self.occ.keys() {
+            lo = P(lo.0.min(x), lo.1.min(y));
+            hi = P(hi.0.max(x + 1), hi.1.max(y + 1));
+        }
+        (lo, hi)
+    }
+    pub fn append(&mut self, other: &Self, offset: P) -> Answer<()> {
+        let base = self.entities.len();
+        for e in &other.entities {
+            let mut moved = e.clone();
+            moved.pos = moved.pos + offset;
+            self.insert(moved)?;
+        }
+        self.wires.extend(
+            other
+                .wires
+                .iter()
+                .map(|&[a, b, c, d]| [a + base, b, c + base, d]),
+        );
+        self.reserved
+            .extend(other.reserved.iter().map(|&p| p + offset));
+        let shift_face = |face: &[P]| face.iter().map(|&p| p + offset).collect::<Vec<_>>();
+        self.hands.extend(
+            other
+                .hands
+                .iter()
+                .map(|(used, slots)| (shift_face(used), shift_face(slots))),
+        );
+        self.heat_clearance
+            .extend(other.heat_clearance.iter().map(|&p| p + offset));
+        for (k, ps) in &other.pipes {
+            self.pipes
+                .entry(k.clone())
+                .or_default()
+                .extend(ps.iter().map(|&p| p + offset));
+        }
+        for (k, ps) in &other.terminals {
+            self.terminals
+                .entry(k.clone())
+                .or_default()
+                .extend(ps.iter().map(|&p| p + offset));
+        }
+        self.faces.extend(
+            other
+                .faces
+                .iter()
+                .map(|(p, d, k)| (*p + offset, *d, k.clone())),
+        );
+        self.openings
+            .extend(other.openings.iter().map(|(&p, k)| (p + offset, k.clone())));
+        self.tails
+            .extend(other.tails.iter().map(|t| t.shift(offset)));
+        self.tunnels.extend(other.tunnels.iter().map(|t| Tunnel {
+            a: t.a + offset,
+            b: t.b + offset,
+            ..*t
+        }));
+        self.ports.extend(
+            other
+                .ports
+                .iter()
+                .map(|(p, k, out)| (*p + offset, k.clone(), *out)),
+        );
+        Ok(())
+    }
+    pub fn open_spans(&mut self) -> Answer<()> {
+        let mut tunnels = std::mem::take(&mut self.tunnels);
+        tunnels.sort_by_key(|t| t.a.distance(t.b));
+        for t in tunnels {
+            if t.layer == 3 || t.inside().any(|p| self.occ.contains_key(&p)) {
+                self.tunnels.push(t);
+                continue;
+            }
+            let name = if t.layer == 7 { EXPRESS } else { TURBO };
+            for p in t.inside() {
+                if [(t.d + 1) % 4, (t.d + 3) % 4].into_iter().any(|d| {
+                    self.get(p.step(d, -1)).is_some_and(|e| {
+                        e.d == d && e.name.ends_with("belt") && e.attrs["type"] != "input"
+                    })
+                }) {
+                    return Err(format!("地下带转地面会引入侧入 {p:?}"));
+                }
+            }
+            for p in [t.a, t.b] {
+                let e = &mut self.entities[self.occ[&p]];
+                e.name = name.into();
+                e.attrs = json!({});
+            }
+            let cargo = self.entities[self.occ[&t.a]].cargo.clone();
+            for p in t.inside() {
+                let id = self.add(name, p, t.d, json!({}))?;
+                self.entities[id].cargo.clone_from(&cargo);
+            }
+        }
+        Ok(())
+    }
+}

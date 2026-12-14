@@ -1,0 +1,1287 @@
+import {
+  $,
+  button,
+  displayRate,
+  element,
+  icon,
+  number,
+  quantity,
+  save,
+  showDialog,
+  worlds,
+} from "./controls.js";
+import { configurePlanner, plannerTitle } from "./planner.js";
+import { pigment, science, shortName } from "./materials.js";
+import { makePreview } from "./preview.js";
+
+const sixPacks = ["automation", "logistic", "military", "chemical", "production", "utility"].map(
+  (name) => name + "-science-pack",
+);
+const searchNames = {
+  "automation-science-pack": "自动化科技包",
+  "military-science-pack": "军事科技包",
+  "electronic-circuit": "电子电路",
+  "advanced-circuit": "高级电路",
+  "flying-robot-frame": "飞行机器人框架",
+  "copper-cable": "铜线",
+  substation: "变电站",
+  "big-electric-pole": "大型电线杆",
+  beacon: "插件塔",
+  "iron-ore": "铁矿石",
+  "copper-ore": "铜矿石",
+  stone: "石头",
+  "stone-wall": "石墙",
+  roboport: "机器人平台",
+  accumulator: "蓄电池",
+  "engine-unit": "引擎",
+};
+const items = new Map();
+const editor = $("editor");
+const preview = makePreview($("drawing"), label);
+let engine, data, draft, original, result, request, planning;
+let session;
+let perSecond = false;
+let toastTimer;
+
+function label(key) {
+  const name = items.get(key)?.label;
+  return (name && name !== key ? name : data?.labels?.[key]) || key;
+}
+const rateValue = (n) =>
+  Number.isFinite(n) ? Number((n / (perSecond ? 60 : 1)).toPrecision(12)) : "";
+const unit = () => (perSecond ? "每秒" : "每分钟");
+const supported = (item, site) =>
+  !item.surfaces || (site === "auto" ? item.surfaces.length > 0 : item.surfaces.includes(site));
+const products = () => Object.keys(draft.per_min);
+
+function toast(text) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => {
+    $("toast").hidden = true;
+  }, 3500);
+}
+
+function feedback(text = "") {
+  clearTimeout(toastTimer);
+  $("toast").hidden = true;
+  $("feedback").querySelector("span").textContent = text;
+  $("feedback").hidden = !text;
+}
+
+function fitMenu(anchor, menu) {
+  const box = anchor.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.round(box.right - menu.offsetWidth)) + "px";
+  menu.style.top =
+    Math.round(Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, box.bottom + 6))) + "px";
+}
+
+function swatch(name) {
+  const chip = element("i", "swatch");
+  chip.style.backgroundColor = pigment(name);
+  chip.setAttribute("aria-hidden", "true");
+  return chip;
+}
+
+function setupMenus() {
+  for (const e of document.querySelectorAll("[data-icon]")) e.prepend(icon(e.dataset.icon));
+  for (const b of document.querySelectorAll("[popovertarget]")) {
+    const menu = $(b.getAttribute("popovertarget"));
+    menu.addEventListener("toggle", (event) => {
+      if (event.newState === "open") fitMenu(b, menu);
+    });
+    menu.addEventListener("click", (event) => {
+      if (event.target.closest("button")) menu.hidePopover();
+    });
+    window.addEventListener("resize", () => {
+      if (menu.matches(":popover-open")) fitMenu(b, menu);
+    });
+  }
+  for (const dialog of document.querySelectorAll("dialog")) {
+    dialog.querySelector("[data-dismiss]").onclick = () => dialog.close();
+    dialog.addEventListener("click", (event) => {
+      if (event.target !== dialog) return;
+      const { left, top, right, bottom } = dialog.getBoundingClientRect();
+      if (
+        event.clientX < left ||
+        event.clientX > right ||
+        event.clientY < top ||
+        event.clientY > bottom
+      )
+        dialog.close();
+    });
+  }
+  $("help").onclick = () => showDialog("manual");
+  $("verification").onclick = () => showDialog(result?.value.evidence ? "evidence" : "manual");
+  $("feedback").querySelector("button").onclick = () => feedback();
+  $("expand").onclick = () => {
+    const full = $("drawing").classList.toggle("fullscreen");
+    const caption = full ? "退出全屏" : "全屏查看";
+    $("expand").title = caption;
+    $("expand").setAttribute("aria-label", caption);
+    $("expand").replaceChildren(icon(full ? "contract" : "expand"));
+    for (const block of [
+      $("editor"),
+      document.querySelector(".masthead"),
+      $("report"),
+      document.querySelector(".result-header"),
+    ])
+      block.inert = full;
+    if (full) $("canvas").focus({ preventScroll: true });
+    else $("expand").focus({ preventScroll: true });
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if ($("drawing").classList.contains("fullscreen")) {
+      if (event.key === "Escape") $("expand").click();
+    } else if (
+      event.key === "Enter" &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.repeat &&
+      !request
+    ) {
+      event.preventDefault();
+      $("generate").click();
+    }
+  });
+  if (/Mac|iPhone|iPad/.test(navigator.platform))
+    $("generate").querySelector("kbd").firstChild.textContent = "⌘ ";
+}
+
+// Store rates in per-minute units, including when the editor displays per-second values.
+function normalized(source) {
+  if (!source || typeof source !== "object" || Array.isArray(source))
+    throw new Error("配置应为 JSON 对象。");
+  const cfg = structuredClone(source);
+  cfg.surface ??= "nauvis";
+  cfg.objective ??= "balanced";
+  cfg.seed ??= 0;
+  if (cfg.game && cfg.game !== "space-age") throw new Error("网页生成器需要太空时代数据集。");
+  if (![...$("surface").options].some((o) => o.value === cfg.surface))
+    throw new Error("不支持的生产地点 " + cfg.surface);
+  if (
+    ![...$("objective").options].some((o) => o.id !== "custom-order" && o.value === cfg.objective)
+  )
+    throw new Error("不支持的优化目标 " + cfg.objective);
+  if (cfg.optimize == null) delete cfg.optimize;
+  else if (!Array.isArray(cfg.optimize)) throw new Error("优化顺序 optimize 应为指标数组。");
+  if (cfg.spm != null) {
+    if (cfg.per_min) throw new Error("spm 和 per_min 不能同时使用。");
+    cfg.per_min = Object.fromEntries(sixPacks.map((k) => [k, cfg.spm]));
+    delete cfg.spm;
+  }
+  if (!cfg.per_min || Array.isArray(cfg.per_min) || typeof cfg.per_min !== "object")
+    throw new Error("需要在 per_min 中指定目标产量。");
+  if (cfg.raw != null && (!Array.isArray(cfg.raw) || cfg.raw.some((k) => typeof k !== "string")))
+    throw new Error("外部输入 raw 应为物料名称数组。");
+  if (cfg.raw == null) delete cfg.raw;
+  for (const key of ["constraints", "power"]) if (cfg[key] == null) delete cfg[key];
+  for (const name of [...Object.keys(cfg.per_min), ...(cfg.raw || [])]) {
+    if (!items.has(name)) throw new Error("未知物料 " + name);
+  }
+
+  const error = invalid(cfg);
+  if (error) throw new Error(error);
+  return cfg;
+}
+
+const bounds = [
+  { key: "max_interface_width", legacy: "max_interface", label: "最大宽度" },
+  { key: "max_depth", legacy: "max_depth", label: "最大进深" },
+  { key: "max_area", label: "最大面积" },
+  { key: "min_occupancy", label: "最低地面利用率", percent: true },
+  { key: "attempts", label: "搜索轮数" },
+];
+const baselinePower = { pole: "substation", alignment: "adaptive" };
+
+function readBound(cfg, { key, legacy }) {
+  if (key === "attempts") return cfg.attempts;
+  return cfg.constraints?.[key] ?? (legacy && cfg[legacy]);
+}
+
+function optionError(cfg) {
+  for (const name of ["constraints", "power"]) {
+    if (cfg[name] != null && (typeof cfg[name] !== "object" || Array.isArray(cfg[name])))
+      return name + " 应为 JSON 对象。";
+  }
+  for (const field of bounds) {
+    const n = readBound(cfg, field);
+    if (n == null) continue;
+    if (field.percent) {
+      if (!Number.isFinite(n) || n < 0 || n > 1)
+        return field.label + "应在 0% 到 100% 之间，配置文件中的值为 0 到 1。";
+    } else if (!Number.isSafeInteger(n) || n < 1) {
+      return field.label + "应为正整数。";
+    }
+  }
+  for (const key of Object.keys(baselinePower)) {
+    const value = cfg.power?.[key];
+    if (value !== undefined && ![...$(key).options].some((o) => o.value === value))
+      return "不支持的电网配置 " + value + "。";
+  }
+}
+
+function modifyOption(group, key, value) {
+  const target = group ? (draft[group] ??= {}) : draft;
+  if (value === undefined) delete target[key];
+  else target[key] = value;
+  if (group && !Object.keys(target).length) delete draft[group];
+}
+
+function summarizeOptions() {
+  const n =
+    bounds.filter((field) => readBound(draft, field) != null).length +
+    Object.keys(baselinePower).filter((key) => draft.power?.[key] != null).length;
+  $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
+}
+
+function renderOptions() {
+  for (const field of bounds) {
+    const input = $(field.key);
+    const value = readBound(draft, field);
+    input.value =
+      field.percent && value != null ? Number((value * 100).toPrecision(15)) : (value ?? "");
+    input.setAttribute("aria-invalid", "false");
+  }
+  for (const [key, defaultValue] of Object.entries(baselinePower))
+    $(key).value = draft.power?.[key] ?? defaultValue;
+  summarizeOptions();
+}
+
+function setupOptions() {
+  for (const field of bounds) {
+    const input = $(field.key);
+    input.oninput = () => {
+      let value = input.validity.badInput || input.value !== "" ? input.valueAsNumber : undefined;
+      if (field.percent && value !== undefined)
+        value = input.validity.valid ? Number((value / 100).toPrecision(15)) : NaN;
+      if (field.key === "attempts") modifyOption(null, field.key, value);
+      else {
+        // Imported top-level bounds and nested constraints can refer to the same dimension.
+        const legacy = field.legacy && Object.hasOwn(draft, field.legacy);
+        if (legacy) modifyOption(null, field.legacy, value);
+        if (!legacy || draft.constraints?.[field.key] != null)
+          modifyOption("constraints", field.key, value);
+      }
+      input.setAttribute("aria-invalid", String(!input.validity.valid));
+      summarizeOptions();
+      changed();
+    };
+  }
+  for (const [key, defaultValue] of Object.entries(baselinePower)) {
+    $(key).onchange = () => {
+      const val = $(key).value;
+      const implicit = val === defaultValue && original.config.power?.[key] === undefined;
+      modifyOption("power", key, implicit ? undefined : val);
+      summarizeOptions();
+      changed();
+    };
+  }
+}
+
+function invalid(cfg) {
+  const problem = optionError(cfg);
+  if (problem) return problem;
+  const goals = Object.entries(cfg.per_min);
+  if (!goals.length) return "请添加至少一种目标产物。";
+  if (!Number.isInteger(cfg.seed) || cfg.seed < 0 || cfg.seed > 2147483647)
+    return "布局种子需为 0 到 2147483647 的整数。";
+  for (const [name, n] of goals) {
+    if (!Number.isFinite(quantity(n)) || quantity(n) <= 0) return label(name) + "的产量应大于 0。";
+    if (!supported(items.get(name), cfg.surface))
+      return label(name) + "在此地无法生产，请更换地点或产物。";
+    if (cfg.raw?.includes(name)) return label(name) + "同时出现在产物和外部输入中。";
+  }
+  if (cfg.raw?.length === 0) return "请指定允许外供的物料，或选择自动输入。";
+  if (cfg.raw && new Set(cfg.raw).size !== cfg.raw.length) return "自选输入中有重复物料。";
+}
+
+function signature(cfg) {
+  const keys = Object.keys(cfg.per_min).sort();
+  return JSON.stringify({
+    ...cfg,
+    per_min: keys.map((k) => [k, cfg.per_min[k]]),
+    raw: cfg.raw?.toSorted(),
+  });
+}
+
+function current() {
+  return result && (result.value.source === "import" || signature(draft) === result.signature);
+}
+
+function indicate() {
+  const badge = $("origin");
+  const stale = Boolean(result && !current());
+  $("viewer").dataset.stale = String(stale);
+  $("copy").disabled = $("download").disabled = Boolean(request || !result || stale);
+  $("stale").hidden = !stale;
+  $("verification").hidden = !result || stale;
+  badge.hidden = !result;
+  if (!result) return;
+  const origin = result.value.source;
+  const labels = { import: "导入预览", archive: "论文归档" };
+  badge.dataset.state = stale
+    ? "changed"
+    : labels[origin]
+      ? origin
+      : result.sample
+        ? "sample"
+        : "generated";
+  badge.textContent = stale ? "待重新生成" : labels[origin] || (result.sample ? "示例" : "已生成");
+  $("download-layout").hidden = Boolean(labels[origin]);
+  badge.title = stale ? $("stale").textContent : "";
+}
+
+function changed() {
+  if (session && session.signature !== signature(draft)) endSearch();
+  feedback();
+  const wasStale = $("viewer").dataset.stale;
+  indicate();
+  if (wasStale !== $("viewer").dataset.stale) renderMaterials();
+}
+
+function renderTargets() {
+  const list = $("targets");
+  list.replaceChildren();
+  for (const name of products()) {
+    const row = element("div", "goal");
+    const field = element("div", "field");
+    const choose = button("更换产物 · " + label(name));
+    const chevron = element("i");
+    chevron.dataset.icon = "angle";
+    chevron.append(icon("angle"));
+    const caption = science[name] ? label(name).replace(/（.[瓶箱]）$/u, "") : label(name);
+    choose.append(swatch(name), element("span", "", caption), chevron);
+    choose.onclick = () => pick(name);
+    const input = element("input");
+    input.type = "number";
+    input.inputMode = "decimal";
+    input.step = "any";
+    input.min = 0;
+    input.required = true;
+    input.value = rateValue(quantity(draft.per_min[name]));
+    input.setAttribute("aria-label", label(name) + " " + unit() + "产量");
+    input.setAttribute(
+      "aria-invalid",
+      String(!(input.valueAsNumber > 0) || !supported(items.get(name), draft.surface)),
+    );
+    input.addEventListener("input", () => {
+      draft.per_min[name] = input.valueAsNumber * (perSecond ? 60 : 1);
+      input.setAttribute(
+        "aria-invalid",
+        String(!(input.valueAsNumber > 0) || !supported(items.get(name), draft.surface)),
+      );
+      changed();
+    });
+    field.append(choose, input);
+    const remove = button("移除" + label(name), "close");
+    remove.onclick = () => {
+      delete draft.per_min[name];
+      renderTargets();
+      renderMaterials();
+      changed();
+    };
+    row.append(field, remove);
+    list.append(row);
+  }
+  $("add-target").disabled = !data.items.some(
+    (i) =>
+      supported(i, draft.surface) &&
+      !Object.hasOwn(draft.per_min, i.name) &&
+      !draft.raw?.includes(i.name),
+  );
+}
+
+function directInputs() {
+  const materials = products().flatMap((name) => {
+    const item = items.get(name);
+    return item.raw_by_surface?.[draft.surface] || item.default_raw || [];
+  });
+  return [...new Set(materials)].filter((k) => items.has(k) && !Object.hasOwn(draft.per_min, k));
+}
+
+function recommendedInputs() {
+  if (current() && result.value.inputs_s) return Object.keys(result.value.inputs_s);
+  const direct = directInputs();
+  return direct.length
+    ? direct
+    : (data.base_raw || []).filter((k) => !Object.hasOwn(draft.per_min, k));
+}
+
+function renderMaterials() {
+  const list = $("materials");
+  list.replaceChildren();
+  const automatic = !draft.raw;
+  $("auto").setAttribute("aria-pressed", automatic);
+  $("custom").setAttribute("aria-pressed", !automatic);
+  const synced = current() && result.value.inputs_s;
+  const materials = draft.raw || (synced ? Object.keys(result.value.inputs_s) : []);
+  for (const name of materials) {
+    const used = synced && Object.hasOwn(result.value.inputs_s, name);
+    const chip = element("span", "chip");
+    const item = used ? button("追踪" + label(name)) : element("span");
+    item.className = "raw-name";
+    item.append(swatch(name), element("span", "", label(name)));
+    if (used) {
+      item.dataset.item = name;
+      item.setAttribute("aria-pressed", String($("material").value === name));
+      item.onclick = () => locate(name);
+    }
+    chip.append(item);
+    if (!automatic) {
+      const remove = button("移除外供物料 " + label(name), "close");
+      remove.className = "raw-remove";
+      remove.onclick = () => {
+        draft.raw = draft.raw.filter((k) => k !== name);
+        renderTargets();
+        renderMaterials();
+        changed();
+      };
+      chip.append(remove);
+    } else chip.classList.add("automatic");
+    list.append(chip);
+  }
+  if (!automatic) {
+    const edit = button("编辑外部输入", "add", "添加输入");
+    edit.className = "add-input";
+    edit.onclick = () => pick(null, true);
+    list.append(edit);
+    const upstream = directInputs();
+    if (upstream.length) {
+      const direct = button("仅外供产物配方的上游原料", "", "取直接原料");
+      direct.className = "add-input";
+      direct.onclick = () => {
+        draft.raw = upstream;
+        renderTargets();
+        renderMaterials();
+        changed();
+      };
+      list.append(direct);
+    }
+  } else if (!synced) {
+    list.append(element("small", "", "生成时按需选择外供物料。"));
+  }
+}
+
+function pick(replace = null, raw = false, context) {
+  const dialog = $("picker"),
+    search = $("query"),
+    list = $("choices");
+  const selection = new Set(context ? context.selection : draft.raw || []);
+  $("picker-title").textContent =
+    context?.title || (raw ? "选择外部输入" : replace ? "更换产物" : "添加产物");
+  $("confirm-raw").hidden = !raw;
+  const records = data.items
+    .filter((i) => (context ? context.accept(i) : raw || supported(i, draft.surface)))
+    .map((item) => {
+      const name = item.name;
+      const reason = context
+        ? ""
+        : Object.hasOwn(draft.per_min, name) && name !== replace
+          ? "已选产物"
+          : !raw && selection.has(name)
+            ? "已选输入"
+            : "";
+      const title = label(name);
+      const query = [title, name, shortName(name, title), searchNames[name]]
+        .join(" ")
+        .toLowerCase();
+      return { name, title, query, reason };
+    });
+  function choose(name) {
+    if (context) {
+      dialog.close();
+      context.apply(name);
+      return;
+    }
+    const previous = replace && draft.per_min[replace];
+    if (replace) {
+      draft.per_min = Object.fromEntries(
+        Object.entries(draft.per_min).map(([k, n]) => [k === replace ? name : k, n]),
+      );
+    } else {
+      draft.per_min[name] = Object.values(draft.per_min).find((n) => quantity(n) > 0) || 60;
+    }
+    dialog.close();
+    renderTargets();
+    renderMaterials();
+    changed();
+    const input = $("targets").querySelectorAll("input")[products().indexOf(name)];
+    if (input) {
+      input.focus();
+      if (!previous) input.select();
+    }
+  }
+  function count(n) {
+    $("choice-count").textContent = raw
+      ? "已选 " + selection.size + " 种物料"
+      : "可选 " + n + " 种产物";
+    $("confirm-raw").disabled = !context && selection.size === 0;
+  }
+  function render() {
+    const terms = search.value.trim().toLowerCase().split(/\s+/);
+    const matches = records.filter((item) => terms.every((t) => item.query.includes(t)));
+    const rank = (item) =>
+      item.reason ? 3 : selection.has(item.name) ? 0 : science[item.name] ? 1 : 2;
+    matches.sort((a, b) => rank(a) - rank(b));
+    const rows = document.createDocumentFragment();
+    count(matches.filter((item) => !item.reason).length);
+    for (const { name, title, reason } of matches) {
+      const b = button(title),
+        description = element("span");
+      description.append(element("strong", "", title));
+      if (title !== name) description.append(element("small", "", name));
+      b.append(swatch(name), description);
+      if (reason) {
+        b.disabled = true;
+        b.append(element("small", "", reason));
+      }
+      if (raw) {
+        const mark = () => {
+          b.setAttribute("aria-pressed", String(selection.has(name)));
+          b.querySelector("svg")?.remove();
+          if (selection.has(name)) b.append(icon("check"));
+        };
+        mark();
+        b.onclick = () => {
+          if (selection.has(name)) selection.delete(name);
+          else selection.add(name);
+          mark();
+          count();
+        };
+      } else b.onclick = () => choose(name);
+      rows.append(b);
+    }
+    if (!matches.length) rows.append(element("p", "", "没有匹配项"));
+    list.replaceChildren(rows);
+    list.scrollTop = 0;
+  }
+  $("confirm-raw").onclick = () => {
+    dialog.close();
+    if (context) return context.apply([...selection]);
+    draft.raw = [...selection];
+    renderTargets();
+    renderMaterials();
+    changed();
+  };
+  search.value = "";
+  search.oninput = render;
+  search.onkeydown = (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dialog.close();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      list.querySelector("button:enabled")?.click();
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      list.querySelector("button:enabled")?.focus();
+    }
+  };
+  list.onkeydown = (event) => {
+    if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const active = [...list.querySelectorAll("button:enabled")];
+    const i = active.indexOf(event.target);
+    if (i === 0 && event.key === "ArrowUp") search.focus();
+    else active[i + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+  };
+  render();
+  dialog.showModal();
+  search.focus();
+}
+
+function renderObjective() {
+  const ordered = draft.optimize?.length;
+  $("custom-order").hidden = !original.config.optimize?.length;
+  $("objective").value = ordered ? "custom" : draft.objective;
+  $("objective-text").textContent = $("objective").selectedOptions[0].label;
+  const note = $("objective-note");
+  note.hidden = !ordered && draft.objective !== "occupancy";
+  note.textContent = ordered
+    ? "按配置文件中的 " + ordered + " 项指标依次筛选。切换到其他目标时暂停使用此顺序。"
+    : "比较地面利用率前，先剔除面积、设备和物流用量均无优势的方案。";
+}
+
+function drawForm() {
+  $("plan-method").textContent = plannerTitle(draft);
+  $("surface").value = draft.surface;
+  $("surface-text").textContent = worlds[draft.surface] || draft.surface;
+  $("surface-code").textContent =
+    draft.surface === "auto"
+      ? ""
+      : draft.surface.replace(/(^|-)(\w)/g, (_, dash, c) => (dash ? " " : "") + c.toUpperCase());
+  renderObjective();
+  $("seed").value = draft.seed;
+  renderOptions();
+  renderTargets();
+  renderMaterials();
+  changed();
+}
+
+function restore(source) {
+  const config = normalized(source.config);
+  endSearch();
+  draft = config;
+  original = source;
+  drawForm();
+  if (source.result) display(source.result, source.title, !source.generated);
+  else clearResult();
+}
+
+async function inspectBlueprint(archive) {
+  const dialog = $(archive ? "library" : "inspect-dialog");
+  const status = $(archive ? "preset-status" : "inspect-status");
+  if (dialog.getAttribute("aria-busy") === "true") return;
+  const owner = new AbortController();
+  const stop = () => owner.abort();
+  dialog.addEventListener("close", stop, { once: true });
+  dialog.setAttribute("aria-busy", "true");
+  const content = $(archive ? "presets" : "inspect-text");
+  content.inert = true;
+  $("inspect-select").disabled = $("inspect-open").disabled = true;
+  status.hidden = false;
+  status.textContent = "正在解析蓝图…";
+  try {
+    const blueprint = archive?.blueprint ?? $("inspect-text").value.trim();
+    if (!blueprint) throw new Error("请先粘贴蓝图串或选择文件。");
+    const value = await engine.inspect(blueprint, owner.signal);
+    if (owner.signal.aborted || !dialog.open) return;
+    if (archive) {
+      const { evidence } = archive;
+      if (value.blueprint !== archive.blueprint) throw new Error("蓝图与归档记录不符。");
+      archive.result = {
+        ...value,
+        source: "archive",
+        surface: archive.config.surface || "nauvis",
+        evidence,
+        verified: true,
+        inputs_s: evidence.inputs_s,
+        outputs_s: evidence.outputs_s,
+      };
+      restore(archive);
+      toast("正在查看论文归档。点击“游戏实测”可查看测量记录。");
+    } else {
+      endSearch();
+      feedback();
+      display(value, value.label || "蓝图预览", false);
+      $("inspect-text").value = "";
+      toast("已打开蓝图。生成新图时仍使用当前生产配置。");
+    }
+    dialog.close();
+    if (matchMedia("(max-width:860px)").matches) window.scrollTo({ top: 0 });
+  } catch (error) {
+    if (!owner.signal.aborted) status.textContent = error.message;
+  } finally {
+    content.inert = false;
+    dialog.removeEventListener("close", stop);
+    dialog.setAttribute("aria-busy", "false");
+    $("inspect-select").disabled = $("inspect-open").disabled = false;
+  }
+}
+
+function setupEditor() {
+  setupOptions();
+  const sites = new Set([...data.surfaces, "auto"]);
+  for (const site of sites) $("surface").add(new Option(worlds[site] || site, site));
+  $("surface").onchange = () => {
+    draft.surface = $("surface").value;
+    drawForm();
+    const wrong = products().filter((k) => !supported(items.get(k), draft.surface));
+    if (wrong.length) feedback("请更换此地无法生产的产物，如" + label(wrong[0]) + "。");
+  };
+  $("objective").onchange = () => {
+    if ($("objective").value === "custom") {
+      draft.objective = original.config.objective ?? "balanced";
+      draft.optimize = structuredClone(original.config.optimize);
+    } else {
+      draft.objective = $("objective").value;
+      delete draft.optimize;
+    }
+    renderObjective();
+    changed();
+  };
+  $("seed").oninput = () => {
+    draft.seed = $("seed").valueAsNumber;
+    changed();
+  };
+  $("random").onclick = () => {
+    draft.seed = crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff;
+    $("seed").value = draft.seed;
+    changed();
+  };
+  $("auto").onclick = () => {
+    delete draft.raw;
+    renderTargets();
+    renderMaterials();
+    changed();
+  };
+  $("custom").onclick = () => {
+    if (draft.raw) return;
+    draft.raw = recommendedInputs();
+    renderTargets();
+    renderMaterials();
+    changed();
+  };
+  $("minute").onclick = $("second").onclick = (event) => {
+    perSecond = event.currentTarget === $("second");
+    $("minute").setAttribute("aria-pressed", String(!perSecond));
+    $("second").setAttribute("aria-pressed", String(perSecond));
+    renderTargets();
+    if (result) renderFlows(result.value);
+  };
+  $("add-target").onclick = () => pick();
+  $("reset").onclick = () => restore(original);
+  $("examples").onclick = () => {
+    const list = $("presets");
+    $("preset-status").hidden = true;
+    list.replaceChildren();
+    for (const source of data.examples) {
+      const preset = button(source.title);
+      const saved = normalized(source.config);
+      const { per_min, surface } = saved;
+      const name = element("span"),
+        title = element("strong", "", source.title),
+        group = element("i");
+      for (const key of Object.keys(per_min).slice(0, 3)) group.append(swatch(key));
+      const rates = Object.values(per_min);
+      const n = rates.length;
+      const amount = rates.every((r) => r === rates[0])
+        ? (n > 1 ? "各 " : "") +
+          displayRate(rateValue(quantity(rates[0]))) +
+          " / " +
+          (perSecond ? "秒" : "分")
+        : n + " 种产物";
+      if (source.evidence) title.append(" · 论文归档");
+      name.append(title, element("small", "", worlds[surface] + " · " + amount));
+      if (group.children.length) preset.append(group);
+      preset.append(name);
+      if (source === original && signature(draft) === signature(saved))
+        preset.append(icon("check"));
+      preset.onclick = () => {
+        if (source.evidence) return inspectBlueprint(source);
+        $("library").close();
+        restore(source);
+      };
+      list.append(preset);
+    }
+    showDialog("library");
+  };
+  $("inspect").onclick = () => {
+    $("inspect-status").hidden = true;
+    showDialog("inspect-dialog");
+    $("inspect-text").focus();
+  };
+  $("inspect-open").onclick = () => inspectBlueprint();
+  $("inspect-select").onclick = () => $("inspect-file").click();
+  $("inspect-file").onchange = async (event) => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 1024 * 1024) throw new Error("蓝图文件不能超过 1 MiB。");
+      const text = await file.text();
+      if (!$("inspect-dialog").open) return;
+      $("inspect-text").value = text.trim();
+      await inspectBlueprint();
+    } catch (error) {
+      $("inspect-status").textContent = error.message;
+      $("inspect-status").hidden = false;
+    }
+  };
+  $("import").onclick = () => $("config-file").click();
+  $("config-file").onchange = async (event) => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 1024 * 1024) throw new Error("配置文件不能超过 1 MiB。");
+      const cfg = JSON.parse(await file.text());
+      if (request) return;
+      if (cfg?.blueprint && cfg?.layout)
+        throw new Error("这是布局文件。要重新生成蓝图，请导入“配置文件”菜单导出的生产配置。");
+      if (cfg?.sites) {
+        planning.importNetwork(cfg);
+        return;
+      }
+      restore({ title: file.name, config: cfg });
+      toast("已载入 " + file.name);
+    } catch (err) {
+      feedback(err instanceof SyntaxError ? "无法解析文件，请选择有效的 JSON 配置。" : err.message);
+    }
+  };
+  $("export").onclick = () => {
+    const issue = invalid(draft);
+    if (issue) return feedback(issue);
+    const json = JSON.stringify(draft, null, 2) + "\n";
+    save(new Blob([json], { type: "application/json" }), "fbg-" + draft.surface + ".json");
+  };
+}
+
+function renderOverview({ metrics: m, layout }) {
+  const occupancy = m.occupancy ?? m.used_fraction ?? m.used / m.area;
+  const details = [
+    [
+      "进深 × 宽度",
+      (m.depth ?? m.width) + " × " + (m.interface_width ?? m.height),
+      "格",
+      "沿接口边测量宽度。含接口 " + layout.width + " × " + layout.height + " 格",
+    ],
+    ["占地面积", number.format(m.area), "格"],
+    [
+      "地面利用率",
+      Number.isFinite(occupancy) ? (occupancy * 100).toFixed(1) : "—",
+      "%",
+      $("occupancy-info").textContent,
+    ],
+    ["生产机器", number.format(m.machines), "台"],
+    ["插件塔", number.format(m.beacons || 0), "座"],
+    ["机械臂", number.format(m.arms), "个"],
+  ];
+  $("overview").replaceChildren(
+    ...details.map(([title, value, unit, info]) => {
+      const group = element("dl");
+      const data = element("dd", "", value);
+      if (info) group.title = info;
+      data.append(element("small", "", unit));
+      group.append(element("dt", "", title), data);
+      return group;
+    }),
+  );
+}
+
+function locate(key) {
+  if (!preview.trace($("material").value === key ? "" : key)) return;
+  if (matchMedia("(max-width:860px)").matches) $("viewer").scrollIntoView({ block: "start" });
+}
+
+function renderFlows({ inputs_s, outputs_s, evidence }) {
+  const lists = [
+    [inputs_s, evidence ? "实测消耗" : "外部输入"],
+    [outputs_s, evidence ? "实测输出" : "计划输出"],
+  ].filter(([rates]) => rates);
+  document.querySelector('[aria-controls="flows"]').hidden = !lists.length;
+  $("flows").replaceChildren(
+    ...lists.map(([rates, role]) => {
+      const list = element("dl", "list");
+      list.append(element("dt", "", role + " · " + unit()));
+      for (const [key, value] of Object.entries(rates)) {
+        const row = element("dd");
+        row.title = label(key) + " · " + key;
+        const action = button("追踪" + label(key));
+        action.className = "flow-link";
+        action.dataset.item = key;
+        action.setAttribute("aria-pressed", String($("material").value === key));
+        action.append(
+          swatch(key),
+          element("span", "", label(key)),
+          element("b", "", displayRate(value * (perSecond ? 1 : 60))),
+        );
+        action.onclick = () => locate(key);
+        row.append(action);
+        list.append(row);
+      }
+      return list;
+    }),
+  );
+}
+
+function renderEvidence({ products, copies, warmup_s, window_s, outputs_s, tick_ms, blocks }) {
+  $("delivery-run").textContent =
+    copies +
+    " 份工厂各预热 " +
+    warmup_s +
+    " 秒，再连续测量 " +
+    window_s +
+    " 秒。每种产物共有 " +
+    number.format(copies * window_s) +
+    " 个单厂秒样本。";
+  $("delivery-data").replaceChildren(
+    ...products.map(({ product, target, minimum }) => {
+      const row = element("tr");
+      row.append(
+        element("th", "", shortName(product, label(product))),
+        ...[target, minimum, outputs_s[product]].map((n) => element("td", "", number.format(n))),
+      );
+      return row;
+    }),
+  );
+  $("timing-run").textContent =
+    copies +
+    " 份工厂同时运行，" +
+    blocks +
+    " 轮计时的中位数为 " +
+    number.format(tick_ms) +
+    " 毫秒 / 刻。此值包含整份存档的更新开销，受测试硬件影响。";
+}
+
+function renderDetails({ layout, metrics: m, surface, search }) {
+  const rows = [
+    ["生产地点", worlds[surface] || surface],
+    ["放置尺寸（含接口）", layout.width + " × " + layout.height + " 格"],
+    ["主体占用", m.used, "格"],
+    ["主体空地", m.empty_tiles ?? (m.used == null ? null : m.area - m.used), "格"],
+    ["本体造价指数", m.cost_index],
+    ["本体实体数", m.entities],
+    ["最大空矩形", m.largest_void, "格"],
+    ["入口传送带", m.input_belts, "条"],
+    ["地上传送带", m.surface_belts, "格"],
+    ["地下传送带", m.underground_pairs, "对"],
+    ["分流器", m.splitters, "个"],
+    ["管道与地下管口", m.pipe_entities, "个"],
+    ["直插机械臂", m.direct, "个"],
+    ["机器人平台", m.roboports, "座"],
+    ["斜向电线", m.diagonal_wires, "条"],
+    ["供热塔", m.heat_sources, "座"],
+    ["热管", m.heat_pipes, "格"],
+    ["搜索成功次数", search && search.solved + " / " + search.attempts],
+  ];
+  $("details").replaceChildren(
+    ...rows
+      .filter(([, v]) => v != null)
+      .map(([title, value, unit = ""]) => {
+        const group = element("dl");
+        const text = typeof value === "number" ? number.format(value) : value;
+        group.append(element("dt", "", title), element("dd", "", text + (unit ? " " + unit : "")));
+        return group;
+      }),
+  );
+}
+
+function renderLoads({ loads, processes }) {
+  const tab = document.querySelector('[aria-controls="loads"]');
+  tab.hidden = !loads?.length;
+  $("loads").replaceChildren();
+  if (tab.hidden) return;
+  const recipes = new Map((processes || []).map((p) => [p.recipe, p]));
+  const head = element("div", "load-row");
+  for (const field of ["配方", "机器", "次数 / 秒", "理论上限 / 秒", "负载率"])
+    head.append(element("span", "", field));
+  $("loads").append(head);
+  for (const p of loads) {
+    const recipe = recipes.get(p.recipe);
+    const title = label(p.recipe),
+      output = Object.keys(recipe?.outputs || {})[0];
+    const row = element("div", "load-row");
+    const name = output ? button("追踪" + label(output)) : element("span");
+    if (output) {
+      name.append(swatch(output));
+      name.dataset.item = output;
+      name.onclick = () => locate(output);
+      name.setAttribute("aria-pressed", String($("material").value === output));
+    }
+    name.title = title + (recipe ? " · " + label(recipe.machine) : "") + " · " + p.recipe;
+    name.append(element("span", "", title));
+    const pct = element("span", "fraction", (p.fraction * 100).toFixed(1) + "%");
+    pct.style.setProperty("--load", Math.min(100, p.fraction * 100) + "%");
+    row.append(
+      name,
+      element("span", "", p.machines + " 台"),
+      element("span", "", displayRate(p.runs_s)),
+      element("span", "", displayRate(p.capacity_s)),
+      pct,
+    );
+    $("loads").append(row);
+  }
+}
+
+function renderBill({ layout, metrics }) {
+  const stats = new Map();
+  for (const [, , , , , name, , , , quality = "normal"] of layout.entities) {
+    const key = name + "@" + quality;
+    if (!stats.has(key)) stats.set(key, { name, quality, count: 0 });
+    stats.get(key).count++;
+  }
+  let modules = 0;
+  for (const [part, count] of Object.entries(metrics.bill || {})) {
+    if (!part.includes("@") || stats.has(part)) continue;
+    const [name, quality] = part.split("@");
+    stats.set(part, { name, count, quality });
+    modules += count;
+  }
+  const list = element("dl", "list");
+  for (const { name, quality, count } of [...stats.values()].sort((a, b) => b.count - a.count)) {
+    const row = element("dd");
+    row.title = label(name) + " · " + name;
+    const grade = element("small", "", label(quality));
+    grade.dataset.quality = quality;
+    row.append(element("span", "", label(name)), grade, element("b", "", number.format(count)));
+    list.append(row);
+  }
+  const title =
+    number.format(layout.entities.length) +
+    " 个实体（含接口）" +
+    (modules ? " · " + number.format(modules) + " 个插件" : "");
+  $("bill").replaceChildren(element("small", "", title), list);
+}
+
+function showReport(control) {
+  for (const b of document.querySelectorAll(".report-nav nav button")) {
+    b.setAttribute("aria-pressed", String(b === control));
+    const tab = $(b.getAttribute("aria-controls"));
+    tab.hidden = b !== control;
+    tab.scrollTop = 0;
+  }
+}
+
+function productNames(names) {
+  return names
+    .map((key) => (names.length > 2 ? shortName(key, label(key)) : label(key)))
+    .join(" · ");
+}
+
+function display(value, title, sample) {
+  if (!value?.blueprint || !value.layout?.entities?.length || !value.metrics)
+    throw new Error("求解器没有返回有效的工厂布局。");
+  result = {
+    value,
+    signature: signature(draft),
+    sample,
+    filename:
+      value.source === "import"
+        ? "fbg-preview"
+        : value.evidence
+          ? "fbg-compact"
+          : "fbg-" + draft.surface + "-" + products()[0],
+  };
+  $("name").textContent = title || productNames(products());
+  if (draft.surface === "auto" && worlds[value.surface])
+    $("name").textContent += " · " + worlds[value.surface];
+  $("name").title = title || products().map(label).join(" · ");
+  $("verification").dataset.checked = String(Boolean(value.verified));
+  $("verification").textContent = value.verified ? "游戏实测" : "未经游戏实测";
+  if (value.evidence) renderEvidence(value.evidence);
+  preview.set(value);
+  $("report").hidden = false;
+  renderOverview(value);
+  renderFlows(value);
+  renderBill(value);
+  renderLoads(value);
+  renderDetails(value);
+  showReport(document.querySelector(".report-nav nav button"));
+  renderMaterials();
+  indicate();
+}
+
+function clearResult() {
+  result = null;
+  $("name").textContent = "蓝图预览";
+  $("name").title = "";
+  $("empty").textContent = "配置已载入，点击“生成蓝图”开始。";
+  $("report").hidden = true;
+  for (const id of ["overview", "bill", "flows", "loads", "details"]) $(id).replaceChildren();
+  preview.set(null);
+  renderMaterials();
+  indicate();
+}
+
+function setupResult() {
+  $("drawing").addEventListener("trace", (event) => {
+    for (const b of document.querySelectorAll("button[data-item]"))
+      b.setAttribute("aria-pressed", String(event.detail === b.dataset.item));
+  });
+  for (const button of document.querySelectorAll(".report-nav nav button"))
+    button.onclick = () => showReport(button);
+  $("copy").onclick = async () => {
+    if (!current() || request) return;
+    const shown = result;
+    const { blueprint } = shown.value;
+    try {
+      await navigator.clipboard.writeText(blueprint);
+      if (shown !== result || !current()) return;
+      $("copy").classList.add("done");
+      $("copy").replaceChildren(icon("check"), "已复制");
+      setTimeout(() => {
+        $("copy").classList.remove("done");
+        $("copy").replaceChildren(icon("copy"), "复制蓝图串");
+      }, 1800);
+    } catch {
+      if (shown !== result || !current()) return;
+      $("exchange-text").value = blueprint;
+      showDialog("exchange");
+      $("exchange-text").focus();
+      $("exchange-text").select();
+    }
+  };
+  $("download-text").onclick = () => {
+    if (!current() || request) return;
+    save(new Blob([result.value.blueprint], { type: "text/plain" }), result.filename + ".txt");
+  };
+  $("download-layout").onclick = () => {
+    if (!current() || request) return;
+    const file = new Blob([JSON.stringify(result.value)], { type: "application/json" });
+    save(file, result.filename + "-layout.json");
+  };
+  $("download-image").onclick = async () => {
+    if (!current() || request) return;
+    const filename = result.filename + ".png";
+    try {
+      save(await preview.image(), filename);
+    } catch (err) {
+      feedback(err.message);
+    }
+  };
+}
+
+function progress({ label, progress }) {
+  $("progress-title").textContent = label || "正在生成蓝图";
+  const bar = $("progress").querySelector("progress");
+  if (Number.isFinite(progress)) {
+    bar.value = Math.min(1, Math.max(0, progress));
+    $("progress-percent").textContent = Math.round(bar.value * 100) + "%";
+  } else {
+    bar.removeAttribute("value");
+    $("progress-percent").textContent = "";
+  }
+}
+
+function endSearch() {
+  session?.search.close();
+  session = null;
+  if (data) busy(null);
+}
+
+function busy(controller) {
+  request = controller;
+  const running = Boolean(controller);
+  const state = session?.search.state;
+  const paused = state?.paused;
+  $("settings").disabled = $("config-menu").disabled = running;
+  $("examples").disabled = running || !data.examples.length;
+  $("generate").disabled = false;
+  $("generate").classList.toggle("busy", running);
+  $("generate").querySelector("span").textContent = running
+    ? "停止生成"
+    : paused
+      ? "继续搜索"
+      : state
+        ? "追加搜索"
+        : "生成蓝图";
+  $("pause").hidden = !running && !state;
+  $("pause").disabled = false;
+  $("pause").textContent = running ? "暂停" : "结束";
+  $("pause").title = running ? "在当前轮次结束后暂停" : "释放搜索状态，保留已生成的蓝图";
+  $("search-state").hidden = running || !state;
+  $("extension").hidden = paused || !state;
+  if (!running && state) {
+    $("search-rounds").textContent = paused
+      ? "已暂停 · " + number.format(state.step) + " / " + number.format(state.steps) + " 轮"
+      : "已搜索 " + number.format(state.step) + " 轮";
+  }
+  $("generate")
+    .querySelector("i")
+    .replaceChildren(icon(running ? "stop" : "generate"));
+  $("progress").hidden = !running;
+  $("viewer").setAttribute("aria-busy", String(running));
+  indicate();
+}
+
+async function solve(event) {
+  event.preventDefault();
+  if (request) {
+    request.abort();
+    endSearch();
+    toast("已停止生成");
+    return;
+  }
+  const issue = invalid(draft);
+  if (issue) {
+    if (optionError(draft)) $("options").open = true;
+    return feedback(issue);
+  }
+  feedback();
+  if (!session) {
+    session = { signature: signature(draft), search: engine.createSearch(structuredClone(draft)) };
+    $("more").value = "";
+  }
+  const state = session.search.state;
+  const extra = state && !state.paused ? $("more").valueAsNumber : 0;
+  if (state && !state.paused && (!Number.isSafeInteger(extra) || extra < 1)) {
+    $("more").focus();
+    return feedback("追加轮数应为正整数。");
+  }
+  const task = new AbortController();
+  progress({});
+  busy(task);
+  if (matchMedia("(max-width:860px)").matches) window.scrollTo({ top: 0 });
+  try {
+    const next = await session.search.run(
+      (state) => {
+        if (task === request && !$("pause").disabled) progress(state);
+      },
+      task.signal,
+      extra,
+    );
+    if (task !== request) return;
+    display(next, null, false);
+    toast(session.search.state?.paused ? "已暂停，显示当前最佳布局" : "蓝图已生成");
+  } catch (err) {
+    if (task === request && !task.signal.aborted)
+      feedback(err.message || "未能生成蓝图，请调整输入后重试。");
+  } finally {
+    if (task === request) {
+      const state = session.search.state;
+      if (!state) endSearch();
+      else {
+        if (!$("more").value) $("more").value = String(state.steps);
+        busy(null);
+      }
+    }
+  }
+}
+
+async function start() {
+  setupMenus();
+  setupResult();
+  preview.set(null);
+  try {
+    engine = await import("./engine.js");
+    data = await engine.catalog();
+    for (const item of data.items) items.set(item.name, item);
+    $("version").textContent = "太空时代 " + data.version;
+    setupEditor();
+    $("pause").onclick = () => {
+      if (!request) {
+        endSearch();
+        feedback();
+        return;
+      }
+      session.search.pause();
+      $("pause").disabled = true;
+      $("progress-title").textContent = "完成当前轮次后暂停";
+    };
+    planning = configurePlanner({
+      engine,
+      data,
+      label,
+      read: () => draft,
+      apply(config) {
+        draft = normalized(config);
+        drawForm();
+      },
+      pick: (options) => pick(null, options.multiple, options),
+      openSite(site, record) {
+        restore({
+          title: worlds[site] + " · " + productNames(Object.keys(record.job.per_min)),
+          config: record.job,
+          result: record.result,
+          generated: true,
+        });
+        if (matchMedia("(max-width:860px)").matches) window.scrollTo({ top: 0 });
+      },
+    });
+    restore(data.examples[0]);
+    editor.onsubmit = solve;
+    busy(null);
+  } catch (error) {
+    $("empty").textContent = "无法载入生成器，请刷新页面重试。";
+    feedback(error.message);
+  }
+}
+
+start();

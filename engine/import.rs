@@ -1,0 +1,179 @@
+//! Read one physical blueprint without assuming dense entity numbers.
+use crate::{board::*, catalog::data, plan::Answer, report};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub(crate) fn read_board(doc: &Value, site: Option<&str>) -> Answer<Board> {
+    let mut b = Board::default();
+    let mut numbers = BTreeMap::new();
+    let entries = doc["entities"]
+        .as_array()
+        .filter(|e| !e.is_empty())
+        .ok_or("蓝图中没有设备")?;
+    for raw in entries {
+        let number = raw["entity_number"]
+            .as_u64()
+            .filter(|&n| n > 0)
+            .ok_or("设备编号缺失")?;
+        if numbers.insert(number, b.entities.len() + 1).is_some() {
+            return Err(format!("重复的设备编号 {number}"));
+        }
+        let name = raw["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("缺少设备名称")?;
+        if let Some(site) = site {
+            if !data().allowed(name, site) {
+                return Err(format!("{site} 无法放置 {name}"));
+            }
+            if name == "heat-interface" {
+                return Err("检测到调试热源".into());
+            }
+        }
+        let direction = match raw.get("direction") {
+            Some(d) => {
+                d.as_u64()
+                    .filter(|n| n % 4 == 0 && *n < 16)
+                    .ok_or("设备朝向无效")? as u8
+                    / 4
+            }
+            None => N,
+        };
+        let p = &raw["position"];
+        let x = p["x"].as_f64().ok_or("缺少横坐标")?;
+        let y = p["y"].as_f64().ok_or("缺少纵坐标")?;
+        if x.abs() > 1e6 || y.abs() > 1e6 {
+            return Err("蓝图坐标超出范围".into());
+        }
+        let pos = P(x.floor() as i32, y.floor() as i32);
+        let size = dimensions(name, direction);
+        let e = Entity {
+            pos,
+            size,
+            d: direction,
+            name: name.into(),
+            attrs: raw.clone(),
+            recipe: raw["recipe"].as_str().unwrap_or_default().into(),
+            cargo: vec![],
+        };
+        if e.center() != (x, y) {
+            return Err(format!("设备网格错位 {name} {pos:?}"));
+        }
+        b.insert(e)?;
+    }
+    if let Some(wires) = doc.get("wires") {
+        let lines: Vec<[u64; 4]> =
+            serde_json::from_value(wires.clone()).map_err(|e| format!("电路连线不可读 · {e}"))?;
+        for [a, k, z, j] in lines {
+            let index = |n| numbers.get(&n).copied().ok_or("电路连线指向不存在的设备");
+            let connector = |n| usize::try_from(n).map_err(|_| "端口编号超出范围");
+            b.wires
+                .push([index(a)?, connector(k)?, index(z)?, connector(j)?]);
+        }
+    }
+    Ok(b)
+}
+
+pub(crate) fn is_output(e: &Entity) -> bool {
+    (e.name == LOAD && e.attrs["type"] == "input")
+        || (e.name == FLUID && e.attrs["infinity_settings"]["mode"] == "at-most")
+}
+
+fn annotate(b: &mut Board) {
+    for e in &mut b.entities {
+        if !e.external() {
+            continue;
+        }
+        let k = if e.name == FLUID {
+            &e.attrs["infinity_settings"]["name"]
+        } else {
+            &e.attrs["filters"][0]["name"]
+        };
+        let key = k.as_str().unwrap_or_default().to_owned();
+        if !key.is_empty() {
+            e.cargo.push(key.clone());
+        }
+        b.ports.push((e.pos, key, is_output(e)));
+    }
+    for e in &b.entities {
+        let pipe = e.name == "pipe-to-ground";
+        let (layer, range) = match e.name.as_str() {
+            "turbo-underground-belt" => (1, 11),
+            "express-underground-belt" => (7, 9),
+            "fast-underground-belt" => (5, 7),
+            "underground-belt" => (4, 5),
+            "pipe-to-ground" => (3, 11),
+            _ => continue,
+        };
+        if !pipe && e.attrs["type"] != "input" {
+            continue;
+        }
+        let d = if pipe { (e.d + 2) % 4 } else { e.d };
+        if pipe && d >= 2 {
+            continue;
+        }
+        for n in 1..=range {
+            let p = e.pos.step(d, n);
+            let Some(q) = b.get(p).filter(|a| a.name == e.name && a.d % 2 == d % 2) else {
+                continue;
+            };
+            if q.d == d && (pipe || q.attrs["type"] == "output") {
+                b.tunnels.push(Tunnel {
+                    a: e.pos,
+                    b: p,
+                    d,
+                    layer,
+                });
+                break;
+            }
+            if !pipe && q.d == d {
+                break;
+            }
+        }
+    }
+}
+
+pub(crate) fn inspect(text: &str) -> Answer<Value> {
+    let raw = crate::exchange::decode(text)?;
+    let bp = raw.get("blueprint").ok_or("请选择一个单独的蓝图")?;
+    let mut b = read_board(bp, None)?;
+    if !b.entities.iter().any(|e| !e.external() && e.name != POWER) {
+        return Err("蓝图中缺少厂内设备".into());
+    }
+    let (lo, hi) = b.bounds();
+    let w = hi.0 - lo.0;
+    let h = hi.1 - lo.1;
+    if w > 16384 || h > 16384 || i64::from(w) * i64::from(h) > 8_000_000 {
+        return Err("蓝图外框超过预览范围".into());
+    }
+    annotate(&mut b);
+    Ok(
+        json!({"blueprint":text.trim(),"label":bp["label"],"source":"import","verified":false,
+              "metrics":report::metrics(&b),"ports":report::ports(&b),"layout":report::preview(&b)}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn references_use_local_wire_indices() {
+        let bp = json!({"entities":[{"entity_number":99,"name":"substation","position":{"x":3,"y":1}},{"entity_number":4,"name":"substation","position":{"x":3,"y":5}}],"wires":[[4,5,99,5]]});
+        let b = read_board(&bp, None).unwrap();
+        assert_eq!(b.wires, [[2, 5, 1, 5]]);
+        let mut bad = bp;
+        bad["wires"][0][0] = json!(0);
+        assert!(read_board(&bad, None).is_err());
+    }
+    #[test]
+    fn archive_geometry_excludes_border_utilities() {
+        let v = inspect(include_str!("../docs/figures/compact.txt")).unwrap();
+        let m = &v["metrics"];
+        assert_eq!(m["beacons"], 411);
+        assert_eq!(m["input_belts"], 12);
+        assert_eq!(v["ports"].as_array().unwrap().len(), 22);
+        assert_eq!(v["source"], "import");
+        assert_eq!(v["verified"], false);
+        assert_eq!(v["layout"]["links"].as_array().unwrap().len(), 767);
+    }
+}

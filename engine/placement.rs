@@ -1,0 +1,451 @@
+//! Place production cores before reserving shared beacon and transport corridors.
+//! Position vectors use the graph's block indices, independent of packing order.
+
+use crate::board::{Board, Pin, P};
+use crate::catalog::data;
+use crate::cell::Cell;
+use crate::fabric::Link;
+use crate::flow::{self, Bus};
+use crate::plan::{Answer, Job, Plan};
+use crate::synthesis::{Endpoint, Graph};
+use serde::de::DeserializeOwned;
+use std::collections::BTreeSet;
+
+#[path = "../fbg/native/anneal.rs"]
+mod anneal;
+mod banks;
+mod contour;
+mod estimate;
+pub(crate) mod explore;
+mod feeds;
+mod jitter;
+mod junction;
+mod manifold;
+mod orientation;
+mod ports;
+mod strips;
+#[cfg(test)]
+mod tests;
+mod topology;
+
+use topology::Topology;
+
+pub(crate) struct Placement {
+    pub b: Board,
+    pub size: P,
+    pub offsets: Vec<P>,
+    pub links: Vec<Link>,
+}
+
+struct Settings {
+    rows: usize,
+    gap: i32,
+    aisle: i32,
+    border: i32,
+    aspect: f64,
+    seed: u32,
+    align: bool,
+    contour: bool,
+    squeeze: bool,
+    stitch: bool,
+    interlock: bool,
+    regional: bool,
+    supply_order: bool,
+    inset: f64,
+    trim: i32,
+    crop: [i32; 4],
+    anneal: usize,
+    restarts: usize,
+    locality: f64,
+    intake: f64,
+    exchange: f64,
+    spines: f64,
+    inventory: bool,
+    free_outputs: bool,
+    rematch: bool,
+    reverse: bool,
+    compact_sinks: bool,
+    pivot: bool,
+    escape: f64,
+}
+
+fn setting<T: DeserializeOwned>(job: &Job, key: &str, default: T) -> Answer<T> {
+    if let Some(value) = job.floor.get(key) {
+        serde_json::from_value(value.clone()).map_err(|_| format!("布局参数 floor.{key} 的值无效"))
+    } else {
+        Ok(default)
+    }
+}
+
+impl Settings {
+    fn new(job: &Job, plan: &Plan, g: &Graph, trial: usize) -> Answer<Self> {
+        let cold = data().heating.contains(&plan.surface);
+        let machines: usize = g.blocks.iter().map(|b| b.cell.count).sum();
+        let many = machines >= 48;
+        let shared = machines >= 8;
+        let crowded = trial % 5 >= 3;
+        let gap = if many {
+            [5, 4, 4, 5, 6][trial % 5]
+        } else {
+            [4, 3, 2, 5, 6][trial % 5]
+        };
+        let floor = Self {
+            rows: setting(job, "rows", 0)?,
+            gap: setting(job, "gap", gap)?,
+            aisle: setting(job, "aisle", if crowded { 5 } else { 4 })?,
+            border: setting(job, "border", if cold { 5 } else { 3 })?,
+            aspect: setting(job, "aspect", [2.2, 1.8, 2.8, 2.4][trial % 4])?,
+            seed: setting(job, "seed", job.seed.wrapping_add(trial as u32))?,
+            align: setting(job, "align", trial % 3 != 1)?,
+            contour: setting(job, "contour", trial % 3 == 2)?,
+            squeeze: setting(job, "squeeze", shared && !crowded)?,
+            stitch: setting(job, "stitch", shared && !crowded)?,
+            interlock: setting(job, "interlock", trial % 3 == 2)?,
+            regional: setting(job, "regional", trial % 3 == 1)?,
+            supply_order: setting(job, "supply_order", true)?,
+            inset: setting(job, "inset", if many { 0.42 } else { 0. })?,
+            trim: setting(job, "trim", if shared && trial % 3 == 0 { 2 } else { 0 })?,
+            crop: setting(job, "crop", [0; 4])?,
+            anneal: setting(
+                job,
+                "anneal",
+                if shared {
+                    (g.blocks.len() * 220).clamp(6000, 80000)
+                } else {
+                    0
+                },
+            )?,
+            restarts: setting(job, "restarts", 1)?,
+            locality: setting(job, "locality", if many { 0.67 } else { 0.32 })?,
+            intake: setting(job, "intake", if many { 0.63 } else { 0. })?,
+            exchange: setting(job, "exchange", if trial % 3 == 0 { 0. } else { 0.45 })?,
+            spines: setting(job, "spines", 0.)?,
+            inventory: setting(job, "inventory", true)?,
+            free_outputs: setting(job, "free_outputs", true)?,
+            rematch: setting(job, "rematch", true)?,
+            reverse: setting(job, "reverse", false)?,
+            compact_sinks: setting(job, "compact_sinks", true)?,
+            pivot: setting(job, "pivot", true)?,
+            escape: setting(job, "escape", if crowded { 1.5 } else { 1. })?,
+        };
+        if !floor.aspect.is_finite()
+            || floor.aspect <= 0.
+            || floor.restarts == 0
+            || [floor.gap, floor.aisle, floor.border, floor.trim]
+                .into_iter()
+                .chain(floor.crop)
+                .any(|n| !(0..=120_000).contains(&n))
+            || ![
+                floor.inset,
+                floor.locality,
+                floor.intake,
+                floor.exchange,
+                floor.spines,
+                floor.escape,
+            ]
+            .into_iter()
+            .all(|x| x.is_finite() && x >= 0.)
+            || floor.exchange > 1.
+            || floor.inset > 1.
+        {
+            return Err("布局尺寸、比例或搜索权重无效".into());
+        }
+        Ok(floor)
+    }
+}
+
+fn pin(cells: &[Cell], offsets: &[P], e: Endpoint, source: bool) -> Pin {
+    let cell = &cells[e.owner];
+    let flows = if source { &cell.outputs } else { &cell.inputs };
+    flows[e.port].pin.shift(offsets[e.owner])
+}
+
+pub(crate) fn place(job: &Job, plan: &Plan, g: &Graph, trial: usize) -> Answer<Placement> {
+    let settings = Settings::new(job, plan, g, trial)?;
+    let topology = Topology::new(g)?;
+    let (size, mut offsets) = strips::arrange(job, plan, &topology, &settings)?;
+    let mut cells = g.blocks.iter().map(|b| b.cell.clone()).collect::<Vec<_>>();
+    let mut b = Board::default();
+    for &id in &topology.shelves {
+        b.append(&cells[id].board, offsets[id])?;
+    }
+    ports::goals(&topology, &settings, &mut b, size, &mut offsets)?;
+    let cold = data().heating.contains(&plan.surface);
+    if cold {
+        crate::heat::reserve(&mut b, size, plan, trial, job)?;
+    }
+    let mut edges = g.edges.clone();
+    if settings.rematch {
+        ports::rematch(&topology, &offsets, &mut edges);
+    }
+    junction::place(
+        &topology,
+        &settings,
+        &mut b,
+        size,
+        &mut cells,
+        &mut offsets,
+        &edges,
+    )?;
+    let mut links = edges
+        .into_iter()
+        .map(|(a, z)| {
+            let item = g.source(a);
+            Link {
+                from: pin(&cells, &offsets, a, true),
+                to: pin(&cells, &offsets, z, false),
+                item: item.name.clone(),
+                rate: item.rate,
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut bus = Bus::default();
+    for &endpoint in &g.external {
+        let c = &cells[endpoint.owner];
+        bus.add(
+            c.inputs[endpoint.port].clone(),
+            offsets[endpoint.owner],
+            false,
+        );
+    }
+    let minimum = job
+        .constraints
+        .get("minimum_input_belts")
+        .is_some_and(|v| v == true);
+    crate::floor::banks(plan, &mut b, size, &mut bus, false, !minimum)?;
+    links.extend(flow::connect_avoiding(bus, &mut b, size, &links)?);
+    let mut claimed = BTreeSet::new();
+    for l in &links {
+        if l.from.next() == l.to.p {
+            continue;
+        }
+        let approaches = [l.from.next(), l.to.before()];
+        for (i, p) in approaches.into_iter().enumerate() {
+            if i > 0 && p == approaches[0] {
+                continue;
+            }
+            if p.0 < 1 || p.0 >= size.0 - 1 || !p.inside(size) || b.occ.contains_key(&p) {
+                return Err(format!("{} 的带端进出受阻 {p:?}", l.item));
+            }
+            if !claimed.insert(p) {
+                return Err(format!("{} 的带端位置冲突 {p:?}", l.item));
+            }
+            b.reserved.remove(&p);
+        }
+    }
+    crate::towers::assign_compact(&mut b, size, &links, plan, &cells, &offsets, trial)?;
+    if !cold
+        && (links.len() >= 256
+            || job
+                .constraints
+                .get("construction")
+                .is_some_and(|v| v == "connected"))
+    {
+        crate::power::reserve(&mut b, size, job, &links)?;
+    }
+    Ok(Placement {
+        b,
+        size,
+        offsets,
+        links,
+    })
+}
+
+/// Place the graph and its boundary networks. Junction insertion and removal
+/// change block indices, so the returned offsets refer to the updated graph.
+/// Beacon allocation, grid reservation and routing consume this same snapshot.
+pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Answer<Placement> {
+    use crate::plan::EPS;
+    use std::collections::BTreeMap;
+    let f = Settings::new(job, plan, g, trial)?;
+    let through = setting(job, "through", serde_json::Value::Bool(false))?;
+    if !through.is_boolean() && through != "full" {
+        return Err("floor.through 需要布尔值或 full".into());
+    }
+    let trunk = setting(job, "trunk", 0.)?;
+    let bundle = setting(job, "bundle", 0.)?;
+    let capacity = setting(job, "source_capacity", 0.)?;
+    let saving = setting(job, "source_saving", 0.)?;
+    let reserve = job
+        .design
+        .get("reserve")
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.06);
+    let hand_use = job
+        .design
+        .get("hand_use")
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.93);
+    let residual = setting(job, "residual", String::from("off"))?;
+    let collect = setting(job, "collect", false)?;
+    let mut inlets = setting(job, "inlets", BTreeMap::<String, usize>::new())?;
+    if job
+        .constraints
+        .get("minimum_input_belts")
+        .is_some_and(|v| v == true)
+    {
+        for (k, &rate) in &plan.inputs_s {
+            if !data().is_fluid(k) && rate > EPS {
+                inlets.entry(k.clone()).or_insert_with(|| {
+                    ((rate / data().belt_rate(k) - 1e-12).ceil() as usize).max(1)
+                });
+            }
+        }
+    }
+    if inlets
+        .iter()
+        .any(|(k, n)| *n == 0 || !plan.inputs_s.contains_key(k) || data().is_fluid(k))
+    {
+        return Err("floor.inlets 需要正数个外供固体入口".to_owned());
+    }
+    let balance = setting(job, "balance_ports", false)?;
+    let inlet_reserve = setting(job, "inlet_reserve", None::<f64>)?;
+    let weight = setting(job, "bank_weight", 1.)?;
+    if !matches!(&*residual, "off" | "tight" | "all")
+        || !(0.0..=240.).contains(&capacity)
+        || trunk < 0.
+        || bundle < 0.
+        || weight < 0.
+        || hand_use <= 0.
+        || inlet_reserve.is_some_and(|v| !(0.0..1.0).contains(&v))
+    {
+        return Err("入口容量、余量或合流参数无效".into());
+    }
+    if !f.pivot && (capacity > 0. || trunk > 0. || bundle > 0. || residual != "off") {
+        return Err("共享支路需要 floor.pivot".into());
+    }
+    let tight = inlets
+        .iter()
+        .filter_map(|(k, &count)| {
+            ((1. + reserve) * plan.inputs_s[k] > data().belt_rate(k) * count as f64 + EPS)
+                .then_some(k.clone())
+        })
+        .collect::<BTreeSet<_>>();
+    let empty = BTreeSet::new();
+    let balanced = if balance { &tight } else { &empty };
+
+    let initial = Topology::new(g)?;
+    let (size, mut offsets, order, minimum) = strips::initial(job, plan, &initial, &f)?;
+    if f.reverse {
+        orientation::choose(g, &order, &mut offsets, size.0)?;
+    }
+    let mut t = Topology::new(g)?;
+    t.shelves = order;
+    let (size, mut offsets) = strips::finish(&t, &f, size, offsets, minimum)?;
+    let mut b = Board::default();
+    for &id in &t.shelves {
+        append(&mut b, &g.blocks[id].cell.board, offsets[id])?;
+    }
+    if f.crop != [0; 4]
+        && b.occ
+            .keys()
+            .chain(&b.reserved)
+            .any(|p| !p.inside(size) || p.0 == 0 || p.0 >= size.0 - 1)
+    {
+        return Err("裁边后有生产单元穿过接口".into());
+    }
+    ports::assign_slots(&t, &f, &b, size, &mut offsets)?;
+    if f.rematch {
+        ports::match_pins(g, &offsets, hand_use)?;
+    }
+    if f.pivot && through != false {
+        feeds::cascade(g, &mut b, size, &mut offsets, false)?;
+    }
+    if trunk > 0. {
+        feeds::combine(g, &mut offsets, trunk)?;
+    }
+    if bundle > 0. {
+        feeds::bundle(g, &mut offsets, bundle)?;
+    }
+    if residual != "off" {
+        feeds::apply(
+            g,
+            &mut b,
+            size,
+            &mut offsets,
+            &inlets,
+            (residual == "tight").then_some(&tight),
+            collect,
+        )?;
+    }
+    if capacity > 0. {
+        feeds::pair_sources(g, &mut offsets, capacity, saving, balanced)?;
+        if through == "full" {
+            feeds::cascade(g, &mut b, size, &mut offsets, true)?;
+        }
+    }
+    g.audit(plan)?;
+    for id in 0..g.blocks.len() {
+        if g.blocks[id].kind != "goal" {
+            continue;
+        }
+        if f.compact_sinks {
+            ports::fold(g, id, size.0, &mut offsets)?;
+        }
+        b.append(&g.blocks[id].cell.board, offsets[id])?;
+    }
+    let t = Topology::new(g)?;
+    if !t.nodes.is_empty() {
+        let mut cells = g.blocks.iter().map(|b| b.cell.clone()).collect::<Vec<_>>();
+        junction::place(&t, &f, &mut b, size, &mut cells, &mut offsets, &g.edges)?;
+        for (block, cell) in g.blocks.iter_mut().zip(cells) {
+            block.cell = cell;
+        }
+    }
+    let links = banks::connect(
+        g,
+        plan,
+        &mut b,
+        size,
+        &offsets,
+        &inlets,
+        balanced,
+        inlet_reserve,
+        weight,
+    )?;
+    Ok(Placement {
+        b,
+        size,
+        offsets,
+        links,
+    })
+}
+
+fn append(b: &mut Board, cell: &Board, by: P) -> Answer<()> {
+    let base = b.hands.len();
+    b.append(cell, by)?;
+    // Moving a hand is legal only along the original face and tier. Inspect
+    // the local board before another cell supplies an unrelated belt nearby.
+    b.hands.truncate(base);
+    for (anchors, slots) in &cell.hands {
+        let Some(&first) = anchors.first() else {
+            continue;
+        };
+        let Some(hand) = cell.get(first) else {
+            continue;
+        };
+        let contact = |p: P| {
+            [-1, 1].into_iter().find_map(|side| {
+                let e = cell.get(p.step(hand.d, side))?;
+                e.name
+                    .ends_with("belt")
+                    .then_some((side, e.d, e.name.split('-').next()))
+            })
+        };
+        let Some(original) = contact(first) else {
+            continue;
+        };
+        let legal = slots
+            .iter()
+            .copied()
+            .filter(|&p| contact(p) == Some(original))
+            .collect::<Vec<_>>();
+        if legal.len() > anchors.len() && anchors.iter().all(|p| legal.contains(p)) {
+            b.hands.push((
+                anchors.iter().map(|&p| p + by).collect(),
+                legal.into_iter().map(|p| p + by).collect(),
+            ));
+        }
+    }
+    Ok(())
+}

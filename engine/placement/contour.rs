@@ -1,0 +1,315 @@
+//! Project a fixed strip order onto a set of integer separation constraints.
+//! Each outline includes the first free tile beyond every transport terminal.
+
+use super::anneal::Cell as Core;
+use super::{Answer, Cell, Settings, Topology, P};
+use crate::catalog::data;
+use std::collections::{BTreeMap, BTreeSet};
+
+mod stitch;
+
+type Profile = BTreeMap<i32, (i32, i32)>;
+
+fn footprint(c: &Cell) -> impl Iterator<Item = P> + '_ {
+    c.board
+        .occ
+        .keys()
+        .chain(&c.board.reserved)
+        .copied()
+        .chain(c.inputs.iter().map(|f| f.pin.before()))
+        .chain(c.outputs.iter().map(|f| f.pin.next()))
+}
+
+fn include(profile: &mut Profile, axis: i32, point: i32) {
+    let interval = profile.entry(axis).or_insert((point, point));
+    interval.0 = interval.0.min(point);
+    interval.1 = interval.1.max(point);
+}
+
+#[derive(Clone, Copy)]
+struct Window {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+struct Strip {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+    profile: Profile,
+    zones: Vec<Window>,
+}
+
+impl Strip {
+    fn new(c: &Cell, d: Core, x: i32, interlock: bool) -> Self {
+        let mut profile = Profile::new();
+        for p in footprint(c) {
+            include(&mut profile, x + p.0, p.1 - d.top);
+        }
+        let mut zones = Vec::new();
+        for m in c
+            .board
+            .entities
+            .iter()
+            .filter(|e| data().machines.contains_key(&e.name))
+        {
+            let left = x + m.pos.0 - m.size.0 / 2;
+            let top = m.pos.1 - d.top - m.size.1 / 2;
+            // Integer beacon anchors cover the machine footprint expanded
+            // four tiles in each direction, including both end coordinates.
+            zones.push(Window {
+                left: left - 4,
+                right: left + m.size.0 + 3,
+                top: top - 4,
+                bottom: top + m.size.1 + 3,
+            });
+        }
+        let top = if interlock {
+            zones.iter().map(|v| v.top + 2).min().unwrap_or(0).max(0)
+        } else {
+            0
+        };
+        let bottom = if interlock {
+            zones
+                .iter()
+                .map(|v| v.bottom - 2)
+                .max()
+                .unwrap_or(d.height - 1)
+                .min(d.height - 1)
+        } else {
+            d.height - 1
+        };
+        Self {
+            left: x + d.left,
+            right: x + d.left + d.width,
+            top,
+            bottom,
+            profile,
+            zones,
+        }
+    }
+
+    fn gap(&self, next: &Self) -> i32 {
+        let reserve = if self.left <= next.right && next.left <= self.right {
+            self.bottom + 4 - next.top
+        } else {
+            0
+        };
+        self.profile
+            .iter()
+            .filter_map(|(x, &(_, high))| next.profile.get(x).map(|&(low, _)| high + 1 - low))
+            .max()
+            .unwrap_or_default()
+            .max(reserve)
+    }
+}
+
+pub(super) fn vertical(
+    t: &Topology,
+    f: &Settings,
+    dims: &[Core],
+    offsets: &mut [P],
+    minimum: i32,
+    order: &mut [usize],
+) -> i32 {
+    order.sort_by_key(|&id| offsets[id].1 + dims[id].top);
+    let profiles = order
+        .iter()
+        .map(|&id| Strip::new(&t.g.blocks[id].cell, dims[id], offsets[id].0, f.interlock))
+        .collect::<Vec<_>>();
+    let mut top = vec![f.border; order.len()];
+    let mut arcs = Vec::new();
+    for j in 0..order.len() {
+        let leading = profiles[j]
+            .profile
+            .values()
+            .map(|v| v.0)
+            .min()
+            .unwrap_or_default();
+        if f.interlock {
+            top[j] = top[j].max(-leading);
+        }
+        for i in 0..j {
+            let a = &profiles[i];
+            let b = &profiles[j];
+            let gap = if f.interlock {
+                a.gap(b)
+            } else if a.left <= b.right && b.left <= a.right {
+                dims[order[i]].height + 3
+            } else {
+                0
+            };
+            if gap > 0 {
+                arcs.push((i, j, gap));
+                top[j] = top[j].max(top[i] + gap);
+            }
+        }
+    }
+    let depth = order
+        .iter()
+        .enumerate()
+        .map(|(j, &id)| {
+            let protrudes = profiles[j]
+                .profile
+                .values()
+                .map(|v| v.1 + 1)
+                .max()
+                .unwrap_or(0);
+            (dims[id].height + f.border).max(if f.interlock { protrudes } else { 0 })
+        })
+        .collect::<Vec<_>>();
+    let height = top
+        .iter()
+        .zip(&depth)
+        .map(|(a, b)| a + b)
+        .max()
+        .unwrap_or_default()
+        .max(minimum);
+    if f.stitch && !arcs.is_empty() {
+        let mut upper = depth.iter().map(|&n| height - n).collect::<Vec<_>>();
+        for &(a, b, gap) in arcs.iter().rev() {
+            upper[a] = upper[a].min(upper[b] - gap);
+        }
+        if top != upper {
+            stitch::optimize(&profiles, &arcs, &mut top, &upper);
+        }
+    }
+    for (j, &id) in order.iter().enumerate() {
+        offsets[id].1 = top[j] - dims[id].top;
+    }
+    height
+}
+
+pub(super) fn horizontal(
+    t: &Topology,
+    f: &Settings,
+    dims: &[Core],
+    offsets: &mut [P],
+    width: i32,
+) -> Answer<i32> {
+    let mut order = t.shelves.clone();
+    order.sort_by_key(|&id| offsets[id].0 + dims[id].left);
+    let n = order.len();
+    let mut profiles = Vec::<Profile>::new();
+    let mut starts = Vec::<i32>::new();
+    let mut ends = Vec::<i32>::new();
+    let mut preds = vec![Vec::new(); n];
+    let mut successors = vec![Vec::new(); n];
+    for (j, &id) in order.iter().enumerate() {
+        let c = &t.g.blocks[id].cell;
+        let mut profile = Profile::new();
+        let adj = c
+            .board
+            .terminals
+            .values()
+            .flatten()
+            .flat_map(|p| p.neighbors());
+        for p in footprint(c).chain(adj) {
+            let q = p + offsets[id];
+            include(&mut profile, q.1, q.0);
+        }
+        let left = profile.values().map(|v| v.0).min().unwrap();
+        let right = profile.values().map(|v| v.1).max().unwrap();
+        starts.push((f.border.max(2) - left).min(0));
+        ends.push((width - 7 - right).max(0));
+        for (i, prior) in profiles.iter().enumerate() {
+            let gap = profile
+                .iter()
+                .filter_map(|(y, &(lo, _))| prior.get(y).map(|&(_, hi)| lo - hi - 1))
+                .min();
+            if let Some(gap) = gap {
+                let shift = (gap - 1).max(0);
+                preds[j].push((i, shift));
+                successors[i].push((j, shift));
+                starts[j] = starts[j].max(starts[i] - shift);
+            }
+        }
+        profiles.push(profile);
+    }
+    let trim = starts
+        .iter()
+        .zip(&ends)
+        .map(|(a, b)| b - a)
+        .min()
+        .unwrap_or(0)
+        .clamp(0, f.trim);
+    for i in (0..n).rev() {
+        ends[i] -= trim;
+        for &(j, shift) in &successors[i] {
+            ends[i] = ends[i].min(ends[j] + shift);
+        }
+    }
+    let mut moved = vec![0; n];
+    for (j, &id) in order.iter().enumerate() {
+        let lo = preds[j]
+            .iter()
+            .map(|&(i, gap)| moved[i] - gap)
+            .fold(starts[j], i32::max);
+        if lo > ends[j] {
+            return Err("横向轮廓间距约束不相容".into());
+        }
+        let center = offsets[id].0 + dims[id].left + dims[id].width / 2;
+        let target = -(trim as f64 * center as f64 / width as f64).round_ties_even() as i32;
+        moved[j] = target.clamp(lo, ends[j]);
+        offsets[id].0 += moved[j];
+    }
+    Ok(width - trim)
+}
+
+pub(super) fn fit(
+    t: &Topology,
+    f: &Settings,
+    size: &mut P,
+    offsets: &mut [P],
+    minimum: i32,
+) -> Answer<()> {
+    let [west, north, east, south] = f.crop;
+    *size = *size - P(west + east, north + south);
+    if size.0 < 8 || size.1 < minimum {
+        return Err("裁边后接口空间不足".into());
+    }
+    let mut occupied = BTreeMap::<P, usize>::new();
+    let mut profiles = Vec::new();
+    for &id in &t.shelves {
+        offsets[id] = offsets[id] - P(west, north);
+        let profile = footprint(&t.g.blocks[id].cell)
+            .map(|p| p + offsets[id])
+            .collect::<BTreeSet<_>>();
+        for &p in &profile {
+            *occupied.entry(p).or_default() += 1;
+        }
+        profiles.push((id, profile));
+    }
+    profiles.sort_by_key(|(_, points)| std::cmp::Reverse(points.len()));
+    for (id, points) in profiles {
+        let xs = points.iter().map(|p| p.0);
+        let ys = points.iter().map(|p| p.1);
+        let left = 1 - xs.clone().min().unwrap();
+        let right = size.0 - if f.compact_sinks { 3 } else { 2 } - xs.max().unwrap();
+        let top = -ys.clone().min().unwrap();
+        let bottom = size.1 - 1 - ys.max().unwrap();
+        if left <= 0 && right >= 0 && top <= 0 && bottom >= 0 {
+            continue;
+        }
+        for p in &points {
+            *occupied.get_mut(p).unwrap() -= 1;
+        }
+        let delta = (left.max(-8)..=right.min(8))
+            .flat_map(|x| (top.max(-6)..=bottom.min(6)).map(move |y| P(x, y)))
+            .filter(|&d| {
+                points
+                    .iter()
+                    .all(|&p| !occupied.get(&(p + d)).is_some_and(|&n| n != 0))
+            })
+            .min_by_key(|p| (p.0.abs() + p.1.abs(), p.1.abs(), *p))
+            .ok_or_else(|| format!("单元 {id} 无法移入裁剪后的区域"))?;
+        for p in points {
+            *occupied.entry(p + delta).or_default() += 1;
+        }
+        offsets[id] = offsets[id] + delta;
+    }
+    Ok(())
+}

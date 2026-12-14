@@ -1,0 +1,482 @@
+//! Electrical coverage uses tile intersections. Wire length is a separate
+//! Euclidean constraint on pole centers, with at most five neighbors per pole.
+
+use crate::board::*;
+use crate::catalog::{data, Map};
+use crate::fabric::Link;
+use crate::plan::{Answer, Job};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+pub(crate) mod clearance;
+#[path = "power/compact.rs"]
+mod compact;
+pub(crate) mod guard;
+pub(crate) mod ports;
+mod relay;
+
+#[derive(Deserialize)]
+struct Spec {
+    supply: f64,
+    reach: f64,
+    size: i32,
+}
+
+struct Grid<'a> {
+    name: &'a str,
+    quality: &'a str,
+    align: &'a str,
+    spec: &'a Spec,
+}
+impl<'a> Grid<'a> {
+    fn parse(job: &'a Job) -> Answer<Self> {
+        static GRIDS: OnceLock<Map<Map<Spec>>> = OnceLock::new();
+        let db = GRIDS.get_or_init(|| {
+            serde_json::from_str(include_str!("../fbg/resources/poles.json")).unwrap()
+        });
+        let prop = |k: &str| job.power.get(k).and_then(Value::as_str);
+        let name = prop("pole").unwrap_or(POLE);
+        let quality = prop("quality").unwrap_or("normal");
+        let align = prop("alignment").unwrap_or("adaptive");
+        let spec = db
+            .get(name)
+            .and_then(|v| v.get(quality))
+            .ok_or("没有该型号或品质的供电设备")?;
+        if !matches!(align, "adaptive" | "free" | "strict") {
+            return Err("未知电网对齐模式".into());
+        }
+        if let Some(k) = job.power.keys().find(|k| {
+            !matches!(k.as_str(), "pole" | "quality" | "alignment") || !job.power[*k].is_string()
+        }) {
+            return Err(format!("电网设置无效 {k}"));
+        }
+        Ok(Self {
+            name,
+            quality,
+            align,
+            spec,
+        })
+    }
+    fn serve(&self, p: P) -> impl Iterator<Item = P> {
+        let lo = self.spec.supply as i32;
+        let hi = (self.spec.supply * 2.) as i32 - lo;
+        rect(p - P(lo, lo), p + P(hi, hi))
+    }
+    fn window(&self, e: &Entity) -> (P, P) {
+        let lo = self.spec.supply as i32;
+        let hi = (self.spec.supply * 2.) as i32 - lo;
+        let left = e.pos - P(e.size.0 / 2, e.size.1 / 2);
+        (left - P(hi - 1, hi - 1), left + e.size + P(lo, lo))
+    }
+    fn choices(&self, e: &Entity) -> impl Iterator<Item = P> {
+        let (lo, hi) = self.window(e);
+        rect(lo, hi)
+    }
+    fn put(&self, b: &mut Board, nodes: &mut Vec<(P, usize)>, p: P) -> Answer<()> {
+        let attrs = if self.quality == "normal" {
+            json!({})
+        } else {
+            json!({"quality":self.quality})
+        };
+        let id = b.add(self.name, p, N, attrs)?;
+        nodes.push((p, id));
+        Ok(())
+    }
+    fn linked(&self, a: P, z: P) -> bool {
+        (self.align != "strict" || a.0 == z.0 || a.1 == z.1)
+            && a.square(z) as f64 <= self.spec.reach.powi(2)
+    }
+    fn tree(&self, b: &mut Board, size: P, nodes: &mut Vec<(P, usize)>) -> Answer<()> {
+        for _ in 0..512 {
+            let mut component = (0..nodes.len()).collect::<Vec<_>>();
+            let mut degree = vec![0usize; nodes.len()];
+            let mut candidates = Vec::new();
+            for (i, &(p, _)) in nodes.iter().enumerate() {
+                for (j, &(q, _)) in nodes.iter().enumerate().take(i) {
+                    if self.linked(p, q) {
+                        candidates.push((
+                            self.align != "free" && p.0 != q.0 && p.1 != q.1,
+                            p.square(q),
+                            i,
+                            j,
+                        ));
+                    }
+                }
+            }
+            candidates.sort_unstable();
+            let mut wires = Vec::new();
+            for (_, _, i, j) in candidates {
+                if component[i] != component[j] && degree[i] < 5 && degree[j] < 5 {
+                    let c = component[i];
+                    let dst = component[j];
+                    for t in &mut component {
+                        if *t == c {
+                            *t = dst;
+                        }
+                    }
+                    degree[i] += 1;
+                    degree[j] += 1;
+                    wires.push((nodes[i].1, nodes[j].1));
+                }
+            }
+            if wires.len() + 1 == nodes.len() {
+                for (i, j) in wires {
+                    b.wire(i, j, 5);
+                }
+                return Ok(());
+            }
+            let path = relay::bridge(self, b, size, nodes, &component, &degree)?;
+            for p in path {
+                self.put(b, nodes, p)?;
+            }
+        }
+        Err("电网无法连通".into())
+    }
+}
+
+fn free(b: &Board, size: P, p: P, s: i32) -> bool {
+    square(p, s).all(|q| {
+        q.inside(size)
+            && q.0 > 0
+            && q.0 < size.0 - 1
+            && !b.occ.contains_key(&q)
+            && (b.tails.is_empty() || !b.reserved.contains(&q))
+    })
+}
+
+// Construction coverage and wire reach are independent. Reserve buildable
+// squares before routing can break the last power connection to a row.
+pub(crate) fn reserve(b: &mut Board, size: P, job: &Job, links: &[Link]) -> Answer<()> {
+    let grid = Grid::parse(job)?;
+    let mut unavailable = vec![false; size.area() as usize];
+    let mut block = |p: P| {
+        if p.inside(size) {
+            unavailable[p.index(size.0)] = true;
+        }
+    };
+    for &p in b.occ.keys().chain(&b.reserved) {
+        block(p)
+    }
+    for line in links {
+        block(line.from.next());
+        block(line.to.before());
+    }
+    for (p, d, _) in &b.faces {
+        block(p.step(*d, 1));
+    }
+    for (p, k, out) in &b.ports {
+        if data().is_fluid(k) {
+            block(p.step(if *out { W } else { E }, 1));
+        }
+    }
+    let fits = |p: P, side: i32, blocked: &[bool]| {
+        square(p, side)
+            .all(|q| q.inside(size) && q.0 > 0 && q.0 < size.0 - 1 && !blocked[q.index(size.0)])
+    };
+    if job
+        .constraints
+        .get("construction")
+        .is_some_and(|mode| mode == "connected")
+    {
+        let sites = rect(P(2, 2), size)
+            .filter(|&p| fits(p, 4, &unavailable))
+            .collect();
+        for p in construction_sites(size, sites)? {
+            b.add("roboport", p, N, json!({}))?;
+            for q in square(p, 4) {
+                unavailable[q.index(size.0)] = true;
+            }
+        }
+    }
+    let side = grid.spec.size;
+    let pads = rect(P(0, 0), size).map(|p| fits(p, side, &unavailable));
+    let mut valid = vec![false; size.area() as usize];
+    for (p, ok) in rect(P(0, 0), size).zip(pads) {
+        valid[p.index(size.0)] = ok;
+    }
+    let mut demand = Vec::new();
+    let mut users = vec![Vec::new(); valid.len()];
+    for (id, e) in b
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.electrical())
+    {
+        let choices = grid
+            .choices(e)
+            .filter(|p| p.inside(size) && valid[p.index(size.0)])
+            .collect::<Vec<_>>();
+        for &q in &choices {
+            users[q.index(size.0)].push(id);
+        }
+        demand.push((id, choices));
+    }
+    demand.sort_by_key(|(_, v)| v.len());
+    let mut done = vec![false; b.entities.len()];
+    for (id, choices) in demand {
+        if done[id] {
+            continue;
+        }
+        let candidate = choices
+            .iter()
+            .copied()
+            .filter(|p| fits(*p, side, &unavailable))
+            .max_by_key(|&p| users[p.index(size.0)].iter().filter(|&&u| !done[u]).count());
+        let Some(p) = candidate else {
+            continue;
+        };
+        for &u in &users[p.index(size.0)] {
+            done[u] = true;
+        }
+        for q in square(p, side) {
+            unavailable[q.index(size.0)] = true;
+            if b.reserved.insert(q) {
+                b.power_reserve.push(q);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The summed-area table counts uncovered tiles under each candidate in O(1).
+fn construction_sites(size: P, mut sites: Vec<P>) -> Answer<Vec<P>> {
+    let mut ports: Vec<P> = Vec::new();
+    let mut missing = vec![true; size.area() as usize];
+    let stride = size.0 + 1;
+    let mut sums = vec![0i32; stride as usize * (size.1 + 1) as usize];
+    while let Some(first) = missing.iter().position(|&m| m) {
+        let target = P(first as i32 % size.0, first as i32 / size.0);
+        for y in 0..size.1 {
+            let mut line = 0;
+            for x in 0..size.0 {
+                line += i32::from(missing[P(x, y).index(size.0)]);
+                sums[P(x + 1, y + 1).index(stride)] = line + sums[P(x + 1, y).index(stride)];
+            }
+        }
+        let at = |x: i32, y: i32| sums[P(x.clamp(0, size.0), y.clamp(0, size.1)).index(stride)];
+        let score = |&p: &P| {
+            let (x, y) = (p.0, p.1);
+            let gain =
+                at(x + 55, y + 55) + at(x - 55, y - 55) - at(x - 55, y + 55) - at(x + 55, y - 55);
+            let goal = if gain > 0 {
+                P(size.0 / 2, size.1 / 2)
+            } else {
+                target
+            };
+            (gain, Reverse(p.square(goal)))
+        };
+        let p = sites
+            .iter()
+            .copied()
+            .filter(|&p| ports.is_empty() || ports.iter().any(|&q| within(p, q, 50)))
+            .max_by_key(score)
+            .ok_or("机器人平台之间缺少可连通的空位")?;
+        ports.push(p);
+        sites.retain(|&q| !within(p, q, 3));
+        for q in square(p, 110).filter(|&q| q.inside(size)) {
+            missing[q.index(size.0)] = false;
+        }
+        if ports.len() > 100 {
+            return Err("机器人平台数量超过预算".into());
+        }
+    }
+    Ok(ports)
+}
+
+fn cover(b: &mut Board, size: P, grid: &Grid, bounds: Option<(P, P)>) -> Answer<Vec<(P, usize)>> {
+    let (mut lo, mut hi) = bounds.unwrap_or((P(0, 0), size));
+    let left = grid.spec.size / 2;
+    let right = (grid.spec.size - 1) / 2;
+    lo = lo + P(left, left);
+    hi = hi - P(right, right);
+    let pads = rect(P(1, 0), P(size.0 - 1, size.1))
+        .filter(|&p| free(b, size, p, grid.spec.size))
+        .collect::<BTreeSet<_>>();
+    let mut needed = BTreeSet::new();
+    let mut sites = BTreeMap::<P, Vec<usize>>::new();
+    let mut adj = BTreeMap::new();
+    let mut nodes = b
+        .entities
+        .iter()
+        .enumerate()
+        .filter_map(|(id, e)| (e.name == grid.name).then_some((e.pos, id)))
+        .collect::<Vec<_>>();
+    let supplied = nodes
+        .iter()
+        .flat_map(|&(p, _)| grid.serve(p))
+        .collect::<BTreeSet<_>>();
+    let mut active = vec![false; b.entities.len()];
+    for (id, e) in b
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.electrical())
+    {
+        if e.tiles().any(|q| supplied.contains(&q)) {
+            continue;
+        }
+        active[id] = true;
+        let options = grid
+            .choices(e)
+            .filter(|p| pads.contains(p))
+            .collect::<Vec<_>>();
+        if options.is_empty() {
+            return Err(format!("无法覆盖 {} {:?}", e.name, e.pos));
+        }
+        needed.insert((options.len(), id));
+        for &p in &options {
+            sites.entry(p).or_default().push(id);
+        }
+        adj.insert(id, options);
+    }
+    let mut xs = nodes.iter().map(|(p, _)| p.0).collect::<BTreeSet<_>>();
+    let mut ys = nodes.iter().map(|(p, _)| p.1).collect::<BTreeSet<_>>();
+    while let Some(&(count, id)) = needed.first() {
+        let score = |&p: &P| {
+            let n = sites[&p].iter().filter(|&&i| active[i]).count();
+            let aligned = grid.align != "free" && (xs.contains(&p.0) || ys.contains(&p.1));
+            let tied = nodes.iter().any(|(q, _)| grid.linked(*q, p));
+            (
+                n > 0,
+                (p - lo).inside(hi - lo),
+                6 * n + usize::from(aligned) * 2 + usize::from(tied),
+                aligned,
+                tied,
+                Reverse(p),
+            )
+        };
+        let candidates = adj[&id].iter().filter(|p| sites.contains_key(p));
+        let point = if count < 15 || sites.len() > 2000 {
+            candidates.max_by_key(|p| score(p))
+        } else {
+            sites.keys().max_by_key(|p| score(p))
+        };
+        let p = *point.ok_or("变电站可用位置不足")?;
+        if !sites[&p].iter().any(|&i| active[i]) {
+            return Err("电网无法覆盖所有用电设备".into());
+        }
+        for &i in &sites[&p] {
+            active[i] = false;
+            needed.remove(&(adj[&i].len(), i));
+        }
+        grid.put(b, &mut nodes, p)?;
+        xs.insert(p.0);
+        ys.insert(p.1);
+        for q in square(p, 2 * grid.spec.size - 1) {
+            sites.remove(&q);
+        }
+    }
+    grid.tree(b, size, &mut nodes)?;
+    Ok(nodes)
+}
+
+fn rods(b: &mut Board, open: &BTreeSet<P>, radius: f64) -> Answer<()> {
+    let centers = b.entities.iter().map(|e| e.center()).collect::<Vec<_>>();
+    let mut uncovered = (0..centers.len()).collect::<BTreeSet<_>>();
+    let mut options = BTreeMap::<P, Vec<usize>>::new();
+    for (i, &(x, y)) in centers.iter().enumerate() {
+        for p in square(P(x as i32, y as i32), 2 * radius as i32 + 1) {
+            if open.contains(&p)
+                && !b.occ.contains_key(&p)
+                && (x - p.0 as f64 - 0.5).powi(2) + (y - p.1 as f64 - 0.5).powi(2) <= radius.powi(2)
+            {
+                options.entry(p).or_default().push(i);
+            }
+        }
+    }
+    while !uncovered.is_empty() {
+        let Some((&p, ids)) = options
+            .iter()
+            .max_by_key(|(_, v)| v.iter().filter(|id| uncovered.contains(id)).count())
+        else {
+            return Err("避雷针缺少可供电的安装位置".into());
+        };
+        let old = uncovered.len();
+        for i in ids {
+            uncovered.remove(i);
+        }
+        if old == uncovered.len() {
+            return Err("避雷范围不能覆盖边缘".into());
+        }
+        b.add("lightning-rod", p, N, json!({}))?;
+        options.remove(&p);
+    }
+    Ok(())
+}
+
+pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
+    for p in b.power_reserve.drain(..) {
+        b.reserved.remove(&p);
+    }
+    let grid = Grid::parse(job)?;
+    let bounds = b.bounds();
+    // An interior preference may consume the only pad for a later
+    // device. A failed covering pass appends only poles and copper edges.
+    let mut trial = b.clone();
+    let poles = match cover(&mut trial, size, &grid, Some(bounds)) {
+        Ok(poles) => {
+            *b = trial;
+            poles
+        }
+        Err(_) => cover(b, size, &grid, None)?,
+    };
+    let served = poles
+        .iter()
+        .flat_map(|(p, _)| grid.serve(*p))
+        .filter(|p| p.inside(size) && p.0 > 0 && p.0 < size.0 - 1)
+        .collect::<BTreeSet<_>>();
+    let p = served
+        .iter()
+        .copied()
+        .filter(|&p| free(b, size, p, 2))
+        .min_by_key(|p| p.square(P(size.0 / 2, size.1 / 2)))
+        .ok_or("缺少供电接口的安装位置")?;
+    b.add(POWER, p, N, json!({}))?;
+    if let Some(&r) = data().lightning.get(surface) {
+        rods(b, &served, r)?;
+    }
+    compact::relocate(
+        b,
+        size,
+        bounds,
+        &poles,
+        &grid,
+        data().lightning.get(surface).copied(),
+    );
+    Ok(())
+}
+
+fn within(p: P, q: P, reach: i32) -> bool {
+    (p.0 - q.0).abs().max((p.1 - q.1).abs()) <= reach
+}
+
+pub fn construction(b: &mut Board, size: P, job: &Job) -> Answer<()> {
+    let Some(mode) = job.constraints.get("construction") else {
+        return Ok(());
+    };
+    if mode == "perimeter" {
+        return if size.0.min(size.1) <= 106 {
+            Ok(())
+        } else {
+            Err("边缘机器人平台不能覆盖工厂中心".into())
+        };
+    }
+    if mode != "connected" {
+        return Err("未知机器人建造覆盖要求".into());
+    }
+    if b.entities.iter().any(|e| e.name == "roboport") {
+        return Ok(());
+    }
+    ports::place(
+        b,
+        size,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        true,
+    )?;
+    Ok(())
+}

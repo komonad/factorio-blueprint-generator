@@ -1,0 +1,445 @@
+//! Starting inventory belongs to real fuel slots. The blueprint has no
+//! continuing source of tower fuel other than the factory's own production.
+use super::{startup, Board, HEAT, LOAD, N, P, TOWER};
+use crate::{catalog::data, plan::Answer};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+fn stack_size(fuel: &str) -> Answer<u32> {
+    match fuel {
+        "solid-fuel" => Ok(50),
+        "rocket-fuel" => Ok(20),
+        _ => Err("自供热塔需要固体燃料或火箭燃料".into()),
+    }
+}
+
+fn sensor() -> Value {
+    json!({"read_temperature":true,"temperature_signal":{"type":"virtual","name":"signal-T"}})
+}
+
+fn control(target: i64) -> Value {
+    json!({"circuit_enabled":true,"circuit_condition":{"first_signal":{"type":"virtual","name":"signal-T"},"constant":target,"comparator":"<"}})
+}
+
+fn filters(fuel: &str) -> Value {
+    json!([{"index":1,"name":fuel,"quality":"normal","comparator":"="}])
+}
+
+fn requests(fuel: &str, seed: u32) -> Answer<Value> {
+    let size = stack_size(fuel)?;
+    if seed > 2 * size {
+        return Err(format!("供热塔最多预置 {} 件 {fuel}", 2 * size));
+    }
+    let slots = (0..seed.div_ceil(size))
+        .map(|i| json!({"inventory":1,"stack":i,"count":size.min(seed-i*size)}))
+        .collect::<Vec<_>>();
+    Ok(json!([{"id":{"name":fuel,"quality":"normal"},"items":{"in_inventory":slots}}]))
+}
+
+/// The arm faces the pickup. Positive offsets move clockwise along the tower.
+pub(crate) fn install(
+    b: &mut Board,
+    center: P,
+    toward: u8,
+    offset: i32,
+    fuel: &str,
+    seed: u32,
+) -> Answer<()> {
+    if toward >= 4 || !(-1..=1).contains(&offset) {
+        return Err("供热塔投料方向或偏移无效".into());
+    }
+    let hand = center.step(toward, 2).step(toward + 1, offset);
+    if b.get(hand).is_some() || crate::board::square(center, 3).any(|p| b.get(p).is_some()) {
+        return Err(format!("供热塔或供料机械臂重叠 {center:?}"));
+    }
+    let mut attrs = json!({"control_behavior":sensor()});
+    let seed_items = requests(fuel, seed)?;
+    if seed > 0 {
+        attrs["items"] = seed_items;
+    }
+    let tower = b.add(TOWER, center, N, attrs)?;
+    let arm = b.add(
+        "burner-inserter",
+        hand,
+        toward,
+        json!({"filter_mode":"whitelist","filters":filters(fuel),"control_behavior":control(60)}),
+    )?;
+    b.tag(hand, fuel);
+    b.wire(tower, arm, 1);
+    Ok(())
+}
+
+fn seed_count(items: &Value, fuel: &str) -> Answer<u32> {
+    if items.is_null() {
+        return Ok(0);
+    }
+    let slots = items[0]["items"]["in_inventory"]
+        .as_array()
+        .ok_or("供热塔缺少启动库存槽")?;
+    let n = slots
+        .iter()
+        .try_fold(0u64, |n, e| n.checked_add(e["count"].as_u64()?))
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or("供热塔启动库存数量无效")?;
+    if n == 0 || *items != requests(fuel, n)? {
+        return Err("供热塔启动库存物品、品质或槽位错误".into());
+    }
+    Ok(n)
+}
+
+type BurnerSettings = Vec<(usize, i64)>;
+
+fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
+    let db = data();
+    let t = &db.thermal;
+    let mut pipes = BTreeSet::new();
+    let mut towers = BTreeMap::new();
+    let mut neighbors = BTreeMap::<P, BTreeSet<P>>::new();
+    let mut queue = VecDeque::new();
+    let mut distance = BTreeMap::new();
+    for (id, e) in b.entities.iter().enumerate() {
+        match e.name.as_str() {
+            TOWER => {
+                towers.insert(e.pos, id);
+                queue.push_back(e.pos);
+                distance.insert(e.pos, 0usize);
+            }
+            HEAT => {
+                pipes.insert(e.pos);
+            }
+            LOAD if e.attrs["type"] == "output"
+                && e.attrs["filters"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|f| matches!(f["name"].as_str(), Some("solid-fuel" | "rocket-fuel"))) =>
+            {
+                return Err("厂内供热不能使用永续燃料入口".into())
+            }
+            "heat-interface" => return Err("供热网络不能使用调试热源".into()),
+            _ => {}
+        }
+    }
+    if towers.is_empty() {
+        return Err("供热网络缺少供热塔".into());
+    }
+    for &p in towers.keys() {
+        for &(dx, dy, d) in &t.ports {
+            let socket = (p + P(dx, dy)).step((d / 4) as u8, 1);
+            let next = if pipes.contains(&socket) {
+                socket
+            } else if let Some(e) = b
+                .get(socket)
+                .filter(|e| e.name == TOWER && e.pos == socket + P(dx, dy))
+            {
+                e.pos
+            } else {
+                continue;
+            };
+            neighbors.entry(p).or_default().insert(next);
+            neighbors.entry(next).or_default().insert(p);
+        }
+    }
+    for &p in &pipes {
+        neighbors
+            .entry(p)
+            .or_default()
+            .extend(p.neighbors().into_iter().filter(|p| pipes.contains(p)));
+    }
+    while let Some(p) = queue.pop_front() {
+        let d = distance[&p];
+        for &next in neighbors.get(&p).into_iter().flatten() {
+            if let std::collections::btree_map::Entry::Vacant(slot) = distance.entry(next) {
+                slot.insert(d + 1);
+                queue.push_back(next);
+            }
+        }
+    }
+    if distance.len() != towers.len() + pipes.len() {
+        return Err("存在无法从任一供热塔抵达的热管".into());
+    }
+
+    let mut groups = BTreeMap::new();
+    let mut counts = Vec::new();
+    for &p in towers.keys() {
+        if groups.contains_key(&p) {
+            continue;
+        }
+        let i = counts.len();
+        counts.push(0usize);
+        queue.push_back(p);
+        groups.insert(p, i);
+        while let Some(q) = queue.pop_front() {
+            counts[i] += usize::from(towers.contains_key(&q));
+            for &n in neighbors.get(&q).into_iter().flatten() {
+                if groups.insert(n, i).is_none() {
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+    let mut watts = 0.;
+    let mut consumers = 0;
+    let mut mandatory = vec![0.; counts.len()];
+    for e in &b.entities {
+        let Some(&load) = db.heat_watts.get(&e.name).filter(|&&q| q > 0.) else {
+            continue;
+        };
+        let zones = e
+            .contact()
+            .filter_map(|p| b.get(p))
+            .filter(|other| matches!(other.name.as_str(), HEAT | TOWER))
+            .map(|other| groups[&other.pos])
+            .collect::<BTreeSet<_>>();
+        if zones.is_empty() {
+            return Err(format!("{} {:?} 缺少供热接触", e.name, e.pos));
+        }
+        if zones.len() == 1 {
+            mandatory[*zones.first().unwrap()] += load;
+        }
+        consumers += 1;
+        watts += load;
+    }
+    let n = towers.len();
+    if watts > n as f64 * t.watts
+        || counts
+            .iter()
+            .zip(&mandatory)
+            .any(|(&count, &q)| q > count as f64 * t.watts)
+    {
+        return Err("局部热网供热能力不足".into());
+    }
+    let longest = *distance.values().max().unwrap();
+    let peak = mandatory
+        .iter()
+        .zip(&counts)
+        .map(|(&w, &k)| w / k as f64)
+        .fold(watts / n as f64, f64::max);
+    let target =
+        10 * ((t.freezing + 30. + longest as f64 * (1. + peak / 15e6)) / 10.).ceil() as i64;
+    if target as f64 >= t.maximum {
+        return Err("局部热网最远距离超过热源温差上限".into());
+    }
+    // Propagate the deepest terminal back along every shortest path.
+    // A tied terminal contributes to the required reach of both towers.
+    let mut reach = distance.clone();
+    let mut order = distance.keys().copied().collect::<Vec<_>>();
+    order.sort_unstable_by_key(|p| std::cmp::Reverse(distance[p]));
+    for p in order {
+        let d = reach[&p];
+        for &q in neighbors.get(&p).into_iter().flatten() {
+            if distance[&q] + 1 == distance[&p] {
+                reach.insert(q, reach[&q].max(d));
+            }
+        }
+    }
+    let gate = super::ignition::inspect(b)?;
+    let mut arms = Vec::new();
+    let mut ignition = Vec::new();
+    let mut fuel = None;
+    let mut seed = 0u64;
+    for (&center, &ix) in &towers {
+        let tower = &b.entities[ix];
+        if tower.attrs["control_behavior"] != sensor() {
+            return Err(format!("供热塔温度信号不匹配 {center:?}"));
+        }
+        let id = tower.attrs["entity_number"]
+            .as_u64()
+            .unwrap_or(ix as u64 + 1) as usize;
+        let mut connected = b.wires.iter().filter(|w| w[0] == id || w[2] == id);
+        let &[a, ka, z, kz] = connected.next().ok_or("供热塔缺少温控回路")?;
+        let other = if a == id { z } else { a };
+        if ka != 1
+            || kz != 1
+            || connected.next().is_some()
+            || b.wires
+                .iter()
+                .filter(|w| w[0] == other || w[2] == other)
+                .count()
+                != 1
+        {
+            return Err("每座塔需要独立的温控回路".into());
+        }
+        let (arm_id, arm) = b
+            .entities
+            .iter()
+            .enumerate()
+            .find(|(i, e)| {
+                e.attrs["entity_number"].as_u64().unwrap_or((*i + 1) as u64) == other as u64
+            })
+            .ok_or("供热塔投料臂缺失")?;
+        let k = arm.attrs["filters"][0]["name"]
+            .as_str()
+            .ok_or("燃料投料臂缺少过滤条件")?;
+        stack_size(k)?;
+        if arm.name != "burner-inserter"
+            || b.get(arm.pos.step(arm.d, -1))
+                .is_none_or(|e| e.pos != center)
+            || arm.attrs["filter_mode"] != "whitelist"
+            || arm.attrs["filters"] != filters(k)
+        {
+            return Err(format!("供热塔温控或过滤条件无效 {center:?}"));
+        }
+        let src = b
+            .get(arm.pos.step(arm.d, 1))
+            .ok_or_else(|| format!("供热塔缺少燃料取货点 {center:?}"))?;
+        let made = |r: &str| {
+            db.recipes
+                .get(r)
+                .is_some_and(|r| r.outputs.iter().any(|(name, _)| name == k))
+        };
+        if !(src.name.ends_with("belt")
+            || src.name.ends_with("splitter")
+            || src.name.ends_with("-chest")
+            || made(&src.recipe))
+        {
+            return Err(format!("供热塔取货点不提供厂内燃料 {center:?}"));
+        }
+        if fuel.replace(k).is_some_and(|f| f != k) {
+            return Err("供热塔燃料类型不一致".into());
+        }
+        let amount = seed_count(&tower.attrs["items"], k)?;
+        let pickup = arm.pos.step(arm.d, 1);
+        // Once the delivery line is warm, the main towers can back-feed
+        // a relay. Its own target only needs to cover its local branch.
+        let backup = gate.is_some_and(|pin| {
+            amount > 0
+                || (counts[groups[&center]] > 1
+                    && pickup.step(pin.d, pickup.distance(pin.p)) == pin.p)
+        });
+        let setpoint = if backup {
+            10 * ((t.freezing + 30. + reach[&center] as f64 * (1. + peak / 15e6)) / 10.).ceil()
+                as i64
+        } else {
+            target
+        };
+        if audit && arm.attrs["control_behavior"] != control(setpoint) {
+            return Err(format!("供热塔温控阈值与热网不符 {center:?}"));
+        }
+        seed += amount as u64;
+        ignition.push(json!({"x":center.0,"y":center.1,"count":amount,"network":groups[&center],"arm":[arm.pos.0,arm.pos.1]}));
+        if gate.is_some() {
+            ignition.last_mut().unwrap()["setpoint_c"] = json!(setpoint);
+        }
+        arms.push((arm_id, setpoint));
+    }
+    let fuel = fuel.unwrap();
+    if seed == 0 {
+        return Err("厂内燃料生产线需要启动库存".into());
+    }
+    if audit
+        && !b.entities.iter().any(|e| {
+            db.recipes
+                .get(&e.recipe)
+                .is_some_and(|r| r.outputs.iter().any(|(name, _)| name == fuel))
+        })
+    {
+        return Err("没有生产供热燃料的设备".into());
+    }
+    let joules = t.fuels[fuel];
+    let heat = joules * t.effectivity;
+    let estimated = startup(watts, n, pipes.iter().map(|p| distance[p]));
+    Ok((
+        json!({"self_fueled":true,"ignition":ignition,"seed":seed,"networks":counts.len(),
+        "consumers":consumers,"watts":watts,"capacity_watts":n as f64*t.watts,"sources":n,
+        "pipes":pipes.len(),"longest_path":longest,"setpoint_c":target,"fuel":fuel,"fuel_joules":joules,
+        "heat_joules":heat,"tower_capacity":t.tower_capacity,"pipe_capacity":t.pipe_capacity,
+        "freezing_c":t.freezing,"fuel_per_s":watts/heat,"estimated_startup_s":estimated,
+        "heat_capacity":n as f64*t.tower_capacity+pipes.len() as f64*t.pipe_capacity}),
+        arms,
+    ))
+}
+
+pub(crate) fn finish(b: &mut Board) -> Answer<Value> {
+    let (h, arms) = report(b, false)?;
+    for (arm, threshold) in arms {
+        b.entities[arm].attrs["control_behavior"] = control(threshold);
+    }
+    Ok(h)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn inspect(b: &Board) -> Answer<Value> {
+    report(b, true).map(|v| v.0)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::board::{E, S, W};
+    #[test]
+    fn real_fuel_inventory_has_two_quality_specific_slots() -> Answer<()> {
+        let mut b = Board::default();
+        for (fuel, amount) in [("solid-fuel", 101), ("rocket-fuel", 41), ("coal", 1)] {
+            assert!(install(&mut b, P(0, 0), S, 0, fuel, amount).is_err());
+        }
+        assert!(b.occ.is_empty());
+        install(&mut b, P(0, 0), S, -1, "solid-fuel", 51)?;
+        let items = &b.get(P(0, 0)).unwrap().attrs["items"];
+        assert_eq!(items[0]["id"]["quality"], "normal");
+        assert_eq!(
+            items[0]["items"]["in_inventory"],
+            json!([
+          {"inventory":1,"stack":0,"count":50},{"inventory":1,"stack":1,"count":1}])
+        );
+        let arm = b.get(P(1, 2)).unwrap();
+        assert_eq!(arm.d, S);
+        assert_eq!(arm.attrs["filters"], filters("solid-fuel"));
+        assert!(install(&mut b, P(1, 4), N, 0, "rocket-fuel", 10).is_err());
+        assert_eq!(b.entities.len(), 2);
+        let mut invalid = requests("rocket-fuel", 40)?;
+        invalid[0]["items"]["in_inventory"][1]["stack"] = json!(2);
+        assert!(seed_count(&invalid, "rocket-fuel").is_err());
+        Ok(())
+    }
+    #[test]
+    fn one_seed_can_supply_distinct_heat_networks() -> Answer<()> {
+        let (mut b, last) = crate::heat::ignition::cell(16)?;
+        let p = last.p + P(1, 3);
+        install(&mut b, p, N, -1, "solid-fuel", 0)?;
+        assert!(b.get(p).unwrap().attrs["items"].is_null());
+        b.add(HEAT, P(12, 1), N, json!({}))?;
+        b.belt(P(12, 0), E)?;
+        let result = finish(&mut b)?;
+        assert_eq!(result["sources"], 2);
+        assert_eq!(result["networks"], 2);
+        assert_eq!(result["seed"], 16);
+        assert_eq!(result, inspect(&b)?);
+        let mut detached = b.clone();
+        detached.add(HEAT, P(13, 0), N, json!({}))?;
+        assert!(finish(&mut detached).is_err());
+        let mut bad = b.clone();
+        bad.wires.pop();
+        assert!(inspect(&bad).is_err());
+        let mut wrong = b.clone();
+        let id = wrong.occ[&P(11, 1)];
+        wrong.entities[id].attrs["filters"] = filters("rocket-fuel");
+        assert!(inspect(&wrong).is_err());
+        for name in ["solid-fuel", "rocket-fuel"] {
+            let mut external = b.clone();
+            external.port(P(0, 5), name, false)?;
+            assert!(inspect(&external).is_err());
+        }
+        b.add("heat-interface", P(0, 5), W, json!({}))?;
+        assert!(inspect(&b).is_err());
+        Ok(())
+    }
+    #[test]
+    fn neighboring_towers_must_share_opposing_heat_sockets() -> Answer<()> {
+        let (mut b, _) = crate::heat::ignition::cell(18)?;
+        for x in [12, 15] {
+            install(&mut b, P(x, 3), N, -1, "solid-fuel", 0)?;
+            for dx in 0..=1 {
+                b.add(HEAT, P(x + dx, 1), N, json!({}))?;
+            }
+            for dx in 0..3 {
+                b.belt(P(x + dx, 0), E)?;
+            }
+        }
+        let result = finish(&mut b)?;
+        assert_eq!(result["sources"], 3);
+        assert_eq!(result["networks"], 2);
+        assert_eq!(result, inspect(&b)?);
+        Ok(())
+    }
+}

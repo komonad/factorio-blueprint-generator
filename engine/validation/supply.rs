@@ -1,0 +1,178 @@
+//! The base probe remains byte-stable for the reference matrix. The internal
+//! fuel experiment hashes the full instrumented Lua source, including its hooks.
+
+use super::{integer, near, num, rows, Result, CONTROL};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+fn instrument() -> String {
+    let src = CONTROL.to_owned();
+    let hooks=[
+        ("local function commission(i,spec)",format!("{}\nlocal function commission(i,spec)",include_str!("lua/self_fueled.lua"))),
+        ("c.modules=c.modules+(pos.count or 1)",r#"if c.heating and c.heating.self_fueled and target.name=="heating-tower" then
+            c.seed_requested=(c.seed_requested or 0)+(pos.count or 1)
+          else
+            c.modules=c.modules+(pos.count or 1)
+          end"#.to_owned()),
+        ("c.burners[#c.burners+1]={burner=e.burner,tower=tower}",
+        "c.burners[#c.burners+1]={burner=e.burner,tower=tower}\n          supply_bind(c,e,c.burners[#c.burners])".to_owned()),
+        ("h.startup_fuel=h.startup_fuel+used","h.startup_fuel=h.startup_fuel+used\n      if h.self_fueled then ref.warm_spent=ref.warm_spent+used end".to_owned()),
+        ("if warming and h.ready_tick then return end",r#"if warming and h.ready_tick then return end
+  -- Until the last cold node thaws, a scan cannot find a ready network.
+  -- The first construction snapshot and every measurement tick stay complete.
+  if warming and h.self_fueled and h.initial_c then
+    if c.cold_node and c.cold_node.temperature<h.freezing_c then return end
+    for _,e in ipairs(c.heat_nodes) do
+      if e.temperature<h.freezing_c then c.cold_node=e return end
+    end
+    c.cold_node=nil
+  end"#.to_owned()),
+        ("local function heat_snapshot(c,start)","local function heat_snapshot(c,start)\n  supply_snapshot(c,start)".to_owned()),
+    ];
+    apply(src, hooks)
+}
+
+fn with_liquids(src: String) -> String {
+    apply(
+        src,
+        [
+            (
+                "local function commission(i,spec)",
+                format!(
+                    "{}\nlocal function commission(i,spec)",
+                    include_str!("lua/liquids.lua")
+                ),
+            ),
+            (
+                "c.regulators={}",
+                "bind_liquids(c)\n  c.regulators={}".into(),
+            ),
+            (
+                "measure(c,offset)",
+                "measure(c,offset)\n      track_liquids(c)".into(),
+            ),
+            (
+                "if cfg.arm_activity then track_hands(c) end",
+                "track_liquids(c)\n      if cfg.arm_activity then track_hands(c) end".into(),
+            ),
+            (
+                "metered=#c.regulators",
+                "liquid_controls=c.liquid_log,metered=#c.regulators".into(),
+            ),
+            (
+                "out.plots[i]=plot",
+                "plot.liquid_controls=c.liquid_log\n      out.plots[i]=plot".into(),
+            ),
+        ],
+    )
+}
+
+pub(super) fn apply(
+    mut src: String,
+    hooks: impl IntoIterator<Item = (&'static str, String)>,
+) -> String {
+    for (anchor, hook) in hooks {
+        assert_eq!(
+            src.matches(anchor).count(),
+            1,
+            "ambiguous probe hook {anchor}"
+        );
+        src = src.replacen(anchor, &hook, 1);
+    }
+    src
+}
+
+pub(super) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static str {
+    static EXTENDED: OnceLock<String> = OnceLock::new();
+    static LIQUIDS: OnceLock<String> = OnceLock::new();
+    let mut fuel = false;
+    for s in raw {
+        if s["liquid_controls"].is_array() {
+            return LIQUIDS.get_or_init(|| with_liquids(instrument()));
+        }
+        fuel |= s["heating"]["self_fueled"] == true;
+    }
+    if fuel {
+        EXTENDED.get_or_init(instrument)
+    } else {
+        CONTROL
+    }
+}
+
+pub(super) fn verify(h: &Value) -> Result<()> {
+    let supply = &h["supply"];
+    let mut expected = BTreeMap::new();
+    for row in rows(&h["ignition"])? {
+        expected.insert(
+            (num(&row["x"])? as i32, num(&row["y"])? as i32),
+            integer(&row["count"])?,
+        );
+    }
+    if h["seed"] != supply["requested"] || integer(&h["seed"])? == 0 {
+        return Err("蓝图启动库存与实装数量不符".into());
+    }
+    let mut consumed = 0.;
+    for row in rows(&supply["ignition"])? {
+        let loaded = integer(&row["loaded"])?;
+        let loc = (num(&row["x"])? as i32, num(&row["y"])? as i32);
+        if expected.remove(&loc) != Some(loaded) {
+            return Err("单塔预置燃料数量或位置不符".into());
+        }
+        let spent = num(&row["spent"])?;
+        if spent + 1e-6 < loaded as f64 {
+            return Err(format!("预热结束时仍在使用启动库存 {loc:?}"));
+        }
+        consumed += spent;
+    }
+    if !expected.is_empty() || consumed > num(&h["startup_fuel"])? + 1e-5 {
+        return Err("供热塔启动燃料记录不完整".into());
+    }
+    let stock = |snapshot: &Value| -> Result<f64> {
+        let a = num(&snapshot["tower_stock"])?;
+        let b = num(&snapshot["feeder_stock"])?;
+        if a < 0. || b < 0. {
+            return Err("热源库存为负".into());
+        }
+        Ok(a + b)
+    };
+    let before = &supply["start"];
+    let after = &supply["finish"];
+    let made = num(&after["produced"])? - num(&before["produced"])?;
+    let replenished =
+        stock(after)? - stock(before)? + num(&h["fuel_used"])? + num(&h["feeder_fuel"])?;
+    if !near(made, num(&supply["produced"])?)
+        || !near(replenished, num(&supply["replenished"])?)
+        || (replenished - replenished.round()).abs() > 1e-5
+    {
+        return Err("厂内制燃料量与供热端库存不守恒".into());
+    }
+    if made <= 0. || replenished < 0.5 || num(&h["fuel_used"])? <= 0. {
+        return Err("测量期间缺少生产、补料或燃烧证据".into());
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn probe_selection_preserves_the_base_source() {
+        assert_eq!(control([&json!({})]), CONTROL);
+        let extended = control([&json!({"heating":{"self_fueled":true}})]);
+        assert!(extended.contains("local function supply_snapshot("));
+        assert!(extended.contains("supply_bind(c,e,c.burners[#c.burners])"));
+    }
+    #[test]
+    fn seed_is_consumed_before_steady_state() {
+        let mut h = json!({"seed":6,"ignition":[{"x":-1,"y":3,"count":6}],"startup_fuel":8.5,"fuel_used":3.25,"feeder_fuel":0.25,
+            "supply":{"requested":6,"ignition":[{"x":-1,"y":3,"loaded":6,"spent":8.0}],"start":{"produced":30,"tower_stock":3,"feeder_stock":0.5},
+            "finish":{"produced":34,"tower_stock":3.5,"feeder_stock":0.5},"produced":4,"replenished":4}});
+        verify(&h).unwrap();
+        h["supply"]["ignition"][0]["spent"] = json!(5.95);
+        assert!(verify(&h).is_err());
+        h["supply"]["ignition"][0]["spent"] = json!(8.);
+        h["supply"]["finish"]["tower_stock"] = json!(3.);
+        assert!(verify(&h).is_err());
+    }
+}

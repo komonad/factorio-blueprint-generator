@@ -1,0 +1,560 @@
+//! Resolve each consumer pin to a producer at the rate that pin must carry.
+//! Topological order applies to the selected single-source solid feeds only.
+use super::*;
+use crate::plan::Job;
+use std::collections::{BTreeMap, VecDeque};
+
+impl Policy {
+    fn new(job: &Job, trial: usize) -> Answer<Self> {
+        let num = |key: &str, default: f64| {
+            job.design
+                .get(key)
+                .and_then(Value::as_f64)
+                .unwrap_or(default)
+        };
+        let flag = |key: &str, default: bool| {
+            job.design
+                .get(key)
+                .and_then(Value::as_bool)
+                .unwrap_or(default)
+        };
+        let margin = 1. + num("reserve", 0.06);
+        let hand_use = num("hand_use", 0.93);
+        let lane = num("lane", 104.);
+        let taps = job
+            .design
+            .get("max_taps")
+            .and_then(Value::as_u64)
+            .unwrap_or(3) as usize;
+        if !(1.0..=8.).contains(&margin)
+            || !(hand_use > 0. && hand_use <= 1.)
+            || lane <= 0.
+            || taps == 0
+        {
+            return Err("无效的生产余量、机械臂利用率或车道负荷".into());
+        }
+        Ok(Self {
+            margin,
+            hand_use,
+            lane,
+            taps,
+            towers: job.towers.min(
+                job.design
+                    .get("towers")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(job.towers as u64) as usize,
+            ),
+            objective: job
+                .design
+                .get("objective")
+                .and_then(Value::as_str)
+                .unwrap_or(match job.objective.as_str() {
+                    "area" => "area",
+                    "cost" => "cost",
+                    _ => "arms",
+                })
+                .into(),
+            direct: flag("direct", true),
+            allow_spur: job.discharge != "straight",
+            counter: job
+                .design
+                .get("feed_mode")
+                .map_or(trial % 3 != 2, |m| m == "counter"),
+            variant: job
+                .design
+                .get("seed")
+                .and_then(Value::as_u64)
+                .map_or(trial, |n| n as usize),
+            fan: flag("fold", trial % 4 != 3),
+            star: flag("star", trial % 4 != 3),
+            inline: num("bridge", if trial % 4 == 2 { 8. } else { 0. }) > 0.,
+            islands: flag("islands", trial % 3 == 1),
+            casters: num("casters", if trial % 3 == 2 { 1. } else { 0. }) > 0.,
+            individual: flag("individual", true),
+            outlets: num("outlets", 5.).clamp(2., 6.) as usize,
+            bulk_outlets: num("bulk_outlets", 5.).clamp(2., 6.) as usize,
+            opposed: num("opposed", 1.).clamp(0., 2.) as usize,
+            pair_bus: flag("pair_bus", true),
+            side_ports: flag("side_ports", true),
+            independent_feeds: flag("independent_feeds", true),
+            flexible: flag("flexible", true),
+            grouped: flag("pair", true),
+            switches: job
+                .constraints
+                .get("switches")
+                .and_then(Value::as_bool)
+                .unwrap_or(flag("switches", true)),
+        })
+    }
+    fn for_item(&self, job: &Job, item: &str) -> Answer<Self> {
+        let mut local = self.clone();
+        if let Some(choices) = job.design.get("choices").and_then(Value::as_array) {
+            for choice in choices.iter().filter(|c| c[0] == item) {
+                match choice[1].as_str() {
+                    Some("towers") => {
+                        let n = choice[2].as_u64().ok_or("每个工序的塔数必须为非负整数")? as usize;
+                        if n > job.rules().beacon.profile.len() {
+                            return Err(format!("{item} 的插件塔数超出原型范围"));
+                        }
+                        local.towers = n;
+                    }
+                    Some("reserve") => {
+                        local.margin = 1.
+                            + choice[2]
+                                .as_f64()
+                                .filter(|v| (0.0..=7.).contains(v))
+                                .ok_or("生产余量无效")?
+                    }
+                    Some("direct") => {
+                        local.direct = choice[2].as_bool().ok_or("直插选项应为布尔值")?
+                    }
+                    Some("feed_mode") => local.counter = choice[2] == "counter",
+                    Some("pair") => {
+                        local.grouped = choice[2].as_bool().ok_or("合并选项应为布尔值")?
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(local)
+    }
+}
+
+mod forward;
+mod groups;
+mod order;
+use groups::Group;
+
+fn junction(item: &str, rates: &[f64], goal: bool) -> Answer<Block> {
+    let mut block = Block::new(if goal { "goal" } else { "join" }, 0);
+    if goal && rates.len() == 2 {
+        for (&q, sign) in rates.iter().zip([-1, 1]) {
+            let p = P(0, sign);
+            block.cell.board.belt(p, E)?;
+            block
+                .cell
+                .board
+                .belt(P(1, sign), if sign < 0 { S } else { N })?;
+            block.inlet(item, q, Pin::new(p, E), false);
+        }
+    } else {
+        block.cell.board.belt(P(0, 0), E)?;
+        for (i, &rate) in rates.iter().enumerate() {
+            let d = if rates.len() == 1 { E } else { [S, N][i] };
+            block.inlet(item, rate, Pin::new(P(0, 0), d), false);
+        }
+    }
+    if goal {
+        for x in 1..=3 {
+            block.cell.board.belt(P(x, 0), E)?;
+        }
+        block.cell.board.port(P(4, 0), item, true)?;
+    } else {
+        block.outlet(item, rates.iter().sum(), Pin::new(P(0, 0), E));
+    }
+    block.finish()
+}
+
+fn fork(k: &str, rate: [f64; 2]) -> Answer<Block> {
+    let mut block = Block::new("fork", 0);
+    block
+        .cell
+        .board
+        .add("turbo-splitter", P(0, 1), E, json!({}))?;
+    block.cell.board.reserved.insert(P(-1, 1));
+    block.inlet(k, rate.iter().sum(), Pin::new(P(0, 0), E), false);
+    for (i, q) in rate.into_iter().enumerate() {
+        block.outlet(k, q, Pin::new(P(0, i as i32), E));
+    }
+    block.finish()
+}
+
+#[derive(Default)]
+struct Builder {
+    g: Graph,
+    pending: BTreeMap<String, Vec<Endpoint>>,
+}
+
+impl Builder {
+    fn add(&mut self, block: Block, enqueue: bool) -> usize {
+        let owner = self.g.blocks.len();
+        if enqueue {
+            for (port, f) in block.cell.inputs.iter().enumerate() {
+                self.pending
+                    .entry(f.name.clone())
+                    .or_default()
+                    .push(Endpoint { owner, port });
+            }
+        }
+        self.g.blocks.push(block);
+        owner
+    }
+
+    fn targets(&mut self, job: &Job, plan: &Plan, policy: &Policy, trial: usize) -> Answer<()> {
+        for k in order::targets(job, plan) {
+            let amount = plan.outputs_s[k];
+            if data().is_fluid(k) {
+                let mut b = Block::new("goal", 0);
+                b.cell.board.port(P(0, 0), k, true)?;
+                self.add(b.finish()?, false);
+                continue;
+            }
+            let capacity = data().belt_rate(k);
+            let belts = ((amount / capacity - EPS).ceil() as usize).max(1);
+            let q = amount / belts as f64;
+            for _ in 0..belts {
+                if policy.direct && policy.towers >= 7 && policy.fan {
+                    if let Some(fan) =
+                        clusters::fan_variant(plan, k, q, trial, policy.allow_spur, policy.variant)
+                    {
+                        let driver = self.add(fan, true);
+                        let goal = self.add(junction(k, &[q], true)?, false);
+                        self.g.edges.push((
+                            Endpoint {
+                                owner: driver,
+                                port: 0,
+                            },
+                            Endpoint {
+                                owner: goal,
+                                port: 0,
+                            },
+                        ));
+                        continue;
+                    }
+                }
+                let lanes = if q > capacity * 0.5 + EPS { 2 } else { 1 };
+                self.add(junction(k, &vec![q / lanes as f64; lanes], true)?, true);
+            }
+        }
+        Ok(())
+    }
+
+    fn fluids(&mut self, plan: &Plan, policy: &Policy, ops: &[usize]) -> Answer<()> {
+        for &step in ops {
+            let op = &plan.processes[step];
+            if op.solid_output().is_some() {
+                continue;
+            }
+            if op.inputs.keys().any(|k| !data().is_fluid(k)) {
+                let (material, &yield_) = op.outputs.first_key_value().ok_or("流体工序没有产物")?;
+                let q = op.runs_s * yield_;
+                let mut chunks = 1;
+                let row = loop {
+                    if let Some(row) = rows::select(plan, policy, step, material, q / chunks as f64)
+                    {
+                        break row;
+                    }
+                    if q / (chunks as f64) < 1. / 1024. {
+                        return Err(format!("{} 无可用供料窗口", op.recipe));
+                    }
+                    chunks *= 2;
+                };
+                for _ in 0..chunks {
+                    self.add(row.clone(), true);
+                }
+                continue;
+            }
+            let n = ((op.runs_s * policy.margin / op.capacity(policy.towers) - EPS).ceil()
+                as usize)
+                .max(1);
+            for _ in 0..n {
+                let mut b = Block::new("fluid", step);
+                rows::fluid_machine(&mut b.cell.board, plan, step, P(0, 0), N, true)
+                    .ok_or_else(|| format!("{} 管口冲突", op.recipe))?;
+                b.cell.services.push(Service {
+                    step,
+                    required: op.runs_s / n as f64,
+                    centers: vec![P(0, 0)],
+                });
+                self.add(b.finish()?, true);
+            }
+        }
+        Ok(())
+    }
+
+    fn split_to(&mut self, src: Endpoint, targets: &[Endpoint]) -> Answer<()> {
+        if targets.len() == 1 {
+            self.g.edges.push((src, targets[0]));
+            return Ok(());
+        }
+        let mid = targets.len() / 2;
+        let parts = [&targets[..mid], &targets[mid..]];
+        let rates = parts.map(|t| self.sum(t));
+        let owner = self.add(fork(&self.g.source(src).name, rates)?, false);
+        self.g.edges.push((src, Endpoint { owner, port: 0 }));
+        for (port, part) in parts.into_iter().enumerate() {
+            self.split_to(Endpoint { owner, port }, part)?;
+        }
+        Ok(())
+    }
+    fn sum(&self, ports: &[Endpoint]) -> f64 {
+        ports.iter().map(|&p| self.g.sink(p).rate).sum()
+    }
+
+    fn divide(&mut self, dst: Endpoint, n: usize, ports: &mut Vec<Endpoint>) -> Answer<()> {
+        if n == 1 {
+            ports.push(dst);
+            return Ok(());
+        }
+        let flow = self.g.sink(dst);
+        let parts = [n / 2, n - n / 2];
+        let rates = parts.map(|k| flow.rate * k as f64 / n as f64);
+        let owner = self.add(junction(&flow.name, &rates, false)?, false);
+        self.g.edges.push((Endpoint { owner, port: 0 }, dst));
+        for (port, k) in parts.into_iter().enumerate() {
+            self.divide(Endpoint { owner, port }, k, ports)?;
+        }
+        Ok(())
+    }
+}
+
+struct Supply<'a> {
+    plan: &'a Plan,
+    policy: &'a Policy,
+    item: &'a str,
+    step: usize,
+    trial: usize,
+    limit: f64,
+    rows: BTreeMap<u64, Option<Block>>,
+}
+
+impl Supply<'_> {
+    fn row(&mut self, q: f64) -> Option<&Block> {
+        self.rows
+            .entry(q.to_bits())
+            .or_insert_with(|| {
+                if self.policy.direct && self.policy.towers >= 7 && self.policy.inline {
+                    if let Some(b) =
+                        inline::build(self.plan, self.item, q, self.trial, self.policy.allow_spur)
+                    {
+                        return Some(b);
+                    }
+                }
+                rows::select(self.plan, self.policy, self.step, self.item, q)
+            })
+            .as_ref()
+    }
+    fn partition(
+        &mut self,
+        b: &mut Builder,
+        target: Endpoint,
+        ports: &mut Vec<Endpoint>,
+    ) -> Answer<()> {
+        let q = b.g.sink(target).rate;
+        let consumer = &b.g.blocks[target.owner];
+        let full = consumer.full.contains(&target.port);
+        if !full && self.policy.direct && self.policy.towers >= 7 && q <= 110. && self.policy.star {
+            if let Some(cluster) =
+                clusters::star_variant(self.plan, self.item, q, self.trial, self.policy.variant)
+            {
+                let owner = b.add(cluster, true);
+                b.g.edges.push((Endpoint { owner, port: 0 }, target));
+                return Ok(());
+            }
+        }
+        let max = if consumer.kind == "goal" {
+            data().belt_rate(self.item) * 0.5
+        } else {
+            self.limit
+        };
+        if !full && q <= max + EPS && self.row(q).is_some() {
+            ports.push(target);
+            return Ok(());
+        }
+        let lanes = if full { 2 } else { 1 };
+        let part = q / lanes as f64;
+        let mut hi = ((part / self.limit - EPS).ceil() as usize).max(1);
+        let mut lo = hi - 1;
+        while self.row(part / hi as f64).is_none() {
+            if part / (hi as f64) < 1. / 1024. {
+                return Err(format!("{} 缺少可用的生产单元", self.item));
+            }
+            lo = hi;
+            hi *= 2;
+        }
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if self.row(part / mid as f64).is_some() {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+        b.divide(target, hi * lanes, ports)
+    }
+
+    fn independent(&self) -> bool {
+        if !self.policy.grouped
+            || !self.policy.direct
+            || self.policy.towers < 7
+            || self.plan.outputs_s.contains_key(self.item)
+        {
+            return false;
+        }
+        let op = &self.plan.processes[self.step];
+        let solids = clusters::solid_inputs(op).collect::<Vec<_>>();
+        if solids.len() != op.inputs.len() {
+            return solids.len() <= 1;
+        }
+        solids.len() == 2
+            && solids.iter().all(|k| {
+                provider(self.plan, k).is_some_and(|i| {
+                    let supplier = &self.plan.processes[i];
+                    supplier.inputs.keys().all(|k| data().is_fluid(k))
+                        && data().machines[&supplier.machine].size == 5
+                })
+            })
+    }
+
+    fn combine(&self, groups: &VecDeque<Group>) -> Option<Block> {
+        if !self.policy.direct
+            || !self.policy.grouped
+            || self.policy.towers < 7
+            || self.plan.outputs_s.contains_key(self.item)
+        {
+            return None;
+        }
+        let rates = groups.iter().take(6).map(|g| g.rate).collect::<Vec<_>>();
+        let pair = rates.get(..2)?;
+        if self.policy.islands {
+            if let Some(v) = island::combine(self.plan, self.item, pair, self.trial) {
+                return Some(v);
+            }
+        }
+        for n in (2..=rates.len()).rev() {
+            let part = &rates[..n];
+            if self.policy.casters {
+                if let Some(v) = flank::combine(self.plan, self.item, part, self.trial) {
+                    return Some(v);
+                }
+            }
+        }
+        None
+    }
+
+    fn supply(&mut self, b: &mut Builder, requests: Vec<Endpoint>) -> Answer<()> {
+        let mut ports = Vec::new();
+        for target in requests {
+            self.partition(b, target, &mut ports)?;
+        }
+        let bins = self.group(b, ports);
+        let mut groups = self.share(b, bins)?;
+        while !groups.is_empty() {
+            if let Some(row) = self.combine(&groups) {
+                let n = row.cell.outputs.len();
+                if n < 2 || n > groups.len() {
+                    return Err("生产组出口数不匹配".into());
+                }
+                let owner = b.add(row, true);
+                for (port, group) in groups.drain(..n).enumerate() {
+                    b.split_to(Endpoint { owner, port }, &group.endpoints)?;
+                }
+                continue;
+            }
+            let Group { rate, endpoints } = groups.pop_front().unwrap();
+            let mut row = self
+                .row(rate)
+                .cloned()
+                .ok_or_else(|| format!("{} 产能不足，需求 {rate}/s", self.item))?;
+            if let Some(sections) = self.independent_rows(b, &row, &endpoints) {
+                for (r, target) in sections.into_iter().zip(endpoints) {
+                    let owner = b.add(r, true);
+                    b.g.edges.push((Endpoint { owner, port: 0 }, target));
+                }
+                continue;
+            }
+            if self.policy.switches {
+                if let Some(switched) = batch::coalesce(self.plan, &row) {
+                    row = switched;
+                }
+            }
+            if endpoints.len() >= 2
+                && self.policy.opposed > 0
+                && !self.plan.outputs_s.contains_key(self.item)
+            {
+                let (a, z) = endpoints.split_at(endpoints.len() / 2);
+                let rates = [b.sum(a), b.sum(z)];
+                if let Some(paired) =
+                    branches::distribute(self.plan, &row, &rates, self.policy.opposed)
+                {
+                    let owner = b.add(paired, true);
+                    b.split_to(Endpoint { owner, port: 0 }, a)?;
+                    b.split_to(Endpoint { owner, port: 1 }, z)?;
+                    continue;
+                }
+            }
+            let owner = b.add(row, true);
+            b.split_to(Endpoint { owner, port: 0 }, &endpoints)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
+    let policy = Policy::new(job, trial)?;
+    let ops = order::processes(job, plan);
+    let order = order::solids(job, plan, &ops)?;
+    let mut b = Builder::default();
+    b.targets(job, plan, &policy, trial)?;
+    b.fluids(plan, &policy, &ops)?;
+    for k in order {
+        let policy = policy.for_item(job, &k)?;
+        b.pair_bus(&k, plan, &policy);
+        let Some(requests) = b.pending.remove(&k) else {
+            continue;
+        };
+        let step = provider(plan, &k).ok_or_else(|| format!("{k} 缺少唯一生产者"))?;
+        let limit = policy.lane.min(data().belt_rate(&k) * 0.5);
+        let mut supplier = Supply {
+            plan,
+            policy: &policy,
+            item: &k,
+            step,
+            trial,
+            limit,
+            rows: BTreeMap::new(),
+        };
+        supplier.supply(&mut b, requests)?;
+    }
+    b.external(&policy)?;
+    b.g.audit(plan)?;
+    Ok(b.g)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn conserved_graph_for_mixed_production() {
+        let mut job = Job::parse(include_str!("../../examples/science.json")).unwrap();
+        job.constraints.insert("switches".into(), json!(false));
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let g = lower(&job, &plan, 0).unwrap();
+        let mut counts = BTreeMap::new();
+        for b in &g.blocks {
+            *counts.entry(b.kind).or_insert(0) += 1;
+        }
+
+        assert_eq!(counts["goal"], plan.outputs_s.len());
+        assert!(g.blocks.iter().any(|b| b.cell.services.len() > 1));
+        assert!(g
+            .blocks
+            .iter()
+            .any(|b| b.cell.outputs.len() > 1 && b.kind != "fork"));
+        for (step, op) in plan.processes.iter().enumerate() {
+            let load = g
+                .blocks
+                .iter()
+                .flat_map(|b| &b.cell.services)
+                .filter(|s| s.step == step)
+                .map(|s| s.required)
+                .sum::<f64>();
+            assert!(
+                (op.runs_s - load).abs() < EPS,
+                "{} {load} vs {}",
+                op.recipe,
+                op.runs_s
+            );
+        }
+    }
+}

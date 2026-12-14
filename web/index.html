@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      name="description"
+      content="为《异星工厂》太空时代生成工厂蓝图。选择产物、目标产量和外部原料，在浏览器中完成布局和布线，复制蓝图串到游戏中。"
+    />
+    <title>Factorio Blueprint Generator</title>
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <img src="./favicon.svg" width="34" height="34" alt="" />
+        <div><strong>Factorio</strong> Blueprint Generator</div>
+        <span id="version"></span>
+      </div>
+      <nav aria-label="项目操作">
+        <button type="button" id="examples" data-icon="examples" aria-label="示例库" disabled>
+          示例库
+        </button>
+        <button
+          type="button"
+          id="config-menu"
+          data-icon="file"
+          aria-label="配置文件"
+          popovertarget="config-tools"
+          disabled
+        >
+          配置文件<i data-icon="angle"></i>
+        </button>
+        <button type="button" id="help" data-icon="help" aria-label="使用说明">使用说明</button>
+      </nav>
+      <div popover="auto" id="config-tools" class="menu">
+        <button type="button" id="import" data-icon="import">导入配置 <small>JSON</small></button>
+        <button type="button" id="export" data-icon="save">导出配置 <small>JSON</small></button>
+        <button type="button" id="inspect" data-icon="image">预览蓝图串 <small>TXT</small></button>
+        <button type="button" id="open-network" data-icon="lines">跨地表运输</button>
+      </div>
+      <input hidden id="config-file" type="file" accept="application/json,.json" />
+    </header>
+
+    <main>
+      <form id="editor" aria-label="生成蓝图" novalidate>
+        <fieldset id="settings" disabled>
+          <div class="form-title">
+            <h1><i data-icon="settings"></i>生产配置</h1>
+            <button type="button" id="reset" data-icon="reset" title="恢复当前示例或导入时的配置">
+              重置
+            </button>
+          </div>
+          <section class="location">
+            <label for="surface">生产地点</label>
+            <div class="select-field field">
+              <strong id="surface-text"></strong><span id="surface-code"></span>
+              <select id="surface" name="surface"></select>
+              <i data-icon="angle"></i>
+            </div>
+          </section>
+
+          <section aria-labelledby="goals-label">
+            <div class="section-title">
+              <h2 id="goals-label">目标产量</h2>
+              <div class="switch" role="group" aria-label="速率单位">
+                <button type="button" id="minute" aria-pressed="true">每分钟</button>
+                <button type="button" id="second" aria-pressed="false">每秒</button>
+              </div>
+            </div>
+            <div id="targets"></div>
+            <button type="button" id="add-target" data-icon="add">添加产物</button>
+          </section>
+
+          <section aria-labelledby="raw-label">
+            <div class="section-title">
+              <h2 id="raw-label">外部输入</h2>
+              <div class="switch" role="group" aria-label="外部输入方式">
+                <button type="button" id="auto" aria-pressed="true">自动</button>
+                <button type="button" id="custom" aria-pressed="false">自选</button>
+              </div>
+            </div>
+            <div id="materials"></div>
+          </section>
+
+          <section class="tuning">
+            <div id="objective-group">
+              <label for="objective">优化目标</label>
+              <div class="select-field field">
+                <strong id="objective-text"></strong>
+                <select id="objective" name="objective">
+                  <option id="custom-order" value="custom" hidden>自定义顺序</option>
+                  <option value="balanced">均衡</option>
+                  <option value="area">最小面积</option>
+                  <option value="occupancy">地面利用率</option>
+                  <option value="arms">最少机械臂</option>
+                  <option value="machines">最少机器</option>
+                  <option value="entities">最少实体</option>
+                  <option value="underground">最少地下段</option>
+                  <option value="wiring">最少走线</option>
+                  <option value="cost">最低造价</option>
+                  <option value="inputs">最少输入</option>
+                </select>
+                <i data-icon="angle"></i>
+              </div>
+            </div>
+            <div id="seed-group">
+              <label for="seed">布局种子</label>
+              <div class="seed field">
+                <input
+                  id="seed"
+                  name="seed"
+                  type="number"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  min="0"
+                  max="2147483647"
+                  step="1"
+                  required
+                />
+                <button
+                  type="button"
+                  id="random"
+                  data-icon="dice"
+                  title="随机种子"
+                  aria-label="换一个随机种子"
+                ></button>
+              </div>
+            </div>
+            <p id="objective-note" hidden></p>
+          </section>
+          <button type="button" id="open-plan">
+            工艺规划 <small id="plan-method"></small><i data-icon="angle"></i>
+          </button>
+          <details id="options">
+            <summary>布局条件 <small id="option-count"></small><i data-icon="angle"></i></summary>
+            <p>宽度沿接口所在边测量，进深沿物流方向测量。尺寸和面积均不含两端接口。</p>
+            <div class="limits">
+              <div>
+                <label for="max_interface_width">最大宽度</label>
+                <div class="field">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    id="max_interface_width"
+                    placeholder="不限"
+                  /><small>格</small>
+                </div>
+              </div>
+              <div>
+                <label for="max_depth">最大进深</label>
+                <div class="field">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    id="max_depth"
+                    placeholder="不限"
+                  /><small>格</small>
+                </div>
+              </div>
+              <div>
+                <label for="max_area">最大面积</label>
+                <div class="field">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    id="max_area"
+                    placeholder="不限"
+                  /><small>格</small>
+                </div>
+              </div>
+              <div>
+                <label for="min_occupancy">最低地面利用率</label>
+                <div class="field">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="any"
+                    inputmode="decimal"
+                    id="min_occupancy"
+                    aria-describedby="occupancy-info"
+                    placeholder="不限"
+                  /><small>%</small>
+                </div>
+              </div>
+              <p id="occupancy-info">
+                地面利用率为建筑占用的格数占主体矩形面积的比例，不计外部接口和地板。
+              </p>
+              <div>
+                <label for="pole">供电设备</label>
+                <select id="pole" class="field">
+                  <option value="substation">广域配电站</option>
+                  <option value="small-electric-pole">小型电线杆</option>
+                  <option value="medium-electric-pole">中型电线杆</option>
+                  <option value="big-electric-pole">远程输电塔</option>
+                </select>
+              </div>
+              <div>
+                <label for="alignment">电网对齐</label>
+                <select id="alignment" class="field">
+                  <option value="adaptive">自适应</option>
+                  <option value="free">自由布局</option>
+                  <option value="strict">严格对齐</option>
+                </select>
+              </div>
+              <div>
+                <label for="attempts">搜索轮数</label>
+                <div class="field">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    id="attempts"
+                    placeholder="自动"
+                  /><small>次</small>
+                </div>
+              </div>
+              <small id="attempts-info">增加轮数可比较更多布局，也需要更长时间。</small>
+            </div>
+          </details>
+        </fieldset>
+        <div class="actions">
+          <div id="feedback" role="alert" hidden>
+            <i data-icon="alert"></i><span></span>
+            <button type="button" data-icon="close" aria-label="收起提示"></button>
+          </div>
+          <div id="search-state" hidden>
+            <span id="search-rounds" role="status"></span>
+            <label id="extension"
+              >追加<input type="number" id="more" min="1" step="1" inputmode="numeric" />轮</label
+            >
+          </div>
+          <div class="search-actions">
+            <button type="button" id="pause" class="secondary" hidden>暂停</button>
+            <button
+              id="generate"
+              class="primary"
+              type="submit"
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              disabled
+            >
+              <i data-icon="generate"></i><span>生成蓝图</span
+              ><kbd aria-hidden="true">Ctrl <i data-icon="enter"></i></kbd>
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <article id="viewer" aria-label="蓝图工作区">
+        <header class="result-header">
+          <div class="result-title">
+            <h2 id="name">蓝图预览</h2>
+            <span id="origin" role="status" hidden></span>
+          </div>
+          <div class="result-actions">
+            <button
+              type="button"
+              class="secondary"
+              id="download"
+              data-icon="save"
+              aria-label="下载"
+              title="下载蓝图串、全图或布局文件"
+              popovertarget="download-tools"
+              disabled
+            ></button>
+            <button type="button" class="secondary" id="copy" data-icon="copy" disabled>
+              复制蓝图串
+            </button>
+          </div>
+          <div popover="auto" id="download-tools" class="menu">
+            <button type="button" id="download-text" data-icon="save">
+              下载蓝图串 <small>TXT</small>
+            </button>
+            <button type="button" id="download-image" data-icon="image">
+              保存全图 <small>PNG</small>
+            </button>
+            <button type="button" id="download-layout" data-icon="file">
+              导出布局 <small>JSON</small>
+            </button>
+          </div>
+        </header>
+        <div id="drawing" class="drawing">
+          <canvas
+            id="canvas"
+            hidden
+            tabindex="0"
+            role="img"
+            aria-label="工厂平面图，使用方向键平移，加减号缩放，数字 0 复位"
+          ></canvas>
+          <div class="palette toolbar">
+            <div class="layer-select select-field">
+              <i data-icon="layers"></i><span id="layer-text">全部图层</span>
+              <select id="layer" aria-label="显示图层">
+                <option value="all">全部图层</option>
+                <option value="machines">生产设备</option>
+                <option value="belts">物品运输</option>
+                <option value="pipes">流体管网</option>
+                <option value="power">电力设施</option>
+                <option value="heat">供热网络</option>
+              </select>
+              <i data-icon="angle"></i>
+            </div>
+            <span class="divider"></span>
+            <button
+              type="button"
+              id="grid"
+              data-icon="grid"
+              aria-pressed="false"
+              aria-label="显示网格"
+              title="网格"
+            ></button>
+            <button
+              type="button"
+              id="links"
+              data-icon="lines"
+              aria-pressed="false"
+              aria-label="显示地下连线"
+              title="地下带与地下管道连线"
+            ></button>
+            <button
+              type="button"
+              id="wires"
+              data-icon="wire"
+              aria-pressed="false"
+              aria-label="显示电线"
+              title="供电与信号连线"
+            ></button>
+            <span class="divider"></span>
+            <div class="layer-select select-field trace-select">
+              <i data-icon="track"></i><span>追踪物料</span>
+              <select id="material" aria-label="追踪物料"></select>
+              <i data-icon="angle"></i>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="expand"
+            class="toolbar"
+            data-icon="expand"
+            title="全屏查看"
+            aria-label="全屏查看"
+          ></button>
+          <div id="legend"></div>
+          <div id="tracking" class="toolbar" hidden>
+            <i data-icon="track"></i><span role="status"></span>
+            <button
+              type="button"
+              id="untrack"
+              data-icon="close"
+              title="退出追踪 (Esc)"
+              aria-label="退出追踪"
+            >
+              退出追踪
+            </button>
+          </div>
+          <div class="zoom toolbar">
+            <button
+              type="button"
+              id="minus"
+              data-icon="subtract"
+              aria-label="缩小"
+              title="缩小"
+            ></button>
+            <button type="button" id="scale" aria-label="重置缩放比例" title="重置缩放比例">
+              100%
+            </button>
+            <button type="button" id="plus" data-icon="add" aria-label="放大" title="放大"></button>
+            <span class="divider"></span>
+            <button
+              type="button"
+              id="fit"
+              data-icon="fit"
+              aria-label="适应画布"
+              title="适应画布 (0)"
+            ></button>
+          </div>
+          <p id="stale" hidden>配置已修改，当前图纸和数据仍是上次结果</p>
+          <p id="empty" role="status">正在载入生产数据…</p>
+          <div id="tooltip" hidden></div>
+          <div id="progress" hidden>
+            <div>
+              <span id="progress-title" role="status"></span><span id="progress-percent"></span>
+            </div>
+            <progress max="1" aria-label="生成进度"></progress>
+          </div>
+        </div>
+        <section id="report" aria-label="蓝图数据" hidden>
+          <div class="report-nav">
+            <nav aria-label="蓝图数据视图">
+              <button type="button" aria-pressed="true" aria-controls="overview">概览</button>
+              <button
+                type="button"
+                aria-pressed="false"
+                aria-controls="flows"
+                aria-label="物料流量"
+              >
+                <span>物料</span>流量
+              </button>
+              <button
+                type="button"
+                aria-pressed="false"
+                aria-controls="loads"
+                aria-label="机器负载"
+              >
+                <span>机器</span>负载
+              </button>
+              <button type="button" aria-pressed="false" aria-controls="bill" aria-label="建筑清单">
+                <span>建筑</span>清单
+              </button>
+              <button
+                type="button"
+                aria-pressed="false"
+                aria-controls="details"
+                aria-label="布局指标"
+              >
+                <span>布局</span>指标
+              </button>
+            </nav>
+            <button type="button" id="verification" hidden></button>
+          </div>
+          <div id="overview"></div>
+          <div id="flows" tabindex="0" hidden></div>
+          <div id="loads" tabindex="0" hidden></div>
+          <div id="bill" tabindex="0" hidden></div>
+          <div id="details" tabindex="0" hidden></div>
+        </section>
+      </article>
+    </main>
+
+    <dialog id="planning" aria-labelledby="planning-title">
+      <header>
+        <h2 id="planning-title">工艺规划</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <nav class="plan-modes" aria-label="规划类型">
+        <button id="single-mode" type="button" aria-pressed="true">单厂生产</button>
+        <button id="network-mode" type="button" aria-pressed="false">跨地表运输</button>
+      </nav>
+      <div id="plan-body">
+        <section id="plan-output" hidden></section>
+        <fieldset id="plan-fields">
+          <section id="single-settings">
+            <p id="single-goals"></p>
+            <div class="plan-row">
+              <label
+                >工艺求解<select id="planner">
+                  <option value="fixed">固定配方</option>
+                  <option value="auto">自动选择配方</option>
+                  <option value="milp">整数设备规划</option>
+                </select></label
+              >
+              <label
+                >每台设备的估算塔数<input
+                  type="number"
+                  inputmode="numeric"
+                  min="0"
+                  step="1"
+                  id="towers"
+                  required
+              /></label>
+            </div>
+            <p class="plan-note" id="method-hint"></p>
+            <details>
+              <summary>其他工艺条件</summary>
+              <div class="plan-row">
+                <label
+                  >石油路线<select id="oil">
+                    <option value="crude">优先节省原油</option>
+                    <option value="water">优先节省水</option>
+                  </select></label
+                >
+                <label
+                  >产能利用率（%）<input
+                    type="number"
+                    inputmode="decimal"
+                    min="0"
+                    max="100"
+                    step="any"
+                    id="utilization"
+                    required
+                /></label>
+              </div>
+              <div class="plan-checks">
+                <label><input type="checkbox" id="byproducts" /> 允许剩余副产物</label>
+                <label><input type="checkbox" id="expected" /> 按期望值计算随机产出</label>
+              </div>
+            </details>
+          </section>
+          <section id="network-settings" hidden>
+            <div class="plan-row network-head">
+              <label
+                >运输优化目标<select id="network-objective">
+                  <option value="launches">最少发射次数</option>
+                  <option value="inputs">最少外部输入</option>
+                  <option value="machines">最少设备</option>
+                  <option value="cost">最低造价</option>
+                  <option value="area">最小面积</option>
+                </select></label
+              >
+              <div>
+                <button type="button" id="network-import" data-icon="import">导入</button>
+                <button type="button" id="network-export" data-icon="save">导出</button>
+                <input hidden id="network-file" type="file" accept="application/json,.json" />
+              </div>
+            </div>
+            <p class="plan-note">
+              各地目标按每分钟填写。外部输入在当地供应，剩余需求由工厂生产或从其他地表运入。
+            </p>
+            <div id="network-sites"></div>
+            <div class="plan-row">
+              <select id="add-site" aria-label="添加地表"></select>
+              <button type="button" id="reset-network" data-icon="reset">重置网络</button>
+            </div>
+            <h3>运输路线</h3>
+            <p class="plan-note">每条路线只走一个方向。保质期短于运输时间的货物无法送达。</p>
+            <div id="network-routes"></div>
+            <button type="button" id="add-route" class="plan-action" data-icon="add">
+              添加路线
+            </button>
+          </section>
+        </fieldset>
+        <p id="plan-error" role="alert" hidden></p>
+      </div>
+      <footer>
+        <span id="plan-status" role="status"></span>
+        <button type="button" id="compute" class="secondary">计算工艺</button>
+        <button type="button" id="apply-plan" class="primary">应用设置</button>
+      </footer>
+    </dialog>
+
+    <dialog id="picker" aria-labelledby="picker-title">
+      <header>
+        <h2 id="picker-title"></h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <div class="search field">
+        <i data-icon="search"></i
+        ><input
+          type="search"
+          id="query"
+          placeholder="搜索物品或流体，支持中文和英文"
+          aria-label="搜索物品或流体"
+          autocomplete="off"
+        />
+      </div>
+      <div id="choices"></div>
+      <footer>
+        <span id="choice-count"></span
+        ><button type="button" id="confirm-raw" class="primary">应用选择</button>
+      </footer>
+    </dialog>
+
+    <dialog id="library" aria-labelledby="library-title">
+      <header>
+        <h2 id="library-title">示例库</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <div id="presets"></div>
+      <p id="preset-status" role="status" hidden></p>
+    </dialog>
+
+    <dialog id="inspect-dialog" aria-labelledby="inspect-title">
+      <header>
+        <h2 id="inspect-title">预览蓝图串</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <div class="explain">
+        <p>粘贴单张蓝图的交换串，或选择 TXT 文件。预览只在本机解析，保留当前的生产配置。</p>
+      </div>
+      <textarea
+        id="inspect-text"
+        rows="6"
+        aria-label="蓝图串"
+        spellcheck="false"
+        placeholder="0eN…"
+      ></textarea>
+      <p id="inspect-status" role="status" hidden></p>
+      <footer>
+        <input type="file" id="inspect-file" accept="text/plain,.txt" hidden />
+        <button type="button" id="inspect-select" data-icon="import">选择文件</button>
+        <button type="button" id="inspect-open" class="primary">查看蓝图</button>
+      </footer>
+    </dialog>
+
+    <dialog id="evidence" aria-labelledby="evidence-title">
+      <header>
+        <h2 id="evidence-title">论文归档 · 游戏实测</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <div class="explain">
+        <h3>逐秒交付</h3>
+        <p id="delivery-run"></p>
+        <table>
+          <thead>
+            <tr>
+              <th>产物</th>
+              <th>目标 / 秒</th>
+              <th>最低 / 秒</th>
+              <th>平均 / 秒</th>
+            </tr>
+          </thead>
+          <tbody id="delivery-data"></tbody>
+        </table>
+        <h3>整组更新耗时</h3>
+        <p id="timing-run"></p>
+        <h3>数据适用范围</h3>
+        <p>记录仅对应这份归档蓝图。点击“生成蓝图”会按当前配置重新搜索，生成结果需另行实测。</p>
+      </div>
+    </dialog>
+
+    <dialog id="manual" aria-labelledby="manual-title">
+      <header>
+        <h2 id="manual-title">使用说明</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <div class="explain">
+        <h3>设定目标</h3>
+        <p>
+          选择生产地点，分别填写每种产物的目标速率。自动模式由求解器选择外供原料。要把某些中间品留在厂内生产，可改用自选，只保留允许输入的物料。
+        </p>
+        <h3>工艺规划</h3>
+        <p>
+          打开“工艺规划”可预估每种原料的消耗、最少传送带和设备数。选择“应用设置”后，主界面会按选定工艺生成下一张蓝图。
+        </p>
+        <h3>跨地表运输</h3>
+        <p>
+          在“工艺规划”中选择“跨地表运输”，为各地设置外部输入、产量和航线。点击“生成各地蓝图”，再按地表逐张查看和导出。发射次数由平均运量折算，航线本身不包含在工厂蓝图里。
+        </p>
+        <h3>地面利用率</h3>
+        <p>
+          用建筑占用的格数除以主体矩形面积，外部接口和地板均不计入。选择“地面利用率”目标可兼顾空地、面积和物流成本。也可以在“布局条件”中指定最低百分比，与任何目标组合使用。
+        </p>
+        <h3>生成与查看</h3>
+        <p>
+          选择优化目标后点击“生成蓝图”，或按 Ctrl +
+          Enter。布局种子影响搜索顺序。展开“布局条件”可限制尺寸、设置供电设备、调整搜索轮数。暂停会在本轮结束后展示当前最佳布局，继续会完成剩余轮数。批次结束后可以追加轮数。停止、修改配置或关闭页面会结束搜索，配置文件只保存生产需求和求解设置。
+        </p>
+        <p>
+          全图用颜色区分设备类型。拖动画布平移，滚轮或双指放大后可查看物料标签和输送方向。按 0
+          或点击“适应画布”恢复全图。
+        </p>
+        <h3>追踪物料</h3>
+        <p>
+          点击设备、出入口或物料名称查看输送路径。高亮的虚线表示地下段。共用传送带上可以连续点击切换物料。按
+          Esc 或点击“退出追踪”恢复全图。
+        </p>
+        <h3>在游戏中导入</h3>
+        <p>
+          启用《异星工厂》太空时代和 Editor
+          Extensions。复制蓝图串，在游戏快捷栏选择“导入字符串”并粘贴。图纸使用永续输入、输出和供电设施。
+        </p>
+        <p>
+          从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。示例库中的论文归档可以单独查看逐秒交付和整组计时记录。
+        </p>
+        <p>
+          要用命令行实测同一张图，请从下载菜单选择“导出布局”。布局文件包含蓝图串、端口和目标速率，可直接交给
+          <code>fbg validate</code>。
+        </p>
+        <h3>如何理解结果</h3>
+        <p>
+          尺寸和面积按不含接口的矩形计算，放置时还要预留两端接口的位置。网页给出设计速率和布局，实际吞吐会受到机械臂节拍、带面空位和预热时间影响。需要在游戏内运行后才能确认产能。
+        </p>
+        <p>
+          负载率是计划配方次数与理论上限的比值，按配方汇总。造价指数按建筑和插件的数量、单价权重与品质系数相乘后求和，供方案间比较。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog id="exchange" aria-labelledby="exchange-title">
+      <header>
+        <h2 id="exchange-title">蓝图串</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <label for="exchange-text">长按或使用系统复制快捷键复制下方内容。</label>
+      <textarea id="exchange-text" rows="6" readonly spellcheck="false"></textarea>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <noscript>请启用 JavaScript 和 WebAssembly 运行蓝图生成器。</noscript>
+  </body>
+</html>
