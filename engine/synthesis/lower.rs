@@ -26,10 +26,11 @@ impl Policy {
             .get("max_taps")
             .and_then(Value::as_u64)
             .unwrap_or(3) as usize;
-        if !(1.0..=8.).contains(&margin)
-            || !(hand_use > 0. && hand_use <= 1.)
-            || lane <= 0.
-            || taps == 0
+        if !((1.0..=8.).contains(&margin)
+            && hand_use > 0.
+            && hand_use <= 1.
+            && lane > 0.
+            && taps > 0)
         {
             return Err("无效的生产余量、机械臂利用率或车道负荷".into());
         }

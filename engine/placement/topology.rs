@@ -97,13 +97,10 @@ impl<'a> Topology<'a> {
                     continue;
                 }
                 let rate = |k: &str, qty: f64| 0.5 + qty / data().belt_rate(k);
-                match start {
-                    Origin::External(t) => {
-                        let feed = g.sink(t);
-                        demand[i].intake += share * rate(&feed.name, feed.rate);
-                        demand[i].raw_rate += g.sink(to).rate;
-                    }
-                    _ => {}
+                if let Origin::External(t) = start {
+                    let feed = g.sink(t);
+                    demand[i].intake += share * rate(&feed.name, feed.rate);
+                    demand[i].raw_rate += g.sink(to).rate;
                 }
                 paths.push(Path {
                     start,

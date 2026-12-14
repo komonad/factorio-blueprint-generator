@@ -519,7 +519,7 @@ impl DiagramSvg {
                 [x, y - 8.5, 22., 18.],
                 col,
                 if *col == SKY || *col == ORANGE {
-                    *col
+                    col
                 } else {
                     SUB
                 },

@@ -308,7 +308,7 @@ pub fn arrange(
     let mut order = choices.clone();
     order.sort_by_key(|&k| ((k as f64 - ideal).abs() * 1000.) as i32);
     let shift = (trial / 2 + job.seed as usize) % choices.len();
-    let mut num = order[if trial % 2 == 0 { 0 } else { shift }];
+    let mut num = order[if trial.is_multiple_of(2) { 0 } else { shift }];
     if let Some(limit) = job.max_interface {
         num = num.min(((limit + 2) as f64 / pitch).floor().max(1.) as usize);
     }

@@ -159,7 +159,7 @@ impl Space<'_> {
                     && q.inside(self.size)
                     && !tiles.contains(&q)
                     && !contacts.contains(&q)
-                    && !shape.blocked.is_some_and(|v| q == v + p)
+                    && shape.blocked.is_none_or(|v| q != v + p)
                     && !self.busy.contains(&q)
                     && !self.board.reserved.contains(&q)
                     && !self.board.occ.contains_key(&q)

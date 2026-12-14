@@ -15,7 +15,7 @@ pub(crate) enum Mode {
 
 /// Tank sockets are at diagonally opposite corners. Each corner has two faces.
 pub(crate) fn sockets(center: P, d: u8) -> [P; 4] {
-    let side = if d % 2 == 0 { 1 } else { -1 };
+    let side = if d.is_multiple_of(2) { 1 } else { -1 };
     [P(2, side), P(-2, -side), P(side, 2), P(-side, -2)].map(|p| center + p)
 }
 

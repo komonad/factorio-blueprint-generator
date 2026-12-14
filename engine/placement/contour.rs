@@ -302,7 +302,7 @@ pub(super) fn fit(
             .filter(|&d| {
                 points
                     .iter()
-                    .all(|&p| !occupied.get(&(p + d)).is_some_and(|&n| n != 0))
+                    .all(|&p| occupied.get(&(p + d)).is_none_or(|&n| n == 0))
             })
             .min_by_key(|p| (p.0.abs() + p.1.abs(), p.1.abs(), *p))
             .ok_or_else(|| format!("单元 {id} 无法移入裁剪后的区域"))?;

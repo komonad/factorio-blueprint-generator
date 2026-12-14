@@ -131,17 +131,27 @@ fn arrange(banks: &[Bank], height: usize) -> Answer<Vec<i32>> {
     Ok(starts)
 }
 
+pub(super) struct InletPolicy<'a> {
+    pub inlets: &'a BTreeMap<String, usize>,
+    pub balanced: &'a BTreeSet<String>,
+    pub reserve: Option<f64>,
+    pub weight: f64,
+}
+
 pub(super) fn connect(
     g: &Graph,
     plan: &Plan,
     b: &mut Board,
     size: P,
     offsets: &[P],
-    inlets: &BTreeMap<String, usize>,
-    balanced: &BTreeSet<String>,
-    reserve: Option<f64>,
-    weight: f64,
+    policy: InletPolicy<'_>,
 ) -> Answer<Vec<Link>> {
+    let InletPolicy {
+        inlets,
+        balanced,
+        reserve,
+        weight,
+    } = policy;
     let mut links = g
         .edges
         .iter()

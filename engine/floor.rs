@@ -98,7 +98,11 @@ fn pack(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<(Vec<P>,
         let jitter = ((c.step as u32 + salt % 131).wrapping_mul(0x9e3779b9)).rotate_left(salt % 23);
         (
             levels[c.step],
-            if trial % 3 == 0 { -c.size.0 } else { 0 },
+            if trial.is_multiple_of(3) {
+                -c.size.0
+            } else {
+                0
+            },
             jitter,
             i,
         )
@@ -260,9 +264,9 @@ pub(crate) fn banks(
                     } else {
                         available(port.step(W, 1), 0.) && available(port.step(W, 2), q)
                     };
-                    !((y - margin)..=(y + margin)).any(|v| occupied.contains(&v))
-                        && !(fluid && [y + 1, y - 1].iter().any(|v| wet.contains(v)))
-                        && valid
+                    let blocked = ((y - margin)..=(y + margin)).any(|v| occupied.contains(&v))
+                        || fluid && [y + 1, y - 1].iter().any(|v| wet.contains(v));
+                    valid && !blocked
                 })
             })
             .min_by_key(|&row| ((2 * row + (n - 1) * stride - ideal * 2).abs(), row))
@@ -371,11 +375,11 @@ pub fn place(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<Dra
         && data().heating.contains(&plan.surface);
     banks(plan, &mut b, size, &mut bus, false, individual)?;
     banks(plan, &mut b, size, &mut bus, true, false)?;
-    if joint && trial % 2 == 0 {
+    if joint && trial.is_multiple_of(2) {
         crate::towers::assign(&mut b, size, &[], plan, cells, &offsets, trial)?;
     }
     let links = flow::connect(bus, &mut b, size)?;
-    if joint && trial % 2 != 0 {
+    if joint && !trial.is_multiple_of(2) {
         crate::towers::assign(&mut b, size, &links, plan, cells, &offsets, trial)?;
     }
     if links.len() >= 256 && !data().heating.contains(&plan.surface) {

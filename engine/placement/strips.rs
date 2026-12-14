@@ -424,7 +424,13 @@ pub(super) fn initial(
     }
     let mut size = P(width, height);
     if f.anneal > 0 && members.iter().map(Vec::len).sum::<usize>() > 1 {
-        members = estimate::improve(t, plan, f, &dims, &strips, &offsets, size, members);
+        let geometry = estimate::Geometry {
+            dims: &dims,
+            strips: &strips,
+            offsets: &offsets,
+            size,
+        };
+        members = estimate::improve(t, plan, f, geometry, members);
     }
     for (strip, ids) in strips.iter().zip(members) {
         let free = strip.width - ids.iter().map(|&i| weights[i]).sum::<i32>();

@@ -9,6 +9,15 @@ struct Tap {
     tail: Option<(Pin, f64)>,
 }
 
+struct Continuation<'a> {
+    span: i32,
+    src: &'a Tap,
+    dst: &'a Tap,
+    exit: Pin,
+    cap: f64,
+    names: &'a [String; 2],
+}
+
 fn tail(cell: &Cell, start: Pin) -> Option<(Pin, f64)> {
     let b = &cell.board;
     let mut p = start.p;
@@ -154,14 +163,14 @@ impl Builder {
         }
         loop {
             let pairs = self.taps(k, plan);
-            let mut pick: Option<(i32, &Tap, &Tap, Pin, f64, &[String; 2])> = None;
+            let mut pick: Option<Continuation> = None;
             for (names, taps) in &pairs {
                 for src in taps {
                     let Some((exit, cap)) = src.tail else {
                         continue;
                     };
                     let span = src.start.p.distance(exit.p).min(40);
-                    if pick.as_ref().is_some_and(|&(d, ..)| d >= span) {
+                    if pick.as_ref().is_some_and(|p| p.span >= span) {
                         continue;
                     }
                     for dst in taps {
@@ -188,15 +197,22 @@ impl Builder {
                         }) {
                             continue;
                         }
-                        pick = Some((span, src, dst, exit, cap, names));
+                        pick = Some(Continuation {
+                            span,
+                            src,
+                            dst,
+                            exit,
+                            cap,
+                            names,
+                        });
                         break;
                     }
                 }
             }
-            let Some((_, src, dst, exit, cap, names)) = pick else {
+            let Some(p) = pick else {
                 break;
             };
-            self.forward(src, dst, exit, cap, names);
+            self.forward(p.src, p.dst, p.exit, p.cap, p.names);
         }
     }
 }

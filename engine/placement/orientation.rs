@@ -93,10 +93,10 @@ pub(super) fn choose(g: &mut Graph, order: &[usize], offsets: &mut [P], width: i
         let b = &g.blocks[i];
         let d = &b.details;
         if b.kind != "row"
-            || !d["centers"].as_array().is_some_and(|v| !v.is_empty())
+            || d["centers"].as_array().is_none_or(|v| v.is_empty())
             || d["switch"] == true
             || (d["chain"].as_array().is_some_and(|v| !v.is_empty())
-                && !d["bridge"].as_i64().is_some_and(|n| n > 0)
+                && d["bridge"].as_i64().is_none_or(|n| n <= 0)
                 && d["bridge"] != true)
         {
             continue;

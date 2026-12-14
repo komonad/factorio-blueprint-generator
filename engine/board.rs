@@ -121,13 +121,21 @@ impl Flow {
 
 pub fn dimensions(name: &str, d: u8) -> P {
     if name == "recycler" {
-        return if d % 2 == 0 { P(2, 4) } else { P(4, 2) };
+        return if d.is_multiple_of(2) {
+            P(2, 4)
+        } else {
+            P(4, 2)
+        };
     }
     if matches!(
         name,
         "pump" | "arithmetic-combinator" | "decider-combinator" | "selector-combinator"
     ) {
-        return if d % 2 == 0 { P(1, 2) } else { P(2, 1) };
+        return if d.is_multiple_of(2) {
+            P(1, 2)
+        } else {
+            P(2, 1)
+        };
     }
     if name.ends_with("splitter") {
         return if d % 2 == 1 { P(1, 2) } else { P(2, 1) };

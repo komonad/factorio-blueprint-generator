@@ -106,7 +106,15 @@ impl Settings {
             regional: setting(job, "regional", trial % 3 == 1)?,
             supply_order: setting(job, "supply_order", true)?,
             inset: setting(job, "inset", if many { 0.42 } else { 0. })?,
-            trim: setting(job, "trim", if shared && trial % 3 == 0 { 2 } else { 0 })?,
+            trim: setting(
+                job,
+                "trim",
+                if shared && trial.is_multiple_of(3) {
+                    2
+                } else {
+                    0
+                },
+            )?,
             crop: setting(job, "crop", [0; 4])?,
             anneal: setting(
                 job,
@@ -120,7 +128,11 @@ impl Settings {
             restarts: setting(job, "restarts", 1)?,
             locality: setting(job, "locality", if many { 0.67 } else { 0.32 })?,
             intake: setting(job, "intake", if many { 0.63 } else { 0. })?,
-            exchange: setting(job, "exchange", if trial % 3 == 0 { 0. } else { 0.45 })?,
+            exchange: setting(
+                job,
+                "exchange",
+                if trial.is_multiple_of(3) { 0. } else { 0.45 },
+            )?,
             spines: setting(job, "spines", 0.)?,
             inventory: setting(job, "inventory", true)?,
             free_outputs: setting(job, "free_outputs", true)?,
@@ -406,10 +418,12 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
         &mut b,
         size,
         &offsets,
-        &inlets,
-        balanced,
-        inlet_reserve,
-        weight,
+        banks::InletPolicy {
+            inlets: &inlets,
+            balanced,
+            reserve: inlet_reserve,
+            weight,
+        },
     )?;
     Ok(Placement {
         b,

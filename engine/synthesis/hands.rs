@@ -140,7 +140,7 @@ pub(super) fn transfer(
     let group = choose(mode, &[(item, rate)], pads.len(), policy)?;
     place(b, pads, travel, &group, &[item])?;
     if let Some(plan) = output {
-        if policy.flexible && pads.len() > group.hands.len() && travel % 2 == 0 {
+        if policy.flexible && pads.len() > group.hands.len() && travel.is_multiple_of(2) {
             b.hands
                 .push((pads[..group.hands.len()].to_vec(), pads.to_vec()));
         }

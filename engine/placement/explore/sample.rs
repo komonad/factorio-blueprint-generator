@@ -166,7 +166,7 @@ pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer
     });
     if area {
         let compact = json!({
-            "individual":true, "open_cores":i%5==0, "recessed_feeds":true,
+            "individual":true, "open_cores":i.is_multiple_of(5), "recessed_feeds":true,
             "paired_pickups":false, "pool_capacity":true, "bridge":if i%4==3{8}else{0},
             "islands":i%4==1, "star_pitch":r.pick(&[9,9,10,11]), "casters":r.pick(&[0,0,2,3]),
             "reserve":r.pick(&[0.04,0.06,0.06,0.08]), "objective":r.pick(&["arms","area"]),
@@ -182,7 +182,7 @@ pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer
         policy["towers"] = json!(job.towers.min(r.pick(&[6, 7, 7, 8])));
         policy["fan_pitch"] = json!((pitch + pole(job) - 1 + (i % 2) as i32).clamp(12, 20));
         policy["star_pitch"] = json!(r.pick(&[9, 10, 10]));
-        policy["paired_pickups"] = json!(i % 3 != 0);
+        policy["paired_pickups"] = json!(!i.is_multiple_of(3));
     }
     cfg.design.extend(policy.as_object().unwrap().clone());
     let g = graph(&cfg, plan)?;
@@ -207,7 +207,7 @@ pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer
     if area {
         gap = r.pick(&[2, 3, 3, 3]);
         let counts = shape::Shape::measure(&g, gap, 5).counts(job, 3, None);
-        rows = if i % 6 == 0 {
+        rows = if i.is_multiple_of(6) {
             counts[(i / 6) % counts.len()]
         } else {
             r.pick(shape::shortlist(job, &counts))
@@ -225,7 +225,7 @@ pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer
         "rebalance":r.pick(&[0.,0.18]), "source_capacity":r.pick(&[204,210,222]),
         "source_saving":r.pick(&[4,9,14]),
         "inlet_reserve":prefers(job,"splitters").then(||r.pick(&[0.015,0.025,0.05])),
-        "residual":if i%2==0{"tight"}else{"all"}, "collect":i%4!=3,
+        "residual":if i.is_multiple_of(2){"tight"}else{"all"}, "collect":i%4!=3,
         "spines":r.pick(&[0.5,0.85,1.2]), "bundle":if separate{0}else{r.pick(&[16,24,30])},
         "trunk":r.pick(&[14,17,22])
     });
@@ -259,7 +259,7 @@ pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer
     if area {
         let tighter = json!({
             "previews":0, "archive":22, "guard_capacity":true, "relocate":1,
-            "reserve_power":r.pick(&[4,6,8]), "joint_power":i%3==0, "margin":0.014,
+            "reserve_power":r.pick(&[4,6,8]), "joint_power":i.is_multiple_of(3), "margin":0.014,
             "pre_seconds":7, "post_seconds":8
         });
         allocation

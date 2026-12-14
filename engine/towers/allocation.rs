@@ -683,10 +683,7 @@ impl Repair<'_> {
             if delta + shift < -1e-5 {
                 return true;
             }
-            if depth > 1
-                && change.displaced.len() <= depth - 1
-                && state.deficit(p, k) < before - 1e-6
-            {
+            if depth > 1 && change.displaced.len() < depth && state.deficit(p, k) < before - 1e-6 {
                 moves.push((shift, i));
             }
             change.revert(state, p, i);
@@ -782,10 +779,10 @@ fn search(p: &Problem, seed: usize, initial: &BTreeSet<P>, budget: usize) -> Sta
                 since = 0;
             }
             let mut targets = Vec::new();
-            for k in 0..p.clauses.len() {
+            for (k, pressure) in pressure.iter_mut().enumerate() {
                 if s.ratio(p, k) + EPS < 1. {
                     targets.push(k);
-                    pressure[k] = (pressure[k] + 0.04).min(8.);
+                    *pressure = (*pressure + 0.04).min(8.);
                 }
             }
             if targets.is_empty() {

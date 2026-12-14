@@ -57,16 +57,26 @@ fn inventory(plan: &Plan) -> BTreeMap<&str, f64> {
     cost
 }
 
+pub(super) struct Geometry<'a> {
+    pub dims: &'a [Cell],
+    pub strips: &'a [Band],
+    pub offsets: &'a [P],
+    pub size: P,
+}
+
 pub(super) fn improve(
     t: &Topology,
     plan: &Plan,
     settings: &Settings,
-    dims: &[Cell],
-    strips: &[Band],
-    offsets: &[P],
-    size: P,
+    geometry: Geometry<'_>,
     members: Vec<Vec<usize>>,
 ) -> Vec<Vec<usize>> {
+    let Geometry {
+        dims,
+        strips,
+        offsets,
+        size,
+    } = geometry;
     let g = t.g;
     // The annealer compares hundredths and traverses groups in creation
     // order. Both affect which proposals the seeded walk accepts.
