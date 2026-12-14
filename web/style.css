@@ -1171,6 +1171,10 @@ body:has(.fullscreen) {
   left: var(--pad);
   top: var(--pad);
 }
+.palette button {
+  font-size: 13px;
+  white-space: nowrap;
+}
 #expand {
   top: var(--pad);
   right: var(--pad);
@@ -2104,6 +2108,10 @@ noscript {
   .trace-select > span {
     display: none;
   }
+  .palette button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
   #tracking {
     bottom: calc(var(--pad) + 45px);
     padding-left: 7px;
@@ -2122,6 +2130,11 @@ noscript {
     width: 18px;
   }
 }
+@media (max-width: 445px) {
+  .palette #layer-text {
+    display: none;
+  }
+}
 @media (max-width: 365px) {
   .masthead nav button {
     width: 32px;
@@ -2134,7 +2147,7 @@ noscript {
     margin-inline: 1px;
   }
   .palette .trace-select i:last-child,
-  .palette .layer-select:first-child i:first-child {
+  .palette .layer-select:first-child i:last-child {
     display: none;
   }
   .palette .layer-select {

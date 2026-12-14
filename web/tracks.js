@@ -34,6 +34,12 @@ export function tunnelPath([a, b, c, d, fluid], get) {
   };
 }
 
+export function tunnelVisible({ fluid }, { layer, pipeLinks, beltLinks }) {
+  return fluid
+    ? pipeLinks && (layer === "all" || layer === "pipes")
+    : beltLinks && (layer === "all" || layer === "belts");
+}
+
 export function drawTunnel(g, path, z, traced, overview) {
   const { x, y, angle, length, fluid } = path;
   const period = length / Math.max(1, Math.round(length / Math.max(6 / z, 0.76)));

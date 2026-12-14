@@ -11,6 +11,7 @@ import {
   drawTracks,
   drawTunnel,
   tunnelPath,
+  tunnelVisible,
 } from "../web/tracks.js";
 
 // Record the paths submitted for painting so a reversed chevron is observable
@@ -159,6 +160,25 @@ test("invalid configurations and aborts cannot enter a retry loop or publish lat
     { name: "AbortError" },
   );
   assert.equal(stopped.state.step, 0);
+});
+
+test("underground belts and pipes follow separate toggles through tracing and layer changes", () => {
+  for (const trace of ["", "water", "iron-plate"]) {
+    for (const beltLinks of [true, false]) {
+      for (const pipeLinks of [true, false]) {
+        for (const [layer, belts, pipes] of [
+          ["all", beltLinks, pipeLinks],
+          ["belts", beltLinks, false],
+          ["pipes", false, pipeLinks],
+          ["power", false, false],
+        ]) {
+          const settings = { layer, trace, pipeLinks, beltLinks };
+          assert.equal(tunnelVisible({ fluid: 0 }, settings), belts);
+          assert.equal(tunnelVisible({ fluid: 1 }, settings), pipes);
+        }
+      }
+    }
+  }
 });
 
 test("a fixed display mode survives zooming, material tracing and redrawing belt paths", () => {

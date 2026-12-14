@@ -342,12 +342,22 @@
             ></button>
             <button
               type="button"
-              id="links"
-              data-icon="lines"
+              id="beltLinks"
               aria-pressed="false"
-              aria-label="显示地下连线"
-              title="地下带与地下管道连线"
-            ></button>
+              aria-label="显示地下带连线"
+              title="显示地下传送带的虚线框"
+            >
+              地下带
+            </button>
+            <button
+              type="button"
+              id="pipeLinks"
+              aria-pressed="false"
+              aria-label="显示地下管连线"
+              title="显示地下管道的虚线"
+            >
+              地下管
+            </button>
             <button
               type="button"
               id="wires"
@@ -747,8 +757,9 @@
         </p>
         <h3>追踪物料</h3>
         <p>
-          点击设备、出入口或物料名称查看输送路径。高亮的虚线表示地下段。共用传送带上可以连续点击切换物料。按
-          Esc 或点击“退出追踪”恢复全图。
+          点击设备、出入口或物料名称追踪路径。共用传送带上可以连续点击切换物料。按 Esc
+          或点击“退出追踪”取消高亮，画布位置和缩放保持不变。按 0 让整张图适应画布。
+          “地下带”和“地下管”分别控制两类地下连线。
         </p>
         <h3>在游戏中导入</h3>
         <p>

@@ -6,6 +6,7 @@ import {
   drawSockets,
   drawWires,
   tunnelPath,
+  tunnelVisible,
   drawTunnel,
 } from "./tracks.js";
 
@@ -15,8 +16,14 @@ const directions = [
   [0, 1],
   [-1, 0],
 ];
-const fullPlan = { grid: false, links: false, wires: false, layer: "all", trace: "" };
-const modeKey = "fbg.preview.mode";
+const fullPlan = {
+  grid: false,
+  beltLinks: false,
+  pipeLinks: false,
+  wires: false,
+  layer: "all",
+  trace: "",
+};
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const families = {
   assembly: ["生产机器", "#7ccbb4"],
@@ -161,8 +168,7 @@ function scene(result, label) {
       upgrades: upgradeInfo(mark, label),
     };
     for (const key of new Set([...flow, ...consumes])) {
-      if (!materials.has(key)) materials.set(key, { label: label(key), units: [] });
-      materials.get(key).units.push(unit);
+      if (!materials.has(key)) materials.set(key, label(key));
     }
     for (let u = x - w / 2; u < x + w / 2; u++)
       for (let v = y - h / 2; v < y + h / 2; v++) lookup.set(v * width + u, unit);
@@ -431,52 +437,11 @@ function guides(g, frame, plan, grid) {
   g.strokeRect(x, y, w, h);
 }
 
-function annotate(g, frame, plan, options) {
-  const { width, height, x, y, z, margin } = frame;
+function annotatePorts(g, frame, plan, options) {
+  const { width, height, x, y, z } = frame;
   const boxes = [];
+  if (frame.margin < 76) return boxes;
   const trace = options.trace;
-  const selected = (e) => !trace || e.flow.includes(trace) || e.consumes.includes(trace);
-  const add = (e, cx, cy, w) => boxes.push({ e, cx, cy, w });
-  if (options.layer === "all" || options.layer === "machines") {
-    for (const top of [true, false]) {
-      const sign = top ? -1 : 1;
-      const edge = y + (top ? 0 : plan.height * z);
-      const lineY = edge + sign * 19;
-      const cy = edge + sign * 34;
-      const inset = frame.exporting ? 10 : width < 550 ? 60 : 72;
-      if (cy < inset || cy > height - inset) continue;
-      const groups = plan.groups.filter(
-        (p) =>
-          p.y <= plan.height / 2 === top &&
-          selected(p.unit) &&
-          (p.h * z < 23 || p.unit.code.length * 11 + 3 > p.h * z),
-      );
-      const ordered = groups
-        .map((p) => {
-          const title = compactLabel(p.item, plan.materials.get(p.item).label, width < 620 ? 3 : 9);
-          const text = title + (p.count > 1 ? " ×" + p.count : "");
-          g.font = '500 12px "Segoe UI","Microsoft YaHei",sans-serif';
-          const span = Math.min(135, g.measureText(text).width + 8);
-          return { p, text, span, cx: x + (z * (p.left + p.right)) / 2 };
-        })
-        .sort((a, b) => b.p.count - a.p.count || a.cx - b.cx);
-      for (const { p, text: title, span, cx } of ordered) {
-        if (
-          cx - span / 2 < 6 ||
-          cx + span / 2 > width - 6 ||
-          boxes.some((b) => b.cy === cy && Math.abs(b.cx - cx) < (span + b.w) / 2 + 9)
-        )
-          continue;
-        const accent = trace ? "#255ce3" : "#627895";
-        line(g, cx, edge, cx, lineY, "#96a9be", 1);
-        const extent = ((p.right - p.left) * z) / 2;
-        line(g, cx - extent, edge, cx + extent, edge, trace ? "#255ce3" : pigment(p.item), 2.8);
-        text(g, title, cx, cy, 12, accent, span);
-        add(p.unit, cx, cy, span + 6);
-      }
-    }
-  }
-  if (margin < 76) return boxes;
   for (const inlet of [true, false]) {
     const items = plan.ports
       .filter((p) => (p.role === "input") === inlet && (!trace || trace === p.item))
@@ -492,7 +457,8 @@ function annotate(g, frame, plan, options) {
     if (!groups.length || groups.length * 30 > height - 120) continue;
     const edge = inlet ? x : x + plan.width * z;
     const sign = inlet ? -1 : 1;
-    if (edge < 0 || edge > width) continue;
+    const margin = Math.min(frame.margin, (inlet ? edge : width - edge) - 4);
+    if (margin < 76 || edge < 0 || edge > width) continue;
     let prev = 43;
     const entries = groups.map((p) => ({ p, base: y + ((p.y + p.end) * z) / 2 }));
     for (const [i, { p, base }] of entries.entries()) {
@@ -512,7 +478,7 @@ function annotate(g, frame, plan, options) {
       text(g, title, side + 6 * sign, mid, 12, trace ? "#244ed0" : "#40516b", margin - 41);
       g.textAlign = "center";
       const e = plan.get(p.x, p.y);
-      if (e) add(e, side + (sign * (margin - 30)) / 2, mid, margin - 26);
+      if (e) boxes.push({ e, cx: side + (sign * (margin - 30)) / 2, cy: mid, w: margin - 26 });
     }
   }
   return boxes;
@@ -536,7 +502,6 @@ function viewBox(width, height, plan, zoom = 1, pan = [0, 0], exporting = false)
     height,
     z,
     margin,
-    exporting,
     x: (width - plan.width * z) / 2 + pan[0],
     y: (height - plan.height * z) / 2 + pan[1] + (exporting ? 0 : 5),
   };
@@ -571,9 +536,9 @@ function paint(g, frame, plan, options, hot, overview) {
     device(g, e, z, trace && on, overview);
   }
   g.globalAlpha = 1;
-  if (options.links) {
+  if (options.beltLinks || options.pipeLinks) {
     for (const link of plan.links) {
-      if (options.layer !== "all" && options.layer !== (link.fluid ? "pipes" : "belts")) continue;
+      if (!tunnelVisible(link, options)) continue;
       if (trace && !(active(link.start) && active(link.end))) continue;
       drawTunnel(g, link, z, Boolean(trace), overview);
     }
@@ -590,7 +555,7 @@ function paint(g, frame, plan, options, hot, overview) {
     g.strokeRect(a - w / 2, b - h / 2, w, h);
   }
   g.restore();
-  frame.boxes = overview ? [] : annotate(g, frame, plan, options);
+  frame.boxes = overview ? [] : annotatePorts(g, frame, plan, options);
   g.restore();
 }
 
@@ -626,6 +591,22 @@ function description(e, label) {
   return [...lines, tip];
 }
 
+function readPreference(key) {
+  try {
+    return localStorage.getItem("fbg.preview." + key);
+  } catch {
+    return null;
+  }
+}
+
+function savePreference(key, value) {
+  try {
+    localStorage.setItem("fbg.preview." + key, String(value));
+  } catch {
+    // Offline documents and restricted browsing contexts may deny storage.
+  }
+}
+
 export function makePreview(root, label) {
   const canvas = root.querySelector("canvas");
   const tooltip = root.querySelector("#tooltip");
@@ -633,24 +614,15 @@ export function makePreview(root, label) {
   const scaleLabel = root.querySelector("#scale");
   const mode = root.querySelector("#view-mode");
   const modeLabel = root.querySelector("#view-label");
-  try {
-    mode.value = localStorage.getItem(modeKey) || "auto";
-    if (!mode.value) mode.value = "auto";
-  } catch {
-    mode.value = "auto";
-  }
+  mode.value = readPreference("mode") || "auto";
+  if (!mode.value) mode.value = "auto";
   mode.onchange = () => {
     cancelHint();
     paintNext();
-    try {
-      localStorage.setItem(modeKey, mode.value);
-    } catch {
-      // Offline documents and restricted browsing contexts may deny storage.
-    }
+    savePreference("mode", mode.value);
   };
   const context = canvas.getContext("2d");
   const options = { ...fullPlan };
-  let linksBeforeTrace = false;
   let plan,
     frame,
     zoom = 1,
@@ -815,7 +787,7 @@ export function makePreview(root, label) {
     if (event.pointerType !== "touch") cancelHint();
   });
   canvas.addEventListener("dblclick", (event) => {
-    if (!frame) return;
+    if (!frame || hit(...local(event))?.flow.length) return;
     if (zoom <= 1 || useThumbnail("auto", frame.z)) resize(Math.max(2, 15 / frame.z), local(event));
     else fit();
   });
@@ -834,19 +806,25 @@ export function makePreview(root, label) {
       paintNext();
     } else if (event.key === "+" || event.key === "=") resize(1.25);
     else if (event.key === "-") resize(0.8);
-    else if (event.key === "0") trace("");
+    else if (event.key === "0") fit();
     else if (event.key === "Escape") cancelHint();
   });
   root.querySelector("#plus").onclick = () => resize(1.25);
   root.querySelector("#minus").onclick = () => resize(0.8);
-  root.querySelector("#fit").onclick = () => trace("");
+  root.querySelector("#fit").onclick = fit;
   root.querySelector("#scale").onclick = fit;
-  for (const key of ["links", "grid", "wires"]) {
+  for (const key of ["beltLinks", "pipeLinks", "grid", "wires"]) {
     const toggle = root.querySelector("#" + key);
+    const persist = key === "beltLinks" || key === "pipeLinks";
+    if (persist) {
+      options[key] = readPreference(key) === "true";
+      toggle.setAttribute("aria-pressed", String(options[key]));
+    }
     toggle.onclick = () => {
       options[key] = !options[key];
       toggle.setAttribute("aria-pressed", String(options[key]));
       paintNext();
+      if (persist) savePreference(key, options[key]);
     };
   }
 
@@ -856,58 +834,16 @@ export function makePreview(root, label) {
   const untie = root.querySelector("#untrack");
 
   function trace(key) {
-    const focus = key && plan?.materials.get(key);
-    if (key && !focus) return false;
-    if (!options.trace && focus) linksBeforeTrace = options.links;
-    if (options.trace && !focus) {
-      options.links = linksBeforeTrace;
-      root.querySelector("#links").setAttribute("aria-pressed", String(options.links));
-    }
+    if (key && !plan?.materials.has(key)) return false;
     options.trace = key || "";
     track.value = options.trace;
-    summary.hidden = !focus;
-    root.dataset.tracing = String(Boolean(focus));
-    if (!focus) {
-      selectLayer();
-      fit();
-    } else {
+    summary.hidden = !key;
+    root.dataset.tracing = String(Boolean(key));
+    if (key) {
       layers.value = "all";
-      options.links = true;
-      root.querySelector("#links").setAttribute("aria-pressed", "true");
-      selectLayer();
-      summary.querySelector("span").textContent = focus.label;
-      const { width, height } = canvas.getBoundingClientRect();
-      let left = Infinity,
-        top = Infinity,
-        right = -Infinity,
-        bottom = -Infinity;
-      for (const {
-        mark: [x, y, w, h],
-      } of focus.units) {
-        left = Math.min(left, x - w / 2);
-        top = Math.min(top, y - h / 2);
-        right = Math.max(right, x + w / 2);
-        bottom = Math.max(bottom, y + h / 2);
-      }
-      const base = viewBox(width, height, plan);
-      const focusScale = Math.min(
-        (width - 2 * (focus.units.some((e) => e.port) ? base.margin : 40)) / (right - left + 2),
-        Math.max(80, height - 160) / (bottom - top + 4),
-        36,
-      );
-      zoom = clamp(focusScale / base.z, 1, 9);
-      pan =
-        zoom <= 1.15
-          ? [0, 0]
-          : [
-              ((plan.width - left - right) * base.z * zoom) / 2,
-              ((plan.height - top - bottom) * base.z * zoom) / 2,
-            ];
-      if (zoom <= 1.15) zoom = 1;
-      clipPan();
-      cancelHint();
-      paintNext();
+      summary.querySelector("span").textContent = plan.materials.get(key);
     }
+    selectLayer();
     root.dispatchEvent(new CustomEvent("trace", { detail: options.trace }));
     return true;
   }
@@ -961,7 +897,7 @@ export function makePreview(root, label) {
       plan = result && scene(result, label);
       hot = null;
       track.replaceChildren(new Option("全部物料", ""));
-      if (plan) for (const [key, item] of plan.materials) track.add(new Option(item.label, key));
+      if (plan) for (const [key, title] of plan.materials) track.add(new Option(title, key));
       frame = null;
       tooltip.hidden = true;
       canvas.hidden = !plan;
@@ -984,14 +920,16 @@ export function makePreview(root, label) {
       for (const option of layers.options) {
         option.hidden = option.value !== "all" && (!plan || !plan.units.some(layer[option.value]));
       }
-      root.querySelector("#links").disabled = !plan?.links.length;
+      root.querySelector("#beltLinks").disabled = !plan?.links.some((link) => !link.fluid);
+      root.querySelector("#pipeLinks").disabled = !plan?.links.some((link) => link.fluid);
       root.querySelector("#wires").disabled = !plan?.wires.length;
       if (!refresh || layers.selectedOptions[0]?.hidden) layers.value = "all";
-      if (refresh && plan && !options.trace) {
-        clipPan();
-        selectLayer();
-      } else if (!refresh || !trace(options.trace)) {
+      if (!refresh || !plan) {
+        fit();
         trace("");
+      } else {
+        clipPan();
+        if (!trace(options.trace)) trace("");
       }
     },
     image() {

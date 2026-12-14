@@ -850,8 +850,7 @@ function renderOverview({ metrics: m, layout }) {
 }
 
 function locate(key) {
-  if (!preview.trace($("material").value === key ? "" : key)) return;
-  if (matchMedia("(max-width:860px)").matches) $("viewer").scrollIntoView({ block: "start" });
+  preview.trace($("material").value === key ? "" : key);
 }
 
 function renderFlows({ inputs_s, outputs_s, evidence }) {
