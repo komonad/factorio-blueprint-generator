@@ -82,6 +82,27 @@ impl Network {
         }
         if incoming == 2 && fresh.len() == 1 {
             fields["input_priority"] = json!(fresh[0]);
+            // One branch consumes the residual from a priority split. When it
+            // also needs more than half of the fresh belt, alternating outputs
+            // can starve its last pickups while the other branch is still open.
+            for (j, side, other) in sides {
+                let peer = if j == i { i + 1 } else { i };
+                let transfer = self.transfer(i + 1) * if j == i { -1. } else { 1. };
+                if other > 0
+                    && other < x
+                    && self.terminal(peer) > x
+                    && shared.get(j) == Some(&true)
+                    && shared.get(peer) == Some(&false)
+                    && transfer > CAPACITY / 2. + EPS
+                {
+                    // The upstream column is strictly smaller. Only compensate
+                    // if its preferred outlet draws away from this terminal.
+                    let upstream = if j == i { i - 1 } else { i + 1 };
+                    if self.priority(upstream, demand, shared)["output_priority"] == side {
+                        fields["output_priority"] = json!(side);
+                    }
+                }
+            }
         }
         if incoming == 1 {
             for (j, side, other) in sides {
@@ -516,6 +537,41 @@ mod tests {
                 net.priority(edge, &lighter, &shared)["output_priority"],
                 priority
             );
+        }
+    }
+
+    #[test]
+    fn serial_terminal_needing_most_of_a_fresh_belt_gets_priority() {
+        for mirror in [false, true] {
+            let mut demand = [142., 161., 205., 194.];
+            let mut shared = [false, false, true, true];
+            let mut columns = [3, 2, 1];
+            if mirror {
+                demand.reverse();
+                shared.reverse();
+                columns.reverse();
+            }
+            let net = networks(&demand, 3)
+                .into_iter()
+                .find(|n| n.first == usize::from(mirror) && n.columns == columns)
+                .unwrap();
+            let fields = net.priority(1, &demand, &shared);
+            assert_eq!(
+                fields["output_priority"],
+                if mirror { "left" } else { "right" }
+            );
+            assert_eq!(
+                fields["input_priority"],
+                if mirror { "right" } else { "left" }
+            );
+            assert!(net.priority(1, &demand, &[])["output_priority"].is_null());
+            assert!(net.priority(1, &demand, &[true; 4])["output_priority"].is_null());
+            let mut unprioritized = shared;
+            unprioritized[if mirror { 0 } else { 3 }] = false;
+            assert!(net.priority(1, &demand, &unprioritized)["output_priority"].is_null());
+            let mut balanced = net.clone();
+            balanced.flux[1] = if mirror { -120. } else { 120. };
+            assert!(balanced.priority(1, &demand, &shared)["output_priority"].is_null());
         }
     }
 
