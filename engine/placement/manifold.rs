@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod lanes;
+mod spread;
 
 const CAPACITY: f64 = 240.;
 
@@ -18,6 +19,8 @@ pub(super) struct Network {
     count: usize,
     columns: Vec<i32>,
     flux: Vec<f64>,
+    // Empty for straight inputs. Otherwise each entry is the row reached by that loader.
+    spread: Vec<usize>,
 }
 
 fn key(q: f64) -> i64 {
@@ -40,7 +43,7 @@ impl Network {
         }
     }
     pub(super) fn terminal(&self, i: usize) -> i32 {
-        self.col(i).max(self.col(i + 1))
+        self.col(i).max(self.col(i + 1)).max(self.turn(i))
     }
     pub(super) fn splitter_count(&self) -> usize {
         self.columns.iter().filter(|&&x| x != 0).count()
@@ -52,7 +55,11 @@ impl Network {
         self.columns.iter().copied().max().unwrap_or(0)
     }
     fn active(&self, i: usize) -> bool {
-        (self.first..self.first + self.count).contains(&i)
+        if self.spread.is_empty() {
+            (self.first..self.first + self.count).contains(&i)
+        } else {
+            self.spread.binary_search(&i).is_ok()
+        }
     }
     pub(super) fn peak(&self, demand: &[f64], between: bool) -> f64 {
         let mut peak = 0f64;
@@ -147,6 +154,7 @@ impl Network {
         for i in self.first..self.first + self.count {
             b.port(P(0, start + i as i32), item, false)?;
         }
+        self.route_feeds(b, item, start)?;
         let fields = lanes::fields(self, demand, shared);
         for ((i, &x), attrs) in self.columns.iter().enumerate().zip(fields) {
             if x == 0 {
@@ -161,12 +169,16 @@ impl Network {
             let y = start + i as i32;
             let stop = self.terminal(i);
             let first = if self.active(i) {
-                1
+                self.turn(i).max(1)
             } else {
-                let x = (1..=stop)
-                    .find(|&x| b.occ.contains_key(&P(x, y)))
+                let x = [self.col(i), self.col(i + 1)]
+                    .into_iter()
+                    .filter(|&x| x > 0)
+                    .min()
                     .ok_or("外供支路没有分流器")?;
-                b.reserved.insert(P(x - 1, y));
+                if b.get(P(x - 1, y)).is_none() {
+                    b.reserved.insert(P(x - 1, y));
+                }
                 x
             };
             for x in first..=stop {
@@ -180,6 +192,61 @@ impl Network {
         }
         Ok(pins)
     }
+}
+
+fn schedule(demand: &[f64], supply: impl Fn(usize) -> f64) -> Option<(Vec<i32>, Vec<f64>)> {
+    let n = demand.len();
+    let mut net = 0.;
+    let flux = demand
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            net += supply(i) - v;
+            if net.abs() < EPS {
+                net = 0.;
+            }
+            net
+        })
+        .collect::<Vec<_>>();
+    if flux.iter().any(|v| v.abs() > CAPACITY + EPS) {
+        return None;
+    }
+    for depth in 1..=n as i32 {
+        let mut states = BTreeMap::from([(0, (0, Vec::<i32>::new()))]);
+        for (i, &flow) in flux.iter().enumerate() {
+            let mut next = BTreeMap::<i32, (i32, Vec<i32>)>::new();
+            let range = if flow.abs() < EPS { 0..=0 } else { 1..=depth };
+            for (p, (score, cols)) in &states {
+                for q in range.clone() {
+                    if *p != 0 && q != 0 {
+                        if *p == q {
+                            continue;
+                        }
+                        let mid = supply(i) + if *p < q { flux[i - 1] } else { -flow };
+                        if !(-EPS..=CAPACITY + EPS).contains(&mid) {
+                            continue;
+                        }
+                    }
+                    let cost = score + q.max(*p);
+                    let mut row = cols.clone();
+                    row.push(q);
+                    let candidate = (cost, row);
+                    if next.get(&q).is_none_or(|old| candidate < *old) {
+                        next.insert(q, candidate);
+                    }
+                }
+            }
+            states = next;
+            if states.is_empty() {
+                break;
+            }
+        }
+        if let Some((_, mut columns)) = states.remove(&0) {
+            columns.pop();
+            return Some((columns, flux[..n - 1].to_vec()));
+        }
+    }
+    None
 }
 
 fn patterns(demand: &[f64], count: usize) -> Vec<Network> {
@@ -200,61 +267,14 @@ fn patterns(demand: &[f64], count: usize) -> Vec<Network> {
                 0.
             }
         };
-        let mut net = 0.;
-        let flux = demand
-            .iter()
-            .enumerate()
-            .map(|(i, &v)| {
-                net += supply(i) - v;
-                if net.abs() < EPS {
-                    net = 0.;
-                }
-                net
-            })
-            .collect::<Vec<_>>();
-        if flux.iter().any(|v| v.abs() > CAPACITY + EPS) {
-            continue;
-        }
-        for depth in 1..=n as i32 {
-            let mut states = BTreeMap::from([(0, (0, Vec::<i32>::new()))]);
-            for (i, &flow) in flux.iter().enumerate() {
-                let mut next = BTreeMap::<i32, (i32, Vec<i32>)>::new();
-                let range = if flow.abs() < EPS { 0..=0 } else { 1..=depth };
-                for (p, (score, cols)) in &states {
-                    for q in range.clone() {
-                        if *p != 0 && q != 0 {
-                            if *p == q {
-                                continue;
-                            }
-                            let mid = supply(i) + if *p < q { flux[i - 1] } else { -flow };
-                            if !(-EPS..=CAPACITY + EPS).contains(&mid) {
-                                continue;
-                            }
-                        }
-                        let cost = score + q.max(*p);
-                        let mut row = cols.clone();
-                        row.push(q);
-                        let candidate = (cost, row);
-                        if next.get(&q).is_none_or(|old| candidate < *old) {
-                            next.insert(q, candidate);
-                        }
-                    }
-                }
-                states = next;
-                if states.is_empty() {
-                    break;
-                }
-            }
-            if let Some((_, mut columns)) = states.remove(&0) {
-                columns.pop();
-                answer.push(Network {
-                    first,
-                    count,
-                    columns,
-                    flux: flux[..n - 1].to_vec(),
-                });
-                break;
-            }
+        if let Some((columns, flux)) = schedule(demand, supply) {
+            answer.push(Network {
+                first,
+                count,
+                columns,
+                flux,
+                spread: Vec::new(),
+            });
         }
     }
     answer
@@ -308,6 +328,7 @@ fn networks(demand: &[f64], count: usize) -> Vec<Network> {
                     flux.resize(n - 1 - down.len(), 0.);
                     flux.extend(down);
                     plans.push(Network {
+                        spread: Vec::new(),
                         first: head,
                         count,
                         columns,
@@ -470,7 +491,12 @@ pub(super) fn ordered(
             return Ok((order, plans));
         }
     }
-    Err("无法在连续入口间分配各支路流量".to_owned())
+    let plans = spread::plans(rates, count);
+    if plans.is_empty() {
+        Err("无法在连续入口间分配各支路流量".to_owned())
+    } else {
+        Ok(((0..n).collect(), plans))
+    }
 }
 
 #[cfg(test)]
