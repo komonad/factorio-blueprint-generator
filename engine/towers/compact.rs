@@ -107,7 +107,7 @@ impl<'a> Cover<'a> {
     fn new(m: &'a Model, index: &'a Index) -> Self {
         let mut total = vec![0.; m.groups.len()];
         for (c, &count) in m.clients.iter().zip(&m.fixed) {
-            total[c.group] += m.speeds[c.group][count];
+            total[c.group] += c.rate(&m.speeds, count);
         }
         Self {
             m,
@@ -135,7 +135,7 @@ impl<'a> Cover<'a> {
             } else {
                 *counts -= 1;
             }
-            self.total[group] += self.m.speeds[group][*counts] - self.m.speeds[group][previous];
+            self.total[group] += self.m.rate(client, *counts) - self.m.rate(client, previous);
         }
     }
 
@@ -154,7 +154,7 @@ impl<'a> Cover<'a> {
                     .filter(|&&s| self.blocked[s] == 0)
                     .map(|&s| self.m.sites[s].pos),
             );
-            maximum += self.m.speeds[group][self.count[id] + bound(&free)];
+            maximum += self.m.rate(id, self.count[id] + bound(&free));
         }
         maximum
     }
@@ -165,7 +165,7 @@ impl<'a> Cover<'a> {
             .filter(|&&id| self.m.clients[id].group == group)
             .map(|&id| {
                 let n = self.count[id];
-                self.m.speeds[group][n + 1] - self.m.speeds[group][n]
+                self.m.rate(id, n + 1) - self.m.rate(id, n)
             })
             .sum()
     }
@@ -367,11 +367,47 @@ pub(crate) fn place(
     offsets: &[P],
     trial: usize,
 ) -> Answer<()> {
-    let m = Model::new(b, size, links, plan, cells, offsets);
+    let mut m = Model::new(b, size, links, plan, cells, offsets);
     let index = Index::new(&m);
-    let base = Cover::new(&m, &index);
+    // Site ordering uses the nominal headroom. Reprice the row only when
+    // an installed hand prevents the proposed anchors from meeting demand.
+    let limits = m
+        .clients
+        .iter_mut()
+        .map(|c| std::mem::replace(&mut c.limit, f64::INFINITY))
+        .collect::<Vec<_>>();
+    let draft = choose(b, size, plan, &m, &index, trial);
+    for (c, limit) in m.clients.iter_mut().zip(limits) {
+        c.limit = limit;
+    }
+    let feasible = |points: &[P]| {
+        let mut cover = Cover::new(&m, &index);
+        for p in points {
+            cover.update(index.by_pos[p], true);
+        }
+        cover.complete()
+    };
+    let selected = match draft {
+        Ok(points) if feasible(&points) => points,
+        _ => choose(b, size, plan, &m, &index, trial)?,
+    };
+    for p in selected {
+        b.beacon(p)?;
+    }
+    Ok(())
+}
+
+fn choose(
+    b: &Board,
+    size: P,
+    plan: &Plan,
+    m: &Model,
+    index: &Index,
+    trial: usize,
+) -> Answer<Vec<P>> {
+    let base = Cover::new(m, index);
     if base.complete() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut order = Vec::new();
     for (id, group) in m.groups.iter().enumerate() {
@@ -398,12 +434,9 @@ pub(crate) fn place(
     let priority = order.into_iter().map(|(_, _, i)| i).collect::<Vec<_>>();
     let chosen = m
         .greedy(trial)
-        .or_else(|| (0..3).find_map(|phase| Cover::new(&m, &index).constrained(&priority, phase)))
+        .or_else(|| (0..3).find_map(|phase| Cover::new(m, index).constrained(&priority, phase)))
         .ok_or("相邻生产组无法同时满足插件塔覆盖")?;
-    for p in base.align(&chosen, size, b) {
-        b.beacon(p)?;
-    }
-    Ok(())
+    Ok(base.align(&chosen, size, b))
 }
 
 #[cfg(test)]

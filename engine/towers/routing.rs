@@ -84,6 +84,10 @@ struct Layout<'a> {
 
 impl Layout<'_> {
     fn model(&self, b: &Board, links: &[Link]) -> Model {
+        self.with_clearances(b, b, links)
+    }
+
+    fn with_clearances(&self, b: &Board, clearances: &Board, links: &[Link]) -> Model {
         let mut global = Vec::new();
         for (cell, &offset) in self.cells.iter().zip(self.offsets) {
             let rows = super::groups(std::slice::from_ref(cell), &[offset]);
@@ -101,7 +105,10 @@ impl Layout<'_> {
                     let speed = g
                         .positions
                         .iter()
-                        .map(|&pos| op.capacity(super::coverage_at(b, pos, side)))
+                        .map(|&pos| {
+                            op.capacity(super::coverage_at(b, pos, side))
+                                .min(g.limit(b, self.plan, pos))
+                        })
                         .sum::<f64>();
                     speed + super::EPS >= g.required(self.plan)
                 });
@@ -109,7 +116,7 @@ impl Layout<'_> {
                 global.extend(rows);
             }
         }
-        Model::from_groups(b, self.size, links, self.plan, global)
+        Model::from_groups(b, clearances, self.size, links, self.plan, global)
     }
 
     fn propose(
@@ -304,7 +311,9 @@ impl Layout<'_> {
         let clearance = crate::power::clearance::Clearance::new(b);
         let mut relieved = b.clone();
         relieved.occ.retain(|&p, _| !clearance.allows(p));
-        let mut model = self.model(&relieved, &[]);
+        // Moving an arm releases its footprint while its service remains
+        // attached to the same machine and material.
+        let mut model = self.with_clearances(b, &relieved, &[]);
         let mut prices = costs.clone();
         let mut allowed = 0;
         model.sites.retain(|s| {
@@ -626,7 +635,7 @@ impl Layout<'_> {
             let mut available = 0.;
             for (j, c) in m.clients.iter().enumerate().filter(|(_, c)| c.group == k) {
                 let n = c.sites().filter(|p| actual.anchors.contains(p)).count() + m.fixed[j];
-                available += m.speeds[k][n];
+                available += c.rate(&m.speeds, n);
             }
             eprintln!(
                 "group={k} {recipe} supplied={available:.5} required={:.5} {:?}",

@@ -19,10 +19,7 @@ impl Branch {
         self.lanes
             .iter()
             .map(|(clients, limit)| {
-                let speed = clients
-                    .iter()
-                    .map(|&j| m.speeds[m.clients[j].group][counts[j]])
-                    .sum::<f64>();
+                let speed = clients.iter().map(|&j| m.rate(j, counts[j])).sum::<f64>();
                 speed.min(*limit)
             })
             .sum::<f64>()
@@ -253,6 +250,7 @@ mod tests {
                     pos,
                     side: 3,
                     group: 0,
+                    limit: f64::INFINITY,
                 })
                 .collect(),
             speeds: vec![Speeds(vec![80., 100., 110., 130.])],

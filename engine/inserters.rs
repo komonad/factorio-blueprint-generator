@@ -12,7 +12,7 @@ mod supply;
 pub(crate) use allowed::{allowed, Allowed};
 pub(crate) use commission::fit;
 pub(crate) use long::shorten;
-pub(crate) use supply::{output, pickup, speed, stacked, supply};
+pub(crate) use supply::{hand_capacity, output, pickup, speed, stacked, supply};
 
 pub(crate) const LONG: &str = "long-handed-inserter";
 

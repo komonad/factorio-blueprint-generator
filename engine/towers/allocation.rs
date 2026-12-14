@@ -213,6 +213,7 @@ struct Clause {
 
 struct Problem<'a> {
     model: &'a Model,
+    limited: &'a [bool],
     rows: &'a [Row],
     vars: Vec<Variable>,
     clauses: Vec<Clause>,
@@ -221,6 +222,7 @@ struct Problem<'a> {
 impl<'a> Problem<'a> {
     fn new(
         m: &'a Model,
+        limited: &'a [bool],
         rows: &'a [Row],
         costs: &BTreeMap<P, f64>,
         pads: &Pads,
@@ -337,17 +339,27 @@ impl<'a> Problem<'a> {
         }
         Self {
             model: m,
+            limited,
             rows,
             vars,
             clauses,
         }
     }
 
+    fn rate(&self, id: usize, n: usize) -> f64 {
+        let c = &self.model.clients[id];
+        if self.limited[c.group] {
+            c.rate(&self.model.speeds, n)
+        } else {
+            self.model.speeds[c.group][n]
+        }
+    }
+
     fn state(&self) -> State {
         let m = self.model;
         let mut capacity = vec![0.; m.groups.len()];
-        for (c, &n) in m.clients.iter().zip(&m.fixed) {
-            capacity[c.group] += m.speeds[c.group][n];
+        for (id, c) in m.clients.iter().enumerate() {
+            capacity[c.group] += self.rate(id, m.fixed[id]);
         }
         State {
             selected: vec![false; self.vars.len()],
@@ -383,7 +395,7 @@ impl State {
                 let k = m.clients[j].group;
                 let n = self.fixed[j];
                 let next = if active { n + 1 } else { n - 1 };
-                self.capacity[k] += m.speeds[k][next] - m.speeds[k][n];
+                self.capacity[k] += problem.rate(j, next) - problem.rate(j, n);
                 self.fixed[j] = next;
             }
         } else {
@@ -856,8 +868,9 @@ pub(super) fn solve(
     let mut active = rows[..split].to_vec();
     let mut pending = rows[split..].iter().collect::<Vec<_>>();
     let mut retained = initial.clone();
+    let mut limited = vec![false; m.groups.len()];
     loop {
-        let p = Problem::new(m, &active, costs, pads, margin);
+        let p = Problem::new(m, &limited, &active, costs, pads, margin);
         let budget = (12 * p.clauses.len()).clamp(128, 1800);
         let state = search(&p, seed, &retained, budget);
         let mut violated = Vec::new();
@@ -869,8 +882,26 @@ pub(super) fn solve(
                 true
             }
         });
+        // Activate transfer ceilings on a row only when the nominal solution
+        // relies on service that its installed contacts cannot deliver.
+        let mut supplied = vec![0.; m.groups.len()];
+        for (c, &n) in m.clients.iter().zip(&state.fixed) {
+            supplied[c.group] += c.rate(&m.speeds, n);
+        }
         let result = state.solution(&p);
-        if violated.is_empty() || !result.valid() {
+        if !result.valid() {
+            return result;
+        }
+        let mut clipped = false;
+        for row in &rows[..split] {
+            if row.ratio(m, &supplied) + EPS < 1. {
+                for &k in row.lines.iter().flatten() {
+                    clipped |= !limited[k];
+                    limited[k] = true;
+                }
+            }
+        }
+        if violated.is_empty() && !clipped {
             return result;
         }
         retained = result.anchors;

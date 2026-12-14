@@ -13,6 +13,7 @@ mod compact;
 mod feeds;
 mod replay;
 mod routing;
+mod transfer;
 pub(crate) use compact::place as assign_compact;
 pub(crate) use routing::{route, DEFAULT_PRICE};
 
@@ -20,9 +21,14 @@ struct Consumer {
     group: usize,
     side: i32,
     pos: P,
+    limit: f64,
 }
 
 impl Consumer {
+    fn rate(&self, speeds: &[Speeds], n: usize) -> f64 {
+        speeds[self.group][n].min(self.limit)
+    }
+
     fn sites(&self) -> impl Iterator<Item = P> {
         let lo = self.pos - P(self.side / 2, self.side / 2);
         rect(lo - P(4, 4), lo + P(self.side + 4, self.side + 4))
@@ -32,6 +38,7 @@ impl Consumer {
 pub(crate) fn coverage_at(b: &Board, pos: P, side: i32) -> usize {
     Consumer {
         group: 0,
+        limit: f64::INFINITY,
         pos,
         side,
     }
@@ -136,6 +143,13 @@ fn groups(cells: &[Cell], offsets: &[P]) -> Vec<Group> {
 }
 
 impl Group {
+    fn limit(&self, b: &Board, plan: &Plan, pos: P) -> f64 {
+        match self.rates.as_slice() {
+            &[(step, _)] => transfer::limit(b, pos, &plan.processes[step], false),
+            _ => f64::INFINITY,
+        }
+    }
+
     // All time shares use the same machine and modules. Beacon speed changes
     // their capacities proportionally, leaving the recipe time ratio fixed.
     fn required(&self, plan: &Plan) -> f64 {
@@ -147,7 +161,7 @@ impl Group {
     }
 }
 
-fn targets(groups: &[Group], plan: &Plan) -> Vec<Consumer> {
+fn targets(b: &Board, groups: &[Group], plan: &Plan) -> Vec<Consumer> {
     groups
         .iter()
         .enumerate()
@@ -155,6 +169,7 @@ fn targets(groups: &[Group], plan: &Plan) -> Vec<Consumer> {
             let side = data().machines[&plan.processes[g.rates[0].0].machine].size;
             g.positions.iter().map(move |&pos| Consumer {
                 group: i,
+                limit: g.limit(b, plan, pos),
                 side,
                 pos,
             })
@@ -189,7 +204,7 @@ fn greedy(
     let mut coverage = fixed.to_vec();
     let mut total = vec![0.; speeds.len()];
     for (m, &n) in clients.iter().zip(fixed) {
-        total[m.group] += speeds[m.group][n];
+        total[m.group] += m.rate(speeds, n);
     }
     let mut taken = Vec::new();
     let mut delta = vec![0.; total.len()];
@@ -208,10 +223,14 @@ fn greedy(
                 if total[k] + EPS >= demand[k] || n + 1 >= speeds[k].0.len() {
                     continue;
                 }
+                let gain = clients[id].rate(speeds, n + 1) - clients[id].rate(speeds, n);
+                if gain <= 0. {
+                    continue;
+                }
                 if delta[k] == 0. {
                     hits.push(k);
                 }
-                delta[k] += speeds[k][n + 1] - speeds[k][n];
+                delta[k] += gain;
             }
             let mut gain = 0.;
             for &k in &hits {
@@ -243,7 +262,7 @@ fn greedy(
         for &id in &s.ids {
             let k = clients[id].group;
             let prev = coverage[id];
-            total[k] += speeds[k][prev + 1] - speeds[k][prev];
+            total[k] += clients[id].rate(speeds, prev + 1) - clients[id].rate(speeds, prev);
             coverage[id] += 1;
         }
         taken.push(s);
@@ -262,7 +281,7 @@ fn greedy(
         for &id in &s.ids {
             let k = clients[id].group;
             let n = coverage[id];
-            total[k] -= speeds[k][n] - speeds[k][n - 1];
+            total[k] -= clients[id].rate(speeds, n) - clients[id].rate(speeds, n - 1);
         }
         if s.ids.iter().any(|&id| {
             let k = clients[id].group;
@@ -271,7 +290,7 @@ fn greedy(
             for &id in &s.ids {
                 let k = clients[id].group;
                 let n = coverage[id];
-                total[k] += speeds[k][n] - speeds[k][n - 1];
+                total[k] += clients[id].rate(speeds, n) - clients[id].rate(speeds, n - 1);
             }
             result.push(s.pos);
         } else {
@@ -293,13 +312,24 @@ struct Model {
 }
 
 impl Model {
-    fn new(b: &Board, size: P, links: &[Link], plan: &Plan, cells: &[Cell], offsets: &[P]) -> Self {
-        let groups = groups(cells, offsets);
-        Self::from_groups(b, size, links, plan, groups)
+    fn rate(&self, id: usize, n: usize) -> f64 {
+        self.clients[id].rate(&self.speeds, n)
     }
 
-    fn from_groups(b: &Board, size: P, links: &[Link], plan: &Plan, groups: Vec<Group>) -> Self {
-        let clients = targets(&groups, plan);
+    fn new(b: &Board, size: P, links: &[Link], plan: &Plan, cells: &[Cell], offsets: &[P]) -> Self {
+        let groups = groups(cells, offsets);
+        Self::from_groups(b, b, size, links, plan, groups)
+    }
+
+    fn from_groups(
+        b: &Board,
+        clearances: &Board,
+        size: P,
+        links: &[Link],
+        plan: &Plan,
+        groups: Vec<Group>,
+    ) -> Self {
+        let clients = targets(b, &groups, plan);
         let speeds = groups
             .iter()
             .map(|c| {
@@ -329,7 +359,7 @@ impl Model {
                 }
             })
             .collect::<Vec<_>>();
-        let sites = possible(b, &clients, size, links, &speeds);
+        let sites = possible(clearances, &clients, size, links, &speeds);
         Self {
             groups,
             clients,
@@ -430,7 +460,7 @@ pub(crate) fn reserve(
     });
     let mut remaining: Vec<_> = m.demand.iter().map(|q| q * (1. + margin)).collect();
     for (consumer, &n) in m.clients.iter().zip(&m.fixed) {
-        remaining[consumer.group] -= m.speeds[consumer.group][n];
+        remaining[consumer.group] -= consumer.rate(&m.speeds, n);
     }
     loop {
         let mut best = None;
@@ -440,7 +470,7 @@ pub(crate) fn reserve(
             for &i in &s.ids {
                 let k = m.clients[i].group;
                 let n = m.fixed[i];
-                *change.entry(k).or_default() += m.speeds[k][n + 1] - m.speeds[k][n];
+                *change.entry(k).or_default() += m.rate(i, n + 1) - m.rate(i, n);
             }
             let gain = change
                 .iter()
@@ -491,6 +521,7 @@ pub fn capacity(
                 let m = Consumer {
                     pos,
                     group: 0,
+                    limit: f64::INFINITY,
                     side: data().machines[&base.machine].size,
                 };
                 m.sites().filter(|p| beacons.contains(p)).count()
@@ -499,10 +530,18 @@ pub fn capacity(
         let mut duty = 0.;
         for &(step, rate) in &g.rates {
             let op = &plan.processes[step];
-            let speed = counts.iter().map(|&k| op.capacity(k)).sum::<f64>();
+            let speed = counts
+                .iter()
+                .zip(&g.positions)
+                .map(|(&k, &p)| op.capacity(k).min(transfer::limit(b, p, op, true)))
+                .sum::<f64>();
             *capacity.entry(op.recipe.clone()).or_default() += speed;
             *machines.entry(op.recipe.clone()).or_insert(0usize) += counts.len();
-            duty += rate / speed;
+            // Filtered buffers can drain while the machine crafts the other
+            // recipe. Only machine time is shared between these discharges.
+            if g.rates.len() > 1 {
+                duty += rate / counts.iter().map(|&n| op.capacity(n)).sum::<f64>();
+            }
         }
         if g.rates.len() > 1 && duty > 1. + EPS {
             return Err(format!("{} 的共享机器总负荷超限", base.recipe));
