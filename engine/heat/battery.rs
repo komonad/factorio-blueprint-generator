@@ -177,7 +177,7 @@ pub(super) fn reserve(b: &mut Board, size: P, count: i32, trial: usize, fuel: &s
     let down = bank(count, S, fuel)?;
     let up = bank(count, N, fuel)?;
     for y in starts {
-        for group in if trial % 2 == 0 {
+        for group in if trial.is_multiple_of(2) {
             [&down, &up]
         } else {
             [&up, &down]
