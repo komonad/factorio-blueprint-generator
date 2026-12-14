@@ -15,6 +15,7 @@ fn slots(b: &Board) -> Vec<usize> {
 
 #[test]
 fn loop_scales_consumption_capacity_and_heat() {
+    let job = Job::parse("{}").unwrap();
     for (rate, arms, modules) in [
         (9., 1, vec![0, 0]),
         (72., 1, vec![1, 0]),
@@ -22,7 +23,7 @@ fn loop_scales_consumption_capacity_and_heat() {
         (120., 2, vec![3, 1]),
     ] {
         let mut b = Board::default();
-        absorb(&mut b, P(0, 0), E, 1, "solid-fuel", rate).unwrap();
+        absorb(&mut b, P(0, 0), E, 1, "solid-fuel", rate, &job).unwrap();
         assert_eq!(b.bounds(), (P(0, 0), P(8, 4)));
         assert_eq!(b.entities.len(), 2 + 2 * arms);
         assert_eq!(slots(&b), modules);
@@ -36,11 +37,28 @@ fn loop_scales_consumption_capacity_and_heat() {
 }
 
 #[test]
+fn recycler_capacity_respects_empty_slots_and_fixed_counts() -> Answer<()> {
+    let empty = Job::parse(r#"{"machine_modules":false}"#)?;
+    let mut b = Board::default();
+    assert!(absorb(&mut b, P(0, 0), E, 1, "solid-fuel", 72., &empty).is_err());
+    assert!(b.entities.is_empty());
+    absorb(&mut b, P(0, 0), E, 1, "solid-fuel", 9., &empty)?;
+    assert_eq!(slots(&b), [0, 0]);
+
+    let fixed = Job::parse(r#"{"speed_modules":{"solid-fuel-recycling":2}}"#)?;
+    let mut b = Board::default();
+    absorb(&mut b, P(0, 0), E, 1, "solid-fuel", 9., &fixed)?;
+    assert_eq!(slots(&b), [2, 2]);
+    Ok(())
+}
+
+#[test]
 fn opposite_recyclers_drop_into_each_other_after_rotation() {
+    let job = Job::parse("{}").unwrap();
     for d in [N, E, S, W] {
         for side in [-1, 1] {
             let mut b = Board::default();
-            absorb(&mut b, P(-5, 3), d, side, "solid-fuel", 120.).unwrap();
+            absorb(&mut b, P(-5, 3), d, side, "solid-fuel", 120., &job).unwrap();
             let readings = probes(&b);
             assert_eq!(readings.len(), 2);
             for (i, g) in readings.iter().enumerate() {
@@ -76,11 +94,12 @@ fn rocket_fuel_returns_a_fractional_expected_solid_fuel_stream() {
 
 #[test]
 fn priority_is_on_the_through_lane() {
+    let job = Job::parse("{}").unwrap();
     for d in [N, E, S, W] {
         for side in [-1, 1] {
             let mut b = Board::default();
             let origin = P(-3, 7);
-            let pin = install(&mut b, origin, d, side, "solid-fuel", 72.).unwrap();
+            let pin = install(&mut b, origin, d, side, "solid-fuel", 72., &job).unwrap();
             let splitter = b.get(origin).unwrap();
             assert_eq!(
                 splitter.attrs["output_priority"],
@@ -95,6 +114,7 @@ fn priority_is_on_the_through_lane() {
 
 #[test]
 fn unsupported_streams_and_overlap_leave_the_board_unchanged() {
+    let job = Job::parse("{}").unwrap();
     let mut b = Board::default();
     b.belt(P(6, 2), E).unwrap();
     for (item, q) in [
@@ -105,11 +125,11 @@ fn unsupported_streams_and_overlap_leave_the_board_unchanged() {
         ("crude-oil", 4.),
         ("solid-fuel", 72.),
     ] {
-        assert!(absorb(&mut b, P(0, 0), E, 1, item, q).is_err());
+        assert!(absorb(&mut b, P(0, 0), E, 1, item, q, &job).is_err());
         assert_eq!(b.entities.len(), 1);
         assert_eq!(b.occ.len(), 1);
     }
     assert!(recover(&mut b, P(0, 0), E, 1, "rocket-fuel", 8.1).is_err());
     assert!(recover(&mut b, P(0, 0), E, 1, "solid-fuel", 30.).is_err());
-    assert!(install(&mut b, P(0, 0), E, 0, "solid-fuel", 5.).is_err());
+    assert!(install(&mut b, P(0, 0), E, 0, "solid-fuel", 5., &job).is_err());
 }

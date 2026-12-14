@@ -174,9 +174,9 @@ pub(super) fn aligned(
             machine_dir(j)
         };
         b.machine(op, P(x, y), d)?;
-        if paired {
+        if op.beacons && paired {
             paired::beacons(b, f, P(x, y), j, s, bank)?;
-        } else {
+        } else if op.beacons {
             for sign in [-1, 1] {
                 b.beacon(P(x, y + 6 * sign))?;
             }

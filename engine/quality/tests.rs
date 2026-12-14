@@ -87,6 +87,58 @@ fn alternating_searches_export_the_configured_grades_and_loadouts() {
 }
 
 #[test]
+fn row_and_joint_layouts_keep_unfilled_slots_and_respect_beacon_exclusion() {
+    let recipe = "iron-gear-wheel";
+    for shared in [true, false] {
+        for (prod, speed) in [(0, 0), (1, 1)] {
+            let input = json!({"per_min":{recipe:1200},"raw":["iron-plate"],"attempts":3,
+                "buildings":{recipe:"assembling-machine-3"},
+                "beacons":false, "machine_modules":prod+speed>0,
+                "productivity_modules":{recipe:prod},"speed_modules":{recipe:speed},
+                "design":{"shared":shared,"choices":[[recipe,"towers",6]]},
+                "allocation":{"reserve_margin":0.5}
+            });
+            let mut search = Search::new(&input.to_string()).unwrap();
+            for _ in 0..3 {
+                search.step();
+            }
+            let result: Value = serde_json::from_str(&search.finish().unwrap()).unwrap();
+            assert_eq!(result["metrics"]["beacons"], 0);
+            let mut count = 0;
+            for e in result["layout"]["entities"].as_array().unwrap() {
+                assert_ne!(e[5], "beacon");
+                if e[5] == "assembling-machine-3" {
+                    count += 1;
+                    if prod + speed == 0 {
+                        assert!(e[11].is_null());
+                    } else {
+                        assert_eq!(
+                            e[11],
+                            json!([
+                                ["productivity-module-3", "legendary", prod],
+                                ["speed-module-3", "legendary", speed]
+                            ])
+                        );
+                    }
+                }
+            }
+            assert!(count > 0);
+            let bill = &result["metrics"]["bill"];
+            assert_eq!(
+                bill["productivity-module-3@legendary"]
+                    .as_u64()
+                    .unwrap_or(0),
+                count * prod
+            );
+            assert_eq!(
+                bill["speed-module-3@legendary"].as_u64().unwrap_or(0),
+                count * speed
+            );
+        }
+    }
+}
+
+#[test]
 fn unsupported_grades_are_rejected() {
     for s in [
         r#"{"quality":{"inserters":"common"}}"#,

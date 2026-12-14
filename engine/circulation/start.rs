@@ -4,8 +4,8 @@ use crate::heat::{ignition, self_fueled};
 
 pub(super) const WIDTH: i32 = 13;
 
-pub(super) fn reserve(b: &mut Board, mid: i32) -> Answer<()> {
-    let (mut unit, last) = ignition::shared(22)?;
+pub(super) fn reserve(b: &mut Board, mid: i32, job: &Job) -> Answer<()> {
+    let (mut unit, last) = ignition::shared(22, job)?;
     // Only the main ends of each tee participate in global fluid routing.
     for (name, from, to, d) in [("crude-oil", -5, -8, N), ("ammoniacal-solution", -1, 8, S)] {
         unit.pipes.remove(name);

@@ -65,7 +65,15 @@ fn fuel(b: &mut Board, c: &Cycle<'_>, frames: &[Frame], trial: usize) -> Answer<
             return Err("供热燃料流量超出公用带能力".into());
         }
         if !last {
-            crate::recovery::install(b, P(limit, mid), E, -1, k, (load * 0.6).min(cap * 0.5))?;
+            crate::recovery::install(
+                b,
+                P(limit, mid),
+                E,
+                -1,
+                k,
+                (load * 0.6).min(cap * 0.5),
+                c.job,
+            )?;
             let splitter = b.occ[&P(limit, mid)];
             b.entities[splitter].attrs = json!({});
             load *= 0.5;
@@ -77,10 +85,10 @@ fn fuel(b: &mut Board, c: &Cycle<'_>, frames: &[Frame], trial: usize) -> Answer<
             }
         } else if load > cap * 0.5 {
             let demand = (load * 0.625).min(cap * 0.5);
-            crate::recovery::install(b, P(limit, mid), E, -1, k, demand)?;
-            crate::recovery::absorb(b, P(limit + 1, mid), E, 1, k, demand)?;
+            crate::recovery::install(b, P(limit, mid), E, -1, k, demand, c.job)?;
+            crate::recovery::absorb(b, P(limit + 1, mid), E, 1, k, demand, c.job)?;
         } else {
-            crate::recovery::absorb(b, P(limit, mid), E, 1, k, load)?;
+            crate::recovery::absorb(b, P(limit, mid), E, 1, k, load, c.job)?;
         }
     }
     start::bridge(b, mid)
@@ -112,7 +120,7 @@ pub(super) fn place(
     let size = P(f.size().0 + pitch * (n as i32 - 1), f.size().1);
     let mut frames = Vec::new();
     let mut taps = Vec::new();
-    start::reserve(b, f.mid)?;
+    start::reserve(b, f.mid, c.job)?;
     for i in 0..n {
         let mut part = Board::default();
         let mut local = Vec::new();

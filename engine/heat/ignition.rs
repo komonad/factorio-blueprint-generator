@@ -1,19 +1,37 @@
 //! Independent cold start from ammoniacal solution and crude oil.
 //! Direct feed keeps the heating tower supplied when the delivery belt backs up.
 use super::self_fueled;
-use crate::{board::*, geometry::fluid_sockets, plan::Answer};
-use serde_json::json;
+use crate::{
+    board::*,
+    geometry::fluid_sockets,
+    plan::{Answer, Job},
+};
+use serde_json::{json, Value};
 
 const FUEL: &str = "solid-fuel";
 const SOLUTION: &str = "ammoniacal-solution";
 const OIL: &str = "crude-oil";
 
-fn plant(b: &mut Board, pos: P, recipe: &str, speed: usize) -> Answer<()> {
+fn loadout(job: &Job, machine: &str, recipe: &str, automatic: usize) -> Answer<Value> {
+    let speed = job.speed_override(recipe).unwrap_or(automatic);
+    if speed > job.rules().machines[machine].slots {
+        return Err(format!(
+            "点火单元 {machine} 的插槽不足，{recipe} 指定了 {speed} 个速度插件"
+        ));
+    }
+    Ok(if speed == 0 {
+        json!({})
+    } else {
+        json!({"items":modules(0,speed,4)})
+    })
+}
+
+fn plant(b: &mut Board, pos: P, recipe: &str, speed: usize, job: &Job) -> Answer<()> {
     let id = b.add(
         "chemical-plant",
         pos,
         W,
-        json!({"items":modules(0,speed,4)}),
+        loadout(job, "chemical-plant", recipe, speed)?,
     )?;
     b.entities[id].recipe = recipe.into();
     for port in fluid_sockets("chemical-plant", recipe, W)? {
@@ -27,13 +45,13 @@ fn plant(b: &mut Board, pos: P, recipe: &str, speed: usize) -> Answer<()> {
 /// Opposed recyclers close the ice loop even if downstream machines are frozen.
 #[cfg(test)]
 pub(crate) fn cell(seed: u32) -> Answer<(Board, Pin)> {
-    build(seed, false)
+    build(seed, false, &Job::parse("{}")?)
 }
 
 /// Both inlet pipes have a tee one tile inside the interface. The return
 /// coordinates are ready for placement with the interface at x = 0.
-pub(crate) fn shared(seed: u32) -> Answer<(Board, Pin)> {
-    let (inner, out) = build(seed, true)?;
+pub(crate) fn shared(seed: u32, job: &Job) -> Answer<(Board, Pin)> {
+    let (inner, out) = build(seed, true, job)?;
     let mut b = Board::default();
     b.append(&inner, P(1, 0))?;
     for e in &b.entities {
@@ -48,11 +66,11 @@ pub(crate) fn shared(seed: u32) -> Answer<(Board, Pin)> {
     Ok((b, out.shift(P(1, 0))))
 }
 
-fn build(seed: u32, tees: bool) -> Answer<(Board, Pin)> {
+fn build(seed: u32, tees: bool, job: &Job) -> Answer<(Board, Pin)> {
     let mut b = Board::default();
     self_fueled::install(&mut b, P(9, -2), W, 1, FUEL, seed)?;
-    plant(&mut b, P(5, -3), "solid-fuel-from-ammonia", 3)?;
-    plant(&mut b, P(2, -1), "ammoniacal-solution-separation", 2)?;
+    plant(&mut b, P(5, -3), "solid-fuel-from-ammonia", 3, job)?;
+    plant(&mut b, P(2, -1), "ammoniacal-solution-separation", 2, job)?;
     let edge = -i32::from(tees);
     b.port(P(edge, -2), SOLUTION, false)?;
     b.port(P(edge, -4), OIL, false)?;
@@ -76,8 +94,18 @@ fn build(seed: u32, tees: bool) -> Answer<(Board, Pin)> {
     // Ice crosses the lower edge directly into a pair of opposing recyclers.
     b.add(BULK, P(3, 1), N, json!({}))?;
     b.tag(P(3, 1), "ice");
-    b.add("recycler", P(3, 3), E, json!({"items":modules(0,1,4)}))?;
-    b.add("recycler", P(7, 3), W, json!({}))?;
+    b.add(
+        "recycler",
+        P(3, 3),
+        E,
+        loadout(job, "recycler", "ice-recycling", 1)?,
+    )?;
+    b.add(
+        "recycler",
+        P(7, 3),
+        W,
+        loadout(job, "recycler", "ice-recycling", 0)?,
+    )?;
     b.add(STACK, P(5, -1), N, json!({}))?;
     b.tag(P(5, -1), FUEL);
     b.underground(P(5, 0), P(8, 0), E, 1)?;
@@ -310,8 +338,24 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn starter_machines_can_run_without_speed_modules() -> Answer<()> {
+        let job = Job::parse(r#"{"machine_modules":false}"#)?;
+        let (b, _) = shared(22, &job)?;
+        let machines = b
+            .entities
+            .iter()
+            .filter(|e| matches!(e.name.as_str(), "chemical-plant" | "recycler"))
+            .collect::<Vec<_>>();
+        assert_eq!(machines.len(), 4);
+        assert!(machines.iter().all(|e| e.attrs.get("items").is_none()));
+        let full = Job::parse(r#"{"speed_modules":{"solid-fuel-from-ammonia":4}}"#)?;
+        assert!(shared(22, &full).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn export_uses_the_main_drop_and_surface_inventory() -> Answer<()> {
-        let (mut b, last) = shared(22)?;
+        let (mut b, last) = shared(22, &Job::parse("{}")?)?;
         let line = last.p.1;
         self_fueled::install(&mut b, last.p + P(1, 3), N, -1, FUEL, 0)?;
         let p = last.p + P(8, 0);

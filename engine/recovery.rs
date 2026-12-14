@@ -5,7 +5,7 @@
 use crate::board::Flow;
 use crate::board::{dimensions, modules, Board, Pin, BULK, P};
 use crate::catalog::data;
-use crate::plan::{Answer, EPS};
+use crate::plan::{Answer, Job, EPS};
 use serde_json::{json, Value};
 
 const RECYCLER: &str = "recycler";
@@ -15,14 +15,16 @@ struct Conversion {
     product: &'static str,
     yield_each: f64,
     seconds: f64,
+    speed: Option<usize>,
 }
 
 impl Conversion {
-    fn read(item: &str) -> Answer<Self> {
+    fn read(item: &str, job: &Job) -> Answer<Self> {
         let db = data();
+        let name = format!("{item}-recycling");
         let recipe = db
             .recipes
-            .get(&format!("{item}-recycling"))
+            .get(&name)
             .ok_or_else(|| format!("没有可用的回收配方 · {item}"))?;
         let ([(feed, amount)], [(product, quantity)]) = (&recipe.inputs[..], &recipe.outputs[..])
         else {
@@ -57,6 +59,7 @@ impl Conversion {
             product,
             yield_each,
             seconds: recipe.time,
+            speed: job.speed_override(&name),
         })
     }
 
@@ -67,6 +70,7 @@ impl Conversion {
         let base = quality.machines.multiplier(db) * machine.speed / self.seconds;
         let bonus = crate::quality::active_modules().speed_bonus(db);
         (0..=machine.slots)
+            .filter(|&n| self.speed.is_none_or(|s| n == s))
             .find(|&n| base * (1. + n as f64 * bonus) + EPS >= crafts_s)
             .ok_or_else(|| format!("回收机需求超出机内插件容量 · {crafts_s:.2} 次/秒"))
     }
@@ -173,9 +177,10 @@ pub(crate) fn absorb(
     side: i32,
     item: &str,
     rate: f64,
+    job: &Job,
 ) -> Answer<()> {
     let frame = Frame::new(start, d, side)?;
-    let c = Conversion::read(item)?;
+    let c = Conversion::read(item, job)?;
     if c.product != item {
         return Err(format!("回收 {item} 会返回 {}，需要独立出口", c.product));
     }
@@ -196,6 +201,7 @@ pub(crate) fn install(
     side: i32,
     item: &str,
     rate: f64,
+    job: &Job,
 ) -> Answer<Pin> {
     let frame = Frame::new(start, d, side)?;
     let mut local = Board::default();
@@ -204,7 +210,7 @@ pub(crate) fn install(
     let priority = if frame.right() { "left" } else { "right" };
     local.add(SPLITTER, anchor, d, json!({"output_priority":priority}))?;
     local.tag(anchor, item);
-    absorb(&mut local, frame.at(1, 1), d, side, item, rate)?;
+    absorb(&mut local, frame.at(1, 1), d, side, item, rate, job)?;
     join(b, &local)?;
     Ok(Pin::new(start, d))
 }
@@ -221,7 +227,7 @@ pub(crate) fn recover(
     rate: f64,
 ) -> Answer<Flow> {
     let frame = Frame::new(start, d, side)?;
-    let c = Conversion::read(item)?;
+    let c = Conversion::read(item, &Job::parse("{}")?)?;
     if c.product == item {
         return Err("返回同一物品时需要闭合回收环路".into());
     }

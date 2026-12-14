@@ -78,11 +78,15 @@ pub(super) fn half(
             false,
         )?;
     }
-    b.beacon(p(separator - 5, line - 2))?;
+    if c.split.beacons {
+        b.beacon(p(separator - 5, line - 2))?;
+    }
     attach(b, c.makeup, p(refine, 4), E, None, Some(c.back))?;
     hand(b, p(refine + 2 * s, 1), inside, energy, false, false)?;
     hand(b, p(refine, 7), out, solid(c.refining)?, false, false)?;
-    b.beacon(p(refine + 6, (f.offset - 13).clamp(2, 3)))?;
+    if c.makeup.beacons {
+        b.beacon(p(refine + 6, (f.offset - 13).clamp(2, 3)))?;
+    }
     let lithium = f.offset + 1;
     attach(b, c.refining, p(refine, lithium), W, None, None)?;
     hand(
@@ -99,8 +103,10 @@ pub(super) fn half(
         p(refine - 4, lithium),
         if matches!(tap, Tap::Last) { E } else { S },
     )?;
-    for dx in [-5, 5] {
-        b.beacon(p(refine + dx, lithium + 6))?;
+    if c.refining.beacons {
+        for dx in [-5, 5] {
+            b.beacon(p(refine + dx, lithium + 6))?;
+        }
     }
     if matches!(tap, Tap::First) {
         b.port(P(0, f.mid - 13), solid_feed, false)?;
@@ -130,7 +136,9 @@ pub(super) fn half(
         b.machine(c.smelt, p(x, center - 1), N)?;
         hand(b, p(x, center + 1), out, solid(c.refining)?, false, false)?;
         hand(b, p(x, center - 3), out, solid(c.smelt)?, true, false)?;
-        b.beacon(p(x, center + 4))?;
+        if c.smelt.beacons {
+            b.beacon(p(x, center + 4))?;
+        }
         if j > 0 {
             b.underground(p(x - 3, track), p(x, track), E, 1)?;
         } else {
@@ -250,10 +258,10 @@ fn fuel(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> {
     span(b, P(0, f.mid), &stops, trial)?;
     let rate = c.fuel.runs_s * c.fuel.outputs[k];
     if rate > data().belt_rate(k) * 0.5 {
-        crate::recovery::install(b, P(limit, f.mid), E, -1, k, rate / 2. * 1.25)?;
-        crate::recovery::absorb(b, P(limit + 1, f.mid), E, 1, k, rate / 2. * 1.25)?;
+        crate::recovery::install(b, P(limit, f.mid), E, -1, k, rate / 2. * 1.25, c.job)?;
+        crate::recovery::absorb(b, P(limit + 1, f.mid), E, 1, k, rate / 2. * 1.25, c.job)?;
     } else {
-        crate::recovery::absorb(b, P(limit, f.mid), E, 1, k, rate)?;
+        crate::recovery::absorb(b, P(limit, f.mid), E, 1, k, rate, c.job)?;
     }
     Ok(())
 }
@@ -307,7 +315,7 @@ fn panel(
     first: bool,
     last: bool,
 ) -> Answer<Vec<Pin>> {
-    start::reserve(b, f.mid)?;
+    start::reserve(b, f.mid, c.job)?;
     let mut taps = vec![];
     for s in [-1, 1] {
         let tap = if first && s < 0 {

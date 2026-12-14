@@ -87,7 +87,15 @@ fn energy(b: &mut Board, c: &Cycle<'_>, f: &Frame, pitch: i32, trial: usize) -> 
             trial,
         )?;
         if i == 0 {
-            crate::recovery::install(b, P(limit, mid), E, -1, k, (rate * 0.625).min(cap / 2.))?;
+            crate::recovery::install(
+                b,
+                P(limit, mid),
+                E,
+                -1,
+                k,
+                (rate * 0.625).min(cap / 2.),
+                c.job,
+            )?;
             b.entities[b.occ[&P(limit, mid)]].attrs = json!({});
             tower(b, c, mid, limit + 5, 1, &mut stops)?;
             begin = limit + 1;
@@ -97,8 +105,8 @@ fn energy(b: &mut Board, c: &Cycle<'_>, f: &Frame, pitch: i32, trial: usize) -> 
                 return Err("供热公用带剩余流量过大".into());
             }
             let load = (remaining * 0.625).min(cap / 2.);
-            crate::recovery::install(b, P(limit, mid), E, -1, k, load)?;
-            crate::recovery::absorb(b, P(limit + 1, mid), E, 1, k, load)?;
+            crate::recovery::install(b, P(limit, mid), E, -1, k, load, c.job)?;
+            crate::recovery::absorb(b, P(limit + 1, mid), E, 1, k, load, c.job)?;
         }
     }
     start::bridge(b, mid)
@@ -135,7 +143,7 @@ pub(super) fn place(
 ) -> Answer<(P, usize)> {
     let (mut f, rad) = dimensions(c, template, trial);
     let pitch = f.supply - 2;
-    start::reserve(b, f.mid)?;
+    start::reserve(b, f.mid, c.job)?;
     let mut taps = Vec::new();
     let mut feeds = Vec::new();
     let mut returns = Vec::new();
@@ -215,12 +223,12 @@ mod tests {
     fn shared_headers_retain_each_lane_and_the_terminal_drop() -> Answer<()> {
         let job = Job::parse(include_str!("../../../examples/planet-aquilo-narrow.json"))?;
         let mut plan = crate::plan::for_layout(&job)?;
-        let panels = rows::partitions(&Cycle::match_graph(&plan).unwrap())?;
+        let panels = rows::partitions(&Cycle::match_graph(&plan, &job).unwrap())?;
         assert_eq!(panels, 2);
         for op in &mut plan.processes {
             op.runs_s /= panels as f64;
         }
-        let cycle = Cycle::match_graph(&plan).unwrap();
+        let cycle = Cycle::match_graph(&plan, &job).unwrap();
         let template = Frame::new(&cycle, 1, &job, panels)?;
         let mut counts = Vec::new();
         for trial in [1, 13] {

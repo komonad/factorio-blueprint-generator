@@ -16,6 +16,7 @@ mod strip;
 mod supply;
 
 struct Cycle<'a> {
+    job: &'a Job,
     product: &'a Process,
     cooling: &'a Process,
     makeup: &'a Process,
@@ -46,7 +47,7 @@ fn feed(op: &Process) -> Answer<&str> {
 }
 
 impl<'a> Cycle<'a> {
-    fn match_graph(plan: &'a Plan) -> Option<Self> {
+    fn match_graph(plan: &'a Plan, job: &'a Job) -> Option<Self> {
         let db = data();
         let product_key = one(plan.outputs_s.keys())?;
         let combustible = one(plan.recycle_s.keys())?;
@@ -102,6 +103,7 @@ impl<'a> Cycle<'a> {
             return None;
         }
         Some(Self {
+            job,
             product,
             cooling,
             makeup,
@@ -181,7 +183,8 @@ fn loads(b: &Board, plan: &Plan) -> Answer<Value> {
 }
 
 pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
-    let cycle = Cycle::match_graph(plan).ok_or("余料回收需要可连接的供料、回流及自供热单元")?;
+    let cycle =
+        Cycle::match_graph(plan, job).ok_or("余料回收需要可连接的供料、回流及自供热单元")?;
     let partitions = rows::partitions(&cycle)?;
     let mut local;
     let panel = if partitions > 1 {
@@ -189,7 +192,7 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
         for proc in &mut local.processes {
             proc.runs_s /= partitions as f64;
         }
-        Cycle::match_graph(&local).ok_or("无法拆分回流生产区")?
+        Cycle::match_graph(&local, job).ok_or("无法拆分回流生产区")?
     } else {
         cycle
     };
@@ -234,13 +237,13 @@ mod tests {
     fn panel_count_tracks_each_solid_lane_and_cooling_capacity() -> Answer<()> {
         let job = Job::parse(include_str!("../examples/planet-aquilo.json"))?;
         let plan = crate::plan::for_layout(&job)?;
-        let cycle = Cycle::match_graph(&plan).unwrap();
+        let cycle = Cycle::match_graph(&plan, &job).unwrap();
         assert_eq!(rows::partitions(&cycle)?, 2);
         let mut split = plan.clone();
         for op in &mut split.processes {
             op.runs_s *= 0.5;
         }
-        let cycle = Cycle::match_graph(&split).unwrap();
+        let cycle = Cycle::match_graph(&split, &job).unwrap();
         assert_eq!(rows::partitions(&cycle)?, 1);
         for k in [
             &cycle.product.recipe,
@@ -259,7 +262,10 @@ mod tests {
                 let (item, per_run) = operation.solid_output().unwrap();
                 (data().belt_rate(item) + 1.) / per_run
             };
-            assert_eq!(rows::partitions(&Cycle::match_graph(&spike).unwrap())?, 2);
+            assert_eq!(
+                rows::partitions(&Cycle::match_graph(&spike, &job).unwrap())?,
+                2
+            );
         }
         Ok(())
     }

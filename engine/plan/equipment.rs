@@ -50,6 +50,15 @@ fn multiplier(db: &Catalog, grade: Grade) -> Q {
 }
 
 impl Job {
+    /// None leaves spare slots available to the machine's sizing policy.
+    pub(crate) fn speed_override(&self, recipe: &str) -> Option<usize> {
+        if self.machine_modules {
+            self.speed_modules.get(recipe).copied()
+        } else {
+            Some(0)
+        }
+    }
+
     /// Reserve an explicit speed count before enumerating productivity.
     /// None excludes a machine that cannot fit the requested loadout.
     pub(super) fn max_prod(&self, recipe: &str, machine: &str) -> Option<usize> {
@@ -59,7 +68,7 @@ impl Job {
         } else {
             0
         };
-        let free = slots.checked_sub(self.speed_modules.get(recipe).copied().unwrap_or(0))?;
+        let free = slots.checked_sub(self.speed_override(recipe).unwrap_or(0))?;
         Some(if db.recipes[recipe].prod { free } else { 0 })
     }
 }
@@ -84,14 +93,7 @@ impl Setup {
     fn new(job: &Job, db: &Catalog, recipe: &str, machine: &str, prod: usize) -> Self {
         let r = &db.recipes[recipe];
         let m = &db.machines[machine];
-        let speed = if job.machine_modules {
-            job.speed_modules
-                .get(recipe)
-                .copied()
-                .unwrap_or(m.slots - prod)
-        } else {
-            0
-        };
+        let speed = job.speed_override(recipe).unwrap_or(m.slots - prod);
         let research = db.bonus.get(recipe).map_or_else(Q::zero, |(key, v)| {
             decimal(*v) * whole(*job.levels.get(key).unwrap_or(&0))
         });
