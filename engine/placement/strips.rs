@@ -241,7 +241,21 @@ pub(super) fn initial(
             "本轮生产单元分带总长 {length} 格，超过预排预算 {DRAFT_TILES} 格。"
         ));
     }
-    let pitch = 7 + f.aisle;
+    let aligned = crate::power::strict(job);
+    // Equal-height bands must accommodate the tallest per-band share of a core.
+    let pitch = if aligned {
+        t.shelves
+            .iter()
+            .map(|&i| {
+                let bands = span[i] as i32;
+                (dims[i].height + f.aisle + bands - 1) / bands
+            })
+            .max()
+            .unwrap()
+            .max(7 + f.aisle)
+    } else {
+        7 + f.aisle
+    };
     let mut rows = f.rows;
     if rows == 0 {
         rows = (length as f64 / (f.aspect * pitch as f64))
@@ -253,6 +267,11 @@ pub(super) fn initial(
         if let Some(w) = job.max_depth {
             let width = (w - 2 * f.border - 6 + f.gap).max(1) as usize;
             rows = rows.max((length as usize).div_ceil(width));
+        }
+    }
+    if aligned {
+        if let Some(h) = job.max_interface {
+            rows = rows.min(((h - 2 * f.border + f.aisle) / pitch).max(1) as usize);
         }
     }
     rows = rows.min(t.shelves.len()).max(*span.iter().max().unwrap());
@@ -417,6 +436,11 @@ pub(super) fn initial(
             slices[k as usize % p.span] += 1;
         }
     }
+    if aligned {
+        // A common strip pitch leaves the same clearance band at each lattice phase.
+        let height = *levels.iter().max().unwrap();
+        levels.fill(height);
+    }
     let longest = *fill.iter().max().unwrap();
     let cut = split(&bands, &weights, &ends, longest, f.inset);
     let longest = longest + cut.extra;
@@ -501,7 +525,7 @@ pub(super) fn initial(
             x += weights[id];
         }
     }
-    if f.squeeze || f.stitch {
+    if !aligned && (f.squeeze || f.stitch) {
         size.1 = contour::vertical(t, f, &dims, &mut offsets, min_height, &mut order);
     }
     Ok((size, offsets, order, min_height))

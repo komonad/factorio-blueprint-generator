@@ -1,8 +1,9 @@
 //! A station is optional until routing and the proposed beacon pads would
 //! otherwise consume the last way to supply an electrical load.
 
-use super::{Grid, Job};
+use super::{clearance::Clearance, Grid, Job};
 use crate::board::*;
+use crate::catalog::data;
 use crate::fabric::Link;
 use crate::plan::Answer;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,13 +31,91 @@ impl Pads {
     }
 }
 
+/// Each candidate is priced against the same set of proposed beacon pads
+/// and the same moving contacts as the eventual batch of underground edits.
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Impact {
+    pub beacons: u8,
+    edges: u8,
+    pub cuts: u8,
+}
+
+pub(super) fn impacts(
+    b: &Board,
+    size: P,
+    side: i32,
+    links: &[Link],
+    anchors: &BTreeSet<P>,
+    clearance: Option<&Clearance>,
+) -> Vec<Option<Impact>> {
+    let mut blocked = vec![false; size.area() as usize];
+    let mut movable = vec![false; blocked.len()];
+    let width = size.0;
+    for &p in b.occ.keys().filter(|p| p.inside(size)) {
+        let cut = clearance.is_some_and(|c| c.allows(p));
+        movable[p.index(width)] = cut;
+        blocked[p.index(width)] = !cut;
+    }
+    let mut block = |p: P| {
+        if p.inside(size) {
+            blocked[p.index(width)] = true;
+        }
+    };
+    for &p in &b.reserved {
+        block(p);
+    }
+    for line in links {
+        block(line.from.next());
+        block(line.to.before());
+    }
+    for (p, d, _) in &b.faces {
+        block(p.step(*d, 1));
+    }
+    for (p, k, out) in &b.ports {
+        if data().is_fluid(k) {
+            block(p.step(if *out { W } else { E }, 1));
+        }
+    }
+    let mut overlap = vec![None; blocked.len()];
+    for &a in anchors {
+        let edges = [N, E, S, W]
+            .into_iter()
+            .filter(|&d| anchors.contains(&a.step(d, 3)))
+            .count() as u8;
+        for p in square(a, 3).filter(|p| p.inside(size)) {
+            overlap[p.index(width)] = Some((a, edges));
+        }
+    }
+    let mut costs = vec![None; blocked.len()];
+    for p in rect(P(1, 0), P(size.0 - 1, size.1)) {
+        let mut hit = Vec::new();
+        let mut impact = Impact::default();
+        if square(p, side).all(|q| {
+            if !q.inside(size) || q.0 == 0 || q.0 == size.0 - 1 || blocked[q.index(width)] {
+                return false;
+            }
+            impact.cuts += u8::from(movable[q.index(width)]);
+            if let Some((a, edges)) = overlap[q.index(width)] {
+                if !hit.contains(&a) {
+                    hit.push(a);
+                    impact.beacons += 1;
+                    impact.edges += edges;
+                }
+            }
+            true
+        }) {
+            costs[p.index(width)] = Some(impact);
+        }
+    }
+    costs
+}
+
 struct Spatial<'a> {
     grid: Grid<'a>,
     width: i32,
     size: P,
     fixed: BTreeSet<P>,
-    available: Vec<bool>,
-    cost: Vec<usize>,
+    costs: Vec<Option<Impact>>,
 }
 
 impl<'a> Spatial<'a> {
@@ -48,56 +127,18 @@ impl<'a> Spatial<'a> {
         links: &[Link],
     ) -> Answer<Self> {
         let grid = Grid::parse(job)?;
-        let mut blocked = vec![false; size.area() as usize];
-        let width = size.0;
-        for p in b
-            .occ
-            .keys()
-            .chain(&b.reserved)
-            .copied()
-            .chain(links.iter().flat_map(|l| [l.from.next(), l.to.before()]))
-        {
-            if p.inside(size) {
-                blocked[p.index(width)] = true;
-            }
-        }
+        let costs = impacts(b, size, grid.spec.size, links, anchors, None);
         let fixed = b
             .entities
             .iter()
             .filter_map(|e| (e.name == grid.name).then_some(e.pos))
             .collect();
-        let mut overlap = vec![None; blocked.len()];
-        for &a in anchors {
-            for p in square(a, 3) {
-                overlap[p.index(width)] = Some(a);
-            }
-        }
-        let mut available = vec![false; blocked.len()];
-        let mut cost = vec![0; blocked.len()];
-        for p in rect(P(1, 0), P(size.0 - 1, size.1)) {
-            let mut hit = Vec::new();
-            if square(p, grid.spec.size).all(|q| {
-                if !q.inside(size) || q.0 == 0 || q.0 == size.0 - 1 || blocked[q.index(width)] {
-                    return false;
-                }
-                if let Some(a) = overlap[q.index(width)] {
-                    if !hit.contains(&a) {
-                        hit.push(a);
-                    }
-                }
-                true
-            }) {
-                available[p.index(width)] = true;
-                cost[p.index(width)] = hit.len();
-            }
-        }
         Ok(Self {
             grid,
-            width,
+            width: size.0,
             size,
             fixed,
-            available,
-            cost,
+            costs,
         })
     }
 
@@ -114,11 +155,11 @@ impl<'a> Spatial<'a> {
                 return None;
             }
             let k = p.index(self.width);
-            if !self.available[k] {
+            if self.costs[k].is_none() {
                 continue;
             }
             choices.push(p);
-            if self.cost[k] == 0 {
+            if self.costs[k] == Some(Impact::default()) {
                 available += 1;
                 if available >= min {
                     return None;
@@ -139,10 +180,14 @@ pub(crate) fn protect(
     anchors: &BTreeSet<P>,
     threshold: usize,
 ) -> Answer<Vec<P>> {
+    if super::strict(job) {
+        return super::lattice::reserve(b, size, &Grid::parse(job)?, links, anchors);
+    }
     if threshold == 0 {
         return Ok(Vec::new());
     }
     let mut cells = Spatial::new(b, size, job, anchors, links)?;
+    let mut clearance = None;
     let mut near = BTreeMap::<P, Vec<usize>>::new();
     let mut loads = Vec::new();
     for (id, e) in b
@@ -151,7 +196,14 @@ pub(crate) fn protect(
         .enumerate()
         .filter(|(_, e)| e.electrical())
     {
-        if let Some((n, choices)) = cells.scarce(e, threshold) {
+        if let Some((n, mut choices)) = cells.scarce(e, threshold) {
+            // Evaluate a crossing even when an empty pad would break a beacon row.
+            if n == 0 && clearance.is_none() {
+                let cuts = Clearance::routing(b, links);
+                cells.costs = impacts(b, size, cells.grid.spec.size, links, anchors, Some(&cuts));
+                clearance = Some(cuts);
+                choices = cells.scarce(e, threshold).unwrap().1;
+            }
             for &p in &choices {
                 near.entry(p).or_default().push(id);
             }
@@ -161,23 +213,37 @@ pub(crate) fn protect(
     loads.sort_by_key(|&(n, id, _)| (n, id));
     let mut served = vec![false; b.entities.len()];
     let mut sites = Vec::new();
-    for (_, id, options) in loads {
+    let mut cuts = BTreeSet::new();
+    for (_, id, mut options) in loads {
         if served[id] {
             continue;
         }
         let base = b.entities[id].tiles().next().unwrap();
-        let next = options
-            .into_iter()
-            .filter(|p| cells.available[p.index(size.0)])
-            .min_by_key(|&p| {
-                let gain = near[&p].iter().filter(|&&k| !served[k]).count();
-                (
-                    cells.cost[p.index(size.0)],
-                    std::cmp::Reverse(gain),
-                    base.distance(p),
-                    p,
-                )
-            });
+        options.retain(|p| cells.costs[p.index(size.0)].is_some());
+        options.sort_unstable_by_key(|&p| {
+            let gain = near[&p].iter().filter(|&&k| !served[k]).count();
+            (
+                cells.costs[p.index(size.0)].unwrap(),
+                std::cmp::Reverse(gain),
+                base.distance(p),
+                p,
+            )
+        });
+        let next = options.into_iter().find(|&p| {
+            if cells.costs[p.index(size.0)].unwrap().cuts == 0 {
+                return true;
+            }
+            let combined = cuts
+                .iter()
+                .copied()
+                .chain(square(p, cells.grid.spec.size))
+                .collect();
+            if clearance.as_ref().unwrap().conflict(&combined).is_some() {
+                return false;
+            }
+            cuts = combined;
+            true
+        });
         let Some(p) = next else {
             return Err(format!("无法为 {:?} 预留供电位置", base));
         };
@@ -186,8 +252,11 @@ pub(crate) fn protect(
             served[k] = true;
         }
         for q in square(p, 2 * cells.grid.spec.size - 1).filter(|q| q.inside(size)) {
-            cells.available[q.index(size.0)] = false;
+            cells.costs[q.index(size.0)] = None;
         }
+    }
+    if let Some(crossings) = clearance {
+        crossings.apply(b, &cuts)?;
     }
     let mut installed = Vec::new();
     for &p in &sites {
@@ -276,4 +345,48 @@ pub(crate) fn relieve(b: &mut Board, size: P, job: &Job) -> Answer<bool> {
         grid.put(b, &mut nodes, p)?;
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reversible_belt_pad_preserves_a_continuous_beacon_row() -> Answer<()> {
+        let mut b = Board::default();
+        let size = P(16, 8);
+        let anchors = BTreeSet::from([P(4, 2), P(7, 2), P(10, 2)]);
+        let underpass = P(7, 6);
+        let free = square(P(7, 2), 2)
+            .chain(square(underpass, 2))
+            .collect::<BTreeSet<_>>();
+        b.reserved
+            .extend(rect(P(1, 0), size).filter(|p| !free.contains(p)));
+        b.add(BULK, P(2, 4), S, json!({}))?;
+        for x in 1..size.0 - 1 {
+            b.add(TURBO, P(x, 5), E, json!({}))?;
+        }
+        let job = Job::parse(r#"{"spm":60}"#)?;
+        let original = b.clone();
+        assert_eq!(protect(&mut b, size, &job, &[], &anchors, 1)?, [underpass]);
+        for &a in &anchors {
+            b.beacon(a)?;
+        }
+        assert_eq!(b.tunnels.len(), 1);
+        assert_eq!(b.get(P(2, 5)).unwrap().name, TURBO);
+        let mut b = original;
+        let link = Link {
+            from: Pin::new(P(6, 5), E),
+            to: Pin::new(P(13, 5), E),
+            item: "iron-plate".into(),
+            rate: 1.,
+        };
+        assert_eq!(
+            protect(&mut b, size, &job, &[link], &anchors, 1)?,
+            [P(7, 2)]
+        );
+        assert!(b.tunnels.is_empty());
+        Ok(())
+    }
 }

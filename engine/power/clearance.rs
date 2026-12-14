@@ -17,7 +17,15 @@ pub(crate) struct Clearance {
 
 impl Clearance {
     pub fn new(b: &Board) -> Self {
-        let mut pins = BTreeSet::new();
+        Self::with_pins(b, BTreeSet::new(), true)
+    }
+
+    pub fn routing(b: &Board, links: &[fabric::Link]) -> Self {
+        let pins = links.iter().flat_map(|l| [l.from.p, l.to.p]).collect();
+        Self::with_pins(b, pins, false)
+    }
+
+    fn with_pins(b: &Board, mut pins: BTreeSet<P>, move_hands: bool) -> Self {
         let mut pools = Vec::new();
         let mut arms = BTreeSet::new();
         for t in &b.tails {
@@ -26,6 +34,13 @@ impl Clearance {
         }
         for &[a, _, z, _] in &b.wires {
             pins.extend([b.entities[a - 1].pos, b.entities[z - 1].pos]);
+        }
+        if !move_hands {
+            return Self {
+                belts: Crossings::new(b, &pins),
+                pools,
+                arms,
+            };
         }
         for (old, slots) in fabric::hand_pools(b) {
             if old.iter().any(|p| pins.contains(p)) {

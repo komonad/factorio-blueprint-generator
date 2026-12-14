@@ -15,6 +15,7 @@ pub(crate) mod clearance;
 #[path = "power/compact.rs"]
 mod compact;
 pub(crate) mod guard;
+mod lattice;
 pub(crate) mod ports;
 mod relay;
 
@@ -32,6 +33,12 @@ fn grids() -> &'static Map<Map<Spec>> {
 
 pub(crate) fn supply_radius(name: &str, quality: &str) -> Option<f64> {
     Some(grids().get(name)?.get(quality)?.supply)
+}
+
+pub(crate) fn strict(job: &Job) -> bool {
+    job.power
+        .get("alignment")
+        .is_some_and(|mode| mode == "strict")
 }
 
 struct Grid<'a> {
@@ -134,6 +141,9 @@ impl<'a> Grid<'a> {
                 }
                 return Ok(());
             }
+            if self.align == "strict" {
+                return Err("严格对齐的电网缺少格点中继".into());
+            }
             let path = relay::bridge(self, b, size, nodes, &component, &degree)?;
             for p in path {
                 self.put(b, nodes, p)?;
@@ -205,6 +215,10 @@ pub(crate) fn reserve(b: &mut Board, size: P, job: &Job, links: &[Link]) -> Answ
                 unavailable[q.index(size.0)] = true;
             }
         }
+    }
+    if grid.align == "strict" {
+        lattice::reserve(b, size, &grid, links, &BTreeSet::new())?;
+        return Ok(());
     }
     let side = grid.spec.size;
     let pads = rect(P(0, 0), size).map(|p| fits(p, side, &unavailable));
@@ -428,15 +442,19 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
     }
     let grid = Grid::parse(job)?;
     let bounds = b.bounds();
-    // An interior preference may consume the only pad for a later
-    // device. A failed covering pass appends only poles and copper edges.
-    let mut trial = b.clone();
-    let poles = match cover(&mut trial, size, &grid, Some(bounds)) {
-        Ok(poles) => {
-            *b = trial;
-            poles
+    let poles = if grid.align == "strict" {
+        lattice::cover(b, size, &grid)?
+    } else {
+        // An interior preference may consume the only pad for a later
+        // device. A failed covering pass appends only poles and copper edges.
+        let mut trial = b.clone();
+        match cover(&mut trial, size, &grid, Some(bounds)) {
+            Ok(poles) => {
+                *b = trial;
+                poles
+            }
+            Err(_) => cover(b, size, &grid, None)?,
         }
-        Err(_) => cover(b, size, &grid, None)?,
     };
     let served = poles
         .iter()
@@ -453,14 +471,16 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
     if let Some(&r) = data().lightning.get(surface) {
         rods(b, &served, r)?;
     }
-    compact::relocate(
-        b,
-        size,
-        bounds,
-        &poles,
-        &grid,
-        data().lightning.get(surface).copied(),
-    );
+    if grid.align != "strict" {
+        compact::relocate(
+            b,
+            size,
+            bounds,
+            &poles,
+            &grid,
+            data().lightning.get(surface).copied(),
+        );
+    }
     Ok(())
 }
 

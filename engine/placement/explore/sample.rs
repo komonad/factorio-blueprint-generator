@@ -26,16 +26,13 @@ impl Twister {
     }
 }
 
-pub(super) fn aligned(job: &Job) -> bool {
-    job.power.get("aligned").is_some_and(|v| v == true)
-        || job.power.get("alignment").is_some_and(|v| v == "strict")
-}
+pub(super) use crate::power::strict as aligned;
 
 fn adaptive(job: &Job) -> bool {
     job.power.get("alignment").is_some_and(|v| v == "adaptive")
 }
 
-fn pole(job: &Job) -> i32 {
+pub(super) fn pole(job: &Job) -> i32 {
     dimensions(
         job.power
             .get("pole")
@@ -116,17 +113,20 @@ pub(super) fn graph(cfg: &Job, plan: &Plan) -> Answer<Graph> {
 }
 
 fn grid(mut cfg: Job, plan: &Plan, r: &mut Twister) -> Answer<(Job, Graph)> {
-    let channel = 3 + pole(&cfg);
+    let station = pole(&cfg);
+    let channel = 4 + station;
+    // Service corridors have to share the beacon rows with station footprints.
+    let center = 7 - station as usize;
     let policy = json!({
         "casters":r.pick(&[0,0,2]), "fan_pitch":r.pick(&[12,12,13,14]),
         "open_cores":true, "paired_pickups":r.pick(&[true,false]),
         "outlets":5, "bulk_outlets":6, "opposed":r.pick(&[1,2]),
-        "star_pitch":r.pick(&[9,10,10,11]), "towers":cfg.towers.min(r.pick(&[7,8,8]))
+        "star_pitch":r.pick(&[9,10,10,11]), "towers":cfg.towers.min(r.pick(&[center - 1, center, center + 1]))
     });
     cfg.design.extend(policy.as_object().unwrap().clone());
     let g = graph(&cfg, plan)?;
     let gap = r.pick(&[3, 4, 5]);
-    let aisle = r.pick(&[channel - 1, channel, channel, channel + 1]);
+    let aisle = r.pick(&[channel - 2, channel - 1, channel - 1, channel]);
     let nominal = shape::Shape::measure(&g, gap, aisle).outline(&cfg, channel, 3., false);
     let rows = r.pick(&[nominal - 1, nominal, nominal, nominal + 1]).max(1);
     let floor = json!({

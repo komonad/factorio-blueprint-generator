@@ -68,7 +68,12 @@ fn policy(job: &Job, trial: usize, r: &mut Stream) -> Job {
     let mut candidate = job.clone();
     let focus = prefers(job, "area") || prefers(job, "occupancy");
     let conservative = trial % 3 != 2;
-    let towers = job.towers.min(if conservative { 7 } else { 8 });
+    let station = if sample::aligned(job) {
+        sample::pole(job) as usize
+    } else {
+        0
+    };
+    let towers = job.towers.min((if conservative { 7 } else { 8 }) - station);
     let objective = match job.objective.as_str() {
         "balanced" if focus => "area",
         "arms" | "cost" | "inputs" => job.objective.as_str(),
@@ -147,8 +152,11 @@ fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
     let narrow = prefers(job, "interface_width");
     let area = prefers(job, "area") || prefers(job, "occupancy");
     let gap = r.choose(if area { &[3, 3, 3, 4] } else { &[3, 4, 4, 5] });
-    let border = 3;
-    let aisle = 5;
+    let (border, aisle) = if sample::aligned(job) {
+        (4 + sample::pole(job), 4)
+    } else {
+        (3, 5)
+    };
     let aspect = if let Some(cap) = job
         .constraints
         .get("max_aspect_ratio")
@@ -166,7 +174,7 @@ fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
         "rows":rows, "gap":gap, "aisle":aisle, "border":border,
         "aspect":aspect, "seed":r.word() >> 1,
         "anneal":anneal,"restarts":2,"rounds":175,
-        "align":false,"squeeze":false,"stitch":true,"interlock":false,"contour":false,
+        "align":false,"squeeze":false,"stitch":!sample::aligned(job),"interlock":false,"contour":false,
         "reverse":true,"regional":true,"supply_order":false,
         "inventory":false,"escape":2,"trim":r.choose(&[2,4,6]),
         "intake":r.range(0.48,0.83),"inset":r.range(0.30,0.56),
@@ -244,7 +252,7 @@ pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
     if let Some(candidate) = envelope::draft(job, demand, trial) {
         return Ok(candidate);
     }
-    if trial == 0 && unrestricted(job) {
+    if trial == 0 && (unrestricted(job) || sample::aligned(job)) {
         if let Some(revised) = opening(job, demand) {
             return Ok(revised);
         }
