@@ -104,9 +104,11 @@ Two foundries alternate between iron plates and gears for the belt and inserter 
 
 The ideal interval at 120 items per second is two ticks. All 4,185 stacks in D00 took 36 ticks from C to D. On the red row, three intervals lasted three ticks and four lasted four ticks. On the green row, 14 lasted three ticks and two lasted four ticks. All 23 long intervals were present at C. Their positions relative to the one-second window boundaries determine which counts fell short.
 
-In #ref(<fig:discharge>), two stacks cross A at ticks 231 and 233. With direct discharge, the end inserter finishes its previous drop at tick 256, picks up eight items at 260 and returns to the drop point at 264. The lane midpoint accepts insertion at 260 and 261 while the arm is in motion. The stacks reach C at 264 and 267 and D at 300 and 303. Before each of the 23 long intervals, the midpoint was open for two or three consecutive ticks. The arm made no drop in those ticks and the source machine held at least eight items.
+In #ref(<fig:discharge>), two stacks cross A at ticks 231 and 233. With direct discharge, the end inserter finishes its previous drop at tick 256, picks up eight items at 260 and returns to the drop point at 264. The midpoint of the far lane on the drop tile accepts insertion at 260 and 261 while the arm is in motion. The stacks reach C at 264 and 267 and D at 300 and 303. Before each of the 23 long intervals, the midpoint was open for two or three consecutive ticks. The arm made no drop in those ticks and the source machine held at least eight items.
 
-With a spur, the stacks that crossed A at the same times reach D at 300 and 302. Their predecessors at 296 and 298 had crossed C on the spur during warm-up, at ticks $-198$ and $-172$. The spur accepted stock well before a gap arrived. In D11 travel from the spur to the outlet ranged from 258 to 554 ticks for red and 254 to 386 for green. Every outlet interval was two ticks, even as the last red inserter's wait for space rose from 3,760 to 3,799 ticks.
+With a spur, the stacks that crossed A at the same times reach D at 300 and 302. Their predecessors at 296 and 298 had crossed C on the spur during warm-up, at ticks $-198$ and $-172$. In D11 travel from the spur to the outlet ranged from 258 to 554 ticks for red and 254 to 386 for green. Every outlet interval was two ticks.
+
+The last inserter spent more time waiting for space on the red line (3,760 to 3,799 ticks) and less on the green line (3,264 to 3,185 ticks). Both rows nevertheless closed their gaps. The tick trace explains why. The inserter could release a stack onto the spur in advance, leaving a queue ready to fill the next opening on the main belt.
 
 #include "switching.typ"
 
@@ -135,7 +137,7 @@ Compact takes three belts of coal and nine of stone, with adjacent inlets for ea
 
 From top to bottom, the outlets carry logistic, chemical, automation, military, production and utility packs. The full blueprint measures $216 times 78$ tiles. Removing the two interface columns gives the $214 times 78$ production area in the table.
 
-Relative to the reference, Balance occupies 909 fewer tiles with equipment but leaves 1,944 more vacant. The net difference is 1,035 tiles (6.93%). For Compact, 511 fewer occupied tiles and 2,278 more vacant tiles give an excess of 1,767 (11.84%). The largest empty rectangle in Balance covers 92 tiles, smaller than the 145 in the reference. Most of the extra space lies in gaps between cells.
+Relative to the reference, Balance occupies 909 fewer tiles with equipment but leaves 1,944 more vacant. The net difference is 1,035 tiles (6.93%). For Compact, 511 fewer occupied tiles and 2,278 more vacant tiles give an excess of 1,767 (11.84%). The largest empty rectangle in Balance covers 92 tiles, smaller than the 145 in the reference. At its present equipment footprint, Balance would have to reduce its vacant area from 3,947 to 2,912 tiles to match the reference. Reclaiming the largest void in full would close less than a tenth of that gap.
 
 #tabular(
   table(
@@ -149,9 +151,9 @@ Relative to the reference, Balance occupies 909 fewer tiles with equipment but l
   note: [Direct transfers are included in the inserter count. Underground belts are counted by endpoint.],
 ) <tab:hardware>
 
-Compact uses 3,421 belt entities against 2,510 in the reference. The 911 additional entities comprise 645 surface belts, 261 underground ends and five splitters (#ref(<tab:hardware>)). Compact has 119 fewer pipe entities and 19 fewer direct transfers. Balance uses the fewest beacons, reaching 4.09 machines per beacon on average. The reference reaches 4.03 and Compact 3.75. The beacon count depends on machine count and required coverage as well as sharing.
+Compact uses 3,421 belt entities against 2,510 in the reference. The 911 additional entities comprise 645 surface belts, 261 underground ends and five splitters (#ref(<tab:hardware>)). Compact has 119 fewer pipe entities and 19 fewer direct transfers. Balance uses the fewest beacons, reaching 4.09 machines per beacon on average. The reference reaches 4.03 and Compact 3.75. Balance uses 120 fewer beacons than the reference with nearly the same number of machines served per beacon. Counting from the machine side gives 5.59 beacons per machine in Balance and 6.50 in the reference. The beacon totals differ mainly because of machine counts and the boost per machine.
 
-Under #formula(<eq:geometry>), Balance and Compact cost 15.23% and 9.88% less than the reference. Modules in machines and beacons cost 1,002,270 in Compact and 1,117,545 in the reference, a difference of 115,275. Inserters cost 64,560 in Compact against 60,675 in the reference.
+Under #formula(<eq:geometry>), Balance and Compact cost 15.23% and 9.88% less than the reference. Modules in machines and beacons cost 1,002,270 in Compact and 1,117,545 in the reference, a difference of 115,275. Inserters cost 64,560 in Compact against 60,675 in the reference. For Balance, modules account for about 177,000 of the 231,000 difference in the cost index. The net saving from a shared beacon depends on the machines, modules and feed belts it displaces, after charging for the beacon and its own modules.
 
 The plan common to the nine generated layouts requires $5766740 slash 8151 approx 707.489$ coal and $5800 slash 3 approx 1933.333$ stone per second. A turbo belt carrying four items per stack across both lanes transports 240 items per second. Applying #formula(<eq:belt-capacity>) gives precisely the three coal and nine stone belts in Compact. The reference has four and nine.
 
@@ -294,6 +296,8 @@ The screen in #section(<sec:protocol>) yields 306 recipes on at least one surfac
 ) <tab:coverage>
 
 Every task met its targets on average over 60 seconds. In 829 tasks at least one outlet fell short in at least one second. A downstream process that consumes at constant speed would require a buffer sized from the arrival sequence using #formula(<eq:inventory>). The attachment gives the target, series and thermal state for each outlet.
+
+The order of arrivals also determines the inventory required to bridge a gap. Consider two storage tank production runs in #ref(<tab:coverage>), each with a demand of five per second. Both recorded 30 seconds with four arrivals and 30 with eight. On the space platform the counts alternated, so one unit of initial stock sufficed. On Vulcanus only four arrived in each of seconds 56 and 57, requiring two units. Replaying all outlets in the first single-step experiment under #formula(<eq:inventory>), we found that 358 of the 831 outlets with at least one shortfall required more stock than their largest one-second deficit. Even identical means, minima and counts of deficient seconds can conceal different buffer requirements.
 
 Of the 281 Aquilo tasks, 274 used one heating tower and seven used two. All networks started at 15 °C. Complete thaw took 14.28 to 549.87 seconds. During measurement the lowest observed network temperature was 41.31 °C and no freezing occurred.
 

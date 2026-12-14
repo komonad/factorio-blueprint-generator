@@ -13,12 +13,14 @@ Raw materials enter on the left and products leave on the right. When copies are
 
 The layout with a 70-tile bound used six bands. A second layout with a 61-tile bound placed the same number of machines in five bands. Depth increased by 47 tiles and area by 752. Only three of the additional tiles were vacant. Belts and pipes accounted for 709 tiles, or 94.3% of the increase. The narrower layout had higher occupancy despite its larger footprint.
 
+The coal network accounts for 268 of those additional tiles. The plan assigns 600 of the 707.49 coal items per second to grenade production. In the 70-tile layout all eight grenade assemblers lie within 45 tiles of the inlet column. In the 61-tile layout the assemblers occupy two rows and even the closest is 64 tiles from the inlets. Tracing the three coal belts to their consumers gives an increase from 88 to 356 tiles, or 37.8% of the additional transport area.
+
 #figure(
   area-bars(),
   caption: [Area composition under three interface limits#legend[All values are in tiles on a common scale. Other equipment includes machines, beacons, inserters and power infrastructure.]],
 ) <fig:narrow>
 
-Changing how the production cells were combined allowed a shorter interface and a smaller footprint together. In #ref(<fig:narrow>) the 59-tile layout used 23 fewer machines, 91 fewer inserters and 41 more beacons than the 61-tile layout. Belts and pipes saved 735 and 139 tiles, respectively. Other equipment occupied 87 additional tiles and vacant area fell by 190. The net saving was 977 tiles (5.68%). One area-minimizing search attempt with seed 49 reproduced the same blueprint under limits of 59 tiles on the interface and 16,384 tiles on area. Cell structures and search parameters differ among these feasible designs.
+Changing how the production cells were combined allowed a shorter interface and a smaller footprint together. In the 59-tile layout the three coal belts use no splitters and occupy 257 tiles. In #ref(<fig:narrow>) the 59-tile layout used 23 fewer machines, 91 fewer inserters and 41 more beacons than the 61-tile layout. Belts and pipes saved 735 and 139 tiles, respectively. Other equipment occupied 87 additional tiles and vacant area fell by 190. The net saving was 977 tiles (5.68%). One area-minimizing search attempt with seed 49 reproduced the same blueprint under limits of 59 tiles on the interface and 16,384 tiles on area. Cell structures and search parameters differ among these feasible designs.
 
 We tested one copy of each layout under continuous drainage and rate-limited withdrawal. Each run started on an empty surface with 960 seconds of warm-up and 120 seconds of observation. All 4,320 outlet-seconds across six runs delivered 240 items each, with no late withdrawals at any tick. The startup traces contain gaps after long intervals at full capacity. Under continuous drainage, the military pack outlet of the 61-tile layout delivered 240 items per second from second 524 to 607, dropped to 232 in second 608 and returned to 240 through second 1,080.
 
