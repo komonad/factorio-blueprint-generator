@@ -207,7 +207,14 @@ fn power(b: &Board) -> Result<Value> {
     )
 }
 
-fn pipe_network(b: &Board, anchors: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
+struct Connections {
+    meters: Vec<Value>,
+    controls: Vec<Value>,
+    diagnostics: Value,
+}
+
+fn pipe_network(b: &Board, anchors: &Value, survey: bool) -> Result<Connections> {
+    let mut open_spans = Vec::new();
     let db = data();
     let mut edges = BTreeMap::<P, BTreeSet<P>>::new();
     let pipe = |e: &Entity| {
@@ -253,13 +260,16 @@ fn pipe_network(b: &Board, anchors: &Value) -> Result<(Vec<Value>, Vec<Value>)> 
         let end = (1..=reach)
             .map(|i| p.step(d, i))
             .find(|&q| {
-                b.get(q).is_some_and(|other| {
-                    other.name == e.name
-                        && other.d == d
-                        && (under || other.attrs["type"] == "output")
-                })
+                b.get(q)
+                    .is_some_and(|other| other.name == e.name && other.d == d)
             })
-            .ok_or_else(|| format!("地下连接没有对应出口 {p:?}"))?;
+            .filter(|q| under || b.get(*q).is_some_and(|e| e.attrs["type"] == "output"));
+        let Some(end) = end else {
+            if survey {
+                continue;
+            }
+            return Err(format!("地下连接没有对应出口 {p:?}"));
+        };
         if !paired.insert(p) || !paired.insert(end) {
             return Err(format!("地下连接配对重复 {end:?}"));
         }
@@ -267,14 +277,29 @@ fn pipe_network(b: &Board, anchors: &Value) -> Result<(Vec<Value>, Vec<Value>)> 
             edges.entry(p).or_default().insert(end);
             edges.entry(end).or_default().insert(p);
         } else if !(1..p.distance(end)).any(|i| b.occ.contains_key(&p.step(d, i))) {
-            return Err(format!("空跨地下带 {p:?}"));
+            open_spans.push(p);
         }
     }
-    if b.entities.iter().any(|e| {
-        (e.name == "pipe-to-ground" || e.name.ends_with("underground-belt"))
-            && !paired.contains(&e.pos)
-    }) {
-        return Err("地下连接不完整".into());
+    let mut unpaired_belts = Vec::new();
+    let mut unpaired_pipes = 0;
+    for e in &b.entities {
+        if paired.contains(&e.pos) {
+            continue;
+        }
+        if e.name == "pipe-to-ground" {
+            unpaired_pipes += 1;
+        } else if e.name.ends_with("underground-belt") {
+            let (x, y) = e.center();
+            unpaired_belts.push(format!("underground {} ({x},{y})", e.name));
+        }
+    }
+    if !survey {
+        if unpaired_pipes > 0 || !unpaired_belts.is_empty() {
+            return Err("地下连接不完整".into());
+        }
+        if let Some(p) = open_spans.first() {
+            return Err(format!("空跨地下带 {p:?}"));
+        }
     }
     let controls = super::liquids::bind(b, &mut fluids)?;
     for a in anchors.as_array().into_iter().flatten() {
@@ -306,21 +331,51 @@ fn pipe_network(b: &Board, anchors: &Value) -> Result<(Vec<Value>, Vec<Value>)> 
         }
     }
     let mut meters = Vec::new();
+    let mut unmetered = 0;
     for (&p, &i) in &b.occ {
         let e = &b.entities[i];
         if !pipe(e) || e.name.ends_with("-valve") {
             continue;
         }
-        let name = fluids
-            .get(&p)
-            .ok_or_else(|| format!("未标识的管道网段 {p:?}"))?;
+        let Some(name) = fluids.get(&p) else {
+            if survey && anchors.is_null() {
+                unmetered += 1;
+                continue;
+            }
+            return Err(format!("未标识的管道网段 {p:?}"));
+        };
         meters.push(json!([p.0, p.1, name]));
     }
-    Ok((meters, controls))
+    Ok(Connections {
+        meters,
+        controls,
+        diagnostics: json!({
+            "open_underground_pairs":open_spans.len(),
+            "unpaired_belts":unpaired_belts,
+            "unpaired_pipe_ends":unpaired_pipes,
+            "unmetered_pipe_tiles":unmetered,
+        }),
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Acceptance,
+    Benchmark,
 }
 
 impl Spec {
     pub fn build(layout: &Value, id: &str) -> Result<Self> {
+        Self::prepare(layout, id, Mode::Acceptance)
+    }
+
+    /// Measure the supplied exchange string intact. Open spans affect material
+    /// usage and tick cost but do not prevent a legal tunnel from operating.
+    pub(super) fn benchmark(layout: &Value, id: &str) -> Result<Self> {
+        Self::prepare(layout, id, Mode::Benchmark)
+    }
+
+    fn prepare(layout: &Value, id: &str, mode: Mode) -> Result<Self> {
         let db = data();
         let site = layout["surface"].as_str().unwrap_or("nauvis");
         let properties = db
@@ -416,7 +471,11 @@ impl Spec {
         } else {
             (Value::Null, 0)
         };
-        let (pipes, controls) = pipe_network(&b, &layout["pipes"])?;
+        let Connections {
+            meters: pipes,
+            controls,
+            diagnostics,
+        } = pipe_network(&b, &layout["pipes"], mode == Mode::Benchmark)?;
         let mut raw = json!({
             "id":id,"surface":site,"properties":properties,"text":encoded,"width":size.0,"height":size.1,
             "left":lo.0,"top":lo.1,"min_x":min_x,"min_y":min_y,"entities":b.entities.len(),
@@ -424,6 +483,9 @@ impl Spec {
             "sinks":outlets(layout,&b,&active)?,"heating":heat,"lightning":lightning(&b,site)?,
             "bonuses":db.bonus,"catalyst_limits":limits,"hidden_products":hidden,"regulators":[]
         });
+        if mode == Mode::Benchmark {
+            raw["transport_survey"] = diagnostics;
+        }
         if !controls.is_empty() {
             raw["liquid_controls"] = json!(controls);
         }
@@ -466,5 +528,47 @@ impl Spec {
                 .map(|e| (e.pos, e))
                 .collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn survey_distinguishes_open_pairs_from_unpaired_filter_ends() {
+        let mut b = Board::default();
+        b.underground(P(0, 0), P(4, 0), E, 1).unwrap();
+        assert!(pipe_network(&b, &Value::Null, false).is_err());
+        let observed = pipe_network(&b, &Value::Null, true).unwrap();
+        assert_eq!(observed.diagnostics["open_underground_pairs"], 1);
+        assert_eq!(observed.diagnostics["unpaired_belts"], json!([]));
+        b.belt(P(2, 0), N).unwrap();
+        assert!(pipe_network(&b, &Value::Null, false).is_ok());
+        b.add(
+            "turbo-underground-belt",
+            P(-1, 0),
+            E,
+            json!({"type":"input"}),
+        )
+        .unwrap();
+        let observed = pipe_network(&b, &Value::Null, true).unwrap();
+        assert_eq!(observed.diagnostics["open_underground_pairs"], 0);
+        assert_eq!(
+            observed.diagnostics["unpaired_belts"],
+            json!(["underground turbo-underground-belt (-0.5,0.5)"])
+        );
+        assert!(pipe_network(&b, &Value::Null, false).is_err());
+    }
+
+    #[test]
+    fn an_unlabelled_import_never_overrides_explicit_pipe_assignments() {
+        let mut b = Board::default();
+        b.add("pipe", P(1, 1), N, json!({})).unwrap();
+        let observed = pipe_network(&b, &Value::Null, true).unwrap();
+        assert_eq!(observed.diagnostics["unmetered_pipe_tiles"], 1);
+        assert!(pipe_network(&b, &json!([]), true).is_err());
+        assert!(pipe_network(&b, &Value::Null, false).is_err());
+        assert!(pipe_network(&b, &json!([[1, 1, "water"], [1, 1, "steam"]]), true).is_err());
     }
 }

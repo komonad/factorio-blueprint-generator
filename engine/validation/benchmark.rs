@@ -167,13 +167,14 @@ pub fn benchmark(layouts: &[Value], options: &Value) -> Result<Value> {
         return Err("区组数必须为正整数".into());
     }
     let baseline = exp.baseline.unwrap_or(true);
-    let (specs, levels) = opts.inputs(layouts)?;
+    let (specs, levels) = opts.inputs_with(layouts, Spec::benchmark)?;
     let cfg = exp.settings(&specs, &opts)?;
     let first = &specs[0];
     let expected = targets(first)?;
     let warmup = opts.window(&specs)?.warmup;
     let mut ids = Vec::new();
     let mut hashes = json!({});
+    let mut survey = json!({});
     for s in &specs {
         let id = text(&s.raw["id"])?;
         if id == "empty"
@@ -187,6 +188,7 @@ pub fn benchmark(layouts: &[Value], options: &Value) -> Result<Value> {
         }
         ids.push(id);
         hashes[id] = json!(s.checksum);
+        survey[id] = s.raw["transport_survey"].clone();
     }
     if baseline {
         ids.push("empty");
@@ -250,7 +252,7 @@ pub fn benchmark(layouts: &[Value], options: &Value) -> Result<Value> {
     }
     ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
     Ok(
-        json!({"blueprints":hashes,"array":cfg,"levels":levels,"surface":first.raw["surface"],"targets":expected,
+        json!({"blueprints":hashes,"transport_survey":survey,"array":cfg,"levels":levels,"surface":first.raw["surface"],"targets":expected,
         "warmup":warmup,"control_sha256":digest(super::supply::control(specs.iter().map(|s|&s.raw)).as_bytes()),"dependencies":lab.dependencies,
         "profile":exp.profile,"seed":seed,"blocks":blocks,"baseline":baseline,"repeats":repeats,
         "units":{"time":"us/update","copy":"us/update/copy","window":"ticks","throughput":"items/s","replicate":"complete block"},

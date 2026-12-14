@@ -191,6 +191,14 @@ impl Options {
     }
 
     fn inputs(&self, layouts: &[Value]) -> Result<(Vec<Spec>, Value)> {
+        self.inputs_with(layouts, Spec::build)
+    }
+
+    fn inputs_with(
+        &self,
+        layouts: &[Value],
+        build: fn(&Value, &str) -> Result<Spec>,
+    ) -> Result<(Vec<Spec>, Value)> {
         let first = layouts.first().ok_or("至少需要一个待测布局")?;
         let default = json!(crate::plan::Job::parse("{}")?.levels);
         let measured = first.get("levels").unwrap_or(&default);
@@ -229,7 +237,7 @@ impl Options {
                     return Err(format!("蓝图科技等级与验证配置不一致 · {id}"));
                 }
             }
-            let mut spec = Spec::build(layout, id).map_err(|e| format!("{id} · {e}"))?;
+            let mut spec = build(layout, id).map_err(|e| format!("{id} · {e}"))?;
             if self.native || self.orbit.is_some() || self.clear_asteroids {
                 spec.raw["native"] = json!(true);
             }

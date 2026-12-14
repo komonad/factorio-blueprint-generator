@@ -78,6 +78,24 @@ impl Settings {
     }
 }
 
+// A stand-alone tunnel mouth can act as a lane filter. During an as-built
+// benchmark every observed free end must match the decoded entity and position.
+// Acceptance specs have no transport survey and require an empty error list.
+fn matches_transport_survey(raw: &Value, errors: &Value) -> Result<bool> {
+    let expected = rows(&raw["transport_survey"]["unpaired_belts"])?;
+    let actual = rows(errors)?;
+    if expected.len() != actual.len() {
+        return Ok(false);
+    }
+    let entries = |items: &[Value]| {
+        items
+            .iter()
+            .map(|v| text(v).map(str::to_owned))
+            .collect::<Result<BTreeSet<_>>>()
+    };
+    Ok(entries(expected)? == entries(actual)?)
+}
+
 pub(crate) fn evaluate(
     report: &Value,
     cfg: &Settings,
@@ -106,7 +124,7 @@ pub(crate) fn evaluate(
     let mut observed = 0;
     for (index, plot) in plots.iter().enumerate() {
         let i = index + 1;
-        if !rows(&plot["errors"])?.is_empty()
+        if !matches_transport_survey(raw, &plot["errors"])?
             || plot["entities"] != raw["entities"]
             || plot["modules"] != raw["modules"]
         {
@@ -296,4 +314,27 @@ pub(super) fn qualify(
         "validation":raw["validation"],"strict_validation":raw["strict_validation"],"elapsed":raw["elapsed"],"plots":raw["plots"],
         "benchmark":{"warmup":w.warmup,"timing":raw["timing"],"windows":raw["windows"]}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observations_match_both_the_kind_and_location_of_each_free_end() {
+        let one = "underground express-underground-belt (1.5,2.5)";
+        let two = "underground turbo-underground-belt (2.5,5.5)";
+        let raw = json!({"transport_survey":{"unpaired_belts":[one,two]}});
+        assert!(matches_transport_survey(&raw, &json!([two, one])).unwrap());
+        for errors in [
+            json!([]),
+            json!([one]),
+            json!([one, one]),
+            json!([one, "power"]),
+            json!([one, two, "power"]),
+        ] {
+            assert!(!matches_transport_survey(&raw, &errors).unwrap());
+        }
+        assert!(!matches_transport_survey(&json!({}), &json!([one])).unwrap());
+    }
 }
