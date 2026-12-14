@@ -2,11 +2,14 @@
 
 每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `fbg plan examples/duo.json` 看供料量，再用 `fbg generate examples/duo.json -o output/duo` 离线生成蓝图。加上 `--verify` 可以在本机游戏里试产。安装步骤见[入门](../docs/getting-started.md)。
 
-## 先做一座工厂
+## 单厂生产
 
 | 配置 | 适合检查的内容 |
 | --- | --- |
 | [duo.json](duo.json) | 以红绿瓶各 7,200 个/分为例，跟着[求解流程](../docs/architecture.md)从配方看到实测 |
+| [science-normal.json](science-normal.json) | 普通品质，六色科技包各 1,440 个/分，按 87% 的计划负载分配设备，限制同种物料的入口带数 |
+| [duo-normal.json](duo-normal.json) | 普通品质，红绿科技包各 3,600 个/分，按每排组装机的消耗分配原料 |
+| [circuits-normal.json](circuits-normal.json) | 普通品质，处理器 720 个/分，另供应高级电路 1,440 个/分，核算内用和外供的总需求 |
 | [circuit.json](circuit.json) | 把一条绿板出口填满，比较直插与传送带供料 |
 | [steel.json](steel.json) | 在每分钟 1,200 块钢的需求下，按设备成本选择配方与插件 |
 | [mixed-supply.json](mixed-supply.json) | 在祝融星限制铜板供应，以两种配方合做一条满带铜线，检查[受控支路](../docs/production.md#两条工艺路线的合流) |

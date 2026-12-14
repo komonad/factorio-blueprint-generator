@@ -22,7 +22,10 @@ fn examples() -> Result<Value, Box<dyn Error>> {
     let mut items = Vec::new();
     for (key, title) in [
         ("science-compact", "六色科技包"),
+        ("science-normal", "六色科技包 · 普通品质"),
         ("duo", "红绿科技包"),
+        ("duo-normal", "红绿科技包 · 普通品质"),
+        ("circuits-normal", "高级电路与处理器 · 普通品质"),
         ("circuit", "电路板"),
         ("steel", "钢"),
         ("planet-vulcanus", "祝融星 · 冶金科技包"),
@@ -47,7 +50,10 @@ fn examples() -> Result<Value, Box<dyn Error>> {
         )?;
         let focus = match key {
             "science-compact" => "限制接口宽度和进料带数，搜索六条生产链共用的紧凑布局。",
+            "science-normal" => "按 87% 的设备负载规划余量，让六条生产链共用连续的原料入口。",
             "duo" => "合计两种科技包的中间品需求，安排齿轮生产和分送。",
+            "duo-normal" => "按各排组装机的消耗分配原料，让红绿科技包每分钟各出 3,600 个。",
+            "circuits-normal" => "在满足处理器用量后，每分钟还要向厂外供应 1,440 块高级电路。",
             "circuit" => "从熔融金属铸造铜线和铁板，为电路板分配设备和插件。",
             "steel" => "按造价筛选铸造设备和插件组合。",
             "planet-vulcanus" => "将钨矿分给两条加工线，再把钨板和碳化钨送入铸造厂。",

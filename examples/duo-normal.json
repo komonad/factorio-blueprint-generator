@@ -1,0 +1,11 @@
+{
+  "per_min": {"automation-science-pack": 3600, "logistic-science-pack": 3600},
+  "quality": {"machines": "normal", "beacons": "normal", "modules": "normal", "inserters": "normal"},
+  "constraints": {"minimum_input_belts": true, "construction": "connected"},
+  "objective": "area",
+  "seed": 49,
+  "attempts": 1,
+  "keep": 1,
+  "warmup": 480,
+  "seconds": 120
+}

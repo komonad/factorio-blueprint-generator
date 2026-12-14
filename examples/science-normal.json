@@ -1,0 +1,12 @@
+{
+  "spm": 1440,
+  "quality": {"machines": "normal", "beacons": "normal", "modules": "normal", "inserters": "normal"},
+  "constraints": {"minimum_input_belts": true, "construction": "connected", "max_interface_width": 113},
+  "objective": "area",
+  "seed": 12,
+  "attempts": 1,
+  "keep": 1,
+  "warmup": 960,
+  "seconds": 120,
+  "utilization": 0.87
+}
