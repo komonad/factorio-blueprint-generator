@@ -30,7 +30,16 @@ test("automatic search uses half the cores, up to four, with at least one thread
 
 // One slow root overlaps independent branches. Scores take effect as they
 // arrive, and only a completed parent can release a dependent trial.
-function pool({ attempts, failAtStart, failDuring, miss, noWinner, interrupt, threads = 4 } = {}) {
+function pool({
+  attempts,
+  parallelism,
+  failAtStart,
+  failDuring,
+  miss,
+  noWinner,
+  interrupt,
+  threads = 4,
+} = {}) {
   const events = {
     issued: [],
     received: [],
@@ -101,7 +110,7 @@ function pool({ attempts, failAtStart, failDuring, miss, noWinner, interrupt, th
       events.closed.push(0);
     },
     async call(op, input) {
-      if (op === 3) return { steps };
+      if (op === 3) return { steps, parallelism };
       if (op === 9) {
         events.extensions.push(0);
         steps += input.attempts;
@@ -192,6 +201,23 @@ test("a single explicit trial runs on the coordinator without allocating extra w
   assert.equal(state.trial, 0);
   search.close();
   assert.deepEqual(events.closed, [0]);
+});
+
+test("the Rust concurrency hint caps worker allocation without changing the trial budget", async () => {
+  for (const [parallelism, expected] of [
+    [1, 1],
+    [2, 2],
+    [128, 4],
+  ]) {
+    const { search, events, run } = pool({ attempts: 8, parallelism });
+    const state = await run();
+    assert.equal(state.threads, expected);
+    assert.equal(state.step, 8);
+    assert.equal(state.fallback, false);
+    assert.equal(events.peak, expected === 1 ? 0 : expected);
+    search.close();
+    assert.equal(events.closed.length, expected === 1 ? 1 : expected + 1);
+  }
 });
 
 test("a live winner comes from its worker with replay only on a cache miss", async () => {

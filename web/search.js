@@ -27,7 +27,7 @@ export function searchSession(config, coordinator, requested) {
   const workers = new Map();
   const clients = () => [...workers.keys()];
   let threads = coordinator.fork ? Math.min(count, max, limit ?? Infinity) : 1;
-  let parallel = threads > 1;
+  let parallel = false;
   let fallback = false;
   let step = 0;
   let completed = 0;
@@ -57,7 +57,12 @@ export function searchSession(config, coordinator, requested) {
   }
 
   async function start(signal, report) {
-    ({ steps } = await call(coordinator, 3, config, signal, report));
+    const init = await call(coordinator, 3, config, signal, report);
+    steps = init.steps;
+    // Rust bounds the number of independent branches across the whole search.
+    if (Number.isSafeInteger(init.parallelism) && init.parallelism > 0)
+      threads = Math.min(threads, init.parallelism);
+    parallel = threads > 1;
     if (!parallel) return;
     try {
       for (let i = 0; i < threads; i++) workers.set(coordinator.fork(), null);

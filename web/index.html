@@ -254,10 +254,10 @@
                 </div>
               </div>
               <div>
-                <label for="threads">搜索线程</label>
+                <label for="threads">搜索线程上限</label>
                 <select class="field" id="threads" aria-describedby="attempts-info"></select>
               </div>
-              <small id="attempts-info">所有线程共用轮数上限，留空时持续搜索。各轮按完成顺序参与比较。</small>
+              <small id="attempts-info">各线程共用轮数上限，留空时持续搜索。实际线程数取决于可并行的任务数。</small>
             </div>
           </details>
         </fieldset>
