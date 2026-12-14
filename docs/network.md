@@ -4,7 +4,7 @@
 
 `fbg network` 把每处的配方选择和各条航线的流量放在一起求解。确定分工后，每处调用相同的[单厂生成器](architecture.md)做出一张蓝图。最后可以用这些蓝图一起做一次游戏内测试。
 
-[三地蓝图书](figures/network.txt) · [完整配置](../examples/network.json) · [两地共同供货的例子](../examples/limited-route.json)
+[三地蓝图书](figures/network.txt) · [完整配置](../examples/network.json) · [四星量子处理器的交付实验](#四星量子处理器的交付实验)
 
 ## 从一份需求开始
 
@@ -12,7 +12,7 @@
 fbg network examples/network.json -o output/planets-plan
 ```
 
-只算分工时无需安装游戏或 Rust。打开 `output/planets-plan/network.json`，先看 `shipments` 和 `sites`。本例只给出两条单向航线和航程。什么货物值得运，由求解器决定。两条航线各有 312 种货物符合载重与保质期要求，最终各选了一种。
+下文使用[本机命令行程序](runtime.md)，只算分工时无需启动游戏。打开 `output/planets-plan/network.json`，先看 `shipments` 和 `sites`。本例只给出两条单向航线和航程。什么货物值得运，由求解器决定。两条航线各有 312 种货物符合载重与保质期要求，最终各选了一种。
 
 | 发货地 → 收货地 | 货物 | 需求量 | 每批装载 | 平均发射次数 | 单程时间 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -27,55 +27,41 @@ fbg network examples/network.json -o output/planets-plan
 
 每条航线必须给出发货地 `from` 和收货地 `to`。省略 `items` 或填入 `"auto"` 时，规划器从物品原型中选出可以装载且新鲜期长于航程的物品。`routes[].eligible_items` 是这一步保留的候选数，其中有些货物还缺原料或没有买家。若货运站只接受特定物品，给出 `items` 列表即可。列表中的物品都要能运抵目的地。
 
-下面保留钨的选择，假设超导体和熔融铁也可以在玄冥星取得。将这段 JSON 保存为 `ore.json`，运行 `fbg network ore.json`。
+### 四星量子处理器的交付实验
 
-```json
-{
-  "sites": {
-    "vulcanus": {"raw": ["tungsten-ore", "molten-iron"]},
-    "aquilo": {
-      "raw": ["superconductor", "quantum-processor", "molten-iron"],
-      "per_min": {"fusion-generator": 12}
-    }
-  },
-  "routes": [
-    {"from": "vulcanus", "to": "aquilo", "items": ["tungsten-ore", "tungsten-plate"]}
-  ]
-}
-```
+[四地配置](../examples/quantum-4.json)把量子处理器也纳入生产范围。玄冥星的两台电磁工厂合计每秒执行四次配方。每次消耗一件超导体、一件碳纤维和一件碳化钨。增产倍率为 2.75，返回的热氟酮不参与增产，因此成品目标是每秒 11 件量子处理器和 20 单位热氟酮。
 
-两处都能铸钨板。如果只许运矿，求解器会把铸造厂放在玄冥星，每分钟运 1,920 份矿，需要 19.2 次发射。允许两种货物以后，铸造厂移到祝融星，每分钟发射次数降至 4.8。改变路线允许的货物就能改变生产地点。
+规划的边界从各地工厂的原料接口开始。祝融星供应钨矿、碳和硫酸，雷神星供应钬板、铜板、塑料和轻油，句芒星供应碳、玉玛果泥和营养素。玄冥星的处理器、锂板和冷氟酮由现有产线供给。这里把中间品视为已有供给，未计算各地采矿、废料回收和前级加工的开销。
 
-### 运力不足时谁补上
+| 发货地 | 运往玄冥星的物品 | 每批装载 | 额定间隔 | 单程时间 | 500 秒内实际到货 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 雷神星 | 超导体 | 1,000 件 | 250 秒 | 35 秒 | 2 批 |
+| 句芒星 | 碳纤维 | 500 件 | 125 秒 | 30 秒 | 4 批 |
+| 祝融星 | 碳化钨 | 500 件 | 125 秒 | 40 秒 | 4 批 |
 
-[双来源样例](../examples/limited-route.json)要求新地星每分钟交付 60 个铁箱，共需 480 块铁板。将 `objective` 设为 `inputs`，用 `input_prices` 表示祝融星供给较便宜。每批铁板能装 1,000 块，如果祝融星每分钟最多发射 0.24 次，它就只能承担 240 块。其余 240 块由雷神星补上。
+三条航线都需要平均每秒送达四件物品。按单种物品整批运输，合计每分钟需要发射 `60 / 250 + 2 × 60 / 125 = 1.2` 次。只要某一条航线的 `launches_per_min` 小于该货物所需的发射频率，就需要替代来源或更低的交付目标。
 
-| 祝融星每分钟可发射次数 | 祝融星铁板/分 | 雷神星铁板/分 |
-| ---: | ---: | ---: |
-| 1 | 480 | 0 |
-| 0.24 | 240 | 240 |
-| 0 | 0 | 480 |
+[![雷神星、句芒星、祝融星分别出货，下排为玄冥星的两台量子处理器生产设备和供热系统。](figures/paper-delivery.svg)](figures/quantum-4.txt)
 
-如果两条路线的运力相加仍不够，求解器会报告无解。若要把两地的上游能力也限住，可以在各自站点用 `input_limits_s` 限制原料每秒供应量。
-
-### 一部分自己炼，一部分从外地运
-
-[铁箱工厂](../examples/iron-imports.json)在雷神星每分钟需要交付 900 个铁箱。每个箱子消耗 8 块铁板，折合每秒 120 块。祝融星的铁板便宜，但每分钟最多发 2.4 批，一批 1,000 块，平均只能供 40 块/秒。剩下的 80 块/秒由雷神星的电炉供应。
+[这份蓝图书](figures/quantum-4.txt)包含四座工厂。要从配置重做并复测，按[本机运行说明](runtime.md)构建 `fbg`。下列命令每地尝试 28 次布局，再把四个原生地表放进同一局游戏，预热 660 秒，逐秒检查接下来的 500 秒。
 
 ```shell
-fbg network examples/iron-imports.json --generate --warmup 240 --seconds 250 -o output/iron
-fbg verify output/iron --native --warmup 240 --seconds 250 --out output/iron/native.json
+fbg network examples/quantum-4.json --generate --attempts 28 -o output/quantum
+fbg verify-network output/quantum --native --strict --warmup 660 --seconds 500 -o output/quantum-run
 ```
 
-[![雷神星的左上入口向三台电炉供铁矿，左下接收祝融星的铁板。两路铁板在右侧合流后供给铁箱组装机。](figures/iron-imports.png)](figures/iron-imports.txt)
+本次试验的第二条命令返回 `2`，表示完成了测量且有秒窗低于目标。打开 `output/quantum-run/measurement.json`，先看 `deliveries`。三种物品各收到 2,000 件，批次都足够。再看 `inventory` 中收货端累计消耗量的期末值与期初值之差，每种都消耗了 2,124 件，多出的 124 件来自期初库存。两台电磁工厂的 `lacking` 字段分别记录 2,564 和 3,698 个缺超导体的游戏刻。热网没有出现冻结。
 
-上图中，左下的铁板每 25 秒到货一批。收货缓存把它们送入传送带，靠近合流处的两个运算器按每秒 40 块[控制这条支路](architecture.md#怎样让两种配方按份额合流)。点击图片可打开两地的蓝图书。
+| 玄冥星出口 | 每秒目标 | 每秒均值 | 最低一秒 | 低于目标的秒数 | 固定取货所需的初始库存 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 量子处理器 | 11 | 11.742 | 6 | 100 | 275 件 |
+| 热氟酮 | 20 | 21.25 | 10 | 105 | 500 单位 |
 
-在原生地表预热 240 秒后观察 250 秒，`native.json` 的 `linked.mixed_inputs` 记录了三笔铁板收支。接口装入 10,000 块，本地生产 23,203 块，组装机消耗 33,200 块。相差的 3 块留在厂内。铁箱同期完成 4,150 个，实际交付 4,148 个。此处每秒 15 个铁箱是平均交付下限。原料永续接口允许电炉在有空位时继续生产，实际本地产量因此可以超过规划值。
+举例而言，第 207 至 268 秒需要 682 件量子处理器，实际只交付 407 件。下游若始终每秒取走 11 件，单这一段就要动用 275 件库存。按[逐秒缺口](#怎样估算两批到货之间需要的缓存)检查全部 500 秒，最大缺口也恰为 275 件。这个数只描述本次观测，不能保证工厂长时间运行后仍能补满原料库存。可下载[逐秒出口记录](figures/paper-sites.csv)和[运输、库存、工厂状态](figures/paper-sites-balance.csv)复核，筛选 `case=quantum-4` 即可。
 
 ## 分工是怎么算出来的
 
-[联合规划器](../fbg/planning/network.py)沿用单厂物料守恒式，把物料的标识换成“地表和物料”。每个可选的机器配置只改变本地的收支。运输一件货物，在发货地那一行减一，在收货地对应的一行加一。这种表达参考了 [Metatorio 的多地生产模型](https://github.com/cyx2015s/metatorio-calc/blob/master/docs/universe-factory.md)。
+[联合规划器](../engine/plan/network.rs)沿用单厂物料守恒式，把物料的标识换成“地表和物料”。每个可选的机器配置只改变本地的收支。运输一件货物，在发货地那一行减一，在收货地对应的一行加一。这种表达参考了 [Metatorio 的多地生产模型](https://github.com/cyx2015s/metatorio-calc/blob/master/docs/universe-factory.md)。
 
 ```text
 本地生产 − 本地消耗 + 外供 + 到货 − 发货 = 最终需求 + 允许的副产物余量
@@ -87,7 +73,7 @@ fbg verify output/iron --native --warmup 240 --seconds 250 --out output/iron/nat
 
 默认目标 `launches` 最小化发射频率，也可选 `inputs`、`machines`、`area` 或 `cost`。后三者在此阶段按名义工时估算，未包含物流设施。求解器先最小化主目标，再固定这个值，比较用料、运输和机时等次要成本。它用分数重建流量，逐地检查收支，并尝试把各地的生产任务单独再算一遍。只有能复现的任务才写入 `jobs/`。`layout_limitations` 会列出阻碍生成的条件。
 
-一种固体由多种配方供应、或同时依赖进口与本地生产时，站点任务会保留联合规划选择的机器和插件。外购和到货的合计量按分数写入 `input_limits_s`，本地规划器在这个预算内重新分配产量。每道配方的执行速率、外供总量都与联合解一致时，才会进入[支路分配](architecture.md#一种物品由多条路线生产)。
+一种固体由多种配方供应、或同时依赖进口与本地生产时，站点任务会保留联合规划选择的机器和插件。外购和到货的合计量按分数写入 `input_limits_s`，本地规划器在这个预算内重新分配产量。每道配方的执行速率、外供总量都与联合解一致时，才会进入[支路分配](architecture.md)。
 
 科技等级 `levels`、单位造价 `build_prices`、`expected` 和 `byproducts` 在顶层共享。各地可独立指定 `recipes`、`buildings`、`productivity_modules` 和原料价格。需求与运力用每分钟，原料上限用每秒，`travel_s` 用游戏秒，省略时为零。
 
@@ -102,24 +88,24 @@ fbg verify output/iron --native --warmup 240 --seconds 250 --out output/iron/nat
 ## 检验整批到货的影响
 
 ```shell
-fbg network examples/network.json --generate --warmup 180 --seconds 600 -o output/chain
-fbg verify output/chain --native --warmup 120 --seconds 200 --out output/chain-short.json
+fbg network examples/network.json --verify --mean --warmup 180 --seconds 600 -o output/chain
+fbg verify-network output/chain --native --mean --warmup 120 --seconds 200 -o output/chain-short
 ```
 
-第一条命令逐地生成和测试，再把成品接起来，在同一次游戏仿真中测量。第二条命令沿用相同蓝图，把三座工厂都放在原生行星地表上，改变预热和观察时长。只需草图可以将 `--generate` 换成 `--layout-only`，这时不会产生实测记录和蓝图书。
+第一条命令生成三地布局并在同一次游戏仿真中测量。第二条命令沿用相同蓝图，改变预热和观察时长。`--mean` 按窗口均值检查交付。只需草图时，将 `--verify` 换成 `--generate` 即可。
 
-[运输脚本](../fbg/validation/transfers.lua)关闭参与运输的永续接口的无限供给和销毁功能，清空接口库存。发货端从实际产出取货，满一批才能出发，下一批还要等到发射间隔结束。航程结束后，收货端逐组把货放回输入接口。每条路线两端各预留两批缓存。在途批数最多为正常航程所需的批数加一，收货端堵塞最终会反压到生产端。
+[运输脚本](../engine/validation/lua/transfers.lua)关闭参与运输的永续接口的无限供给和销毁功能，清空接口库存。发货端从实际产出取货，满一批才能出发，下一批还要等到发射间隔结束。航程结束后，收货端逐组把货放回输入接口。每条路线两端各预留两批缓存。在途批数最多为正常航程所需的批数加一，收货端堵塞最终会反压到生产端。
 
-[验收器](../fbg/validation/transfers.py)在预热和观测结束时分别核对发货、在途、到货、库存及游戏生产计数。每条路线的到货数至少要达到观测期内应完成的整批数，且至少到一批。末端按[出口验收规则](measurement.md)检查。下表列出聚变发电机蓝图书在两种观测窗口里的交付量与同期生产量。
+[验收器](../engine/validation/transfers.rs)在预热和观测结束时分别核对发货、在途、到货、库存及游戏生产计数。每条路线的到货数至少要达到观测期内应完成的整批数，且至少到一批。末端按[出口验收规则](measurement.md)检查。下表列出[已归档的聚变发电机蓝图书](figures/network.txt)在两个观测窗口中的交付量与同期生产量。布局搜索参数变化会产生不同的厂房，重新生成后应以对应测量记录为准。
 
 | 预热 / 观测 | 钨板到货 | 超导体到货 | 同期生产 | 末端交付 |
 | --- | ---: | ---: | ---: | ---: |
 | 120 秒 / 200 秒 | 16 批，4,000 件 | 4 批，4,000 件 | 40 台 | 40 台 |
 | 180 秒 / 600 秒 | 48 批，12,000 件 | 12 批，12,000 件 | 120 台 | 120 台 |
 
-两次测量中，生产和交付都达到每分钟 12 台。库存变化会使两个数暂时不同。例如，双来源样例预热 180 秒、观察 250 秒，两地各到一批 1,000 块铁板，末端生产 250 个铁箱，交付 252 个。
+两次测量中，生产和交付都达到每分钟 12 台。生产量与出口交付量也可能因在途库存而不同。四星实验中，500 秒内生产了 5,842 件量子处理器，出口交付了 5,871 件。
 
-要复核原始计数，查看 `linked.json` 中的 `cargo.initial`、`cargo.final` 和 `linked.outputs`。各站点目录保存本地蓝图和独立测量，`book.txt` 是可导入的蓝图书。运输由测试脚本模拟。蓝图书只含各地工厂及编辑器接口，未建造火箭发射井、运输平台或着陆设施，也没有计入火箭材料和燃料。
+要复核原始计数，查看 `measurement.json` 中的 `inventory.initial`、`inventory.final` 和 `outputs`。`measurement.cases` 保留各站点的机器与出口读数，`book.txt` 是可导入的蓝图书。运输由测试脚本模拟。蓝图书只含各地工厂及编辑器接口，未建造火箭发射井、运输平台或着陆设施，也没有计入火箭材料和燃料。
 
 ## 流体怎样跨星球交付
 
@@ -128,28 +114,28 @@ fbg verify output/chain --native --warmup 120 --seconds 200 --out output/chain-s
 一桶装 50 单位硫酸，每分钟要运 600 桶。每次装 100 桶，需要每 10 秒发一批。收货地每秒倒出 500 单位硫酸，同时得到 10 个空桶。空桶从独立出口离开工厂，计入 `surplus_s`。这套方案持续消耗钢材，没有安排空桶回程。
 
 ```shell
-fbg network examples/fluid-cargo.json --generate --warmup 180 --seconds 240 -o output/acid
-fbg verify output/acid --native --warmup 120 --seconds 200 --out output/acid/native.json
+fbg network examples/fluid-cargo.json --generate -o output/acid
+fbg verify-network output/acid --native --mean --warmup 120 --seconds 200 -o output/acid-native
 ```
 
 [这套蓝图书](figures/fluid-cargo.txt)在两颗原生行星上联合测试。预热 120 秒，随后 200 秒内收到 20 批，倒出 100,000 单位硫酸，送走 2,000 个空桶。航程由脚本计时。按整批到货时，倒桶机可以间歇运行。这里要求观测期的平均交付量，不保证每秒都能拿到 500 单位。
 
-游戏生产统计会省略装桶和倒桶转移的物料。要核对库存，先读 `cases[].flows` 中的游戏原始计数，再加上 `flow_adjustments` 中按配方完工次数还原的部分。运输快照中的 `reported_produced` 和 `reported_used` 保留校正前计数。`produced` 和 `used` 用来对账，`linked.outputs[].total` 则是末端真正收到的数量。
+游戏生产统计会省略装桶和倒桶转移的物料。要核对库存，先读 `cases[].flows` 中的游戏原始计数，再加上 `flow_adjustments` 中按配方完工次数还原的部分。运输快照中的 `reported_produced` 和 `reported_used` 保留校正前计数。`produced` 和 `used` 用来对账，`outputs[].total` 则是末端真正收到的数量。
 
 ## 怎样估算两批到货之间需要的缓存
 
 [推进器燃料任务](../examples/orbit-fuel.json)给祝融星提供煤和硫酸，给平台提供冰，要求平台每秒交付 600 单位燃料。求解器选出地面制碳的方案。平台每秒需要 64/7 份碳，满载一批 1,000 份，理论发货间隔为 109.375 秒。取 875 秒的窗口，正好覆盖 8 个周期。
 
 ```shell
-fbg network examples/orbit-fuel.json --generate --warmup 220 --seconds 875 -o output/orbit-fuel
-fbg verify output/orbit-fuel --orbit vulcanus --clear-asteroids --strict --out output/orbit-fuel/strict.json
+fbg network examples/orbit-fuel.json --generate -o output/orbit-fuel
+fbg verify-network output/orbit-fuel --orbit vulcanus --clear-asteroids --strict --warmup 220 --seconds 875 -o output/orbit-native
 ```
 
-首次联合测试在按地表属性设置的测试场里运行。8 批碳到货后共交付 525,000 单位燃料，平均恰好 600/s。875 秒里有 406 秒低于目标，最长连续 50 秒零交付。
+归档试验在按地表属性设置的测试场里运行。8 批碳到货后共交付 525,000 单位燃料，平均恰好 600/s。875 秒中有 406 秒低于目标，最长连续 50 秒零交付。
 
-第二条命令把两座工厂分别建在祝融星和它的轨道上，逐秒检验末端出口。保留小行星的试验在第 25,682 tick 因输入接口被撞毁而中断。加上 [`--clear-asteroids`](measurement.md#怎样换一颗行星的轨道) 后，测试在平台上清理了 87 颗小行星，测得相同的平均产量和缺口。`--strict` 对这份报告返回失败，逐秒记录保留在 `strict.json`。
+在原生平台复测时，清理轨道上的小行星以隔离环境干扰，测得相同的平均产量和缺口。按 `--strict` 复测会报告这些未满足的秒窗。
 
-`linked.outputs` 按消费地和物料统计。多个出口先按同一秒相加。`minimum_s` 和 `maximum_s` 是这个合计值在观测期的范围，`short_seconds` 是不足目标的秒数，`longest_zero_s` 是连续零交付的最长秒数。要估算下游以恒定速度用料时需要多少库存，可以逐秒记录缓存比满仓少了多少。
+`measurement.json` 的 `outputs` 按消费地和物料统计。多个出口先按同一秒相加。`minimum` 和 `maximum` 是合计值在观测期内的范围，`short_seconds` 是低于目标的秒数。逐秒序列见 `measurement.cases[].outputs[].series`，先扣除预热时段。要估算下游恒速取料时需要的库存，可以逐秒记录缓存比满仓少了多少。
 
 ```text
 初始缺口 = 0
@@ -157,22 +143,22 @@ fbg verify output/orbit-fuel --orbit vulcanus --clear-asteroids --strict --out o
 所需容量 = 观测期内最大的缺口
 ```
 
-超额供货只能把缓存加到满仓。按这个规则，`buffer_units` 给出的最大缺口约为 30,224.38 单位，高于 50 × 600，因为还有部分到货的秒数。该估算以缓存起初装满、每秒先收货再取用为前提。它没有改变蓝图，也不计秒内波动或窗口以外的风险。接入实际储罐还会产生反压，需要重新测量。
+超额供货只能把缓存加到满仓。按这个规则，归档试验的最大缺口约为 30,224.38 单位，高于 50 × 600，因为还有部分到货的秒数。该估算以缓存起初装满、每秒先收货再取用为前提。它没有改变蓝图，也不计秒内波动或窗口以外的风险。接入实际储罐还会产生反压，需要重新测量。
 
 ## 货物在等船时也会变质
 
 [生物结晶样例](../examples/bioflux.json)把句芒星的生物结晶送往新地星制硫。每批 1,000 件，按目标速率每 100 秒发走一批。航程只有 40 秒。第一件货要等同批其他货物到齐，因此它到达时的年龄往往已经超过 40 秒。
 
 ```shell
-fbg network examples/bioflux.json --generate --warmup 240 --seconds 300 -o output/bioflux
-fbg verify output/bioflux --native --out output/bioflux-native.json
+fbg network examples/bioflux.json --generate -o output/bioflux
+fbg verify-network output/bioflux --native --mean --warmup 240 --seconds 300 -o output/bioflux-native
 ```
 
 规划时把航程向上取整到游戏刻。生物结晶的保质期为 7,200 秒，刚生产就发走，抵达时最多剩 `1 − 40 / 7200 = 99.44%` 的新鲜度。这个上界写在 `shipments[].max_remaining_freshness`。如果新鲜货物也活不过航程，规划器直接排除这条运输方案。
 
 联合测试能看到实际等待时间。脚本从发货口读取每组物品的[到期刻](https://lua-api.factorio.com/latest/classes/LuaItemStack.html#spoil_tick)，按取货顺序组批。运输途中保留原到期刻，放回收货口时把剩余保质期写入物品。抵达时有一件过期，整批就不算到货。发货和收货队列中另外过期的物品分别计数。
 
-[这两座工厂](figures/bioflux.txt)预热 240 秒、连续观测 300 秒，送达 3 批共 3,000 件生物结晶，交付 15,004 份硫。两端队列均无过期，途中也无拒收。`linked.deliveries[].minimum_arrival_freshness` 为 92.70%，取自启动以来所有已接收批次中最早到期的货物，包含预热期。货物从收货端进入机器还要排队，所以这个数只能代表抵达时的情况。
+[这两座工厂](figures/bioflux.txt)预热 240 秒、连续观测 300 秒，送达 3 批共 3,000 件生物结晶，交付 15,004 份硫。两端队列均无过期，途中也无拒收。`deliveries[].minimum_arrival_freshness` 为 92.70%，取自启动以来所有已接收批次中最早到期的货物，包含预热期。货物从收货端进入机器还要排队，所以这个数只能代表抵达时的情况。
 
 将同一路线的航程延长到 7,190 秒，可以检验运输上界的局限。即使刚生产就发走也只有 10 秒余量。预热 7,180 秒、观察 200 秒的试验中，两个批次都因等候耗尽余量，`rejected` 记录 2,000 件，收货和制硫都为零。
 
