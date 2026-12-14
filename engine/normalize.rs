@@ -1,8 +1,10 @@
-//! Local exchanges of beacon sites on an existing blueprint.
-//! A candidate retains its machine recipients, copper network and heat contacts.
+//! Local edits on routed boards. Beacon moves retain machine recipients,
+//! copper networks and heat contacts.
 use crate::{board::*, catalog::data, exchange, import, plan::Answer, report};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) mod pipes;
 
 pub(crate) fn board(doc: &Value) -> Answer<Board> {
     let bp = doc.get("blueprint").ok_or("请选择一个单独的蓝图")?;

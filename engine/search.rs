@@ -219,6 +219,9 @@ fn finish(
             ));
         }
     }
+    if !cold {
+        crate::normalize::pipes::compact(b, job);
+    }
     let metrics = report::estimate(b, job, plan, &heating);
     let candidate = Candidate {
         b: draft.b,
