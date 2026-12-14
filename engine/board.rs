@@ -364,6 +364,12 @@ impl Board {
         Ok(id)
     }
     pub fn add(&mut self, name: &str, p: P, d: u8, attrs: Value) -> Answer<usize> {
+        if name.ends_with("inserter") && !crate::inserters::allowed(name) {
+            return Err(format!(
+                "此结构需要{} ({name})，不在 inserters 允许范围内",
+                crate::catalog::label(name)
+            ));
+        }
         self.insert(Entity::new(name, p, d, attrs))
     }
     pub fn wire(&mut self, a: usize, b: usize, kind: usize) {

@@ -5,8 +5,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+mod allowed;
 mod commission;
 mod long;
+pub(crate) use allowed::{allowed, Allowed};
 pub(crate) use commission::fit;
 pub(crate) use long::shorten;
 
@@ -16,6 +18,9 @@ pub(crate) const LONG: &str = "long-handed-inserter";
 /// Reserve the same fraction of pickup time as for bulk arms, including on
 /// moving single-layer belts and the slower side of a two-lane feed.
 pub(crate) fn long_feed(rate: f64, stack: usize) -> bool {
+    if !allowed(LONG) {
+        return false;
+    }
     let limit = [
         "feed",
         "feed-running",

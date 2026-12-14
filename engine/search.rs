@@ -13,7 +13,8 @@ mod parallel;
 pub(crate) use parallel::Queue;
 
 fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
-    job.quality.build(job.modules, || build(job, plan, trial))
+    job.inserters
+        .scope(|| job.quality.build(job.modules, || build(job, plan, trial)))
 }
 
 fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
@@ -652,8 +653,10 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
     let mut candidate = reproduce(&job, &plan, layout_trial, replay)?;
     candidate.trial = trial;
     let previous = &layout["search"]["repair"];
-    let Some(changes) = job.quality.build(job.modules, || {
-        crate::discharge::repair(&mut candidate.b, previous, feedback)
+    let Some(changes) = job.inserters.scope(|| {
+        job.quality.build(job.modules, || {
+            crate::discharge::repair(&mut candidate.b, previous, feedback)
+        })
     })?
     else {
         return Ok(None);

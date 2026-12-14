@@ -210,6 +210,7 @@ pub struct Job {
     pub recipes: Map<String>,
     pub buildings: Map<String>,
     pub(crate) quality: crate::quality::Quality,
+    pub(crate) inserters: crate::inserters::Allowed,
     #[serde(skip)]
     pub(crate) modules: crate::quality::Modules,
     pub productivity_modules: Map<usize>,
@@ -414,6 +415,7 @@ impl Job {
         let caps = quantities(&mut data, "input_limits_s")?;
         let mut job: Job =
             serde_json::from_value(data).map_err(|e| format!("配置格式错误 · {e}"))?;
+        job.inserters.resolve(&job.game)?;
         job.modules = crate::quality::Modules::parse(modules.as_ref(), job.quality.modules)?;
         for value in exact.values_mut() {
             *value /= whole(60);

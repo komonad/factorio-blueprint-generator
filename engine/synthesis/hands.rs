@@ -26,7 +26,10 @@ fn choose(mode: &str, loads: &[(&str, f64)], available: usize, policy: &Policy) 
         ("fast-inserter", 3, 2),
         ("inserter", 3, 1),
     ] {
-        if (mixed && arm == STACK) || (mode == "extract" && arm != STACK) {
+        if !crate::inserters::allowed(arm)
+            || (mixed && arm == STACK)
+            || (mode == "extract" && arm != STACK)
+        {
             continue;
         }
         let speed = throughput(arm, mode) * policy.hand_use * if mixed { 0.76 } else { 1. };
