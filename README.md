@@ -1,6 +1,6 @@
 # Factorio Blueprint Generator
 
-[在线生成蓝图](https://komonad.github.io/factorio-blueprint-generator/) · [示例库](examples/README.md) · [配置参考](docs/configuration.md) · [中文论文](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf) · [Paper in English](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator-en.pdf)
+[在线生成蓝图](https://komonad.github.io/factorio-blueprint-generator/) · [示例库](examples/README.md) · [配置参考](docs/configuration.md) · [中文论文](docs/paper/factorio-blueprint-generator.pdf) · [Paper in English](docs/paper/factorio-blueprint-generator-en.pdf)
 
 Factorio Blueprint Generator 根据原料供应和目标产量生成《异星工厂》太空时代的工厂蓝图。求解器选择配方与设备，排布生产线，连接传送带、管道和电网。布局约束包括地块面积、进深和接口边长。优化目标包括面积、原料消耗和造价。
 
@@ -8,28 +8,14 @@ Factorio Blueprint Generator 根据原料供应和目标产量生成《异星工
 
 **六色科技包，每种 14,400 个/分**　[查看布局](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact) · [复制蓝图串](docs/figures/science-compact.txt) · [生成配置](examples/science-compact.json)
 
-## 网页生成
+## 求解过程
 
-[红绿科技包示例](https://komonad.github.io/factorio-blueprint-generator/?example=duo)的目标是红瓶、绿瓶各 7,200 个/分。外部输入决定厂内工序。供应铁板和铜板时，生产线从板材加工开始。供应熔融铁和熔融铜时，厂内还需要铸造设备。
+1. **物料平衡**。求解器从目标产量推算每秒需要的配方次数，计入机器、插件和科技带来的增产，扣除循环返还的催化剂。外部输入限定了工艺范围。在[红绿科技包](https://komonad.github.io/factorio-blueprint-generator/?example=duo)示例中，供应熔融金属时需要厂内铸造，改为供应板材后可以省去相应工序。
+2. **设备选择**。每道工序可以限定生产设备和产能插件数量。求解器计算各组合的速度、原料消耗与机器数量，再按目标选择组合。[电路板](https://komonad.github.io/factorio-blueprint-generator/?example=circuit)示例可以比较组装机和电磁工厂的用料与设备数。
+3. **布局与布线**。求解器把工序分成生产排，尝试共用插件塔、相邻设备直接交接和双侧带输送，再为剩余物料连接传送带与管道。上图要求接口边不超过 59 格，煤和石头分别只用 3 条和 9 条输入带。求解器在这些约束下按面积筛选布局。
+4. **交付验证**。网页能检查连接和理论产能，实际交付还取决于机械臂周期与带上空位。上图在 Factorio 2.1.25 中分别测试了不限速出口和按需取货的出口。两次都预热 960 秒，随后 120 秒内每个出口各交付 28,800 个科技包。[测量方法与布局对比](docs/measurement.md)
 
-网页支持修改产量和供料范围、查看设备负载、追踪物料路径，以及复制和下载蓝图串。
-
-求解在浏览器本地运行。示例用 [Editor Extensions](https://mods.factorio.com/mod/EditorExtensions) 的永续接口和测试电源，便于独立试产。接到自己的基地时，需要用实际物流和供电设施替换这些接口。
-
-## 布局与交付
-
-上图的左侧接入三带煤、九带石头，以及熔融铁、熔融铜、水和原油。六种科技包分别从右侧的一条四层堆叠绿带送出。每条带的目标都是每秒 240 个。
-
-| 相同产量的布局 | 进深 × 接口边长 | 本体面积 | 地面利用率 | 带类实体 | 管类实体 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [紧凑布局](examples/science-compact.json) | 275 × 59 | 16,225 | 78.1% | 4,175 | 745 |
-| [较短进深](examples/science-narrow.json) | 235 × 70 | 16,450 | 77.3% | 4,306 | 781 |
-| 不限长宽比 | 152 × 105 | 15,960 | 76.6% | 3,687 | 774 |
-| Undertow 的人工设计 | 199 × 75 | 14,925 | 86.6% | 2,510 | 885 |
-
-面积按厂内实体的矩形包围盒计算，排除装饰地板和永续接口。紧凑布局连同两列接口需要 277 × 59 格。它比人工设计少占 16 格接口边长，面积多 8.7%，带类实体多 1,665 个。长距离输送和生产线之间的空隙仍有压缩空间。
-
-在 Factorio 2.1.25 中分别用不限速出口和按需取货的出口测试紧凑布局。每次预热 960 秒，随后连续测量 120 秒。两次测试中，六条出口每条都交付了 28,800 个科技包。[测量方法](docs/measurement.md) · [逐图数据](docs/figures/paper-narrow.csv)
+网页在浏览器内完成求解，可以查看机器负载、追踪物料和导出蓝图。示例采用 [Editor Extensions](https://mods.factorio.com/mod/EditorExtensions) 的永续接口和测试电源。接入基地时需替换成实际物流和供电设施。
 
 ## 命令行
 
@@ -46,8 +32,6 @@ fbg generate examples/science-compact.json -o output/compact
 ```sh
 fbg validate output/compact --native --warmup 960 --seconds 120 --period 1 -o output/delivery
 ```
-
-浏览器和命令行都检查布局、连接和预计产能。实际交付还取决于机器生产周期、机械臂取放时机和带上空位，游戏实测由本地命令行执行。
 
 ## 支持范围
 
