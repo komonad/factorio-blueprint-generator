@@ -12,6 +12,8 @@ pub(crate) const LIMIT: i32 = 300;
 pub(crate) const GAME_LIMIT: i32 = 320;
 const _: () = assert!(LIMIT <= GAME_LIMIT);
 
+mod bank;
+mod route;
 #[cfg(test)]
 mod tests;
 
@@ -70,6 +72,10 @@ impl Graph {
         for t in b.tunnels.iter().filter(|t| t.layer == 3) {
             if !(1..=10).contains(&t.a.distance(t.b))
                 || t.a.step(t.d, t.a.distance(t.b)) != t.b
+                || t.inside().any(|q| {
+                    b.get(q)
+                        .is_some_and(|e| e.name == END && e.d % 2 == t.d % 2)
+                })
                 || ![(t.a, (t.d + 2) % 4), (t.b, t.d)].iter().all(|&(p, d)| {
                     b.get(p).is_some_and(|e| e.name == END && e.d == d) && paired.insert(p)
                 })
@@ -213,6 +219,10 @@ struct Cut {
 }
 
 fn cuts(b: &Board, g: &Graph, nodes: &Points, supply: &Supply) -> Vec<Cut> {
+    cutsets(b, g, nodes, supply, false)
+}
+
+fn cutsets(b: &Board, g: &Graph, nodes: &Points, supply: &Supply, bank: bool) -> Vec<Cut> {
     let mut choices = Vec::new();
     let root = *supply.feeds.first().unwrap();
     for &a in nodes {
@@ -221,17 +231,22 @@ fn cuts(b: &Board, g: &Graph, nodes: &Points, supply: &Supply) -> Vec<Cut> {
             continue;
         }
         for &z in &g.edges[&a] {
-            if a >= z
-                || !free(&z)
-                || b.get(a).unwrap().name != "pipe"
-                || b.get(z).unwrap().name != "pipe"
+            if a >= z || !free(&z) {
+                continue;
+            }
+            let e = b.get(a).unwrap();
+            let q = b.get(z).unwrap();
+            if e.name != q.name
+                || (e.name != "pipe"
+                    && !(bank && e.name == END && e.pos.step(e.d, -a.distance(z)) == z))
             {
                 continue;
             }
             let Some(d) = [N, E, S, W].into_iter().find(|&d| {
-                a.step(d, 1) == z
-                    && g.edges[&a].contains(&a.step(d, -1))
-                    && g.edges[&z].contains(&z.step(d, 1))
+                a.step(d, a.distance(z)) == z
+                    && (bank
+                        || g.edges[&a].contains(&a.step(d, -1))
+                            && g.edges[&z].contains(&z.step(d, 1)))
             }) else {
                 continue;
             };
@@ -246,7 +261,7 @@ fn cuts(b: &Board, g: &Graph, nodes: &Points, supply: &Supply) -> Vec<Cut> {
                 continue;
             }
             let flow = supply.flow(&downstream);
-            if flow > PUMP_RATE || flow <= 0. {
+            if (!bank && flow > PUMP_RATE) || flow <= 0. {
                 continue;
             }
             let d = if head.contains(&a.step(d, -1)) {
@@ -280,23 +295,32 @@ fn pump(b: &mut Board, at: P, d: u8, name: &str) -> Answer<()> {
     Ok(())
 }
 
-pub(crate) fn stage(b: &mut Board, size: P, plan: &Plan, _job: &Job) -> Answer<(P, P)> {
+pub(crate) fn stage(b: &mut Board, size: P, plan: &Plan, job: &Job) -> Answer<(P, P)> {
     if size.0.max(size.1) <= LIMIT {
         return Ok((size, P(0, 0)));
     }
     let graph = Graph::read(b)?;
-    for nodes in graph.over(LIMIT) {
+    let over = graph.over(LIMIT);
+    if over.is_empty() {
+        return Ok((size, P(0, 0)));
+    }
+    for nodes in over {
         let supply = Supply::read(b, plan, &nodes)?;
         let candidates = cuts(b, &graph, &nodes, &supply);
         let Some(cut) = candidates.first() else {
-            return Err(format!(
-                "{} 超过 {LIMIT} 格且没有足够的泵送位置",
-                supply.name
-            ));
+            bank::install(b, &graph, size, job, &supply, &nodes)?;
+            continue;
         };
         remove(b, cut.pair);
         pump(b, cut.pair[1], cut.d, &supply.name)?;
     }
-    check(b, LIMIT)?;
-    Ok((size, P(0, 0)))
+    let (lo, hi) = b.bounds();
+    let shift = P(0, (-lo.1).max(0));
+    if shift.1 != 0 {
+        let mut moved = Board::default();
+        moved.append(b, shift)?;
+        moved.power_reserve = b.power_reserve.iter().map(|&p| p + shift).collect();
+        *b = moved;
+    }
+    Ok((P(size.0, size.1.max(hi.1) + shift.1), shift))
 }

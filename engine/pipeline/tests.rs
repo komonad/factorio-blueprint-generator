@@ -99,3 +99,56 @@ fn a_short_loop_can_contain_more_than_three_hundred_pipes() -> Answer<()> {
     }
     check(&b, LIMIT)
 }
+
+#[test]
+fn a_shared_inlet_feeds_separate_pressure_domains_in_parallel() -> Answer<()> {
+    let (mut b, mut supply) = line(LIMIT + 40, E)?;
+    b.port(P(0, 1), "water", false)?;
+    supply.feeds.insert(P(0, 1));
+    supply.protected.insert(P(0, 1));
+    let end = P(LIMIT + 39, 0);
+    supply.loads.get_mut(&end).unwrap()[0].1 = 3600.01;
+    let job = Job::parse(r#"{"per_min":{"steel-plate":1200}}"#)?;
+    let size = P(LIMIT + 41, 12);
+    let g = Graph::read(&b)?;
+    let group = g.over(LIMIT).pop().unwrap();
+    bank::install(&mut b, &g, size, &job, &supply, &group)?;
+    let g = Graph::read(&b)?;
+    let head = g.flood(P(0, 0), &[]);
+    let tail = g.flood(end, &[]);
+    assert!(head.is_superset(&supply.feeds));
+    assert!(head.is_disjoint(&tail));
+    let mut count = 0;
+    for e in b.entities.iter().filter(|e| e.name == "pump") {
+        count += 1;
+        let back = if matches!(e.d, N | W) {
+            e.pos
+        } else {
+            e.pos.step(e.d, -1)
+        };
+        assert!(head.contains(&back.step(e.d, -1)));
+        assert!(tail.contains(&back.step(e.d, 2)));
+        assert!(e.attrs.get("quality").is_none());
+    }
+    assert_eq!(count, 4);
+    assert!(b
+        .occ
+        .keys()
+        .all(|q| q.0 > 0 && q.0 < size.0 - 1 || supply.feeds.contains(q)));
+    check(&b, LIMIT)
+}
+
+#[test]
+fn no_cut_on_a_ring_without_a_bridge() -> Answer<()> {
+    let (mut b, supply) = line(LIMIT + 3, E)?;
+    for x in 0..LIMIT + 3 {
+        b.pipe(P(x, 2), "water")?;
+    }
+    for x in [0, LIMIT + 2] {
+        b.pipe(P(x, 1), "water")?;
+    }
+    let g = Graph::read(&b)?;
+    let nodes = g.over(LIMIT).pop().unwrap();
+    assert!(cutsets(&b, &g, &nodes, &supply, true).is_empty());
+    Ok(())
+}
