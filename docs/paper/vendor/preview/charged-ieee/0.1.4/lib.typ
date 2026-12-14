@@ -34,7 +34,7 @@
   body
 ) = {
   // Set document metadata.
-  set document(title: title, author: authors.map(author => author.name))
+  set document(author: authors.map(author => author.name))
 
   // Set the body font.
   // As of 2024-08, the IEEE LaTeX template uses wider interword spacing
@@ -47,9 +47,9 @@
   // Tables & figures
   show figure: set block(spacing: 15.5pt)
   show figure: set place(clearance: 15.5pt)
-  show figure.where(kind: table): set figure.caption(position: top, separator: [\ ])
+  show figure.where(kind: table): set figure.caption(position: top, separator: h(0.8em))
   show figure.where(kind: table): set text(size: 8pt)
-  show figure.where(kind: table): set figure(numbering: if zh { "1" } else { "I" })
+  show figure.where(kind: table): set figure(numbering: "1")
   show figure.where(kind: image): set figure(supplement: figure-supplement, numbering: "1")
   show figure.caption: set text(size: 8pt)
   show figure.caption: set align(start)
@@ -57,11 +57,11 @@
 
   // Adapt supplement in caption independently from supplement used for
   // references.
-  set figure.caption(separator: [. ])
+  set figure.caption(separator: if zh { h(0.7em) } else { [. ] })
   show figure: fig => {
     let prefix = (
       if zh { fig.supplement }
-      else if fig.kind == table [TABLE]
+      else if fig.kind == table [Table]
       else if fig.kind == image [Fig.]
       else [#fig.supplement]
     )
@@ -70,12 +70,7 @@
     // particular, this means `par.first-line-indent` does not apply.
     // See https://github.com/typst/templates/pull/73#discussion_r2112947947.
     show figure.caption: it => block[#prefix~#numbers#it.separator#it.body]
-    if zh {
-      fig
-    } else {
-      show figure.caption.where(kind: table): smallcaps
-      fig
-    }
+    fig
   }
 
   // Code blocks
@@ -87,13 +82,13 @@
   )
 
   // Configure the page and multi-column properties.
-  set columns(gutter: 12pt)
+  set columns(gutter: if zh { 21.6pt } else { 20pt })
   set page(
     columns: 2,
     paper: paper-size,
     // The margins depend on the paper size.
     margin: if paper-size == "a4" {
-      (x: 41.5pt, top: 80.51pt, bottom: 89.51pt)
+      (x: 47pt, top: 55pt, bottom: 59pt)
     } else {
       (
         x: (50pt / 216mm) * 100%,
@@ -181,7 +176,7 @@
     top,
     float: true,
     scope: "parent",
-    clearance: 30pt,
+    clearance: if zh { 23pt } else { 21pt },
     {
       {
         set align(center)

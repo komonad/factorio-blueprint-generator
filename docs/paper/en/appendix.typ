@@ -38,6 +38,8 @@ Each series covers 24 blocks. Two saves run under additional labels. The 48 abso
 
 `mixed-supply.txt` contains the factory in #ref(<fig:cable>). `paper-cable.csv` gives outlet and branch counts. `paper-cable-balance.csv` gives process flows and production and consumption counts.
 
-For `cryogenic-baseline.txt` and `cryogenic-14400.txt`, the cold start uses 22 units of solid fuel in the starter tower. The matching `-validation.json` file covers 3,690 seconds of warm-up and 180 seconds of measurement. `heating.ready_tick` gives thaw time in ticks, `heating.fuel_used` counts fuel and `heating.stored_delta_j` gives the change in stored heat in joules.
+The single-outlet layouts in #ref(<tab:thermal-compare>) are `cryogenic-baseline.txt` (individual contacts) and `cryogenic-14400.txt` (grouped contacts). The two-outlet design in #ref(<fig:heating>) is `cryogenic-28800.txt`. The search minimizes external inputs, allows recycling of surplus solid fuel and uses no productivity modules for solid fuel from ammonia. The steady-state process flows appear in `paper-heating-plan.csv`. The heating fuel balance appears separately in `paper-heating.csv`.
+
+Each blueprint has a matching `-validation.json` file. Dividing `heating.ready_tick` by 60 gives time to thaw in seconds. The field `heating.fuel_used` gives the fuel equivalent consumed by the towers and `heating.stored_delta_j` gives the concurrent change in stored heat in joules. The single-outlet records count arrivals per second. The two-outlet record also gives cumulative withdrawals and late ticks for each outlet. Production counts apply to the whole factory and enter the total once per product.
 
 In `paper-coverage.csv` each outlet has 60 observations per recipe and surface. Mean and minimum criteria apply separately across all outlets of a task.

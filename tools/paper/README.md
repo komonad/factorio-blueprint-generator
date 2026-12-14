@@ -14,15 +14,15 @@ python tools/paper/build.py --lang both
 ```
 
 - `--lang zh` 为默认值，生成 `output/pdf/factorio-blueprint-generator.pdf`。`--lang en` 生成 `output/pdf/factorio-blueprint-generator-en.pdf`。单独编译一种语言时可用 `--out` 指定输出文件。
-- 中文正文使用衬线体。`--font-path` 可以重复指定字体目录。程序依次查找 Noto Serif SC Static、Noto Serif CJK SC、Source Han Serif SC、Noto Serif SC、Songti SC 与 SimSun。建议使用同一字体的常规和粗体静态文件。
-- 英文版使用 Typst 内置的 Libertinus Serif、DejaVu Sans Mono 和本地的 [Libertinus Math](../../docs/paper/fonts/LibertinusMath-Regular.otf)。数学字体来自 [CTAN 的 Libertinus 7.051 发行包](https://ctan.org/pkg/libertinus-fonts)，按 [SIL Open Font License 1.1](../../docs/paper/fonts/OFL.txt) 分发。编译英文版无需安装中文字体。
+- 中文正文使用宋体，摘要横跨两栏。西文和数字优先使用 Times New Roman，其次是 TeX Gyre Termes 和 Liberation Serif。`--font-path` 可以重复指定字体目录。程序依次查找 Noto Serif SC Static、Noto Serif CJK SC、Source Han Serif SC、Noto Serif SC、Songti SC 与 SimSun。建议使用同一字体的常规和粗体静态文件。
+- 英文正文按 Palatino Linotype、TeX Gyre Pagella、Book Antiqua 的顺序选字。两种语言都可回退到 Libertinus Serif。等宽字体为 DejaVu Sans Mono，数学字体为本地的 [Libertinus Math](../../docs/paper/fonts/LibertinusMath-Regular.otf)。数学字体来自 [CTAN 的 Libertinus 7.051 发行包](https://ctan.org/pkg/libertinus-fonts)，按 [SIL Open Font License 1.1](../../docs/paper/fonts/OFL.txt) 分发。图内文字使用无衬线字体，英文版需要 Arial、Liberation Sans 或 Noto Sans 之一。
 - `SOURCE_DATE_EPOCH` 控制生成时间，默认为 0。复现分页还需要相同的字体文件、Typst 版本和图表。
 
 也可以用 Typst 0.15 系列命令行程序直接编译。下面的中文命令假定系统已安装 Noto Serif SC，有其他中文字体时相应修改 `serif` 的值。命令行编译跳过 Python 脚本的数据和版式检查。
 
 ```sh
-typst compile --root . --input "serif=Noto Serif SC" docs/paper/main.typ
-typst compile --root . --ignore-system-fonts --font-path docs/paper/fonts docs/paper/main-en.typ
+typst compile --root . --font-path docs/paper/fonts --input "serif=Noto Serif SC" docs/paper/main.typ
+typst compile --root . --font-path docs/paper/fonts docs/paper/main-en.typ
 ```
 
 发布前可用 Poppler 的 `pdfinfo` 确认页数，用 `pdfdetach -list` 核对附件，再用 `pdftoppm -scale-to 1400 -png output/pdf/factorio-blueprint-generator.pdf page` 逐页查看公式、表头、图题和参考文献。

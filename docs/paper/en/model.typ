@@ -8,7 +8,7 @@ An instance specifies demand, allowed sources of supply, production rules and de
 
 The input rates are in units per minute. We use units per simulated second throughout the model, counting solids in items and fluids in game volume units. A simulated second consists of 60 updates, or ticks. We measure the computational cost of an update in wall-clock time per tick. Coordinates are in tiles, with $x$ increasing to the right and $y$ increasing downwards.
 
-Unlimited sources and sinks supplied by Editor Extensions isolate the factory from fluctuations in its surroundings. An external connection supplies power. For the six-product case the inputs are stone, coal, molten iron, molten copper, water and crude oil. The comparison excludes mining, production of the two molten metals and power generation.
+Editor Extensions supplies unlimited inputs, output interfaces and external power. Outlets either drain continuously or feed consumers at prescribed rates. For the six-product case the inputs are stone, coal, molten iron, molten copper, water and crude oil. The comparison excludes mining, production of the two molten metals and power generation.
 
 We use two rule sets extracted from Factorio 2.1.25. The #resource("fbg/resources/base.json")[base game] contains 217 recipe prototypes and #resource("fbg/resources/rules.json")[Space Age] contains 662. These counts include hidden, conditional and placeholder records. Machine categories, surface conditions and the treatment of random products determine which records can enter a plan. The physical designs use Space Age equipment and belt stacking. Production machines, beacons, modules and production inserters are of legendary quality. Belts, pipes, chests, combinators and substations are of normal quality. The grid equipment can be selected separately. Productivity research levels for processing units, low density structures, plastic bars and steel plates are $(1,1,0,6)$, respectively.
 
@@ -99,14 +99,14 @@ Here $g_(i r)$ is the quantity conditional on a successful output event, or its 
 
 For example, a coal liquefaction cycle consumes 25 units of heavy oil and returns 90, of which 25 are exempt. With $G_v=1.75$ the gross yield is $25+65 times 1.75=138.75$ and the net increase is 113.75. Applying the bonus to all 90 units would overstate the net increase by 18.75. Recording only the net increase would hide the 25 units required for the first cycle. The planner retains both gross quantities as well as their difference.
 
-Let $t_r$ be the base recipe time, $s_m$ the base machine speed, $h$ the number of installed speed modules and $delta_p,delta_s$ the productivity penalty and speed bonus. A beacon with $h_b$ module slots has base transmission efficiency $gamma_0$ and quality increment $gamma_1$. The prototype specifies a profile $phi_k$ for simultaneous coverage by $k$ beacons #cite(<beacon>). The equivalent number of transmitted speed modules and the resulting capacity are
+Let $t_r$ be the base recipe time, $s_m$ the base machine speed, $h$ the number of installed speed modules and $delta_p,delta_s$ the speed penalty of a productivity module and the bonus of a normal speed module. A beacon with $h_b$ module slots has base transmission efficiency $gamma_0$ and quality increment $gamma_1$. The prototype specifies a profile $phi_k$ for simultaneous coverage by $k$ beacons #cite(<beacon>). The equivalent number of transmitted speed modules and the resulting capacity are
 
 $
   B(0) &= 0, quad B(k) = k h_b (gamma_0 + q gamma_1) phi_k quad (k>0), \
   c_v (k) &= frac(Q s_m, t_r) max {0.2, 1 + p delta_p + (h+B(k)) Q delta_s} .
 $ <eq:speed>
 
-For a receiver that cannot benefit from beacons we set $B(k)=0$. The experiments use $Q=2.5$ at legendary quality, $eta=0.1$, $delta_p=-0.15$ and $delta_s=0.5$. Evaluating the discrete profile gives the smallest beacon count that serves a proposed load. For a fuel-driven machine the planner also converts its nominal power demand to fuel per craft using the heating value, efficiency and nominal craft rate.
+The planner fills all slots remaining after the $p$ productivity modules with speed modules. We set $B(k)=0$ for a machine that cannot receive beacon effects. The equations use the same quality for machines, modules and beacons. At legendary quality we use $Q=2.5$, $eta=0.1$, $delta_p=-0.15$ and $delta_s=0.5$. Evaluating the discrete profile gives the smallest beacon count that serves a proposed load. For a fuel-driven machine the planner also converts its nominal power demand to fuel per craft using the heating value, efficiency and nominal craft rate.
 
 == Joint products, recirculation and startup <sec:balance>
 

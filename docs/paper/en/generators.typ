@@ -3,13 +3,13 @@
 
 == Delivery on seven whole-factory tasks <sec:generators>
 
-The seven factories we generated for #ref(<tab:generator-sealed>) met demand after both warm-up durations. We describe the comparison, trace a shortage on the processing unit line and compare area, cost and delivery.
+Our layouts for all seven tasks in #ref(<tab:generator-sealed>) met demand after both warm-up durations. In the initial trials 12 outlets had fallen short. The processing unit line revealed bottlenecks in both output stacking and upstream supply.
 
 === Tasks and search conditions <sec:fixed-tasks>
 
 We supplied the same recipes, external materials and target rates to our row-based generator and SeezoCode’s #link("https://github.com/SeezoCode/factorio_optimizer_v2/tree/1d356c67109b1cd0dd6e307c11be28fb7f8c2b63")[Factorio layout optimizer v2] #cite(<seezo>). We fixed the seven tasks before the first run. Both generators used assembling machine 3 on Nauvis with western inputs and eastern outputs. Materials, substations and turbo belts carrying stacks of four had normal quality. Machines, beacons, tier-3 modules and inserters were legendary. We upgraded the normal inserters exported by SeezoCode in place. Our implementation and SeezoCode used recipe data from versions 2.1.25 and 2.1.24, respectively. We compared crafts per second by recipe, external inputs and final outputs with absolute and relative tolerances of $10^(-7)$. Across 119 rates in the seven final pairs, the largest absolute discrepancy was below $7 times 10^(-13)$.
 
-Our generator tried 128 layouts per task and kept the smallest passing its static checks. SeezoCode searched each factory as a single block using two threads, a 240-second internal budget and a 2 GiB Java heap. Both used seed 12345. Five searches reached an external limit of 300 seconds. We repeated those five runs with the same parameters and no external limit. The seven runs that terminated naturally took 247 to 611 seconds and returned no single-block layout.
+Our generator tried 128 layouts per task and kept the smallest passing its static checks. SeezoCode searched each factory as a single block using two threads, a 240-second internal budget and a 2 GiB Java heap. Both used seed 12345. Five SeezoCode searches reached an external limit of 300 seconds. We repeated those five runs with the same parameters and no external limit. The seven runs that terminated naturally took 247 to 611 seconds and returned no single-block layout.
 
 To obtain layouts for comparison, we applied the block settings from SeezoCode’s large factory example. These partition at iron, copper and steel plates, reserve four-tile corridors and use a target block size of 15 machines. Rebalancing can exceed that target. With two threads per task and a 1,000-second internal budget, the runs returned after 999 to 2,848 seconds. The search budgets use different units. We compare the resulting layouts and their deliveries.
 
@@ -32,7 +32,7 @@ In another paired experiment we allowed consecutive taps along one feed belt and
 #tabular(
   comparisons(),
   caption: [Area and construction cost by generator],
-  note: [Area and cost exclude test interfaces and decorative flooring. Cost indices are rounded to the nearest integer. SeezoCode used block mode. Its internal checks failed on Q05 and Q06.],
+  note: [Area and cost exclude test interfaces and decorative flooring. Costs are rounded to integers. SeezoCode’s block layouts for Q05 and Q06 failed its internal checks.],
 ) <tab:block-geometry>
 
 SeezoCode exported seven block layouts, five of which passed its internal checks. Across all seven pairs in #ref(<tab:block-geometry>), our layouts occupied less area in every task and cost less in five. Among the five pairs that passed, our layouts occupied less area in all five and cost less in four.
@@ -40,7 +40,7 @@ SeezoCode exported seven block layouts, five of which passed its internal checks
 #tabular(
   comparisons(delivery: true),
   caption: [Withdrawals and demand after two warm-up durations],
-  note: [Each cell gives items withdrawn / items due over 120 seconds. Rounding down at each outlet reduced the total due for SeezoCode by three items in Q06 and one in Q07 relative to rounding by product.],
+  note: [Each cell gives items withdrawn / due over 120 seconds. Rounding down by outlet reduced SeezoCode’s quota by three items in Q06 and one in Q07 compared with rounding by product.],
 ) <tab:block-results>
 
 SeezoCode split several products across outlets, giving 24 outlets in all. With the per-outlet quotas from #section(<sec:observations>), its layouts delivered 157,233 of the 181,916 items due after a 120-second warm-up. All seven tasks ended with outstanding demand. After 960 seconds of warm-up, they delivered 178,816 items. Q01 met all three targets on time. The final backlog increased slightly in Q02 and Q07 (#ref(<tab:block-results>)).

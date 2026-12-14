@@ -33,7 +33,7 @@ In the #resource("examples/mixed-supply.json")[copper cable instance] on Vulcanu
 
 #figure(
   drawing(read("../../figures/paper-cable-en.svg"), alt: "Two electromagnetic plants and two foundries supply a single copper cable outlet."),
-  caption: [Allocation of two copper cable streams on Vulcanus#legend[Two combinators meter the branch carrying 10 cables per second. The attached `mixed-supply.txt` contains the factory blueprint.]],
+  caption: [Allocation of two copper cable streams on Vulcanus#legend[Two combinators regulate the side feed to a target of 10 cables per second. The attached `mixed-supply.txt` contains the factory blueprint.]],
 ) <fig:cable>
 
 == Machine rows and direct insertion <sec:machine-rows>

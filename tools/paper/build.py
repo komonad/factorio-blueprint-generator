@@ -46,18 +46,25 @@ def check_exchange():
 def compile_paper(source, paths):
     check_exchange()
     english = source.name == "main-en.typ"
+    paths = [PAPER / "fonts", *paths]
+    available = set(typst.Fonts(font_paths=paths).families())
     if english:
-        paths = [PAPER / "fonts", *paths]
-        available = set(typst.Fonts(font_paths=paths).families())
         sans = next((f for f in ("Arial", "Liberation Sans", "Noto Sans") if f in available), None)
         if sans is None:
             raise SystemExit("English figures require Arial, Liberation Sans or Noto Sans")
-        print(f"English fonts: Libertinus Serif, Libertinus Math, {sans}")
+        print(f"English math and graphics: Libertinus Math, {sans}")
         inputs = {}
     else:
         serif = chinese_serif(paths)
         print(f"Chinese font: {serif}")
         inputs = {"serif": serif}
+    families = (
+        ("Palatino Linotype", "TeX Gyre Pagella", "Book Antiqua")
+        if english
+        else ("Times New Roman", "TeX Gyre Termes", "Liberation Serif")
+    )
+    inputs["latin"] = next((f for f in families if f in available), "Libertinus Serif")
+    print(f"Latin text: {inputs['latin']}")
     engine = typst.Compiler(
         input=source,
         root=ROOT,

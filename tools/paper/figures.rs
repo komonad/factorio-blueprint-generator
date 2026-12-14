@@ -38,7 +38,7 @@ type Diagram = (&'static str, &'static str, fn(&Value) -> String);
 fn diagrams() -> [Diagram; 3] {
     [
         ("mixed-supply", "cable", cable),
-        ("cryogenic-14400", "heating", heating),
+        ("cryogenic-28800", "heating", heating),
         ("compact", "compact", compact),
     ]
 }
@@ -511,22 +511,20 @@ impl DiagramSvg {
     }
     fn key(&mut self, y: f64, entries: &[(&str, &str)]) {
         // Both languages share these coordinates. Leave room for the longer label.
-        let step = (1036. / entries.len() as f64).min(148.);
+        let step = (1036. / entries.len() as f64).min(169.);
         let mut x = (1060. - step * entries.len() as f64) / 2. + 16.;
         for (txt, col) in entries {
-            rect(
-                &mut self.svg,
-                [x, y - 8.5, 22., 18.],
-                col,
-                if *col == SKY || *col == ORANGE {
-                    col
-                } else {
-                    SUB
-                },
-                1.35,
-                2.,
-            );
-            label(&mut self.svg, [x + 32., y], txt, 21., SUB, "start");
+            if matches!(*col, SKY | ORANGE | STEEL) {
+                let width = match *col {
+                    SKY => 7.,
+                    ORANGE => 3.5,
+                    _ => 12.,
+                };
+                line(&mut self.svg, &format!("M{x} {y}h18"), col, width);
+            } else {
+                rect(&mut self.svg, [x, y - 8.5, 20., 17.], col, SUB, 1.1, 2.);
+            }
+            label(&mut self.svg, [x + 28., y], txt, 15.5, SUB, "start");
             x += step;
         }
     }
@@ -593,51 +591,87 @@ impl DiagramSvg {
 }
 
 fn cable(data: &Value) -> String {
-    let mut f = DiagramSvg::new(464, "祝融星上两种工艺合流生产铜缆");
-    f.heading(14., 21., "A", "电磁工厂　110 根/秒", TEAL);
-    f.heading(483., 21., "B", "铸造厂　130 根/秒", RUST);
-    label(
-        &mut f.svg,
-        [1044., 21.],
-        "祝融星 · 240 根/秒",
-        22.,
-        INK,
-        "end",
+    let entities = data["blueprint"]["entities"].as_array().unwrap();
+    let count = |name: &str| entities.iter().filter(|e| e["name"] == name).count();
+    assert_eq!(count("electromagnetic-plant"), 2);
+    assert_eq!(count("foundry"), 2);
+    assert_eq!(
+        count("arithmetic-combinator") + count("decider-combinator"),
+        2
     );
-    f.panel(data, [14., 52.], 24., [0., 0., 43., 14.]);
-    f.key(
-        431.,
-        &[
-            ("接口", INK),
-            ("传送带", "#dce7f4"),
-            ("地下带口", "#a6c3dd"),
-            ("管道", SKY),
-            ("机械臂", "#f4ae82"),
-            ("运算器", VIOLET),
-            ("电力设施", "#f1f3f6"),
-        ],
-    );
+    let mut f = DiagramSvg::new(208, "祝融星上两种工艺合流生产铜缆");
+    let s = &mut f.svg;
+    // Each outgoing stroke represents a lane. The final pair shares a belt.
+    let mut tracks = Tracks {
+        belt: concat!(
+            "M0.5 2.35H38 Q39 2.35 39 3.35 Q39 4.75 40.4 4.75 H52.5 ",
+            "M19 8.35H38 Q39 8.35 39 7.35 Q39 5.95 40.4 5.95 H52.5 ",
+            "M24.5 8.35 V6.35 Q24.5 5.35 25.5 5.35 H33 Q34 5.35 34 4.35 V2.35"
+        )
+        .into(),
+        pipe: "M0.7 8.35H10".into(),
+        ..Tracks::default()
+    };
+    for (start, end, y) in [
+        (1, 8, 2.35),
+        (20, 37, 2.35),
+        (20, 37, 8.35),
+        (41, 52, 4.75),
+        (41, 52, 5.95),
+    ] {
+        for i in start..=end {
+            let x = i as f64 - 0.1;
+            if (x - 24.5).abs() < 0.6 || (x - 34.).abs() < 0.6 {
+                continue;
+            }
+            write!(tracks.arrows, "M{x:.2} {y:.2}m0 -.18l.2 .18-.2 .18").unwrap();
+        }
+    }
+    tracks
+        .arrows
+        .push_str("M24.32 7.05l.18-.2 .18 .2 M33.82 3.81l.18-.2 .18 .2");
+    s.push_str(r#"<g transform="scale(20)">"#);
+    tracks.render(s, 20.);
+    s.push_str("</g>");
+    for (y, name, fill, stroke) in [
+        (47., "电磁工厂 × 2", GREEN, TEAL),
+        (167., "铸造厂 × 2", PEACH, RUST),
+    ] {
+        rect(s, [170., y - 24., 220., 48.], fill, stroke, 1.55, 3.);
+        label(s, [280., y], name, 16.5, INK, "middle");
+    }
+    rect(s, [510., 89., 150., 36.], "#efeaf9", "#675391", 1.5, 3.);
+    label(s, [585., 107.], "计量侧入  10/s", 16., INK, "middle");
+    for (x, y, txt) in [
+        (85., 18., "铜板  20/s"),
+        (85., 139., "熔融铜  130/s"),
+        (447., 18., "110/s"),
+        (447., 139., "130/s"),
+        (722., 18., "110 + 10 = 120/s"),
+        (722., 139., "120/s"),
+        (926., 64., "铜缆  240/s"),
+    ] {
+        label(s, [x, y], txt, 16.5, INK, "middle");
+    }
     f.finish()
 }
 
 fn heating(data: &Value) -> String {
     let bounds = standalone::extent(data).unwrap();
     let pitch = 1032. / bounds[2];
-    let end = 52. + pitch * bounds[3];
+    let end = 8. + pitch * bounds[3];
     let mut f = DiagramSvg::new(
         (end + 64.).ceil() as usize,
         "供热塔和热管覆盖低温科技包工厂",
     );
-    f.heading(14., 21., "A", "燃料与供热", RUST);
-    f.heading(474., 21., "B", "氟酮循环与低温科技包生产", TEAL);
-    f.panel(data, [14., 52.], pitch, bounds);
+    f.panel(data, [14., 8.], pitch, bounds);
     f.key(
         end + 32.,
         &[
             ("热管", ORANGE),
             ("流体管", SKY),
-            ("接口", INK),
-            ("机械臂", "#f4ae82"),
+            ("供热塔", "#ffa567"),
+            ("低温工厂", GREEN),
             ("插件塔", "#d6e0ed"),
             ("传送带", STEEL),
         ],
@@ -717,9 +751,12 @@ fn english(mut svg: String) -> String {
             "祝融星上两种工艺合流生产铜缆",
             "Copper cable from two processes on Vulcanus",
         ),
-        ("电磁工厂　110 根/秒", "Electromagnetic plants    110/s"),
-        ("铸造厂　130 根/秒", "Foundries    130/s"),
-        ("祝融星 · 240 根/秒", "Vulcanus · 240/s"),
+        ("电磁工厂 × 2", "Electromagnetic plant × 2"),
+        ("铸造厂 × 2", "Foundry × 2"),
+        ("铜板  20/s", "Copper plates  20/s"),
+        ("熔融铜  130/s", "Molten copper  130/s"),
+        ("计量侧入  10/s", "Metered  10/s"),
+        ("铜缆  240/s", "Copper cable  240/s"),
         ("接口", "Port"),
         ("传送带", "Belt"),
         ("地下带口", "Tunnel"),
@@ -731,11 +768,8 @@ fn english(mut svg: String) -> String {
             "供热塔和热管覆盖低温科技包工厂",
             "Heating a cryogenic science factory",
         ),
-        ("燃料与供热", "Fuel and heat"),
-        (
-            "氟酮循环与低温科技包生产",
-            "Fluoroketone loop and science production",
-        ),
+        ("供热塔", "Heating tower"),
+        ("低温工厂", "Cryogenic plant"),
         ("热管", "Heat pipe"),
         ("流体管", "Pipe"),
         ("插件塔", "Beacon"),

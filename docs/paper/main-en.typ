@@ -2,6 +2,7 @@
 
 #show: article.with(
   title: "Placement and Routing for Multi-Product Factories in Factorio",
+  display-title: [Placement and Routing#linebreak()for Multi-Product Factories in Factorio],
   keywords: ("facility layout", "material balance", "routing", "discrete-time simulation", "Factorio"),
   abstract: include "en/abstract.typ",
 )
@@ -37,7 +38,11 @@
   ("cryogenic-baseline.txt", "Individual heat contacts on Aquilo"),
   ("cryogenic-baseline-validation.json", "Cold start and delivery with individual heat contacts"),
   ("cryogenic-14400.txt", "Cryogenic science at 14,400 per minute with grouped heat contacts"),
-  ("cryogenic-14400-validation.json", "Cold start and delivery with grouped heat contacts"),
+  ("cryogenic-14400-validation.json", "Cold start and arrivals with grouped contacts at 14,400 per minute"),
+  ("cryogenic-28800.txt", "Two-outlet cryogenic science factory at 28,800 per minute"),
+  ("cryogenic-28800-validation.json", "Cold start, fuel balance and withdrawals at both outlets"),
+  ("paper-heating.csv", "Geometry, heat balance and delivery for three cryogenic science layouts"),
+  ("paper-heating-plan.csv", "Steady-state flows for the seven processes of the two-outlet factory"),
   ("paper-duo-designs.csv", "Four exchange strings and probe settings for the paired experiment"),
   ("paper-duo.csv", "Deliveries for one copy and for the array"),
   ("paper-discharge.csv", "End inserter and belt statistics"),

@@ -8,7 +8,7 @@
 
 #ref(<tab:experiments>) summarizes the experimental conditions. The seven whole-factory tasks compare two generators under the same recipes, external supply and delivery targets. The two-product experiment varies each row’s discharge path independently to isolate the effect of a local routing change. The six-product experiments hold output targets fixed and compare the area of generated and human designs. They also measure how shortening the interface changes the space occupied by transport.
 
-The two-product experiment and the earlier six-product study used #ref(<alg:feedback>) with Python for cell construction and Rust for placement search and routing. A separate Rust implementation generated the seven whole-factory designs, the factories under interface limits, the switching experiments, the single-step replication and the cryogenic factory. Each implementation has its own cell library, search policies and budgets.
+The two-product experiment and the earlier six-product study used #ref(<alg:feedback>) with Python for cell construction and Rust for placement search and routing. A separate Rust implementation generated the seven whole-factory designs, the factories under interface limits, the switching experiments, the single-step replication and the cryogenic factories. Each implementation has its own cell library, search policies and budgets.
 
 #figure(
   table(
@@ -23,7 +23,7 @@ The two-product experiment and the earlier six-product study used #ref(<alg:feed
     [Interface limits], [Six packs, 240/s each], [Interface bound and layout], [Transport, vacant area and delivery],
     [Timing], [32 copies per save], [Layout, reload and order of execution], [Update time for the entire array],
     [Cable], [Input limit and target], [Feed and merge], [Branch and outlet counts],
-    [Cryogenic science], [240/s, Aquilo], [Heat routing], [Thaw, fuel and output],
+    [Cryogenic science], [Aquilo, five external inputs], [Heat routing and outlet count], [Thaw time, fuel use and delivery],
   ),
   caption: [Experimental conditions and response variables],
 ) <tab:experiments>
@@ -130,7 +130,7 @@ Under the boundary in #section(<sec:metrics>), Balance occupies the least area a
   caption: [Compact with two-sided supply and a shared beacon row#legend[The left detail shows an electromagnetic plant drawing plates and cable from opposite sides. At right a single row of beacons serves chemical science above and low density structures below. Both details preserve the original orientation. The #link("https://gist.github.com/komonad/3984f7f1a3d9a670b922611f96785047")[public blueprint] is also attached as `compact.txt`.]],
 ) <fig:compact>
 
-Compact takes three belts of coal and nine of stone, with adjacent inlets for each material. Four pipe inlets supply molten iron, molten copper, water and crude oil at planned rates of 22,697.34, 14,568.01, 2,736.09 and 1,038.29 units per second. In detail A the electromagnetic plant centered at $(72, 7)$ receives iron plates from a foundry on the left through one stack inserter and copper cable from a foundry on the right through three. Both intermediates bypass belts entirely. In detail B six beacons fit between two rows. The beacon at $(161.5, 11.5)$ reaches an engine assembler above and a foundry making low density structures below. Coordinates are measured in tiles from the upper left of the blueprint.
+Compact takes three belts of coal and nine of stone, with adjacent inlets for each material. Four pipe inlets supply molten iron, molten copper, water and crude oil at planned rates of 22,697.34, 14,568.01, 2,736.09 and 1,038.29 units per second. In detail A the electromagnetic plant centered at $(72, 7)$ receives iron plates from a foundry on the left through one stack inserter and copper cable from a foundry on the right through three. Both intermediates bypass belts entirely. Detail B shows six of the beacons shared by two rows. The beacon at $(161.5, 11.5)$ reaches an engine assembler above and a foundry making low density structures below. Coordinates are measured in tiles from the upper left of the blueprint.
 
 From top to bottom, the outlets carry logistic, chemical, automation, military, production and utility packs. The full blueprint measures $216 times 78$ tiles. Removing the two interface columns gives the $214 times 78$ production area in the table.
 
@@ -239,43 +239,52 @@ The two-stage route consumes 1.59% less molten iron than direct casting with fou
 
 After a 120-second warm-up on Vulcanus, the factory in #ref(<fig:cable>) delivered 240 cables every second for 120 seconds, or 14,400 per lane. The metered branch carried exactly 1,200. We repeated the measurement at four locations for 166 seconds each. All 664 outlet counts were 240. Each metered branch carried 1,664 cables against a quota of 1,660, within the 48-item tolerance of #section(<sec:metering>). The raw material limit applies to the steady-state plan. The single factory consumed 2,401 copper plates during the window, one more than planned.
 
-== Routing a production loop and a heating network <sec:heating>
+== Recirculation, heating and delivery on Aquilo <sec:heating>
 
-The Aquilo factory delivers 240 cryogenic science packs per second from holmium plates, ammoniacal solution, fluorine, lithium brine and crude oil. Each craft yields three packs. The 80 crafts per second consume 240 ice, 80 lithium plates and 480 units of cold fluoroketone. The hot return supplies half the coolant. A pump admits fresh fluid when the tank level falls, leaving room for the return. Separating ammoniacal solution supplies the ice. If ammonia accumulates, separation stops. The factory combines excess ammonia with crude oil to make solid fuel, supplies the process and heating towers first, then sends the surplus to opposing recyclers.
+The factory in #ref(<fig:heating>) must deliver 28,800 cryogenic science packs per minute. Its external inputs are holmium plates, ammoniacal solution, fluorine, lithium brine and crude oil. Each craft yields three packs. At 160 crafts per second the factory needs 480 ice, 160 lithium plates and 960 units of cold fluoroketone per second. Cooling the hot return covers half the demand for coolant. A synthesis branch provides the rest. A tank level signal controls the makeup pump to leave room for the return.
+
+Separating ammoniacal solution supplies the ice. If the ammonia byproduct fills the pipes, ice production stops. The factory combines excess ammonia with crude oil to make solid fuel. Fluoroketone synthesis and heating towers have first claim on the fuel. Pairs of facing recyclers consume the surplus. At startup, frozen belts cannot carry fuel to distant towers. Two chemical plants at each inlet station separate ammoniacal solution and produce fuel. A preloaded tower thaws the station. Each section then heats the next tower’s pickup point. When fuel reaches the sensor on the main line, the circuit stops the starter’s feed belt.
 
 #figure(
-  drawing(read("../../figures/paper-heating-en.svg"), alt: "Starter on the left, heating towers along a central belt, one row of cryogenic plants for each output lane"),
-  caption: [Heating and discharge for cryogenic science on Aquilo#legend[Two banks feed opposite lanes of one belt. Orange lines denote heat pipes and blue lines denote fluid pipes. The blueprint and one-second counts are attached.]],
+  drawing(read("../../figures/paper-heating-en.svg"), alt: "Two production groups, each with a starter and an outlet. Heat pipes extend from towers along the center of each group."),
+  caption: [Cryogenic science at 28,800 packs per minute#legend[Thin orange lines show heat pipes and blue lines show fluid pipes. In each group, two rows of cryogenic plants feed opposite lanes of one output belt.]],
   scope: "parent",
 ) <fig:heating>
 
-A frozen belt cannot deliver the first load of fuel. Two chemical plants near the inlet separate ammoniacal solution and make solid fuel. The starter has its own heating circuit. Its tower starts with 22 solid fuel items and the other seven start empty. Each section heats the next tower's pickup before that tower has fuel of its own. When sensors detect solid fuel on the main line, the circuit stops the belt from the starter. In each design the starter produced eight fuel items during measurement. Neither factory received fuel from outside.
+The generator calculates how many parallel groups are needed for solid inputs, science packs, recycling and cooling. The largest of these requirements is two. The groups share inlets for holmium plates, lithium brine and fluorine. Crude oil and ammoniacal solution enter each starter separately. Of the ten heating towers along each group’s fuel belt, only the starter tower receives an initial charge of 22 solid fuel items. All further fuel comes from the factory.
 
-We held the positions of production equipment, interfaces and heating towers fixed and compared the two methods in #section(<sec:infrastructure>). The individual method keeps the initial connections to each device. The grouped method in #ref(<fig:heating>) reselects shared contacts, prunes redundant branches and reconnects the network. Both methods then surface unobstructed belt spans, place substations and set each tower's refueling threshold. Both factories started at $15 thin degree "C"$. After a 3,690-second warm-up we recorded every tick for 180 seconds. Both factories delivered 240 packs in every second, 21,600 packs per lane. No entity froze during measurement.
+All three layouts started at $15 thin degree "C"$. We measured 180 seconds after 3,690 seconds of warm-up. The two-outlet factory first thawed completely after 1,938.85 seconds. Each outlet supplied four items on every one of the 10,800 ticks, for 86,400 withdrawals in total. The production counter recorded 86,388 packs. The remaining 12 came from opening inventory. No equipment froze during measurement.
+
+To isolate the effect of heat routing, we held the positions of production equipment, interfaces and heating towers fixed in a single-outlet design at 14,400 packs per minute. We compared the two methods in #section(<sec:infrastructure>). Individual routing keeps the first connection to each device. Grouped routing reselects shared contacts, prunes redundant branches and reconnects the network. Both methods then surface unobstructed belt spans, place substations and set each tower’s refueling threshold. One tower started with 22 solid fuel items in each layout. Each starter made eight more during measurement. The single-outlet experiment counted arrivals each second. Both layouts delivered 240 packs in every second, or 21,600 packs per lane over the window. No equipment froze.
 
 #tabular(
   table(
-    columns: (46%, 27%, 27%), align: (left,right,right),
+    columns: (34%, 22%, 22%, 22%), align: (left,right,right,right),
     inset: (x: 2pt, y: 3pt),
-    table.header([Measure], [Individual], [Grouped]),
-    [Heat pipes], [2,170], [1,475],
-    [Body (tiles)], [153 × 51], [153 × 49],
-    [Time to thaw (s)], [3,038.30], [1,876.12],
-    [Minimum (°C)], [49.27], [90.35],
-    [Tower fuel (items)], [1,027.89], [756.31],
-    [Heat stored (MJ)], [11,875.53], [3,982.33],
+    table.header([Measure], [One outlet, individual], [One outlet, grouped], [Two outlets, grouped]),
+    [Target (packs/min)], [14,400], [14,400], [28,800],
+    [Body (tiles)], [153 × 51], [153 × 49], [152 × 98],
+    [Heating towers], [8], [8], [20],
+    [Heat pipes], [2,170], [1,475], [2,886],
+    [Time to thaw (s)], [3,038.30], [1,876.12], [1,938.85],
+    [Minimum (°C)], [49.27], [90.35], [79.72],
+    [Tower fuel (items)], [1,027.89], [756.31], [1,314.35],
+    [Heat stored (MJ)], [11,875.53], [3,982.33], [1,458.89],
+    [Mean heat load (MW)], [105.34], [103.93], [210.95],
   ),
-  caption: [Thaw time, fuel use and heat storage for two networks],
-  note: [Minimum temperature, tower fuel and changes in stored heat refer to the 180 seconds after warm-up.],
+  caption: [Heating networks and heat loads on Aquilo],
+  note: [Thaw time starts at ignition. Minimum temperature, fuel use, change in stored heat and mean heat load refer to the 180 seconds after warm-up.],
 ) <tab:thermal-compare>
 
-Grouping removed 695 heat pipes and shortened the time to thaw by 1,162.18 seconds. Four underground spans could then run on the surface. The substation count fell from 34 to 29 and the body area from 7,803 to 7,497 tiles. Removing the pipe tiles reduced occupancy from 64.80% to 58.01%.
+For the single-outlet designs in #ref(<tab:thermal-compare>), grouping removed 695 heat pipes and shortened the time to thaw by 1,162.18 seconds. Four underground spans could then run on the surface. The substation count fell from 34 to 29 and the body area from 7,803 to 7,497 tiles. Removing heat pipes reduced occupancy from 64.80% to 58.01%.
 
-Both networks were still storing heat during measurement. Each solid fuel item supplied 30 MJ of heat. Subtracting the increase in stored energy gives the mean load of the grouped network,
+All three networks stored additional heat during measurement. Each solid fuel item supplied 30 MJ of heat. Subtracting the increase in stored energy gives the mean heat load of the grouped single-outlet network,
 
 $ P_"observed" = frac(756.31 times 30 - 3","982.33,180) approx 103.93 thin "MW" . $ <eq:heat-balance>
 
-Individual connections give 105.34 MW by the same calculation. The respective equipment inventories predict 103.911 and 105.351 MW. The difference in stored heat accounts for most of the difference in tower fuel consumption.
+Individual connections give 105.34 MW by the same calculation. The respective equipment inventories predict 103.911 and 105.351 MW. The difference in stored heat accounts for most of the difference in tower fuel consumption between the single-outlet layouts.
+
+Two copies of the grouped single-outlet layout would occupy 14,994 tiles and use 2,950 heat pipes. The two-outlet factory occupies 14,896 tiles and uses 2,886 heat pipes. It has 20 heating towers compared with 16 in the two copies. The longest path from a heat pipe to the nearest source falls from 101 to 88 tiles.
 
 == Single-step coverage across surfaces <sec:coverage>
 

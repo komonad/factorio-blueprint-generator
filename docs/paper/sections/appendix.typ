@@ -32,6 +32,8 @@
 
 #ref(<fig:cable>)的计量工厂见 `mixed-supply.txt`。`paper-cable.csv` 记录预热后的出口和计量支路，`paper-cable-balance.csv` 记录工艺流量和生产消耗计数。
 
-#ref(<tab:thermal-compare>)的逐点和分组方案分别见 `cryogenic-baseline.txt` 与 `cryogenic-14400.txt`。启动塔预装 22 件固体燃料。对应的 `-validation.json` 记录含 3,690 秒预热和 180 秒测量。`heating.ready_tick` 除以 60 得到首次完全解冻的秒数。`heating.fuel_used` 表示供热塔消耗的燃料，`heating.stored_delta_j` 为同期储热增量，单位为焦耳。
+#ref(<tab:thermal-compare>)的两份单出口蓝图为 `cryogenic-baseline.txt`（逐点接入）与 `cryogenic-14400.txt`（分组接入）。#ref(<fig:heating>)的双出口蓝图为 `cryogenic-28800.txt`。生成时以外部投入为优化目标，允许回收多余的固体燃料，用氨制取固体燃料的工序不装产能插件。`paper-heating-plan.csv` 按工序列出稳态物料流量，供热耗料单列于 `paper-heating.csv`。
+
+三份蓝图各有一份同名的 `-validation.json` 记录。`heating.ready_tick` 除以 60 为首次完全解冻的秒数。`heating.fuel_used` 是供热塔消耗的燃料当量，`heating.stored_delta_j` 是同期储热增量，单位为焦耳。两份单出口记录统计逐秒到货，双出口记录还按出口列出累计取货量和延迟刻数。同一产品的生产计数按全厂读取一次。
 
 单步试验的逐出口记录见 `paper-coverage.csv`，`ready_tick` 从创建热网时起算，`series` 只含预热结束后的 60 秒。

@@ -12,9 +12,9 @@ $ Y_(i t) = P_(i t) + S_(i,t-1) - S_(i t) . $ <eq:delivery>
 
 The balance subtracts inventory growth as the pipes fill. We count machines and stocks separately for each copy of a factory.
 
-In the full-belt and discharge experiments, we drain the outlets continuously and count arrivals each second. A fully stacked turbo belt carries 240 items per second. We also check the total for each lane separately in a single factory. In #section(<sec:discharge>) we apply the same per-second test to partial loads.
+In the continuous-drain tests we count arrivals each second. A fully stacked turbo belt carries 240 items per second. We also check the total for each lane separately in a single factory. In #section(<sec:discharge>) we apply the same per-second test to partial loads.
 
-In the multi-product comparison, each solid outlet feeds a consumer through one inventory slot of its infinity loader. We disable automatic disposal. The loader continues to receive material from the belt until the slot fills. Further items then queue on the belt until the consumer draws from the slot. Demand runs throughout warm-up. At the end of warm-up we retain physical stock and cancel any outstanding start-up requests.
+In the generator comparison and the two-outlet cryogenic experiment, each solid outlet feeds a consumer through one inventory slot of its infinity loader. We disable automatic disposal. The loader continues to receive material from the belt until the slot fills. Further items then queue on the belt until the consumer draws from the slot. Demand runs throughout warm-up. At the end of warm-up we retain physical stock and cancel any outstanding start-up requests.
 
 Let $D_i(t)$ be the cumulative number of items withdrawn from outlet $i$ by time $t$ in game seconds after warm-up. At tick $u$ cumulative demand is $floor(r_i u/60)$ for an outlet with target rate $r_i$. Each tick the consumer withdraws the outstanding amount up to the stock available. We call delivery stable over an observation window $T$ at a common period $P$ if every outlet satisfies
 
@@ -26,7 +26,7 @@ In the generator comparison (#section(<sec:fixed-tasks>)) we check the cumulativ
 
 For instrumented recipe switches, we inspect buffers and consumers' input slots every tick. An empty buffer or a consumer waiting for ingredients is visible even while a stock of finished goods sustains delivery. We separately check the signals that control the metered merge in #section(<sec:metering>) and the thermostat in #section(<sec:infrastructure>).
 
-We estimate the storage needed for a consumer withdrawing $d$ items each second from the observed stream. The buffer starts full, discards overflow and serves withdrawals at the end of each second. With $B_0=0$, the minimum capacity for this trace is given by
+We estimate the minimum storage needed to meet demand $d$ each second. The buffer starts full. Arrivals $Y_t$ first cover current demand. The buffer covers any deficit and takes any surplus up to its capacity. Starting from $B_0=0$, the minimum capacity for this trace is
 
 $ B_t = max{0, B_(t-1) + d - Y_t}, quad B_"need" = max_(1 <= t <= T) B_t . $ <eq:inventory>
 

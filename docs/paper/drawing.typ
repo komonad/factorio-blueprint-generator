@@ -1,7 +1,7 @@
-// The two-column A4 text block is 512.28 pt wide. Preserve symbol geometry
+// The two-column A4 text block is 501.28 pt wide. Preserve symbol geometry
 // while sizing SVG labels for their final printed dimensions.
 #let drawing(markup, alt: "", zh: false) = {
-  let page-width = 512.28
+  let page-width = 501.28
   let width = float(markup.match(regex("viewBox=\"0 0 ([0-9.]+) ")).captures.first())
   let size-pattern = regex("font-size=\"([0-9.]+)\"")
   let sizes = markup.matches(size-pattern).map(m => float(m.captures.first()))
