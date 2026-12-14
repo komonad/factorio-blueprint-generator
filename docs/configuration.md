@@ -146,7 +146,7 @@
 
 | 字段 | 默认值 | 作用 |
 | --- | --- | --- |
-| `attempts` | 5，需供暖的地表为 16 | 进入布局求解的次数。一次尝试可先筛选多个生产图和排布草案 |
+| `attempts` | 命令行默认 5，需供暖时为 16。网页留空时持续搜索 | 所有线程共用的布局搜索轮数。每轮可先筛选多个生产图和排布草案 |
 | `keep` | 实测时最多 4 个 | 合并生成和试产时的候选预算，命令行 `--candidates` 可覆盖 |
 | `seed` | 0 | 采样与布局的随机种子 |
 | `warmup` | `"auto"` | 实测前的预热时间，单位为游戏秒 |
@@ -159,6 +159,8 @@
 
 `objective` 选择搜索偏好，`optimize` 明确指定最终取舍。若想优先缩小面积，可同时使用 `"objective": "area"` 和 `"optimize": ["area", "interface_width"]`。
 
-[六色窄版](../examples/science-narrow.json)提供了一个有尺寸上限的搜索实例。在这份配置中，接口边上限为 70 格，第三轮才找到符合要求的布局。前两轮的中间结果可以继续收缩，计入搜索次数，只有满足全部硬约束的结果才计入 `search.solved`。网页的“追加搜索”沿用同一批候选状态。
+[六色窄版](../examples/science-narrow.json)要求接口边长不超过 70 格。候选超宽时，后续尝试仍可在它的基础上收缩。所有尝试都计入 `attempts`，只有满足全部硬约束的结果才计入 `search.solved`。
+
+命令行默认用一个搜索线程。`fbg generate examples/duo.json --attempts 8 --threads 4 -o output/duo` 让四个线程合计求解八轮。各分支可以同时搜索，沿用父布局的尝试要等到父布局完成。给定相同版本、配置、种子和总轮数，线程数只影响调度，候选仍按同一规则排名。`--verify` 按排名逐个启动游戏验证。
 
 用 `job.json` 可以改动约束后重新搜索。共享布局的 `replay.json` 包含选中的生产结构、摆放、布线参数和候选序号。用同一版本执行 `fbg generate output/factory/replay.json -o output/replayed` 可以直接重算这个候选。运行 `fbg regularize` 改变了塔位时，回放文件中的 `beacon_passes` 会记下每次调整的搜索半径。保留 `blueprint.txt` 可以在更换求解器版本后直接导入原图。
