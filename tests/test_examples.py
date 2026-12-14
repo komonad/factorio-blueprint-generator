@@ -17,6 +17,11 @@ class ExampleTests(unittest.TestCase):
         for path in tasks:
             with self.subTest(task=path.name):
                 data = json.loads(path.read_bytes())
+                if "recycle" in data:
+                    # A closed disposal loop requires the native planning model.
+                    with self.assertRaisesRegex(ValueError, "unknown job fields.*recycle"):
+                        Job.read(path)
+                    continue
                 if "sites" not in data:
                     job = Job.read(path)
                     plan, _ = job.plan()

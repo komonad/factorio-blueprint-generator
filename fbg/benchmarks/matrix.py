@@ -3,11 +3,15 @@
 import argparse
 import csv
 import json
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from math import isclose
 from pathlib import Path
 
 from fbg.benchmarks.coverage import Coverage, examples
+from fbg.board import decode
+from fbg.placement import thermal
 from fbg.planning.catalog import catalog
 from fbg.reports.audit import check_output
 from fbg.validation.simulation import check_environment
@@ -30,6 +34,14 @@ def check_sample(job, row, layout, report, case, window):
     text = (layout / "blueprint.txt").read_text(encoding="utf8").strip()
     if not sha256(text.encode()).hexdigest() == row["blueprint_sha256"] == case["blueprint_sha256"]:
         raise ValueError("exchange string differs from sample")
+    if job.surface in rules.data["heating"]:
+        blueprint = decode(text)["blueprint"]
+        expected = thermal.check(
+            blueprint["entities"], rules.data["heat_watts"], blueprint.get("wires", ())
+        )
+        thermal.verify_record(job.surface, expected, case.get("heating"), seconds)
+        if case["heating"]["ready_tick"] > 60 * warmup:
+            raise ValueError("heat network not ready during warmup")
     if not case["passed"] or case["errors"] or reconcile(case, job.levels, seconds):
         raise ValueError("invalid production measurement")
     targets = row["targets_s"]
@@ -72,6 +84,8 @@ def measurements(root, surface, window):
     seen = set()
     for path in (root / "measurements").glob("*.json"):
         report = json.loads(path.read_bytes())
+        if (report["warmup"], report["seconds"]) != window:
+            raise ValueError(f"inconsistent sampling conditions on {surface} in {path.name}")
         for case in report["cases"]:
             name = case["id"]
             if name not in jobs or name in seen:
@@ -99,54 +113,88 @@ def measurements(root, surface, window):
         raise ValueError(f"missing samples on {surface} for {sorted(missing)}")
 
 
+def sampling_windows(root, sites):
+    """A surface shares one warmup. Product rates use one common sample duration."""
+    windows = {}
+    for site in sites:
+        header = json.loads((root / site / "coverage.json").read_bytes())
+        window = header["warmup"], header["seconds"]
+        if any(type(t) is not int or t < 1 for t in window):
+            raise ValueError(f"invalid sampling window on {site}")
+        windows[site] = window
+    if len({seconds for _, seconds in windows.values()}) != 1:
+        raise ValueError("measurement duration differs across surfaces")
+    return windows
+
+
 def export(root, dest):
     sites = list(catalog().data["surfaces"])
-    header = json.loads((root / sites[0] / "coverage.json").read_bytes())
-    window = (header["warmup"], header["seconds"])
+    windows = sampling_windows(root, sites)
     rows = {}
     fields = ["recipe", "product", "target_s"]
     for site in sites:
         fields.extend([f"{site}_mean_s", f"{site}_minimum"])
         count = steady = 0
-        for name, outputs in measurements(root / site, site, window):
+        warmup, seconds = windows[site]
+        for name, outputs in measurements(root / site, site, windows[site]):
             count += 1
             steady += all(low + 1e-6 >= rate for rate, _, low in outputs.values())
             for item, (rate, mean, low) in outputs.items():
                 rows.setdefault((name, item, rate), {})[site] = (f"{mean:.5f}", f"{low:.10g}")
-        print(site, count, "mean passes,", steady, "per-second passes")
+        print(
+            site,
+            f"{warmup}s warmup, {seconds}s measurement,",
+            count,
+            "mean passes,",
+            steady,
+            "per-second passes",
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", newline="", encoding="utf8") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(fields)
         for k, values in sorted(rows.items()):
             writer.writerow([*k, *(v for site in sites for v in values.get(site, ("", "")))])
-    print(
-        len({k[0] for k in rows}), "recipes,", len(rows), "products, warmup and measurement seconds", window
-    )
+    print(len({k[0] for k in rows}), "recipes,", len(rows), "products")
 
 
-def evaluate_matrix(root, *, warmup=90, seconds=60):
-    """Share one simulation across independent production counters on different surfaces."""
-    from collections import defaultdict
-
+def evaluate_matrix(root, *, warmup=90, heating_warmup=660, seconds=60, lab="recipe-matrix"):
+    """Batch independent surfaces by recipe and sampling window."""
     from fbg.validation.simulation import test
 
-    sites = catalog().data["surfaces"]
-    lab = "recipe-matrix"
-    studies = {site: Coverage(root / site, lab, True, warmup, seconds) for site in sites}
-    tasks = defaultdict(dict)
-    for site in sites:
+    if min(warmup, heating_warmup, seconds) < 1:
+        raise ValueError("positive sampling windows required")
+    data = catalog().data
+    studies = {}
+    tasks = defaultdict(lambda: defaultdict(dict))
+    for site in data["surfaces"]:
+        delay = heating_warmup if site in data["heating"] else warmup
+        studies[site] = Coverage(root / site, f"{lab}-{delay}", True, delay, seconds)
         for name, job in examples(site):
-            tasks[name][site] = job
-    for i, (name, group) in enumerate(tasks.items(), 1):
-        cases = [md for site, job in group.items() if (md := studies[site].draft(name, job))]
-        if cases:
-            result = test(cases, warmup, seconds, job=lab, quiet=True, activity=True)
-            for case in result["cases"]:
-                studies[case["surface"]].record(result | {"cases": [case]})
-        for site in group:
-            studies[site].checkpoint()
-        print(i, "/", len(tasks), name, len(cases), "locations", flush=True)
+            tasks[name][delay][site] = job
+
+    # A lab owns its save, mod and report. Only independent labs may run together.
+    # Drafting redirects stdout and stays on this thread.
+    windows = {study.warmup for study in studies.values()}
+    with ThreadPoolExecutor(max_workers=len(windows)) as pool:
+        for i, (name, groups) in enumerate(tasks.items(), 1):
+            pending = []
+            for delay, group in sorted(groups.items(), reverse=True):
+                cases = [md for site, job in group.items() if (md := studies[site].draft(name, job))]
+                if cases:
+                    pending.append(
+                        pool.submit(
+                            test, cases, delay, seconds, job=f"{lab}-{delay}", quiet=True, activity=True
+                        )
+                    )
+            for future in pending:
+                result = future.result()
+                for case in result["cases"]:
+                    studies[case["surface"]].record(result | {"cases": [case]})
+            for group in groups.values():
+                for site in group:
+                    studies[site].checkpoint()
+            print(i, "/", len(tasks), name, sum(map(len, groups.values())), "locations", flush=True)
     for study in studies.values():
         study.retry()
 

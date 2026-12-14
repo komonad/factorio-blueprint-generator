@@ -104,8 +104,8 @@ def pivot(g, error, blocked, banks, starts, outlets=None):
 
 
 def allocate(g, f=Floor(), strategy=Allocation(), *, power=DEFAULT, construction=False):
-    def build(clearance):
-        return _attempt(g, f, strategy, power, construction, clearance)
+    def build(clearance, heat=None):
+        return _attempt(g, f, strategy, power, construction, clearance, heat)
 
     if g.p.surface in g.p.rules.data["heating"]:
         from fbg.placement.heating import reroute
@@ -114,7 +114,12 @@ def allocate(g, f=Floor(), strategy=Allocation(), *, power=DEFAULT, construction
     return build(None)
 
 
-def _attempt(g, f, strategy, power, construction, clearance):
+def _attempt(g, f, strategy, power, construction, clearance, heat=None):
+    if heat is not None:
+        from dataclasses import replace
+
+        # Physical post-routing edits must respect the heat corridors in this pass.
+        strategy = replace(strategy, polish=0, simplify=0, belt_price=0, pipe_passes=0)
     cuts = set()
     banks = {}
     changes = []
@@ -123,7 +128,7 @@ def _attempt(g, f, strategy, power, construction, clearance):
     for step in range(strategy.relocate + 1):
         try:
             b, paths = _allocate(
-                g, f, strategy, cuts, banks, starts, outlets, power, construction, clearance
+                g, f, strategy, cuts, banks, starts, outlets, power, construction, clearance, heat
             )
             if changes:
                 paths["relocations"] = changes
@@ -138,7 +143,7 @@ def _attempt(g, f, strategy, power, construction, clearance):
     raise ValueError("invalid relocation limit")
 
 
-def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction, clearance):
+def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction, clearance, heat):
     """Only the final, physically placeable towers count toward a candidate's capacity."""
 
     def floor():
@@ -173,6 +178,8 @@ def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction,
     if not 0 <= strategy.share < 1:
         raise ValueError("shared beacon discount must be in [0,1)")
     cost = preferences(req, initial, strategy.share)
+    if heat is not None:
+        heat.price_beacons(cost, initial, b.tags["fixed_tiles"])
     planned, _ = solve(
         req,
         initial,
@@ -301,6 +308,8 @@ def _allocate(g, f, strategy, cuts, banks, starts, outlets, power, construction,
             for p in planned
             for t in zone(*p)
         }
+        if heat is not None:
+            heat.price(costs, w, h)
         if strategy.negotiate and not stations:
             from copy import copy
 

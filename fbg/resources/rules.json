@@ -774,6 +774,54 @@
       0.1
     ]
   },
+  "thermal": {
+    "freezing": 30,
+    "maximum": 1000,
+    "watts": 40000000,
+    "effectivity": 2.5,
+    "tower_capacity": 5000000,
+    "pipe_capacity": 1000000,
+    "ports": [
+      [
+        0,
+        -1,
+        0
+      ],
+      [
+        1,
+        0,
+        4
+      ],
+      [
+        0,
+        1,
+        8
+      ],
+      [
+        -1,
+        0,
+        12
+      ]
+    ],
+    "fuels": {
+      "wood": 2000000,
+      "coal": 4000000,
+      "solid-fuel": 12000000,
+      "rocket-fuel": 100000000,
+      "nuclear-fuel": 1210000000,
+      "carbon": 2000000,
+      "yumako-seed": 4000000,
+      "jellynut-seed": 4000000,
+      "biter-egg": 6000000,
+      "pentapod-egg": 5000000,
+      "spoilage": 250000,
+      "tree-seed": 100000,
+      "yumako": 2000000,
+      "jellynut": 10000000,
+      "yumako-mash": 1000000,
+      "jelly": 1000000
+    }
+  },
   "lightning": {
     "fulgora": 15
   },

@@ -130,10 +130,11 @@ def place_nodes(g, nodes, b, w, h, avoid, append, isolate, escape=0, exclusions=
             required += [move((x, y), dr) for x, y, dr in outs]
             patterns.append((d, ins, outs, reserved, body, required))
         if cold:
-            from fbg.placement.heating import blocked_belts
+            from fbg.placement.heating import blocked_belts, heat_clearance
 
             stubs = heat_stubs - b.occ.keys()
             occupied = b.occ.keys() | stubs
+            thermal_price = heat_clearance(b, stubs, w, h, g.p.rules.data["heat_watts"])
             if blocked_belts(stubs, occupied, w):
                 raise RoutingError("no heater site near mandatory belt approach", sites=sorted(stubs))
         best = None
@@ -167,6 +168,7 @@ def place_nodes(g, nodes, b, w, h, avoid, append, isolate, escape=0, exclusions=
                             check.update(tiles)
                         if blocked_belts(check, occupied | tiles | contacts, w):
                             continue
+                        score += thermal_price(tiles, contacts, c.kind == "join")
                     if escape and (best is None or score < best[0]):
                         penalty = clearance(b, w, h, avoid, x, y, ins, outs, required)
                         if penalty is None:

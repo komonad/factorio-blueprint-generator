@@ -2,66 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 
 from fbg.board import FLUID, LOAD, POWER, is_outlet, move, tiles
 from fbg.placement.poles import POLES
 from fbg.planning.model import MACH, REC
 from fbg.planning.optimizer import RAW_WEIGHTS
+from fbg.runtime import RESOURCES
 
-# A configurable purchasing index. It is independent of the ore required for operating the line.
-UNIT_PRICE = {
-    "turbo-transport-belt": 1.0,
-    "turbo-underground-belt": 5,
-    "turbo-splitter": 12,
-    "express-transport-belt": 0.65,
-    "express-underground-belt": 3.4,
-    "express-splitter": 8,
-    "roboport": 25,
-    "pipe": 0.08,
-    "heat-pipe": 3,
-    "lightning-rod": 3,
-    "heat-interface": 15,
-    "pipe-to-ground": 0.65,
-    "overflow-valve": 1.2,
-    "substation": 15,
-    "small-electric-pole": 0.5,
-    "medium-electric-pole": 2,
-    "big-electric-pole": 5,
-    "assembling-machine-1": 4,
-    "assembling-machine-2": 10,
-    "assembling-machine-3": 22,
-    "centrifuge": 30,
-    "electric-furnace": 7,
-    "foundry": 52,
-    "electromagnetic-plant": 52,
-    "cryogenic-plant": 68,
-    "chemical-plant": 10,
-    "biochamber": 24,
-    "crusher": 15,
-    "recycler": 17,
-    "captive-biter-spawner": 64,
-    "oil-refinery": 28,
-    "beacon": 28,
-    "speed-module-3": 33,
-    "productivity-module-3": 38,
-    "stack-inserter": 9,
-    "bulk-inserter": 4,
-    "fast-inserter": 2,
-    "inserter": 1,
-    "long-handed-inserter": 1.5,
-    "steel-chest": 1.8,
-    "decider-combinator": 1.5,
-    "arithmetic-combinator": 1.5,
-    "storage-tank": 1,
-    "constant-combinator": 1,
-    "infinity-chest": 0,
-    "infinity-pipe": 0,
-    LOAD: 0,
-    FLUID: 0,
-    POWER: 0,
-}
-QUALITY_PRICE = {"normal": 1, "uncommon": 2, "rare": 4, "epic": 8, "legendary": 15}
+_PRICES = json.loads((RESOURCES / "prices.json").read_text(encoding="utf8"))
+UNIT_PRICE = _PRICES["unit"]
+QUALITY_PRICE = _PRICES["quality"]
 
 
 def price(item, overrides=None):
@@ -333,11 +285,23 @@ def physical(b, p, prices=None, weights=None, *, include_interfaces=False):
     m["towers_per_machine"] = geom["coverage"] * m["counts"].get("beacon", 0) / max(1, m["machines"])
     if p.surface in p.rules.data.get("lightning", {}):
         m["lightning_rods"] = m["counts"].get("lightning-rod", 0)
+    inputs = dict(p.inputs)
     if p.surface in p.rules.data["heating"]:
         m["heating_watts"] = sum(p.rules.data["heat_watts"].get(k, 0) * v for k, v in m["counts"].items())
-        m["heat_sources"] = m["counts"].get("heat-interface", 0)
+        m["heat_sources"] = m["counts"].get("heating-tower", 0)
         m["heat_pipes"] = m["counts"].get("heat-pipe", 0)
-    m["input_index"] = input_index(p.inputs, weights)
+        if m["heat_sources"]:
+            from fbg.placement.thermal import check
+
+            heat = check(b.entities, p.rules.data["heat_watts"], b.wires)
+            fuel = heat["fuel"]
+            m.update(
+                heating_fuel=fuel,
+                heating_fuel_s=heat["fuel_per_s"],
+                heating_capacity_w=heat["capacity_watts"],
+            )
+            inputs[fuel] = inputs.get(fuel, 0) + heat["fuel_per_s"]
+    m["input_index"] = input_index(inputs, weights)
     m["underground_pairs"] = sum(n for k, n in m["counts"].items() if k.endswith("underground-belt")) // 2
     m["beacons"] = m["counts"].get("beacon", 0)
     m["poles"] = sum(m["counts"].get(k, 0) for k in POLES)
@@ -360,11 +324,19 @@ def observed(case, seconds, p, weights=None):
     net = "flow_adjustments" in case or any("reported" in t for t in case["outputs"])
     flows = physical_flows(case) if net else case["flows"]
     inputs = {k: (flows[k]["used"] - (flows[k]["produced"] if net else 0)) / seconds for k in p.inputs}
+    topology = {}
+    if heat := case.get("heating"):
+        rate = (heat["fuel_used"] + heat["feeder_fuel"]) / seconds
+        inputs.setdefault(heat["fuel"], rate)
+        topology.update(
+            observed_heating_fuel_s=rate,
+            heat_ready_s=heat["ready_tick"] / 60,
+            minimum_heat_c=heat["minimum_c"],
+        )
     drift = {
-        k: t["produced"] - t["used"] for k, t in flows.items() if k not in p.inputs and k not in p.outlets()
+        k: t["produced"] - t["used"] for k, t in flows.items() if k not in inputs and k not in p.outlets()
     }
 
-    topology = {}
     if mix := supply_mix(case, p, seconds):
         topology["supply_mix"] = mix
     if all("towers" in m for m in case["machines"]):

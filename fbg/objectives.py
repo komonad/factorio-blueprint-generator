@@ -40,7 +40,12 @@ MINIMIZE = {
     "short_belts": "short_belts",
     "short_pipes": "short_pipes",
 }
-MAXIMIZE = {"beacon_joins": "beacon_joins", "direct": "direct", "shared_rows": "across_rows"}
+MAXIMIZE = {
+    "occupancy": "used_fraction",
+    "beacon_joins": "beacon_joins",
+    "direct": "direct",
+    "shared_rows": "across_rows",
+}
 COLUMNS = MINIMIZE | MAXIMIZE | {"tick_us": "tick_us"}
 BOUNDS = {"max_" + k: v for k, v in MINIMIZE.items()} | {"min_" + k: v for k, v in MAXIMIZE.items()}
 
@@ -73,6 +78,8 @@ def validate(limits):
         if key in ("minimum_input_belts", "switches"):
             if type(value) is not bool:
                 raise ValueError(f"{key} must be true or false")
+        elif key == "min_occupancy" and (not valid_number(value) or value > 1):
+            raise ValueError("min_occupancy must be between zero and one")
         elif key == "max_aspect_ratio" and (not valid_number(value) or value < 1):
             raise ValueError("max_aspect_ratio must be at least one")
         elif key == "construction":
@@ -86,6 +93,8 @@ def enforce(limits, metrics, plan):
     for key, value in limits.items():
         if key == "minimum_input_belts" and value:
             target = plan.belt_needs()
+            if fuel := metrics.get("heating_fuel"):
+                target[fuel] = target.get(fuel, 0) + metrics["heat_sources"]
             if metrics["inlets"] != target:
                 raise ValueError(
                     f"input banks {metrics['inlets']} differ from their capacity bounds {target}"
@@ -142,6 +151,8 @@ def choose(rows, order, *, evidence=None):
                 )
             )
             continue
+        if key == "occupancy":
+            pool = efficient_layouts(pool)
         maximize = key in MAXIMIZE
         field = COLUMNS[key]
         best = (max if maximize else min)(row["metrics"][field] for row in pool)
@@ -163,3 +174,16 @@ def choose(rows, order, *, evidence=None):
         )
 
     return min(pool, key=tie), trace
+
+
+def efficient_layouts(rows):
+    """Exclude layouts whose higher fill only comes from additional buildings."""
+    fields = ("area", "arms", "machines", "beacons", "belt_entities", "pipe_entities", "cost_index")
+    costs = [tuple(row["metrics"][k] for k in fields) for row in rows]
+    return [
+        row
+        for row, value in zip(rows, costs, strict=True)
+        if not any(
+            left != value and all(x <= y for x, y in zip(left, value, strict=True)) for left in costs
+        )
+    ]

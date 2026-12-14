@@ -436,11 +436,19 @@ def _heated_contacts(streams, amounts):
     from itertools import product
 
     choices = [combinations(xs, n) for xs, n in zip(streams, amounts, strict=True)]
+    best = None
     for scheme in product(*choices):
         taken = set().union(*scheme)
         if any(x - 1 in taken and x + 1 in taken for x in taken):
             continue
-        return scheme
+        # A gap between pickups can carry a heat pipe across the input belt.
+        adjacent = sum(x + 1 in taken for x in taken)
+        if not adjacent:
+            return scheme
+        if best is None or adjacent < best[0]:
+            best = adjacent, scheme
+    if best is not None:
+        return best[1]
     raise Infeasible("no heater access between face and belt")
 
 
@@ -470,6 +478,9 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
         raise Infeasible("outer face occupied")
     cold = p.surface in p.rules.data["heating"]
     gap = 3 if header and groups else int(cold)
+    if cold and header and groups and cfg.feed_mode == "compact":
+        # A heat pipe can pass a beacon between two fluid headers.
+        gap += 1
     if direct:
         gap = 0
     pitch = size + gap
@@ -561,7 +572,7 @@ def _row(p, item, rate, cfg, n, groups, flows, direct, phase, step):
     c.needs.append((r, amount, machines))
     c.needs.extend((z, q, [m]) for m, z, q in children)
     if cold:
-        from fbg.placement.heating import demand, reach
+        from fbg.placement.thermal import demand, reach
 
         for e in demand(b.entities, p.rules.data["heat_watts"]).values():
             if reach(e) <= b.occ.keys():

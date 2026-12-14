@@ -3,17 +3,8 @@ import unittest
 from fbg.board import Board, encode
 from fbg.config import Job
 from fbg.placement.beacons import Demand, capacities, release_quantum, solve
-from fbg.placement.heating import (
-    PIPE,
-    SOURCE,
-    check,
-    conflicts,
-    install,
-    reserve,
-    screen,
-    source_site,
-    verify_record,
-)
+from fbg.placement.heating import install, screen, startup_seconds
+from fbg.placement.thermal import PIPE, SOURCE, check, place_source, setpoint, verify_record
 from fbg.planning.catalog import catalog
 from fbg.search import settings
 from fbg.solver.discharge import prepare
@@ -29,27 +20,54 @@ class HeatingTests(unittest.TestCase):
 
     def test_diagonal_consumption_and_orthogonal_connections(self):
         b = Board()
-        b.add(SOURCE, 0, 0, temperature=1000, mode="at-least")
-        b.belt(1, 1)
-        self.assertEqual(check(b.entities, self.watts)["watts"], 10000)
-        b.add(PIPE, -1, 1)
+        place_source(b, (3, 2), 2, "solid-fuel", setpoint(10_000, 3))
+        b.belt(5, 4)
+        b.add(PIPE, 6, 3)
         with self.assertRaisesRegex(ValueError, "disconnected"):
-            check(b.entities, self.watts)
-        b.add(PIPE, -1, 0)
-        self.assertEqual(check(b.entities, self.watts)["pipes"], 2)
-        b.entities[0]["temperature"] = 0
-        with self.assertRaisesRegex(ValueError, "heat interface"):
-            check(b.entities, self.watts)
+            check(b.entities, self.watts, b.wires)
+        b.add(PIPE, 5, 2)
+        with self.assertRaisesRegex(ValueError, "disconnected"):
+            check(b.entities, self.watts, b.wires)
+        b.add(PIPE, 5, 3)
+        result = check(b.entities, self.watts, b.wires)
+        self.assertEqual(result["watts"], 10_000)
+        self.assertEqual(result["longest_path"], 3)
+        self.assertEqual(result["fuel_per_s"], 10_000 / 30_000_000)
+        self.assertGreater(startup_seconds(b.entities, self.watts), 0)
 
-    def test_source_position_follows_a_folded_pipe(self):
-        pipe = {(x, y) for x in range(7) for y in (0, 2)} | {(6, 1)}
-        site = source_site(pipe)
-        self.assertEqual(site, (6, 1))
+    def test_auto_warmup_accounts_for_long_pipes_and_explicit_duration(self):
         b = Board()
-        b.add(SOURCE, *site, temperature=1000, mode="at-least")
-        for p in pipe - {site}:
-            b.add(PIPE, *p)
-        self.assertEqual(check(b.entities, self.watts)["longest_path"], 7)
+        place_source(b, (3, 0), 0, "solid-fuel", 400)
+        for x in range(5, 205):
+            b.add(PIPE, x, 0)
+        job = Job(surface="aquilo")
+        self.assertGreater(job.warmup_for(b.entities), job.warmup_for())
+        self.assertEqual(Job(warmup=67).warmup_for(b.entities), 67)
+
+    def test_missing_feed_or_unregulated_tower_is_invalid(self):
+        b = Board()
+        place_source(b, (3, 2), 2, "solid-fuel", setpoint(10_000, 0))
+        b.belt(5, 4)
+        self.assertEqual(check(b.entities, self.watts, b.wires)["sources"], 1)
+        with self.assertRaisesRegex(ValueError, "feedback"):
+            check(b.entities, self.watts)
+        b.occ[1, 2]["control_behavior"]["circuit_condition"]["constant"] = 995
+        with self.assertRaisesRegex(ValueError, "feedback"):
+            check(b.entities, self.watts, b.wires)
+        with self.assertRaisesRegex(ValueError, "no heat network"):
+            check([e for e in b.entities if e["name"] != SOURCE], self.watts, b.wires)
+        b.add("heat-interface", 3, 5)
+        with self.assertRaisesRegex(ValueError, "debug heat interface"):
+            check(b.entities, self.watts, b.wires)
+
+    def test_pooling_requires_aligned_tower_ports(self):
+        b = Board()
+        place_source(b, (3, 0), 0, "solid-fuel", setpoint(0, 0))
+        place_source(b, (3, 3), 3, "solid-fuel", setpoint(0, 0))
+        self.assertEqual(check(b.entities, self.watts, b.wires)["capacity_watts"], 80_000_000)
+        place_source(b, (3, 7), 7, "solid-fuel", setpoint(0, 0))
+        with self.assertRaisesRegex(ValueError, "share a heat network"):
+            check(b.entities, self.watts, b.wires)
 
     def test_coverage_respects_interface_columns_and_serialization(self):
         b = Board()
@@ -67,12 +85,32 @@ class HeatingTests(unittest.TestCase):
         self.assertEqual(summary["sources"], 1)
         self.assertEqual(summary["consumers"], 7)
         self.assertEqual(summary["watts"], 70000)
-        self.assertEqual({p for p in b.occ if p[0] in (0, 8)}, {(0, 0), (8, 0)})
-        self.assertLessEqual(b.metrics()["height"], 2)
+        self.assertEqual({p for p in b.occ if p[0] == 8}, {(8, 0)})
+        self.assertEqual(sum(x == 0 for x, _ in b.occ), 2)
+        self.assertLessEqual(b.metrics()["height"], 5)
 
     def test_evidence_binds_the_planet_load_and_duration(self):
-        expected = dict(consumers=7, watts=70000)
-        evidence = dict(planet="aquilo", watts=70000, freezable=8, checked_ticks=3600, frozen_ticks=0)
+        expected = dict(
+            consumers=7, watts=70_000, sources=1, freezing_c=30, fuel_per_s=0.039, heat_joules=30_000_000
+        )
+        evidence = expected | dict(
+            planet="aquilo",
+            freezable=8,
+            checked_ticks=3600,
+            frozen_ticks=0,
+            fueled_sources=1,
+            ready_tick=500,
+            minimum_c=45,
+            maximum_c=91,
+            startup_fuel=50,
+            fuel_used=1,
+            feeder_fuel=0.25,
+            initial_c=15,
+            prototype_watts=70_000,
+            net_watts=70_000,
+            stored_delta_j=25_800_000,
+            fuel_per_s=0.03900000000000001,
+        )
         verify_record("aquilo", expected, evidence, 60)
         for key, value in (
             ("planet", "nauvis"),
@@ -80,6 +118,16 @@ class HeatingTests(unittest.TestCase):
             ("freezable", 6),
             ("checked_ticks", 3599),
             ("frozen_ticks", 1),
+            ("minimum_c", 29),
+            ("initial_c", 50),
+            ("fueled_sources", 0),
+            ("ready_tick", 0),
+            ("prototype_watts", 70_300),
+            ("startup_fuel", 0),
+            ("fuel_used", float("nan")),
+            ("fuel_per_s", 0.04),
+            ("net_watts", 0),
+            ("stored_delta_j", 0),
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "heating evidence"):
                 verify_record("aquilo", expected, evidence | {key: value}, 60)
@@ -94,21 +142,6 @@ class HeatingTests(unittest.TestCase):
         b.belt(2, 0)
         with self.assertRaisesRegex(ValueError, "heater site"):
             screen(b, self.watts, forced - {(2, 0)}, 7)
-
-    def test_conflict_cut_avoids_fixed_tiles(self):
-        b = Board()
-        for y in range(3):
-            b.source(0, y, "iron-plate")
-            b.path((1, y), (4, y))
-            b.sink(4, y, "iron-plate")
-        b.tags["fixed_tiles"] = {(2, 1), (1, 1), (3, 1)}
-        cuts = conflicts(b, self.watts)
-        self.assertTrue(cuts)
-        self.assertEqual(len(reserve(cuts, set())), 1)
-        self.assertTrue(all(not c & b.tags["fixed_tiles"] for c in cuts))
-        b.tags["fixed_tiles"] = set(b.occ)
-        with self.assertRaisesRegex(ValueError, "heater site"):
-            conflicts(b, self.watts)
 
     def test_returning_fluid_row_has_one_cooling_stage(self):
         job = Job(

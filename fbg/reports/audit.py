@@ -109,7 +109,7 @@ def audited(folder):
 
     check_quality(b.entities, case, grid=Grid.parse(job.power))
     if specimen["heating"]:
-        from fbg.placement.heating import verify_record
+        from fbg.placement.thermal import verify_record
 
         verify_record(job.surface, specimen["heating"], case.get("heating"), seconds)
     if specimen["lightning"] != case.get("lightning"):

@@ -49,7 +49,7 @@ LEGEND = (
     ("传送带", "#479386"),
     ("管道", "#62b6e8"),
     ("热管", "#ee9137"),
-    ("热源", "#ef5841"),
+    ("供热塔", "#ef5841"),
     ("避雷针", "#d8acff"),
     ("堆叠爪", "#f4c25e"),
     ("其他爪", "#a1d8b2"),
@@ -95,8 +95,8 @@ def marks(text, machines=()):
             color = "#f4c25e" if name == "stack-inserter" else "#a1d8b2"
         elif name == "lightning-rod":
             color = "#d8acff"
-        elif name in ("heat-interface", "heat-pipe"):
-            color = "#ef5841" if name == "heat-interface" else "#ee9137"
+        elif name in ("heating-tower", "heat-pipe"):
+            color = "#ef5841" if name == "heating-tower" else "#ee9137"
         elif "pipe" in name or "valve" in name:
             color = "#62b6e8"
         elif name.startswith("express-"):

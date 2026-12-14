@@ -56,7 +56,7 @@ def options(b, power, old, limit):
     x_min, t, r, z = b.bounds()
     buildings = {p for p, e in b.occ.items() if e["name"] != "beacon"}
     occupied = buildings | b.reserved
-    heaters = {p for p, e in b.occ.items() if e["name"] in ("heat-pipe", "heat-interface")}
+    heaters = {p for p, e in b.occ.items() if e["name"] in ("heat-pipe", "heating-tower")}
     covered = set()
     for e in b.entities:
         if e["name"] == power.pole:

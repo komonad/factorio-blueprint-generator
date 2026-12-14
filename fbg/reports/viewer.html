@@ -161,9 +161,12 @@ function legend(){
   if(rods.length>1)text("悬停避雷针查看单根范围");
  }else if(mode()==="heat"){
   const heat=summary.heating;
-  text(entities.filter(e=>e[5]==="heat-interface").length+" 个热源","#ef5841");
+  text(heat.sources+" 座供热塔 · "+heat.setpoint_c+" °C 停料","#ef5841");
   text(entities.filter(e=>e[5]==="heat-pipe").length+" 段热管","#ee9137");
-  text("需供热 "+(heat.watts/1e6).toFixed(3)+" MW","#a8c7ed");
+  text("热负荷 "+(heat.watts/1e6).toFixed(3)+" / "+(heat.capacity_watts/1e6).toFixed(0)+" MW","#a8c7ed");
+  text(display(heat.fuel)+" "+((heat.fuel_used+heat.feeder_fuel)*3600/heat.checked_ticks).toFixed(2)+" 件/分");
+  text("冷启动 "+(heat.ready_tick/60).toFixed(1)+" 秒");
+  text("采样温度 "+heat.minimum_c.toFixed(1)+"–"+heat.maximum_c.toFixed(1)+" °C");
   if(heat.longest_path!=null)text("最长热路 "+heat.longest_path+" 格");
   text("冻结 "+heat.frozen_ticks+" 次 · 观测 "+heat.checked_ticks.toLocaleString()+" 刻",heat.frozen_ticks?"#ff9462":"#98e8bf");
  }else if(mode()==="network"){
@@ -342,7 +345,7 @@ function draw(){
     focus=fluid!=null;
     if(focus)fill=fluidColors[fluid]
   }else if(layer==="heat"){
-    focus=n==="heat-pipe"||n==="heat-interface"||!!summary.heating.demand[n];
+    focus=n==="heat-pipe"||n==="heating-tower"||n==="burner-inserter"||!!summary.heating.demand[n];
     if(summary.heating.demand[n])fill="#a8c7ed";
   }else if(layer==="lightning")focus=n==="lightning-rod";
   else if(layer==="construction")focus=n==="roboport";

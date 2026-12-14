@@ -6,6 +6,7 @@ from collections import Counter
 from fractions import Fraction as F
 from math import ceil, lcm
 
+from fbg.board import decode
 from fbg.config import Job
 from fbg.planning.catalog import catalog
 from fbg.runtime import write_json
@@ -319,7 +320,15 @@ def verify(
         cases.append(md)
     set_environment(cases, native=native, orbit=orbit, clear_asteroids=clear_asteroids)
     defaults = Job()
-    warmup = defaults.warmup if warmup is None else warmup
+    if warmup is None:
+        warmup = max(
+            (
+                defaults.warmup_for(decode(md["text"])["blueprint"]["entities"])
+                for md in cases
+                if md.get("heating")
+            ),
+            default=defaults.warmup_for(),
+        )
     seconds = sample_duration(network, defaults.seconds) if seconds is None else seconds
     report = test(
         cases,

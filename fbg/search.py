@@ -35,6 +35,7 @@ def settings(job, i, plan=None):
     count = sum(ceil(rate / plan.capacity(k, 8)) for k, rate in plan.runs.items())
     large = count >= 48
     policy = {
+        "occupancy": "area",
         "underground": "balanced",
         "wiring": "balanced",
         "machines": "area",
@@ -134,8 +135,15 @@ def settings(job, i, plan=None):
         if i >= 3 and i % 3 != 0:
             cfg["hand_use"] = 0.76 if i % 3 == 1 else 0.64
         crowded = contacts > 4 or (contacts >= 3 and i >= 3)
-        if contacts >= 3 and plan.surface in plan.rules.data["heating"] and i % 3 == 2:
+        cold = plan.surface in plan.rules.data["heating"]
+        if cold and contacts >= 3 and i % 3 == 2:
             cfg["feed_mode"] = "counter"
+        if cold and contacts < 3 and i % 3 == 0:
+            internal = plan.providers.keys() & plan.rules.fluids
+            if any(internal.intersection(plan.ingredients(r)) for r in plan.runs):
+                # Spend the spare belt aisle on access between fluid boxes.
+                cfg["feed_mode"] = "compact"
+                floor.update(gap=2, trim=1)
         if crowded and i % 3 == 1:
             cfg["feed_mode"] = "perimeter"
             # Face contacts, splitter approaches and heat pipes compete for the same cells.
@@ -150,6 +158,20 @@ def settings(job, i, plan=None):
                 anneal=max(floor["anneal"], 20000),
                 aspect=1.3 + (i % 2) * 0.4,
             )
+        if cold and contacts >= 3:
+            fluids = len((plan.inputs.keys() | plan.outlets().keys()) & plan.rules.fluids)
+            if i % 3 == 1 or (i % 3 == 2 and crowded and fluids):
+                # Parallel feeds remove splitter stubs from the heating corridors.
+                cfg["max_taps"] = 1
+                floor.update(rows=contacts, anneal=0, trunk=0)
+                if i % 3 == 1:
+                    width = contacts + 1 + (i // 3) % 3
+                    floor.update(gap=2 * width - 1, aisle=2 * width - 1, border=width)
+                else:
+                    # Each fluid crossing needs a pair of exposed endpoints.
+                    floor["gap"] += 4 * fluids
+                    floor["aisle"] += 4 * fluids
+                    floor["border"] += 2 * fluids
         allocation = dict(
             margin=0.05, price=450, share=0.28, turns=True, polish=35, express=72, lock=True, shorten=2
         )
@@ -239,6 +261,10 @@ def label(plan):
 def specimen(name, b, g):
     p = g.p
     inputs = ", ".join(f"{k} {float(v):.2f}/s" for k, v in sorted(p.inputs.items()))
+    if heat := b.tags.get("heating"):
+        inputs += (
+            f"\nHeating: {heat['fuel']} {heat['fuel_per_s']:.3f}/s nominal, cutoff {heat['setpoint_c']} C"
+        )
     desc = inputs + "\n" + ", ".join(f"{k} +{v * 10}%" for k, v in p.levels.items())
     from fbg.routing.interface import check_edge
 
@@ -297,13 +323,19 @@ def observe(job, md, p, seconds):
             supply.add(t["filter"]["name"])
         else:
             supply.update((t["a"], t["b"]))
+    expected = p.belt_needs()
+    materials = set(p.inputs)
+    if heat := md.get("heating"):
+        fuel = heat["fuel"]
+        expected[fuel] = expected.get(fuel, 0) + heat["sources"]
+        materials.add(fuel)
     if (
         job.constraints.get("minimum_input_belts")
-        and {k: v["count"] for k, v in r["input_banks"].items()} != p.belt_needs()
+        and {k: v["count"] for k, v in r["input_banks"].items()} != expected
     ):
         raise ValueError("inlet count differs from material balance")
-    if supply != set(p.inputs):
-        raise ValueError(f"physical supply differs from plan: {supply ^ set(p.inputs)}")
+    if supply != materials:
+        raise ValueError(f"physical supply differs from plan: {supply ^ materials}")
     return report
 
 
@@ -318,10 +350,10 @@ def finish_geometry(b, power, graph=None):
 
         regulate(b, graph, power)
     if plan and plan.surface in plan.rules.data["heating"]:
-        from fbg.placement.heating import install
+        from fbg.placement.heating import fuel_for, install
 
         b.tags["surface"] = open_spans(b)
-        install(b, plan.rules.data["heat_watts"])
+        install(b, plan.rules.data["heat_watts"], fuel=fuel_for(plan))
         b.tags["regularity"] = regularize(b, power)
     else:
         b.tags["regularity"] = regularize(b, power)
@@ -356,10 +388,12 @@ def commission(job, name, b, g):
             trial = deepcopy(b)
         finish_geometry(trial, grid, g)
         md = specimen(name, trial, g)
-        report = observe(job, md, g.p, window)
+        measured_job = replace(job, warmup=job.warmup_for(trial.entities))
+        report = observe(measured_job, md, g.p, window)
         r = report["cases"][0]
         record = dict(
             seconds=window,
+            warmup=measured_job.warmup,
             buffers=sorted(keep),
             passed=r["passed"],
             blueprint_sha256=r["blueprint_sha256"],
@@ -394,7 +428,7 @@ def commission(job, name, b, g):
             from fbg.validation.replicas import qualify
             from fbg.validation.replicas import summary as replica_summary
 
-            check, problem, snapshot = qualify(job, g, md, r)
+            check, problem, snapshot = qualify(measured_job, g, md, r)
             report["replicas"] = check
             record["replicas"] = check["validation"]
             print(name, replica_summary(check["validation"]), flush=True)
@@ -605,6 +639,8 @@ def run(job: Job, out, *, layout_only=False):
             paths["surface"] = b.tags.get("surface", {})
             paths["regularity"] = b.tags.get("regularity", {})
             metrics = physical(b, plan, job.build_prices, job.input_prices)
+            if job.max_arms is not None and metrics["arms"] > job.max_arms:
+                raise ValueError("final arm count exceeds limit")
             if job.max_interface and metrics["height"] > job.max_interface:
                 raise ValueError("final interface width exceeds limit")
             goals.enforce(job.constraints, metrics, plan)
@@ -638,7 +674,13 @@ def run(job: Job, out, *, layout_only=False):
             folder = out / "candidates" / name
             deliver(folder, md, detail, report)
             frozen = replace(
-                job, attempts=1, keep=1, design=asdict(cfg), floor=asdict(f), allocation=asdict(allocation)
+                job,
+                attempts=1,
+                keep=1,
+                warmup=job.warmup_for(b.entities),
+                design=asdict(cfg),
+                floor=asdict(f),
+                allocation=asdict(allocation),
             )
             write_json(folder / "replay.json", asdict(frozen))
             write_json(folder / "goals.json", requested)
@@ -671,7 +713,10 @@ def run(job: Job, out, *, layout_only=False):
         raise NoLayoutError(
             f"No qualifying layout after {len(history)} attempts. See {out / 'trials.json'}"
         )
-    order = list(goals.priorities(job.optimize))
+    preferences = job.optimize or (
+        ["occupancy", "area", "belt_entities", "pipe_entities"] if job.objective == "occupancy" else []
+    )
+    order = list(goals.priorities(preferences))
 
     def objective(row):
         metrics = row["metrics"]
@@ -684,8 +729,8 @@ def run(job: Job, out, *, layout_only=False):
         )
 
     frontier = pareto(accepted, objective)
-    if job.optimize:
-        winner, trace = goals.choose(accepted, job.optimize)
+    if preferences:
+        winner, trace = goals.choose(accepted, preferences)
     else:
         winner, trace = select(frontier, job.objective, job.area_slack), []
     write_json(

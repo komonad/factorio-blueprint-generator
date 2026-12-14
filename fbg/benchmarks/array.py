@@ -74,7 +74,7 @@ def evaluate(report, settings, specimen):
             raise ValueError(f"invalid plot {i}: {p['errors']}")
         check_environment(specimen, p)
         if specimen.get("heating"):
-            from fbg.placement.heating import verify_record
+            from fbg.placement.thermal import verify_record
 
             verify_record(specimen["surface"], specimen["heating"], p.get("heating"), sample_count)
         for fault in buffer_failures(specimen.get("guards", []), p.get("buffer_checks", []), sample_count):

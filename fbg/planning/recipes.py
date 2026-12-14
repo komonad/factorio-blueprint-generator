@@ -171,6 +171,22 @@ def extract(path: Path, game: str, version: str):
         },
     }
     if game == "space-age":
+        tower = raw["reactor"]["heating-tower"]
+        heat = tower["heat_buffer"]
+        energy = tower["energy_source"]
+        accepted = set(energy["fuel_categories"]) & set(
+            raw["inserter"]["burner-inserter"]["energy_source"]["fuel_categories"]
+        )
+        rules["thermal"] = dict(
+            freezing=raw["utility-constants"]["default"]["freezing_temperature"],
+            maximum=heat["max_temperature"],
+            watts=_energy(tower["consumption"]),
+            effectivity=energy["effectivity"],
+            tower_capacity=_energy(heat["specific_heat"]),
+            pipe_capacity=_energy(raw["heat-pipe"]["heat-pipe"]["heat_buffer"]["specific_heat"]),
+            ports=[[*c["position"], c["direction"]] for c in heat["connections"]],
+            fuels={name: joules for cat in sorted(accepted) for name, joules in fuels[cat]},
+        )
         rules["lightning"] = {
             name: raw["lightning-attractor"]["lightning-rod"]["range_elongation"]
             for name, planet in raw["planet"].items()

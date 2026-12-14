@@ -106,9 +106,11 @@ local function commission(i,spec)
   c.surface=surface
   if spec.heating then
     assert(surface.planet and surface.planet.name==spec.surface,"missing cold planet")
-    c.freezable={}
-    c.heating={planet=surface.planet.name,watts=spec.heating.watts,longest_path=spec.heating.longest_path,
-               checked_ticks=0,frozen_ticks=0}
+    c.freezable,c.heat_nodes,c.burners={},{},{}
+    c.heating={planet=surface.planet.name,checked_ticks=0,frozen_ticks=0,fueled_sources=0,
+               stored_delta_j=0,prototype_watts=0,
+               startup_fuel=0,fuel_used=0,feeder_fuel=0}
+    for k,v in pairs(spec.heating) do c.heating[k]=v end
   end
   c.properties={}
   for name in pairs(spec.properties or {}) do c.properties[name]=surface.get_property(name) end
@@ -170,7 +172,17 @@ local function commission(i,spec)
   for _,e in pairs(entities) do
     if e.name~="ee-infinity-loader-chest" then
       ns=ns+1
-      if c.freezable and e.is_freezable then c.freezable[#c.freezable+1]=e end
+      if c.heating then
+        if e.is_freezable then
+          c.freezable[#c.freezable+1]=e
+          c.heating.prototype_watts=c.heating.prototype_watts+60*e.prototype.heating_energy
+        end
+        local tower=e.name=="heating-tower"
+        if tower or e.name=="heat-pipe" then c.heat_nodes[#c.heat_nodes+1]=e end
+        if tower or (e.name=="burner-inserter" and placed(surface,"heating-tower",e.drop_position)) then
+          c.burners[#c.burners+1]={burner=e.burner,tower=tower}
+        end
+      end
       local q=qname(e.quality)
       local special=is_machine(e) or e.type=="beacon" or e.type=="inserter"
       local expected=special and "legendary" or "normal"
@@ -322,7 +334,12 @@ local function commission(i,spec)
       c.probes[#c.probes+1]={meter=m,lines={e.get_transport_line(1),e.get_transport_line(2)}}
     end
   end
-  if c.heating then c.heating.freezable=#c.freezable end
+  if c.heating then
+    c.heating.freezable=#c.freezable
+    if #c.heat_nodes~=c.heating.pipes+c.heating.sources or #c.burners~=2*c.heating.sources then
+      fail(c,"incomplete heat network or fuel supply")
+    end
+  end
   c.stats=force.get_item_production_statistics(surface)
   c.fluid_stats=force.get_fluid_production_statistics(surface)
   inv.destroy()
@@ -552,18 +569,80 @@ local function track_hands(c)
   end
 end
 
-local function check_heat(c)
-  c.heating.checked_ticks=c.heating.checked_ticks+1
+-- A burner consumes at most one of the supported fuel items per tick. Its
+-- remaining energy includes a partial item at each end of a sampling window.
+local function heat_fuel(c,ref,prime)
+  local h=c.heating
+  local item=ref.burner.currently_burning
+  local active=item and item.name.name==h.fuel
+  local remaining=active and ref.burner.remaining_burning_fuel or 0
+  if active and not ref.seen then
+    if ref.tower then h.fueled_sources=h.fueled_sources+1 end
+    ref.seen=true
+  end
+  local energy=(ref.remaining or 0)-remaining
+  if energy<0 then energy=energy+h.fuel_joules end
+  ref.remaining=remaining
+  return prime and 0 or energy/h.fuel_joules
+end
+
+-- Compare fuel heat to demand after accounting for the heat stored in pipes and towers.
+local function heat_snapshot(c,start)
+  local h=c.heating
+  local stored=0
+  for _,e in ipairs(c.heat_nodes) do
+    local capacity=e.name=="heating-tower" and h.tower_capacity or h.pipe_capacity
+    stored=stored+e.temperature*capacity
+  end
+  if start then
+    c.initial_heat=stored
+  else
+    h.stored_delta_j=h.stored_delta_j+(stored-c.initial_heat)
+    h.net_watts=(h.fuel_used*h.heat_joules-h.stored_delta_j)*60/h.checked_ticks
+  end
+end
+
+local function heat_tick(c,warming)
+  local h=c.heating
+  for _,ref in ipairs(c.burners) do
+    local used=heat_fuel(c,ref,false)
+    if warming then
+      h.startup_fuel=h.startup_fuel+used
+    elseif ref.tower then
+      h.fuel_used=h.fuel_used+used
+    else
+      h.feeder_fuel=h.feeder_fuel+used
+    end
+  end
+  if warming and h.ready_tick then return end
+  local low,high=math.huge,0
+  for _,e in ipairs(c.heat_nodes) do
+    local t=e.temperature
+    if t<low then low=t end
+    if t>high then high=t end
+  end
+  if warming then
+    if not h.initial_c then h.initial_c=high end
+    if low<h.freezing_c then return end
+    for _,e in ipairs(c.freezable) do if e.frozen then return end end
+    h.ready_tick=game.tick
+    return
+  end
+  h.minimum_c=math.min(h.minimum_c or low,low)
+  h.maximum_c=math.max(h.maximum_c or high,high)
+  h.checked_ticks=h.checked_ticks+1
+  if not h.ready_tick then fail(c,"heat network not ready during warmup") end
+  if low<h.freezing_c then fail(c,"cold heat network") end
   for _,e in ipairs(c.freezable) do
     if e.frozen then
-      c.heating.frozen_ticks=c.heating.frozen_ticks+1
+      h.frozen_ticks=h.frozen_ticks+1
       fail(c,"frozen "..detail(c,e))
     end
   end
 end
 
 local function track(c)
-  if c.heating then check_heat(c) end
+  if c.heating then heat_tick(c,false) end
   -- Recipe transitions are required for exact per-item counts even in a short commissioning pass.
   for _,ref in ipairs(c.machines) do
     if ref.burner then
@@ -664,6 +743,10 @@ local function count_fluid(c,t,elapsed)
   local drain_id=t.e.get_fluid_segment_id(1)
   if segment and segment.name~=t.name then fail(c,"mixed fluid at "..t.name) end
   local stored=segment and segment.amount or 0
+  -- Frozen pipes temporarily separate producers from the drain. Count each
+  -- isolated segment once until thaw or the sampling boundary, whichever comes first.
+  local settling=c.heating and not c.heating.ready_tick and elapsed<cfg.warmup*60
+  local isolated=settling and {}
   local made=0
   for _,producer in ipairs(t.producers) do
     local ref,p=producer.ref,producer.product
@@ -681,7 +764,16 @@ local function count_fluid(c,t,elapsed)
         if not e.has_fluid_segment(i) then
           stored=stored+box.amount
         elseif e.get_fluid_segment_id(i)~=drain_id then
-          fail(c,"disconnected fluid output at "..detail(c,e))
+          if settling then
+            local id=e.get_fluid_segment_id(i)
+            if not isolated[id] then
+              local part=e.get_fluid_segment_fluid(i)
+              stored=stored+(part and part.amount or 0)
+              isolated[id]=true
+            end
+          else
+            fail(c,"disconnected fluid output at "..detail(c,e))
+          end
         end
       end
     end
@@ -859,6 +951,10 @@ local function array_tick(tick)
   if offset>a.check then return end
   if offset==0 then
     for _,c in ipairs(contexts) do
+      if c.heating then
+        heat_snapshot(c,true)
+        for _,ref in ipairs(c.burners) do heat_fuel(c,ref,true) end
+      end
       -- Prime stack identities without retaining a partial sample.
       measure(c,0)
       if #c.regulators>0 then track_input(c,true) end
@@ -874,7 +970,8 @@ local function array_tick(tick)
     for _,c in ipairs(contexts) do
       measure(c,offset)
       if #c.regulators>0 then track_input(c,false) end
-      if a.diagnose then track(c) elseif c.heating then check_heat(c) end
+      if a.diagnose then track(c) elseif c.heating then heat_tick(c,false) end
+      if c.heating and offset==a.check then heat_snapshot(c,false) end
       if #c.guards>0 then stocks(c) end
     end
   end
@@ -957,6 +1054,9 @@ script.on_event(defines.events.on_tick,function(event)
       end
     end
   end
+  if not cfg.timing and event.tick>0 and event.tick<=cfg.warmup*60 then
+    for _,c in ipairs(contexts) do if c.heating then heat_tick(c,true) end end
+  end
   if cfg.array then array_tick(event.tick) return end
   if transfer then
     transfer.tick(event.tick)
@@ -995,7 +1095,11 @@ script.on_event(defines.events.on_tick,function(event)
     end
     if (cfg.activity or #c.regulators>0) and event.tick>=60*cfg.warmup then track_input(c,event.tick==60*cfg.warmup) end
     measure(c,event.tick)
-    if event.tick==60*cfg.warmup then inspect(c,true) end
+    if event.tick==60*cfg.warmup then
+      inspect(c,true)
+      if c.heating then heat_snapshot(c,true) end
+    end
+    if c.heating and event.tick==60*(cfg.warmup+cfg.seconds) then heat_snapshot(c,false) end
   end
   if event.tick==60*(cfg.warmup+cfg.seconds) then
     local out={version=script.active_mods,levels=cfg.levels,warmup=cfg.warmup,seconds=cfg.seconds,cases={}}

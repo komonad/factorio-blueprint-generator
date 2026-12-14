@@ -168,6 +168,8 @@ def fuel_usage(case, seconds):
     for machine in case["machines"]:
         if fuel := machine.get("fuel"):
             result[fuel] += machine["fuel_used"] / seconds
+    if heat := case.get("heating"):
+        result[heat["fuel"]] += (heat["fuel_used"] + heat["feeder_fuel"]) / seconds
     return dict(result)
 
 

@@ -90,7 +90,13 @@ def produce(lab, source, *, timeout=2700):
 
 
 def stage(folder, settings, *, warmup=665, prefix="stage", control=CONTROL):
-    specimen, signature, levels, targets = load(folder)
+    specimen, _, levels, _ = load(folder)
+    return stage_case(specimen, levels, settings, warmup=warmup, prefix=prefix, control=control)
+
+
+def stage_case(specimen, levels, settings, *, warmup, prefix, control=CONTROL):
+    """Create a checkpoint for measurement. A checkpoint carries no throughput verdict."""
+    signature = sha256(specimen["text"].encode()).hexdigest()
     name = specimen["id"]
     if specimen["width"] + 112 > settings["dx"] or specimen["height"] + 112 > settings["dy"]:
         raise ValueError("insufficient plot spacing")
@@ -100,7 +106,7 @@ def stage(folder, settings, *, warmup=665, prefix="stage", control=CONTROL):
         array=settings,
         levels=levels,
         warmup=warmup,
-        materials=sorted({x for x, _ in targets}),
+        materials=sorted({out["name"] for out in specimen["sinks"]}),
         traces=[],
     )
     lua = "\n".join(
@@ -141,7 +147,8 @@ def stage(folder, settings, *, warmup=665, prefix="stage", control=CONTROL):
     return lab, cfg, save
 
 
-def run(stage_info, *, seconds=120, profile=None):
+def replay(stage_info, *, seconds, profile=None):
+    """Replay from the recorded tick and return the log or the raw output observations."""
     lab, cfg, save = stage_info
     warmup = cfg["warmup"]
     timing = profile is not None
@@ -159,8 +166,15 @@ def run(stage_info, *, seconds=120, profile=None):
     info = json.loads(resume.read_text(encoding="utf8"))
     if info["stage"] != (warmup - 1) * 60 or not info["stage"] < info["first"] <= warmup * 60:
         raise ValueError(f"unexpected first resumed tick {info}")
-    if timing:
-        return log
+    return log if timing else evidence
+
+
+def run(stage_info, *, seconds=120, profile=None):
+    evidence = replay(stage_info, seconds=seconds, profile=profile)
+    if profile is not None:
+        return evidence
+    lab, cfg, _ = stage_info
+    warmup = cfg["warmup"]
     (md,) = cfg["cases"]
     streams, stop, version = read_chunks(evidence, md, cfg["array"], warmup, warmup + seconds)
     quality = window(streams, warmup, warmup, stop, strict=cfg["array"].get("strict", False))

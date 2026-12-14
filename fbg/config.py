@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field, fields
 from fractions import Fraction as F
-from math import isfinite
+from math import ceil, isfinite
 from pathlib import Path
 
 from fbg.placement.floorplan import Floor
@@ -16,7 +16,19 @@ from fbg.planning.recipes import BASE_RAW, PACKS, RAW
 from fbg.solver.allocation import Allocation
 from fbg.synthesis.cells import Settings
 
-OBJECTIVES = ("balanced", "area", "arms", "cost", "inputs", "underground", "wiring", "machines", "entities")
+DEFAULT_WARMUP = 340
+OBJECTIVES = (
+    "balanced",
+    "area",
+    "occupancy",
+    "arms",
+    "cost",
+    "inputs",
+    "underground",
+    "wiring",
+    "machines",
+    "entities",
+)
 
 
 @dataclass
@@ -52,7 +64,7 @@ class Job:
     max_cost: float | None = None
     attempts: int = 12
     keep: int = 1
-    warmup: int = 340
+    warmup: int | str = "auto"
     copies: int = 1
     sample: int = 48
     seconds: int = 105
@@ -67,6 +79,16 @@ class Job:
     def __post_init__(self):
         if self.raw is None:
             self.raw = BASE_RAW if self.game == "base" else RAW
+
+    def warmup_for(self, entities=()):
+        """Leave time for the farthest heat buffer to thaw and for the belts to fill."""
+        if self.warmup != "auto":
+            return self.warmup
+        from fbg.placement.heating import startup_seconds
+
+        watts = catalog(game=self.game).data.get("heat_watts", {})
+        thaw = startup_seconds(entities, watts)
+        return max(DEFAULT_WARMUP, ceil(thaw * 1.2) + 30)
 
     @property
     def rates(self):
@@ -132,6 +154,8 @@ class Job:
             if k not in bonuses or type(n) is not int or n < 0 or n * bonuses[k] > 3:
                 raise ValueError(f"invalid research {k}={n}")
         for k in ("attempts", "keep", "warmup", "sample", "seconds", "copies"):
+            if k == "warmup" and self.warmup == "auto":
+                continue
             if type(getattr(self, k)) is not int or getattr(self, k) < 1:
                 raise ValueError(f"{k} must be a positive integer")
         for k in ("strict", "activity", "arm_activity", "surface_activity"):
@@ -172,7 +196,9 @@ class Job:
                 raise ValueError("nonnegative, finite prices required")
         if not isinstance(self.stall, (list, tuple)) or any(type(n) is not int for n in self.stall):
             raise ValueError("stall must be an array of seconds")
-        if self.stall and (len(self.stall) != 2 or not 0 < self.stall[0] < self.stall[1] < self.warmup):
+        if self.stall and (
+            len(self.stall) != 2 or not 0 < self.stall[0] < self.stall[1] < self.warmup_for()
+        ):
             raise ValueError("stall must be within warmup")
         for obj, opts in [(Settings, self.design), (Floor, self.floor), (Allocation, self.allocation)]:
             unknown = set(opts) - {f.name for f in fields(obj)}
@@ -182,7 +208,11 @@ class Job:
 
     @property
     def planning_objective(self):
-        return "area" if self.objective in ("underground", "wiring", "entities") else self.objective
+        return (
+            "area"
+            if self.objective in ("underground", "wiring", "entities", "occupancy")
+            else self.objective
+        )
 
     def plan(self):
         self.check()

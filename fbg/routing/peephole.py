@@ -112,7 +112,7 @@ def trim(b, skip, move_hands, removed):
     return count, len(shifts)
 
 
-def straight_runs(b, skip):
+def straight_runs(b, skip, *, include_ground=False):
     """A run has one tier and direction, with all turning and merging mouths fixed."""
     parts = {}
     follows = set()
@@ -139,7 +139,7 @@ def straight_runs(b, skip):
         while (q := move(end, d)) in follows:
             end = parts[q][0]
             run.append((q, end))
-        if any(v != u for v, u in run):
+        if include_ground or any(v != u for v, u in run):
             yield tier, d, run
 
 

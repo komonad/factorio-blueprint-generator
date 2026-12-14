@@ -51,7 +51,7 @@ def scores(job, metrics):
     ) or job.objective in ("wiring", "underground", "entities")
     wire = m["minimum_belt_length"] + 0.50 * m["pipe_span"] + 13 * m["splitters"]
     cost = wire * (1.3 if wire_focus else 0.75)
-    area_focus = job.objective == "area" or "area" in order
+    area_focus = job.objective in ("area", "occupancy") or "area" in order or "occupancy" in order
     cost += m["area"] * (0.72 if area_focus else 0.10)
     if "interface_width" in order:
         cost += m["height"] * 24

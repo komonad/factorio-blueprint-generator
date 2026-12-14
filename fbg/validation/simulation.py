@@ -79,9 +79,9 @@ def spec(name, text, sinks, *, surface="nauvis"):
 
     heating = None
     if surface in env.data["heating"]:
-        from fbg.placement.heating import check
+        from fbg.placement.thermal import check
 
-        heating = check(entities, env.data["heat_watts"])
+        heating = check(entities, env.data["heat_watts"], blueprint.get("wires", ()))
     lightning = None
     if radius := env.data.get("lightning", {}).get(surface):
         from fbg.placement.lightning import check as check_rods
@@ -282,6 +282,13 @@ def test(cases, warmup=60, seconds=30, job="lab", levels=None, fresh=False, quie
         if case.get("lightning"):
             r["lightning"] = case["lightning"]
         r["errors"] = list(r["errors"])
+        if case.get("heating"):
+            from fbg.placement.thermal import verify_record
+
+            try:
+                verify_record(case["surface"], case["heating"], r.get("heating"), seconds)
+            except ValueError as err:
+                r["errors"].append(str(err))
         r["inputs"] = list(r["inputs"])
         try:
             check_quality(decode(case["text"])["blueprint"]["entities"], r)

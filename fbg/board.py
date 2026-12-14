@@ -20,7 +20,7 @@ LOAD, FLUID, POWER = "ee-infinity-loader", "ee-infinity-pipe", "ee-infinity-accu
 SIZE = (
     {n: m["size"] for n, m in MACH.items()}
     | {n: d["normal"]["size"] for n, d in POLES.items()}
-    | {"beacon": 3, POWER: 2, "storage-tank": 3, "roboport": 4}
+    | {"beacon": 3, "heating-tower": 3, POWER: 2, "storage-tank": 3, "roboport": 4}
 )
 QUALITY = "legendary"
 VERSION = (2 << 48) | (1 << 32) | (25 << 16) | 10
