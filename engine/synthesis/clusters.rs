@@ -336,6 +336,14 @@ fn prefill(
     None
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct StarLayout {
+    pub pitch: Option<i32>,
+    pub paired_pickups: bool,
+    pub open: bool,
+    pub rim: usize,
+}
+
 /// Three or four furnaces feed one central machine. The fourth position
 /// can supply a second material directly from a fluid-fed machine.
 pub(super) fn star_variant(
@@ -344,6 +352,7 @@ pub(super) fn star_variant(
     qty: f64,
     trial: usize,
     variant: usize,
+    layout: StarLayout,
 ) -> Option<Block> {
     let FurnaceGroup {
         output,
@@ -382,7 +391,10 @@ pub(super) fn star_variant(
     .fold(1., f64::max)
     .ceil() as i32;
     // A five-tile caster reaches one tile farther than a three-tile furnace.
-    let pitch = [9, 10, 8, 11][trial % 4].max(if casting.is_some() { 9 } else { 8 });
+    let pitch = layout
+        .pitch
+        .unwrap_or([9, 10, 8, 11][trial % 4])
+        .max(if casting.is_some() { 9 } else { 8 });
     let upper = least.max(
         (1.04 * work / consumer.capacity(4))
             .max(1.04 * smelt / n / plan.processes[feed].capacity(4))
@@ -439,7 +451,7 @@ pub(super) fn star_variant(
             pool(&mut block, count)?;
             partitions.push((first..block.cell.services.len()).collect::<Vec<_>>());
             if let Some(k) = auxiliary {
-                let pin = P(x, -8);
+                let pin = P(x, [-13, -10, -8][layout.rim]);
                 let b = &mut block.cell.board;
                 pickup(b, P(x, -2), S, k, extra / g)?;
                 tunnel(b, pin.step(S, 1), P(x, -3), S, k)?;
@@ -460,7 +472,11 @@ pub(super) fn star_variant(
             let start = P(*points.first()?, y);
             let end = P(*points.last()?, y);
             if casting.is_some() && side == 0 {
-                if points.len() == 2 && q <= 120. && trial % 2 == 1 {
+                if layout.paired_pickups
+                    && points.len() == 2
+                    && q <= 120.
+                    && start.distance(end) <= data().belts["turbo"].reach
+                {
                     tunnel(&mut block.cell.board, start, end, E, input)?;
                     block.inlet(input, q, Pin::new(start, E), false);
                     block.cell.board.reserved.insert(end.step(E, 1));
@@ -485,6 +501,9 @@ pub(super) fn star_variant(
             chain.push(k);
         }
         block.details = json!({"item":item,"groups":groups,"count":groups,"rate":qty,"pitch":pitch,"chain":chain,"flow_groups":partitions});
+        if layout.open {
+            return block.finish().ok();
+        }
         let head = (groups - 1) * pitch;
         let (lo, hi) = block.cell.board.bounds();
         let boxes = [

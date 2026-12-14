@@ -39,6 +39,7 @@ struct Policy {
     fan: bool,
     fan_layout: clusters::FanLayout,
     star: bool,
+    star_layout: clusters::StarLayout,
     bridge: usize,
     shared: bool,
     islands: bool,

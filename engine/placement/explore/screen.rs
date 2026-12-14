@@ -47,19 +47,62 @@ fn independent(points: &[P]) -> usize {
     bound
 }
 
-fn congestion(plan: &Plan, graph: &Graph, p: &Placement, occupied: &BTreeSet<P>) -> f64 {
-    let fixed =
-        p.b.entities
-            .iter()
-            .filter(|e| e.name == BEACON)
-            .map(|e| e.pos)
-            .collect::<BTreeSet<_>>();
-    let mut blocked = vec![false; p.size.area() as usize];
-    for &pt in p.b.occ.keys().chain(&p.b.reserved).chain(occupied) {
-        if pt.inside(p.size) {
-            blocked[pt.index(p.size.0)] = true;
+struct Pads {
+    fixed: BTreeSet<P>,
+    blocked: Vec<bool>,
+    size: P,
+}
+
+impl Pads {
+    fn new(p: &Placement, occupied: impl IntoIterator<Item = P>) -> Self {
+        let fixed =
+            p.b.entities
+                .iter()
+                .filter(|e| e.name == BEACON)
+                .map(|e| e.pos)
+                .collect();
+        let mut blocked = vec![false; p.size.area() as usize];
+        for pt in p.b.occ.keys().chain(&p.b.reserved).copied().chain(occupied) {
+            if pt.inside(p.size) {
+                blocked[pt.index(p.size.0)] = true;
+            }
+        }
+        Self {
+            fixed,
+            blocked,
+            size: p.size,
         }
     }
+
+    fn capacity(&self, plan: &Plan, group: &crate::cell::Service, offset: P) -> f64 {
+        let op = &plan.processes[group.step];
+        let side = data().machines[&op.machine].size;
+        let mut speed = 0.;
+        for &pos in &group.centers {
+            let start = pos + offset - P(side / 2 + 4, side / 2 + 4);
+            let mut available = Vec::new();
+            let mut existing = 0;
+            for pt in rect(start, start + P(side + 8, side + 8)) {
+                if self.fixed.contains(&pt) {
+                    existing += 1;
+                }
+                if pt.0 >= 2
+                    && pt.0 < self.size.0 - 2
+                    && pt.1 >= 1
+                    && pt.1 < self.size.1 - 1
+                    && square(pt, 3).all(|q| !self.blocked[q.index(self.size.0)])
+                {
+                    available.push(pt);
+                }
+            }
+            speed += op.capacity(existing + independent(&available));
+        }
+        speed
+    }
+}
+
+fn congestion(plan: &Plan, graph: &Graph, p: &Placement, occupied: &BTreeSet<P>) -> f64 {
+    let pads = Pads::new(p, occupied.iter().copied());
     let mut score = 0.;
     for (block, &offset) in graph.blocks.iter().zip(&p.offsets) {
         if block.kind != "row" && block.kind != "fluid" {
@@ -70,29 +113,8 @@ fn congestion(plan: &Plan, graph: &Graph, p: &Placement, occupied: &BTreeSet<P>)
             if op.capacity(0) * service.centers.len() as f64 >= service.required * 1.05 {
                 continue;
             }
-            let side = data().machines[&op.machine].size;
-            let mut speed = 0.;
-            for &pos in &service.centers {
-                let start = pos + offset - P(side / 2 + 4, side / 2 + 4);
-                let mut available = Vec::new();
-                let mut existing = 0;
-                for pt in rect(start, start + P(side + 8, side + 8)) {
-                    if fixed.contains(&pt) {
-                        existing += 1;
-                    }
-                    if pt.0 >= 2
-                        && pt.0 < p.size.0 - 2
-                        && pt.1 >= 1
-                        && pt.1 < p.size.1 - 1
-                        && square(pt, 3).all(|q| !blocked[q.index(p.size.0)])
-                    {
-                        available.push(pt);
-                    }
-                }
-                speed += op.capacity(existing + independent(&available));
-            }
             if service.required > 0. {
-                let fraction = speed / service.required;
+                let fraction = pads.capacity(plan, service, offset) / service.required;
                 score += 200. * (1.05 - fraction).max(0.) + 2600. * (1. - fraction).max(0.);
             }
         }
@@ -100,15 +122,117 @@ fn congestion(plan: &Plan, graph: &Graph, p: &Placement, occupied: &BTreeSet<P>)
     score
 }
 
-pub(super) fn score(job: &Job, plan: &Plan, g: &Graph, p: &Placement, trial: usize) -> Answer<f64> {
+/// Direct feeds couple local stages. A surplus in one stage cannot cover
+/// a shortage in another, but parallel units can share their common outlet.
+fn pooled(groups: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let (work, need) = groups.fold((0., 0.), |(work, need), (q, r)| (work + q * r, need + q));
+    if need > 0. {
+        work / need
+    } else {
+        f64::INFINITY
+    }
+}
+
+pub(super) fn headroom(job: &Job, plan: &Plan, graph: &Graph, p: &Placement) -> (usize, f64) {
+    let approach = p.links.iter().flat_map(|e| [e.from.next(), e.to.before()]);
+    let pads = Pads::new(p, approach);
+    let mut worst = (0, f64::INFINITY);
+    for (id, (block, &offset)) in graph.blocks.iter().zip(&p.offsets).enumerate() {
+        let services = &block.cell.services;
+        if services.is_empty() {
+            continue;
+        }
+        let limits = services
+            .iter()
+            .map(|service| {
+                let target = service.required;
+                let ratio = if target > 0. {
+                    pads.capacity(plan, service, offset) / target
+                } else {
+                    f64::INFINITY
+                };
+                (target, ratio)
+            })
+            .collect::<Vec<_>>();
+        let tracks = block.details["flow_groups"]
+            .as_array()
+            .filter(|_| job.design["pool_capacity"] == true);
+        let ratio = if let Some(tracks) = tracks {
+            pooled(tracks.iter().filter_map(|track| {
+                let mut members = track
+                    .as_array()?
+                    .iter()
+                    .filter_map(|i| limits.get(i.as_u64()? as usize));
+                let &(q, r) = members.next()?;
+                Some((q, members.fold(r, |r, (_, ratio)| r.min(*ratio))))
+            }))
+        } else if block.details["bridge"].as_u64().is_some_and(|n| n > 0) {
+            pooled(
+                limits
+                    .chunks_exact(2)
+                    .map(|pair| (pair[1].0, pair[0].1.min(pair[1].1))),
+            )
+        } else {
+            limits.iter().map(|v| v.1).fold(f64::INFINITY, f64::min)
+        };
+        if ratio < worst.1 {
+            worst = (id, ratio);
+        }
+    }
+    worst
+}
+
+/// Machine footprints and installed arms give lower bounds that routing
+/// and perimeter trimming cannot improve.
+pub(super) fn feasible(job: &Job, p: &Placement) -> bool {
+    let limits = &job.constraints;
+    let mut arms = 0usize;
+    let mut machines = 0usize;
+    let mut lo = p.size;
+    let mut hi = P(0, 0);
+    for e in &p.b.entities {
+        if data().machines.contains_key(&e.name) {
+            machines += 1;
+            let start = e.pos - P(e.size.0 / 2, e.size.1 / 2);
+            let end = start + e.size;
+            lo = P(lo.0.min(start.0), lo.1.min(start.1));
+            hi = P(hi.0.max(end.0), hi.1.max(end.1));
+        } else if e.name.ends_with("inserter") {
+            arms += 1;
+        }
+    }
+    let span = hi - lo;
+    let aspect =
+        (f64::from(span.0) / f64::from(p.size.1)).max(f64::from(span.1) / f64::from(p.size.0 - 2));
+    let allowed = |key: &str, v: f64| {
+        limits
+            .get(key)
+            .and_then(serde_json::Value::as_f64)
+            .is_none_or(|n| v <= n)
+    };
+    job.max_arms.is_none_or(|n| arms <= n)
+        && allowed("max_arms", arms as f64)
+        && allowed("max_machines", machines as f64)
+        && allowed("max_aspect_ratio", aspect)
+}
+
+fn probe(job: &Job, p: &Placement, trial: usize) -> Answer<(BTreeSet<P>, BTreeSet<P>)> {
     let seed = job.floor["seed"].as_u64().unwrap() as u32;
-    let (occupied, hot) = fabric::preview(
+    fabric::preview(
         &p.b,
         p.size,
         &p.links,
         seed.wrapping_add(trial as u32),
         &BTreeMap::new(),
-    )?;
+    )
+}
+
+pub(super) fn routable(job: &Job, p: &Placement) -> bool {
+    probe(job, p, 0).is_ok()
+}
+
+pub(super) fn score(job: &Job, plan: &Plan, g: &Graph, p: &Placement, trial: usize) -> Answer<f64> {
+    let (occupied, hot) = probe(job, p, trial)?;
     let cost = congestion(plan, g, p, &occupied);
     let height = f64::from(p.size.1);
     let width = f64::from(p.size.0 - 2);
@@ -173,6 +297,13 @@ pub(super) fn score(job: &Job, plan: &Plan, g: &Graph, p: &Placement, trial: usi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_feeds_share_only_their_common_outlet() {
+        let first = f64::min(1.65, 0.9);
+        let second = f64::min(1.20, 1.1);
+        let ratio = pooled([(30., first), (90., second)].into_iter());
+        assert!((ratio - 1.05).abs() < 1e-12);
+    }
     #[test]
     fn pads_in_one_clique_cannot_be_counted_twice() {
         assert_eq!(independent(&[]), 0);

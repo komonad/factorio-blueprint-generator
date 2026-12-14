@@ -1,12 +1,18 @@
 //! Deterministic sampling of large shared-strip layouts. Each trial owns its
 //! random stream, so revisiting a retained trial does not replay earlier draws.
 
+use super::jitter::Twister;
 use super::{layout, strips, Answer, Graph, Job, Placement, Plan};
 use crate::catalog::data;
 use crate::plan::EPS;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+mod rewrite;
+mod sample;
 mod screen;
+mod shape;
+#[cfg(test)]
+mod tests;
 
 pub(crate) fn large(job: &Job, plan: &Plan) -> bool {
     job.design.is_empty()
@@ -133,78 +139,6 @@ fn protect(job: &mut Job, plan: &Plan, graph: &Graph, trial: usize) -> bool {
     true
 }
 
-fn row_count(
-    job: &Job,
-    g: &Graph,
-    gap: i32,
-    aisle: i32,
-    border: i32,
-    aspect: f64,
-    trial: usize,
-) -> usize {
-    let dims = g
-        .blocks
-        .iter()
-        .filter(|c| !matches!(c.kind, "goal" | "fork" | "join"))
-        .map(strips::core)
-        .collect::<Vec<_>>();
-    if dims.is_empty() {
-        return 1;
-    }
-    let mut pitches = dims.iter().map(|d| d.height + 3).collect::<Vec<_>>();
-    pitches.sort_unstable();
-    let pitch = f64::from(pitches[pitches.len() / 2] + pitches[(pitches.len() - 1) / 2]) * 0.5;
-    let span = |h: i32| {
-        if h > 11 {
-            (h + 2 * aisle + 7) / (8 + aisle)
-        } else {
-            1
-        }
-    };
-    let least = dims.iter().map(|d| span(d.height)).max().unwrap() as usize;
-    let demand = dims
-        .iter()
-        .map(|d| f64::from(d.width + gap) * f64::from(span(d.height)))
-        .sum::<f64>();
-    let area = dims
-        .iter()
-        .map(|d| f64::from(d.width + gap) * pitch.max(f64::from(d.height + 3)))
-        .sum::<f64>();
-    let natural = (area / (pitch * pitch * aspect)).sqrt().round_ties_even();
-    let mut rows = natural as usize;
-    if let Some(h) = job.max_interface {
-        rows = rows.min((f64::from(h - 2 * border + 3) / pitch).floor().max(1.) as usize);
-    }
-    if let Some(w) = job.max_depth {
-        rows = rows.max((demand / f64::from(w)).ceil() as usize);
-    }
-    let limit = dims.len().max(least);
-    if prefers(job, "area") || prefers(job, "occupancy") {
-        let widest = dims.iter().map(|d| d.width).max().unwrap() as f64;
-        let predicted = |n: usize| {
-            let w =
-                (demand / n as f64 - f64::from(gap)).ceil().max(widest) + f64::from(2 * border + 2);
-            let h = n as f64 * pitch + f64::from(2 * border - 3);
-            let overflow = job
-                .max_interface
-                .map_or(0., |x| (h - f64::from(x)).max(0.) * w)
-                + job.max_depth.map_or(0., |x| (w - f64::from(x)).max(0.) * h);
-            w * h + 4. * overflow + (n.abs_diff(rows) as f64) * pitch * 0.5
-        };
-        let mut options = (least..=limit).collect::<Vec<_>>();
-        options.sort_by(|&a, &b| predicted(a).total_cmp(&predicted(b)));
-        let top = options
-            .len()
-            .min(if job.max_interface.is_some() || job.max_depth.is_some() {
-                3
-            } else {
-                7
-            });
-        rows = options[trial % top];
-    }
-    rows.clamp(least, limit)
-}
-
 fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
     let narrow = prefers(job, "interface_width");
     let area = prefers(job, "area") || prefers(job, "occupancy");
@@ -222,7 +156,7 @@ fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
     } else {
         r.range(2., 3.35)
     };
-    let rows = row_count(job, g, gap, aisle, border, aspect, trial);
+    let rows = shape::Shape::measure(g, gap, aisle).ranked(job, border, aspect, trial);
     let anneal = (g.blocks.len() * if area { 430 } else { 690 }).clamp(24000, 120000);
     let floor = json!({
         "rows":rows, "gap":gap, "aisle":aisle, "border":border,
@@ -244,7 +178,70 @@ fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
     job.floor.extend(floor.as_object().unwrap().clone());
 }
 
-pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<(Job, Graph, Placement)> {
+type Draft = (Job, Graph, Placement);
+
+/// Bound the work before the first full routing trial. A candidate may
+/// generate one local revision; revisions never branch recursively.
+fn opening(job: &Job, demand: &Plan) -> Option<Draft> {
+    let mut rng = Twister::new(job.seed);
+    let mut revisions = Vec::<Job>::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let aligned = sample::aligned(job);
+    let mut draw = 0;
+    for _ in 0..if aligned { 48 } else { 24 } {
+        let fresh = revisions.is_empty() || rng.draw() >= 0.5;
+        let attempt = if fresh {
+            let i = draw;
+            draw += 1;
+            sample::fresh(job, demand, i, &mut rng)
+        } else {
+            let cfg = revisions.remove(rng.index(revisions.len()));
+            sample::graph(&cfg, demand).map(|g| (cfg, g))
+        };
+        let Ok((cfg, mut g)) = attempt else { continue };
+        if !seen.insert(serde_json::to_vec(&(&cfg.design, &cfg.floor)).ok()?) {
+            continue;
+        }
+        let Ok(p) = layout(&cfg, demand, &mut g, 0) else {
+            continue;
+        };
+        if !screen::feasible(job, &p) {
+            continue;
+        }
+        let (id, ratio) = screen::headroom(&cfg, demand, &g, &p);
+        if ratio < 0.99999 {
+            if fresh && !aligned {
+                if let Some(revised) = rewrite::revise(&cfg, demand, &g.blocks[id], &mut rng) {
+                    revisions.push(revised);
+                }
+                if job.objective == "area" {
+                    let mut local = cfg;
+                    local.floor.insert("repair".into(), json!([id]));
+                    revisions.push(local);
+                }
+            }
+            continue;
+        }
+        if screen::routable(&cfg, &p) {
+            return Some((cfg, g, p));
+        }
+    }
+    None
+}
+
+fn unrestricted(job: &Job) -> bool {
+    job.max_interface.is_none()
+        && job.max_depth.is_none()
+        && !job.constraints.contains_key("max_interface_width")
+        && !job.constraints.contains_key("max_depth")
+}
+
+pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
+    if trial == 0 && unrestricted(job) {
+        if let Some(revised) = opening(job, demand) {
+            return Ok(revised);
+        }
+    }
     let mut rng = Stream::new(job.seed, trial);
     let mut candidate = policy(job, trial, &mut rng);
     let mut graph = crate::synthesis::lower(&candidate, demand, trial)?;

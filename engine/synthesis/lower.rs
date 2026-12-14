@@ -82,6 +82,16 @@ impl Policy {
                 split: flag("split_feeds", true),
             },
             star: flag("star", trial % 4 != 3),
+            star_layout: clusters::StarLayout {
+                pitch: job
+                    .design
+                    .get("star_pitch")
+                    .and_then(Value::as_u64)
+                    .map(|n| n.clamp(8, 11) as i32),
+                paired_pickups: flag("paired_pickups", trial % 2 == 1),
+                open: flag("open_cores", false),
+                rim: num("rim", 2.).clamp(0., 2.) as usize,
+            },
             bridge,
             shared: flag("shared", true),
             islands: flag("islands", trial % 3 == 1),
@@ -418,9 +428,14 @@ impl Supply<'_> {
         let consumer = &b.g.blocks[target.owner];
         let full = consumer.full.contains(&target.port);
         if !full && self.policy.direct && self.policy.towers >= 7 && q <= 110. && self.policy.star {
-            if let Some(cluster) =
-                clusters::star_variant(self.plan, self.item, q, self.trial, self.policy.variant)
-            {
+            if let Some(cluster) = clusters::star_variant(
+                self.plan,
+                self.item,
+                q,
+                self.trial,
+                self.policy.variant,
+                self.policy.star_layout,
+            ) {
                 let owner = b.add(cluster, true);
                 b.g.edges.push((Endpoint { owner, port: 0 }, target));
                 return Ok(());

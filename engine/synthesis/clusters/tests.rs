@@ -3,7 +3,61 @@ use crate::plan::{for_layout, Job};
 use std::collections::BTreeMap;
 
 fn star(plan: &Plan, item: &str, qty: f64, trial: usize) -> Option<Block> {
-    star_variant(plan, item, qty, trial, 0)
+    star_variant(plan, item, qty, trial, 0, star_plan(trial))
+}
+
+fn star_plan(trial: usize) -> StarLayout {
+    StarLayout {
+        pitch: None,
+        paired_pickups: trial % 2 == 1,
+        open: false,
+        rim: 2,
+    }
+}
+
+#[test]
+fn adjacent_casts_can_share_one_upper_smelter_feed() {
+    let p = plan();
+    let build = |paired_pickups| {
+        star_variant(
+            &p,
+            "electric-furnace",
+            20.,
+            0,
+            0,
+            StarLayout {
+                pitch: Some(9),
+                paired_pickups,
+                rim: 2,
+                open: true,
+            },
+        )
+        .unwrap()
+    };
+    let split = build(false);
+    let paired = build(true);
+    let upper = |b: &Block| {
+        b.cell
+            .inputs
+            .iter()
+            .filter(|f| f.name == "stone" && f.pin.p.1 < 0)
+            .map(|f| (f.pin.p, f.rate))
+            .collect::<Vec<_>>()
+    };
+    let a = upper(&split);
+    let b = upper(&paired);
+    assert_eq!((a.len(), b.len()), (2, 1));
+    assert_eq!(a[0].0, b[0].0);
+    assert!((a[0].1 + a[1].1 - b[0].1).abs() < EPS);
+    assert!(b[0].1 <= 120.);
+    let board = &paired.cell.board;
+    assert!(board
+        .tunnels
+        .iter()
+        .any(|t| t.a == a[0].0 && t.b == a[1].0 && t.d == E));
+    assert!(board.reserved.contains(&a[1].0.step(E, 1)));
+    assert!(board.entities.iter().all(|e| e.name != BEACON));
+    assert_eq!(split.cell.services.len(), paired.cell.services.len());
 }
 
 fn fan_plan(trial: usize) -> FanLayout {
@@ -202,7 +256,7 @@ fn beacon_variants_preserve_cell_envelope_and_material_ports() {
     for shared in [true, false] {
         let build = |variant| {
             if shared {
-                star_variant(&p, "electric-furnace", 20., 0, variant)
+                star_variant(&p, "electric-furnace", 20., 0, variant, star_plan(0))
             } else {
                 fan_variant(
                     &p,

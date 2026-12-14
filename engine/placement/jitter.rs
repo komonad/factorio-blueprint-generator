@@ -3,13 +3,13 @@
 
 const N: usize = 624;
 
-struct Twister {
+pub(super) struct Twister {
     state: [u32; N],
     cursor: usize,
 }
 
 impl Twister {
-    fn new(seed: u32) -> Self {
+    pub(super) fn new(seed: u32) -> Self {
         let mut words = [0u32; N];
         words[0] = 19650218;
         let mix = |v: u32, m| (v ^ (v >> 30)).wrapping_mul(m);
@@ -37,7 +37,7 @@ impl Twister {
         }
     }
 
-    fn next(&mut self) -> u32 {
+    pub(super) fn next(&mut self) -> u32 {
         if self.cursor == N {
             for i in 0..N {
                 let v = (self.state[i] & 0x8000_0000) | (self.state[(i + 1) % N] & 0x7fff_ffff);
@@ -54,7 +54,7 @@ impl Twister {
         v ^ (v >> 18)
     }
 
-    fn draw(&mut self) -> f64 {
+    pub(super) fn draw(&mut self) -> f64 {
         let hi = self.next() >> 5;
         let lo = self.next() >> 6;
         (f64::from(hi) * 67108864. + f64::from(lo)) / 9007199254740992.
