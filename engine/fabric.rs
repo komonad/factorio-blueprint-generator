@@ -254,7 +254,7 @@ fn solve(
     } else {
         spec.push_str("30 1 1 1 1 2 0 0 0 8");
     }
-    if (rules.is_none() && large) || !b.reserved.is_empty() {
+    if rules.is_none() && (large || !b.reserved.is_empty()) {
         let reserved = b
             .reserved
             .iter()

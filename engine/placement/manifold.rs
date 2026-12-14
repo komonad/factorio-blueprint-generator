@@ -65,7 +65,7 @@ impl Network {
         }
         peak
     }
-    fn priority(&self, i: usize, demand: &[f64]) -> Value {
+    fn priority(&self, i: usize, demand: &[f64], shared: &[bool]) -> Value {
         let mut fields = json!({});
         let x = self.columns[i];
         let sides = [(i, "left", self.col(i)), (i + 1, "right", self.col(i + 2))];
@@ -85,7 +85,17 @@ impl Network {
         }
         if incoming == 1 {
             for (j, side, other) in sides {
-                if other < x && demand[j] > CAPACITY / 2. + EPS {
+                if other >= x || demand[j] <= CAPACITY / 2. + EPS {
+                    continue;
+                }
+                // Priority applies independently to both lanes. A serial
+                // branch can starve behind a lighter direct pickup even
+                // when the opposite lane of the source has spare capacity.
+                let peer = if j == i { i + 1 } else { i };
+                let compete = shared.get(peer) == Some(&true)
+                    && shared.get(j) == Some(&false)
+                    && demand[peer] > demand[j] + EPS;
+                if !compete {
                     fields["output_priority"] = json!(side);
                 }
             }
@@ -106,6 +116,7 @@ impl Network {
         item: &str,
         start: i32,
         demand: &[f64],
+        shared: &[bool],
     ) -> Answer<Vec<Pin>> {
         for i in self.first..self.first + self.count {
             b.port(P(0, start + i as i32), item, false)?;
@@ -115,7 +126,7 @@ impl Network {
                 continue;
             }
             let p = P(x, start + i as i32 + 1);
-            b.add("turbo-splitter", p, E, self.priority(i, demand))?;
+            b.add("turbo-splitter", p, E, self.priority(i, demand, shared))?;
             b.tag(p, item);
         }
         let mut pins = Vec::new();
@@ -447,10 +458,67 @@ mod tests {
         assert_eq!(best.columns, vec![1, 0, 1]);
         assert_eq!(best.peak(&demand, true), 240.);
         let mut b = Board::default();
-        let ports = best.place(&mut b, "iron-plate", 3, &demand).unwrap();
+        let ports = best.place(&mut b, "iron-plate", 3, &demand, &[]).unwrap();
         assert_eq!(b.ports.len(), 2);
         assert_eq!(ports.len(), 4);
     }
+
+    #[test]
+    fn a_heavier_serial_branch_can_draw_from_both_lanes() {
+        for (first, columns, demand, shared, edge, priority) in [
+            (
+                0,
+                vec![2, 1],
+                [110., 205., 145.],
+                [false, true, false],
+                1,
+                "right",
+            ),
+            (
+                1,
+                vec![1, 2],
+                [145., 205., 110.],
+                [false, true, false],
+                0,
+                "left",
+            ),
+        ] {
+            let net = networks(&demand, 2)
+                .into_iter()
+                .find(|n| n.first == first && n.columns == columns)
+                .unwrap();
+            let mut board = Board::default();
+            net.place(&mut board, "iron-plate", 0, &demand, &shared)
+                .unwrap();
+            let splitter = board.get(P(columns[edge], edge as i32 + 1)).unwrap();
+            assert_eq!(splitter.name, "turbo-splitter");
+            assert!(splitter.attrs.get("output_priority").is_none());
+            assert_eq!(
+                net.priority(edge, &demand, &[])["output_priority"],
+                priority
+            );
+            assert_eq!(
+                net.priority(edge, &demand, &[true; 3])["output_priority"],
+                priority
+            );
+            assert_eq!(
+                net.priority(1 - edge, &demand, &shared),
+                net.priority(1 - edge, &demand, &[])
+            );
+
+            let mut lighter = demand;
+            lighter.swap(edge, edge + 1);
+            let net = networks(&lighter, 2)
+                .into_iter()
+                .find(|n| n.first == first && n.columns == columns)
+                .unwrap();
+            assert_eq!(
+                net.priority(edge, &lighter, &shared)["output_priority"],
+                priority
+            );
+        }
+    }
+
     #[test]
     fn demand_exceeding_the_source_cut_is_rejected() {
         assert!(ordered(&[170., 80.], 1, None).is_err());

@@ -10,6 +10,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub const EPS: f64 = 1e-7;
+pub(crate) fn input_price(job: &Job, name: &str) -> f64 {
+    scalar(&equipment::input_price(job, name))
+}
+
 pub type Answer<T> = Result<T, String>;
 
 mod balance;

@@ -153,7 +153,7 @@ fn finish(
             ));
         }
     }
-    let metrics = report::metrics(b);
+    let metrics = report::estimate(b, job, plan, &heating);
     let result = Candidate {
         b: draft.b,
         metrics,
@@ -365,7 +365,7 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
     let Some(changes) = crate::discharge::repair(&mut candidate.b, previous, feedback)? else {
         return Ok(None);
     };
-    candidate.metrics = report::metrics(&candidate.b);
+    candidate.metrics = report::estimate(&candidate.b, &job, &plan, &candidate.heating);
     candidate.check(&job, &plan)?;
     let mut result = candidate.report(
         &plan,

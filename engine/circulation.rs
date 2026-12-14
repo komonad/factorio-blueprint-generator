@@ -190,7 +190,7 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     b.open_spans()?;
     let heating = crate::heat::self_fueled::finish(&mut b)?;
     let loads = loads(&b, plan)?;
-    let metrics = report::metrics(&b);
+    let metrics = report::estimate(&b, job, plan, &heating);
     let result = Candidate {
         b,
         metrics,

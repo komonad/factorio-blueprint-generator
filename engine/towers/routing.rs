@@ -145,7 +145,10 @@ impl Layout<'_> {
             let value = (1. - draft.minimum).max(0.) * 550.
                 + (critical * 3 + missing.len()) as f64
                 + 0.06 * hot.len() as f64;
-            if value < score || (value == score && draft.anchors.len() < best.anchors.len()) {
+            if value < score
+                || (value == score
+                    && (draft.anchors.len(), draft.cost) < (best.anchors.len(), best.cost))
+            {
                 score = value;
                 best = draft.clone();
             }
@@ -446,7 +449,13 @@ impl Layout<'_> {
             .get("pool_capacity")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        let rows = solve::rows(&model, self.cells, self.offsets, pool);
+        let rows = solve::rows(
+            &model,
+            self.cells,
+            self.offsets,
+            pool,
+            Some((b, self.links)),
+        );
         let costs = solve::preferences(&model, cfg.share);
         let none = Pads {
             side: 1,

@@ -212,3 +212,83 @@ pub(super) fn evaluate(
         details,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn samples(target: f64, taken: &[u64]) -> Value {
+        let name = "iron-plate";
+        let capacity = data()
+            .cargo
+            .get(name)
+            .map_or_else(|| data().stack(name) as u64, |c| c.stack);
+        let due = |i: usize| ((i + 1) as f64 * target + 1e-8).floor() as u64;
+        let first = taken.iter().enumerate().position(|(i, &n)| n < due(i));
+        let max = taken
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| due(i).saturating_sub(n))
+            .max()
+            .unwrap();
+        let withdrawn = taken.last().unwrap();
+        json!({"name":name,"target":target,"total":withdrawn,
+            "demand":{"series":taken,"withdrawn":withdrawn,"capacity":capacity,
+            "slots":1,"tick_stock_min":0,"tick_stock_max":1,
+            "first_debt":first.map_or(0,|i|60*(i+1)),"late_ticks":usize::from(first.is_some()),
+            "max_debt":max,"stock":vec![0;taken.len()+1]}})
+    }
+
+    #[test]
+    fn regular_bursts_clear_the_backlog_at_each_period_boundary() {
+        let ports = [samples(3., &[2, 6, 8, 12, 14, 18])];
+        assert_eq!(evaluate(&ports, &json!(1), 6).unwrap().0["passed"], false);
+        let (summary, records) = evaluate(&ports, &json!("auto"), 6).unwrap();
+        assert_eq!(summary["period_s"], 2);
+        assert_eq!(summary["cycles"], 3);
+        assert_eq!(records[0]["minimum_cycle_s"], 3.);
+        assert_eq!(records[0]["end_debt"], 0.);
+    }
+    #[test]
+    fn outlets_must_have_a_common_repeated_period() {
+        let two = samples(1., &[0, 2, 2, 4, 4, 6]);
+        let three = samples(1., &[0, 0, 3, 3, 3, 6]);
+        let (summary, records) = evaluate(&[two, three], &json!("auto"), 6).unwrap();
+        assert_eq!(summary["passed"], false);
+        assert!(records.iter().all(|v| v["passed"] == true));
+    }
+    #[test]
+    fn later_surplus_cannot_repair_an_earlier_cycle() {
+        let ports = [samples(1., &[1, 1, 3, 4])];
+        let (s, d) = evaluate(&ports, &json!(2), 4).unwrap();
+        assert_eq!(s["passed"], false);
+        assert_eq!(d[0]["mean_s"], 1.);
+        assert_eq!(d[0]["minimum_cycle_s"], 0.5);
+    }
+    #[test]
+    fn integer_demand_keeps_the_unfinished_tail_visible() {
+        let ports = [samples(0.5, &[0, 1, 1, 2, 2])];
+        let (s, d) = evaluate(&ports, &json!("auto"), 5).unwrap();
+        assert_eq!(s["period_s"], 2);
+        assert_eq!(s["tail_s"], 1);
+        assert_eq!(d[0]["minimum_cycle_s"], 0.5);
+        assert_eq!(d[0]["end_debt"], 0.5);
+    }
+    #[test]
+    fn audits_reject_impossible_receivers() {
+        for (field, value) in [
+            ("withdrawn", json!(5)),
+            ("slots", json!(2)),
+            ("late_ticks", json!(1)),
+            ("series", json!([2, 2])),
+            ("stock", json!([0, 2, 0])),
+        ] {
+            let mut o = samples(1., &[1, 2]);
+            o["demand"][field] = value;
+            assert!(evaluate(&[o], &json!(1), 2).is_err(), "{field}");
+        }
+        for p in [json!(0), json!(3), json!(1.5), json!("3")] {
+            assert!(validate_period(&p, 2).is_err());
+        }
+    }
+}

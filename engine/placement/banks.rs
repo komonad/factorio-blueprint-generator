@@ -285,7 +285,15 @@ pub(super) fn connect(
                 .iter()
                 .find(|n| n.fits(b, y))
                 .ok_or_else(|| format!("{k} 入口没有可行的分流网络"))?;
-            plan.place(b, k, y, &bank.rates)?
+            let mut shared = Vec::new();
+            if balanced.contains(k) {
+                shared.extend(bank.targets.iter().map(|&endpoint| {
+                    let block = &g.blocks[endpoint.owner];
+                    !super::topology::junction(block.kind)
+                        && block.cell.outputs.iter().any(|port| &port.name == k)
+                }));
+            }
+            plan.place(b, k, y, &bank.rates, &shared)?
         };
         for (&p, from) in bank.targets.iter().zip(origins) {
             links.push(Link {

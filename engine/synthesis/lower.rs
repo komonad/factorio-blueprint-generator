@@ -470,6 +470,7 @@ impl Supply<'_> {
             }
             if endpoints.len() >= 2
                 && self.policy.opposed > 0
+                && !self.balance_mixed(b, &row, &endpoints)
                 && !self.plan.outputs_s.contains_key(self.item)
             {
                 let (a, z) = endpoints.split_at(endpoints.len() / 2);

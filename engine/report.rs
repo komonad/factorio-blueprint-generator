@@ -7,21 +7,42 @@ use crate::plan::{Answer, Job, Plan};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
-fn cost(bill: &Map<usize>) -> f64 {
+mod physical;
+
+fn cost(bill: &Map<usize>, overrides: &Rates) -> (f64, Rates) {
     static PRICES: OnceLock<Map<Rates>> = OnceLock::new();
     let prices = PRICES.get_or_init(|| {
         serde_json::from_str(include_str!("../fbg/resources/prices.json")).unwrap()
     });
-    let index = bill
-        .iter()
-        .map(|(key, &n)| {
-            let (name, quality) = key.split_once('@').unwrap();
-            n as f64
-                * prices["unit"].get(name).copied().unwrap_or(1.)
-                * prices["quality"].get(quality).copied().unwrap_or(1.)
-        })
-        .sum::<f64>();
-    (index * 1e4).round() / 1e4
+    let mut totals = Rates::new();
+    for (key, &n) in bill {
+        let (name, quality) = key.split_once('@').unwrap();
+        let unit = overrides
+            .get(name)
+            .or_else(|| prices["unit"].get(name))
+            .copied()
+            .unwrap_or(1.);
+        let price = overrides
+            .get(key)
+            .copied()
+            .unwrap_or_else(|| unit * prices["quality"].get(quality).copied().unwrap_or(1.));
+        let group = if name.contains("-module-") {
+            "modules"
+        } else if name == BEACON || data().machines.contains_key(name) {
+            "production"
+        } else if name.ends_with("inserter") {
+            "arms"
+        } else {
+            "infrastructure"
+        };
+        *totals.entry(group.into()).or_default() += price * n as f64;
+    }
+    let round = |x: f64| (x * 1e4).round() / 1e4;
+    let index = round(totals.values().sum());
+    for v in totals.values_mut() {
+        *v = round(*v);
+    }
+    (index, totals)
 }
 
 fn void(b: &Board, start: P, end: P) -> i32 {
@@ -51,6 +72,28 @@ fn void(b: &Board, start: P, end: P) -> i32 {
 }
 
 pub fn metrics(b: &Board) -> Value {
+    body(b, &Rates::new())
+}
+
+pub(crate) fn estimate(b: &Board, job: &Job, plan: &Plan, heating: &Value) -> Value {
+    let mut m = body(b, &job.build_prices);
+    let mut inputs = plan.inputs_s.clone();
+    if let Some(fuel) = heating["fuel"]
+        .as_str()
+        .filter(|_| heating["self_fueled"] != true)
+    {
+        *inputs.entry(fuel.into()).or_default() +=
+            heating["fuel_per_s"].as_f64().unwrap_or_default();
+    }
+    let index = inputs
+        .iter()
+        .map(|(k, q)| q * crate::plan::input_price(job, k))
+        .sum::<f64>();
+    m["input_index"] = json!(index);
+    m
+}
+
+fn body(b: &Board, prices: &Rates) -> Value {
     let machine = |e: &Entity| !e.recipe.is_empty() || data().machines.contains_key(&e.name);
     let (mut lo, mut hi) = (P(i32::MAX, i32::MAX), P(i32::MIN, i32::MIN));
     let mut used = 0;
@@ -75,17 +118,29 @@ pub fn metrics(b: &Board) -> Value {
                     continue;
                 }
                 let q = t["id"]["quality"].as_str().unwrap_or("normal");
-                *bill.entry(format!("{k}@{q}")).or_default() +=
-                    t["items"]["in_inventory"].as_array().map_or(0, Vec::len);
+                *bill.entry(format!("{k}@{q}")).or_default() += t["items"]["in_inventory"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| v["count"].as_u64().unwrap_or(1) as usize)
+                    .sum::<usize>();
             }
         }
         if machine(e) {
             machines += 1;
         }
         if e.name.ends_with("inserter")
-            && [-1, 1]
-                .iter()
-                .all(|&n| b.get(e.pos.step(e.d, n)).is_some_and(machine))
+            && [-1, 1].iter().all(|&n| {
+                b.get(e.pos.step(
+                    e.d,
+                    if e.name == "long-handed-inserter" {
+                        n * 2
+                    } else {
+                        n
+                    },
+                ))
+                .is_some_and(machine)
+            })
         {
             direct += 1;
         }
@@ -115,7 +170,8 @@ pub fn metrics(b: &Board) -> Value {
             diagonal += 1;
         }
     }
-    json!({"width":size.0,"depth":size.0,"height":size.1,"interface_width":size.1,"area":size.area(),
+    let (cost_index, breakdown) = cost(&bill, prices);
+    let mut m = json!({"width":size.0,"depth":size.0,"height":size.1,"interface_width":size.1,"area":size.area(),
         "aspect_ratio":size.0.max(size.1)as f64/size.0.min(size.1)as f64,
         "used":used,"empty_tiles":size.area()-used,"occupancy":used as f64/size.area()as f64,
         "used_fraction":used as f64/size.area()as f64,"largest_void":void(b,lo,hi),
@@ -125,7 +181,9 @@ pub fn metrics(b: &Board) -> Value {
         "pipe_entities":count("pipe")+count("pipe-to-ground"),"heat_sources":count(TOWER),"heat_pipes":count(HEAT),
         "regularity":crate::regularity::from_board(b),
         "diagonal_wires":diagonal,"input_belts":external,"direct":direct,"entities":counts.values().sum::<usize>(),
-        "counts":counts,"bill":bill,"cost_index":cost(&bill)})
+        "counts":counts,"bill":bill,"cost_index":cost_index,"cost_breakdown":breakdown});
+    physical::extend(b, lo, hi, &mut m);
+    m
 }
 
 pub struct Candidate {
@@ -162,7 +220,9 @@ impl Candidate {
                 .split_once('_')
                 .ok_or_else(|| format!("未知约束 {key}"))?;
             let limit = val.as_f64().ok_or_else(|| format!("{key} 需要数值"))?;
-            let got = m[k].as_f64().ok_or_else(|| format!("无法估计指标 {k}"))?;
+            let got = m[column(k)]
+                .as_f64()
+                .ok_or_else(|| format!("无法估计指标 {k}"))?;
             match op {
                 "max" if got <= limit => (),
                 "min" if got >= limit => (),
@@ -196,21 +256,38 @@ impl Candidate {
                 }
             }
         }
+        if job
+            .max_cost
+            .is_some_and(|cap| m["cost_index"].as_f64().is_some_and(|cost| cost > cap))
+        {
+            return Err("造价超过限制".into());
+        }
         Ok(())
+    }
+}
+
+fn column(key: &str) -> &str {
+    match key {
+        "cost" => "cost_index",
+        "inputs" => "input_index",
+        "wiring" => "routing_tiles",
+        "belts" => "belt_tiles",
+        "pipes" => "pipe_tiles",
+        "underground" => "underground_pairs",
+        "shared_rows" => "across_rows",
+        _ => key,
     }
 }
 
 pub(crate) fn score(m: &Value, key: &str) -> Answer<f64> {
     let n = |k: &str| m[k].as_f64().unwrap_or_default();
     Ok(match key {
-        "balanced" | "inputs" => {
+        "balanced" => {
             n("area") + 30. * n("arms") + 0.009 * n("cost_index") + 4. * n("underground_pairs")
         }
-        "cost" => n("cost_index"),
-        "wiring" => n("diagonal_wires"),
-        "underground" => n("underground_pairs"),
-        "used_fraction" | "occupancy" | "direct" => -n(key),
-        _ => m[key]
+        "used_fraction" | "occupancy" | "direct" | "shared_rows" | "across_rows"
+        | "beacon_joins" => -n(column(key)),
+        _ => m[column(key)]
             .as_f64()
             .ok_or_else(|| format!("未知优化指标 {key}"))?,
     })

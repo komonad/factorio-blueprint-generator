@@ -40,7 +40,13 @@ impl Row {
     }
 }
 
-pub(super) fn rows(m: &Model, cells: &[Cell], offsets: &[P], pool: bool) -> Vec<Row> {
+pub(super) fn rows(
+    m: &Model,
+    cells: &[Cell],
+    offsets: &[P],
+    pool: bool,
+    network: Option<(&super::Board, &[super::Link])>,
+) -> Vec<Row> {
     let mut grouped = BTreeSet::new();
     let mut rows = Vec::new();
     if pool {
@@ -125,7 +131,7 @@ pub(super) fn rows(m: &Model, cells: &[Cell], offsets: &[P], pool: bool) -> Vec<
             .filter(|k| !grouped.contains(k))
             .map(Row::single),
     );
-    rows.extend(super::feeds::limits(m, cells, offsets));
+    rows.extend(super::feeds::limits(m, cells, offsets, network));
     rows
 }
 
@@ -215,16 +221,18 @@ impl<'a> Problem<'a> {
                 }
             }
             if let Some(branch) = &row.branch {
-                for &j in &branch.clients {
-                    service[j].push(i);
+                for (clients, _) in &branch.lanes {
+                    for &j in clients {
+                        service[j].push(i);
+                    }
+                    weight += clients.len() as f64;
                 }
-                weight = branch.clients.len() as f64;
             }
             clauses.push(Clause {
                 choices: Vec::new(),
                 trigger: None,
                 weight,
-                reserve: if row.lines.iter().flatten().any(|&k| fixed[k]) {
+                reserve: if row.branch.is_some() || row.lines.iter().flatten().any(|&k| fixed[k]) {
                     0.
                 } else {
                     margin
@@ -819,7 +827,30 @@ pub(super) fn solve(
     seed: usize,
     initial: &BTreeSet<P>,
 ) -> Solution {
-    let p = Problem::new(m, rows, costs, pads, margin);
-    let budget = (12 * p.clauses.len()).clamp(128, 1800);
-    search(&p, seed, initial, budget).solution(&p)
+    // Branch bounds are cuts. An inactive bound must not change any
+    // marginal gain, tie-break or search budget of the primary model.
+    let split = rows.partition_point(|r| r.branch.is_none());
+    let mut active = rows[..split].to_vec();
+    let mut pending = rows[split..].iter().collect::<Vec<_>>();
+    let mut retained = initial.clone();
+    loop {
+        let p = Problem::new(m, &active, costs, pads, margin);
+        let budget = (12 * p.clauses.len()).clamp(128, 1800);
+        let state = search(&p, seed, &retained, budget);
+        let mut violated = Vec::new();
+        pending.retain(|&row| {
+            if row.branch.as_ref().unwrap().ratio(m, &state.fixed) + EPS < 1. {
+                violated.push(row.clone());
+                false
+            } else {
+                true
+            }
+        });
+        let result = state.solution(&p);
+        if violated.is_empty() || !result.valid() {
+            return result;
+        }
+        retained = result.anchors;
+        active.extend(violated);
+    }
 }

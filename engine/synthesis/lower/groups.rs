@@ -174,21 +174,46 @@ impl Supply<'_> {
         Ok(leftover)
     }
 
+    /// Equal withdrawals from a row of mixed inputs can share a single
+    /// discharge belt. Cutting that row in two gives the first pickups on an input
+    /// lane priority over the other output until the first belt backs up.
+    pub(super) fn balance_mixed(&self, b: &Builder, row: &Block, ports: &[Endpoint]) -> bool {
+        let [a, z] = ports else { return false };
+        if self.trial & 2 == 0
+            || !self.policy.independent_feeds
+            || row.kind != "row"
+            || row.cell.count < 2
+            || row.cell.services.len() != 1
+            || (b.g.sink(*a).rate - b.g.sink(*z).rate).abs() > EPS
+        {
+            return false;
+        }
+        let inputs = &row.cell.inputs;
+        inputs.iter().any(|first| {
+            !self.plan.inputs_s.contains_key(&first.name)
+                && inputs
+                    .iter()
+                    .any(|other| first.name != other.name && first.pin.p == other.pin.p)
+        })
+    }
+
     pub(super) fn independent_rows(
         &mut self,
         b: &Builder,
         row: &Block,
         ports: &[Endpoint],
     ) -> Option<Vec<Block>> {
+        let joined = row
+            .full
+            .iter()
+            .filter(|&&i| !self.plan.inputs_s.contains_key(&row.cell.inputs[i].name))
+            .count();
         if !self.policy.independent_feeds
             || ports.len() < 2
             || row.kind != "row"
             || row.cell.services.len() != 1
             || self.plan.outputs_s.contains_key(self.item)
-            || !row
-                .full
-                .iter()
-                .any(|&i| !self.plan.inputs_s.contains_key(&row.cell.inputs[i].name))
+            || joined == 0
         {
             return None;
         }
@@ -204,10 +229,14 @@ impl Supply<'_> {
                 .collect::<BTreeSet<_>>()
                 .len()
         };
+        // A locally produced two-lane feed already consumes two routed
+        // supply lines before they meet at the consumer's contact.
+        let extra = if self.trial & 1 == 0 { 0 } else { joined };
+        let budget = row.cell.inputs.len() + extra.max(ports.len() - 1);
         if cells.iter().any(|r| !r.full.is_empty())
             || cells.iter().map(|r| r.cell.count).sum::<usize>() > row.cell.count
             || cells.iter().map(arms).sum::<usize>() > arms(row)
-            || cells.iter().map(contacts).sum::<usize>() > row.cell.inputs.len() + ports.len() - 1
+            || cells.iter().map(contacts).sum::<usize>() > budget
         {
             return None;
         }
@@ -215,5 +244,80 @@ impl Supply<'_> {
             cell.details["independent_feeds"] = json!(ports.len());
         }
         Some(cells)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn graph(independent: bool, trial: usize) -> Graph {
+        let mut job = Job::parse(include_str!("../../../examples/science.json")).unwrap();
+        for (k, v) in [
+            ("independent_feeds", json!(independent)),
+            ("feed_mode", json!("counter")),
+            ("objective", json!("area")),
+            ("towers", json!(8)),
+            ("fold", json!(true)),
+            ("bridge", json!(0)),
+            ("casters", json!(0)),
+            ("islands", json!(false)),
+            ("opposed", json!(1)),
+        ] {
+            job.design.insert(k.to_owned(), v);
+        }
+        let plan = crate::plan::for_layout(&job).unwrap();
+        super::super::lower(&job, &plan, trial).unwrap()
+    }
+
+    fn producers<'a>(g: &'a Graph, item: &str) -> Vec<&'a Block> {
+        g.blocks
+            .iter()
+            .filter(|b| b.kind == "row" && b.cell.outputs.iter().any(|f| f.name == item))
+            .collect()
+    }
+
+    #[test]
+    fn two_full_local_inputs_can_feed_independent_rows() {
+        let g = graph(true, 1);
+        let rows = producers(&g, "productivity-module");
+        assert_eq!(rows.len(), 2);
+        for r in rows {
+            assert_eq!(r.cell.count, 2);
+            assert_eq!(r.cell.outputs.len(), 1);
+            assert_eq!(r.cell.inputs.len(), 2);
+            assert!(r.full.is_empty());
+            assert!(r
+                .cell
+                .inputs
+                .iter()
+                .all(|p| (p.rate - 200. / 3.).abs() < EPS));
+        }
+    }
+
+    #[test]
+    fn a_balanced_pair_shares_the_output_of_a_mixed_input_row() {
+        let g = graph(true, 2);
+        let rows = producers(&g, "flying-robot-frame");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].cell.outputs.len(), 1);
+        let fork = g
+            .blocks
+            .iter()
+            .find(|b| b.kind == "fork" && b.cell.inputs[0].name == "flying-robot-frame")
+            .unwrap();
+        assert_eq!(fork.cell.outputs.len(), 2);
+        assert!(fork.cell.outputs.iter().all(|o| (o.rate - 20.).abs() < EPS));
+    }
+
+    #[test]
+    fn separate_outputs_remain_available() {
+        for coupled in [graph(true, 0), graph(false, 3)] {
+            for item in ["productivity-module", "flying-robot-frame"] {
+                let whole = producers(&coupled, item);
+                assert_eq!(whole.len(), 1);
+                assert_eq!(whole[0].cell.outputs.len(), 2);
+            }
+        }
     }
 }
