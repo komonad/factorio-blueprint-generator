@@ -37,7 +37,7 @@ const colors = {
 const abbreviations = {
   "iron-plate": "铁板",
   "copper-plate": "铜板",
-  "steel-plate": "钢材",
+  "steel-plate": "钢",
   "iron-stick": "铁棒",
   "fluoroketone-cold": "冷氟酮",
   "fluoroketone-hot": "热氟酮",

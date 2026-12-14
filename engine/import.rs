@@ -147,9 +147,21 @@ pub(crate) fn inspect(text: &str) -> Answer<Value> {
         return Err("蓝图外框超过预览范围".into());
     }
     annotate(&mut b);
+    // Imported blueprints carry recipe identifiers but no material flow plan.
+    let mut recipes = BTreeMap::new();
+    for entity in &b.entities {
+        if let Some(recipe) = data().recipes.get(&entity.recipe) {
+            recipes.entry(&entity.recipe).or_insert_with(|| {
+                let names = |rows: &[(String, f64)]| {
+                    rows.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>()
+                };
+                json!({"inputs":names(&recipe.inputs), "outputs":names(&recipe.outputs)})
+            });
+        }
+    }
     Ok(
         json!({"blueprint":text.trim(),"label":bp["label"],"source":"import","verified":false,
-              "metrics":report::metrics(&b),"ports":report::ports(&b),"layout":report::preview(&b)}),
+              "recipe_materials":recipes,"metrics":report::metrics(&b),"ports":report::ports(&b),"layout":report::preview(&b)}),
     )
 }
 
@@ -180,6 +192,16 @@ mod tests {
         assert_eq!(m["underground_pairs"], 1);
         assert_eq!(m["underground_ends"], 4);
     }
+    #[test]
+    fn imported_recipes_keep_material_ids_for_trace_and_display() {
+        let entities = json!([{"entity_number":1,"name":"foundry","recipe":"casting-steel","position":{"x":2.5,"y":2.5}}]);
+        let text = crate::exchange::encode(&json!({"blueprint":{"entities":entities}}));
+        let doc = inspect(&text).unwrap();
+        let flow = &doc["recipe_materials"]["casting-steel"];
+        assert_eq!(flow["outputs"], json!(["steel-plate"]));
+        assert_eq!(flow["inputs"], json!(["molten-iron"]));
+    }
+
     #[test]
     fn references_use_local_wire_indices() {
         let bp = json!({"entities":[{"entity_number":99,"name":"substation","position":{"x":3,"y":1}},{"entity_number":4,"name":"substation","position":{"x":3,"y":5}}],"wires":[[4,5,99,5]]});

@@ -348,6 +348,32 @@ impl Candidate {
     }
 }
 
+fn module_slots(e: &Entity) -> Vec<(&str, &str, u64)> {
+    let mut counts = std::collections::BTreeMap::new();
+    for entry in e.attrs["items"].as_array().into_iter().flatten() {
+        let Some(name) = entry["id"]["name"].as_str() else {
+            continue;
+        };
+        if !(name.ends_with("-module") || name.contains("-module-")) {
+            continue;
+        }
+        let grade = entry["id"]["quality"].as_str().unwrap_or("normal");
+        for slot in entry["items"]["in_inventory"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let count = slot["count"].as_u64().unwrap_or(1);
+            let total = counts.entry((name, grade)).or_insert(0_u64);
+            *total = total.saturating_add(count);
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((name, grade), n)| (name, grade, n))
+        .collect()
+}
+
 pub(crate) fn preview(b: &Board) -> Value {
     let (lo, hi) = b.bounds();
     let preview = b
@@ -360,7 +386,7 @@ pub(crate) fn preview(b: &Board) -> Value {
             } else {
                 e.attrs["type"].as_str().unwrap_or_default()
             };
-            json!([
+            let mut mark = json!([
                 x - lo.0 as f64,
                 y - lo.1 as f64,
                 e.size.0,
@@ -372,7 +398,11 @@ pub(crate) fn preview(b: &Board) -> Value {
                 kind,
                 e.attrs["quality"].as_str().unwrap_or("normal"),
                 e.cargo
-            ])
+            ]);
+            if e.attrs.get("items").is_some() {
+                mark.as_array_mut().unwrap().push(json!(module_slots(e)));
+            }
+            mark
         })
         .collect::<Vec<_>>();
     let links = b
