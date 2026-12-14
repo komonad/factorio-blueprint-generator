@@ -3,6 +3,10 @@
 //! forwarded again, so no branch counts the same spare capacity twice.
 
 use super::*;
+use crate::placement::banks::{InletPolicy, Supply};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone)]
 struct Action {
@@ -96,6 +100,10 @@ fn groups(
     result
 }
 
+fn preferred_load(mean: f64, capacity: f64) -> f64 {
+    (capacity * 0.98).max(mean + (capacity - mean) * 0.25)
+}
+
 fn forest(
     need: &[f64],
     starts: &[Pin],
@@ -103,6 +111,7 @@ fn forest(
     count: usize,
     capacity: f64,
     collect: bool,
+    mut visit: impl FnMut(&[Action]),
 ) -> Vec<Action> {
     let n = need.len();
     let total = need.iter().sum::<f64>();
@@ -110,7 +119,7 @@ fn forest(
         return Vec::new();
     }
     let mean = total / count as f64;
-    let cap = (capacity * 0.98).max(mean + (capacity - mean) * 0.25);
+    let cap = preferred_load(mean, capacity);
     let head = |i: usize| tails[i].map_or(0., |t| cap.min(t.capacity));
     let free = (0..n).map(|i| (head(i) - need[i]).max(0.)).collect();
     let mut states = vec![State {
@@ -120,6 +129,7 @@ fn forest(
         used: vec![false; n],
     }];
     let mut best = Vec::new();
+    visit(&[]);
     for depth in 1..=n - count {
         let mut unique = BTreeMap::new();
         let mut next = Vec::<State>::new();
@@ -194,12 +204,141 @@ fn forest(
         }
         next.sort_by(|a, b| a.price.total_cmp(&b.price));
         next.truncate(80);
+        // Rebuilding an inlet network for every beam entry would dominate
+        // search time. Keep several competing roots at each attainable depth.
+        for state in next.iter().take(4) {
+            visit(&state.actions);
+        }
         if depth == n - count || next[0].price < 16. * depth as f64 {
             best = next[0].actions.clone();
         }
         states = next;
     }
     best
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Score {
+    distance: f64,
+    splitters: usize,
+    peak: f64,
+}
+
+impl Score {
+    fn dominates(self, other: Self) -> bool {
+        self.distance <= other.distance
+            && self.splitters <= other.splitters
+            && self.peak <= other.peak
+    }
+
+    fn price(self, target: f64) -> f64 {
+        // A splitter has the same transport weight as in the placement screen.
+        // Charge a further splitter when no headroom remains on a busy branch.
+        let saturation = (self.peak - target).max(0.) / (1. - target).max(EPS);
+        self.distance + 13. * (self.splitters as f64 + saturation.min(1.))
+    }
+}
+
+struct Evaluation<'a> {
+    board: &'a Board,
+    height: usize,
+    count: usize,
+    capacity: f64,
+    tight: bool,
+    policy: InletPolicy<'a>,
+}
+
+impl Evaluation<'_> {
+    fn score(
+        &self,
+        need: &[f64],
+        starts: &[Pin],
+        tails: &[Option<Tail>],
+        actions: &[Action],
+    ) -> Option<Score> {
+        let mut loads = need.to_vec();
+        let mut peak = 0.0_f64;
+        let mut length = 0.;
+        // Price the actual load forwarded by a child, including all of its
+        // descendants, before balancing its sources at the left interface.
+        for a in actions.iter().rev() {
+            let q = loads[a.target];
+            let total = a.sizes.iter().sum::<f64>();
+            if q > total + EPS || total <= EPS {
+                return None;
+            }
+            let target = starts[a.target];
+            length += distance(tails, target, &a.sources) + 4. * (a.sources.len() - 1) as f64;
+            let mut furthest = target.p.0;
+            for (&i, &part) in a.sources.iter().zip(&a.sizes) {
+                let source = tails[i]?;
+                furthest = furthest.max(source.world.p.0);
+                loads[i] += q * part / total;
+                peak = peak.max(loads[i] / source.capacity);
+            }
+            // A return run across the incoming trunk consumes a second channel
+            // on the same vertical cuts. A shared return is counted once.
+            length += f64::from(furthest - target.p.0);
+            loads[a.target] = 0.;
+        }
+        let roots = loads
+            .iter()
+            .zip(starts)
+            .filter(|(q, _)| **q > EPS)
+            .map(|(&q, p)| (p.p, q * 240. / self.capacity))
+            .collect::<Vec<_>>();
+        let supply = Supply::prepare(&roots, self.count, self.tight, self.policy).ok()?;
+        let (approach, splitters, bank_peak) =
+            supply.estimate(self.board, self.height, self.policy.weight)?;
+        peak = peak.max(bank_peak);
+        if peak > 1. + EPS {
+            return None;
+        }
+        // distance() subtracts the original inlet-to-consumer x span. All
+        // candidates share that constant, including the unsplit baseline.
+        Some(Score {
+            distance: length + approach,
+            splitters,
+            peak,
+        })
+    }
+
+    fn select(
+        &self,
+        need: &[f64],
+        starts: &[Pin],
+        tails: &[Option<Tail>],
+        collect: bool,
+    ) -> Vec<Action> {
+        let mut frontier = Vec::<(Score, Vec<Action>)>::new();
+        let fallback = forest(
+            need,
+            starts,
+            tails,
+            self.count,
+            self.capacity,
+            collect,
+            |actions| {
+                if !self.policy.optimize {
+                    return;
+                }
+                let Some(score) = self.score(need, starts, tails, actions) else {
+                    return;
+                };
+                if frontier.iter().any(|(s, _)| s.dominates(score)) {
+                    return;
+                }
+                frontier.retain(|(s, _)| !score.dominates(*s));
+                frontier.push((score, actions.to_vec()));
+            },
+        );
+        let mean = need.iter().sum::<f64>() / (self.count as f64 * self.capacity);
+        let target = preferred_load(mean, 1.);
+        frontier
+            .into_iter()
+            .min_by(|(a, _), (b, _)| a.price(target).total_cmp(&b.price(target)))
+            .map_or(fallback, |(_, plan)| plan)
+    }
 }
 
 fn combine(
@@ -231,7 +370,7 @@ pub(in crate::placement) fn apply(
     b: &mut Board,
     size: P,
     offsets: &mut Vec<P>,
-    inlets: &BTreeMap<String, usize>,
+    policy: InletPolicy<'_>,
     saturated: Option<&BTreeSet<String>>,
     collect: bool,
 ) -> Answer<()> {
@@ -249,7 +388,7 @@ pub(in crate::placement) fn apply(
         blocked.extend(c.cell.outputs.iter().map(|v| v.pin.next() + offsets[i]));
     }
     for (item, ports) in groups {
-        let Some(&count) = inlets.get(&item) else {
+        let Some(&count) = policy.inlets.get(&item) else {
             continue;
         };
         if count >= ports.len() || saturated.is_some_and(|set| !set.contains(&item)) {
@@ -279,14 +418,15 @@ pub(in crate::placement) fn apply(
             .iter()
             .map(|&z| real(g, z, false, offsets))
             .collect::<Vec<_>>();
-        let plan = forest(
-            &need,
-            &starts,
-            &tails,
+        let plan = Evaluation {
+            board: b,
+            height: size.1 as usize,
             count,
-            data().belt_rate(&item),
-            collect,
-        );
+            capacity: data().belt_rate(&item),
+            tight: policy.balanced.contains(&item),
+            policy,
+        }
+        .select(&need, &starts, &tails, collect);
         let removed = plan
             .iter()
             .map(|a| ports[a.target])

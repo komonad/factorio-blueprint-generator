@@ -37,8 +37,11 @@ impl Network {
             self.flux.get(i - 1).copied().unwrap_or(0.)
         }
     }
-    fn terminal(&self, i: usize) -> i32 {
+    pub(super) fn terminal(&self, i: usize) -> i32 {
         self.col(i).max(self.col(i + 1))
+    }
+    pub(super) fn splitter_count(&self) -> usize {
+        self.columns.iter().filter(|&&x| x != 0).count()
     }
     fn length(&self) -> i32 {
         (0..=self.columns.len()).map(|i| self.terminal(i)).sum()
@@ -49,7 +52,7 @@ impl Network {
     fn active(&self, i: usize) -> bool {
         (self.first..self.first + self.count).contains(&i)
     }
-    fn peak(&self, demand: &[f64], between: bool) -> f64 {
+    pub(super) fn peak(&self, demand: &[f64], between: bool) -> f64 {
         let mut peak = 0f64;
         for (i, &need) in demand.iter().enumerate() {
             let (x, y) = (self.transfer(i), self.transfer(i + 1));
@@ -331,7 +334,7 @@ fn compact(rates: &[f64], count: usize, reserve: f64) -> Option<(Vec<usize>, Vec
         let peak = p.peak(seq, true);
         (
             ((peak - cap).max(0.) * 1e4).round_ties_even() as i64,
-            p.columns.iter().filter(|&&v| v > 0).count(),
+            p.splitter_count(),
             p.depth(),
             p.length(),
             key(peak),

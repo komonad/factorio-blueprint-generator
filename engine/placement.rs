@@ -320,8 +320,10 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
     let balance = setting(job, "balance_ports", false)?;
     let inlet_reserve = setting(job, "inlet_reserve", None::<f64>)?;
     let weight = setting(job, "bank_weight", 1.)?;
-    if !matches!(&*residual, "off" | "tight" | "all")
-        || !(0.0..=240.).contains(&capacity)
+    if !matches!(
+        &*residual,
+        "off" | "tight" | "all" | "optimize" | "optimize_all"
+    ) || !(0.0..=240.).contains(&capacity)
         || trunk < 0.
         || bundle < 0.
         || weight < 0.
@@ -342,6 +344,13 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
         .collect::<BTreeSet<_>>();
     let empty = BTreeSet::new();
     let balanced = if balance { &tight } else { &empty };
+    let inlet_policy = banks::InletPolicy {
+        inlets: &inlets,
+        balanced,
+        reserve: inlet_reserve,
+        weight,
+        optimize: matches!(&*residual, "optimize" | "optimize_all"),
+    };
 
     let initial = Topology::new(g)?;
     let (size, mut offsets, order, minimum) = strips::initial(job, plan, &initial, &f)?;
@@ -383,8 +392,8 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
             &mut b,
             size,
             &mut offsets,
-            &inlets,
-            (residual == "tight").then_some(&tight),
+            inlet_policy,
+            matches!(&*residual, "tight" | "optimize").then_some(&tight),
             collect,
         )?;
     }
@@ -412,19 +421,7 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
             block.cell = cell;
         }
     }
-    let links = banks::connect(
-        g,
-        plan,
-        &mut b,
-        size,
-        &offsets,
-        banks::InletPolicy {
-            inlets: &inlets,
-            balanced,
-            reserve: inlet_reserve,
-            weight,
-        },
-    )?;
+    let links = banks::connect(g, plan, &mut b, size, &offsets, inlet_policy)?;
     Ok(Placement {
         b,
         size,

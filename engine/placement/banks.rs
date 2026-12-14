@@ -10,6 +10,9 @@ use crate::catalog::data;
 use crate::plan::EPS;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+mod tests;
+
 struct Bank {
     item: String,
     liquid: bool,
@@ -131,11 +134,117 @@ fn arrange(banks: &[Bank], height: usize) -> Answer<Vec<i32>> {
     Ok(starts)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct InletPolicy<'a> {
     pub inlets: &'a BTreeMap<String, usize>,
     pub balanced: &'a BTreeSet<String>,
     pub reserve: Option<f64>,
     pub weight: f64,
+    pub optimize: bool,
+}
+
+pub(super) struct Supply {
+    order: Vec<usize>,
+    points: Vec<P>,
+    rates: Vec<f64>,
+    plans: Vec<Network>,
+}
+
+impl Supply {
+    /// Rates use the same 240/s scale as the manifold solver.
+    pub(super) fn prepare(
+        targets: &[(P, f64)],
+        count: usize,
+        tight: bool,
+        policy: InletPolicy<'_>,
+    ) -> Answer<Self> {
+        let width = targets.len();
+        let mut order: Vec<_> = (0..width).collect();
+        order.sort_by_key(|&i| {
+            let P(x, y) = targets[i].0;
+            (y, x)
+        });
+        let points = |ids: &[usize]| ids.iter().map(|&i| targets[i].0).collect::<Vec<_>>();
+        // Fixed replays price the geometric order. Joint search prices the
+        // terminals in the order selected by the splitter network.
+        let mut positions = points(&order);
+        let rates = |ids: &[usize]| ids.iter().map(|&i| targets[i].1).collect::<Vec<_>>();
+        let mut plans = vec![];
+        if count < width {
+            if tight {
+                let mut light = order
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &id)| targets[id].1 <= 120. + EPS)
+                    .map(|(i, _)| i);
+                if let (Some(i), None) = (light.next(), light.next()) {
+                    let id = order.remove(i);
+                    order.insert(if i * 2 < width { 0 } else { width - 1 }, id);
+                }
+            }
+            let demand = rates(&order);
+            let (indices, candidates) =
+                manifold::ordered(&demand, count, if tight { None } else { policy.reserve })?;
+            order = indices.into_iter().map(|i| order[i]).collect();
+            plans = candidates;
+            if policy.optimize {
+                positions = points(&order);
+            }
+        }
+        Ok(Self {
+            points: positions,
+            rates: rates(&order),
+            order,
+            plans,
+        })
+    }
+
+    fn vertical(&self, y: i32, weight: f64) -> f64 {
+        self.points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                f64::from((y + i as i32 - p.1).abs()) * (1. + weight * 12. / f64::from(p.0.max(2)))
+            })
+            .sum()
+    }
+
+    /// The first network that fits the selected interval is the one installed.
+    pub(super) fn estimate(
+        &self,
+        board: &Board,
+        height: usize,
+        weight: f64,
+    ) -> Option<(f64, usize, f64)> {
+        let limit = height.checked_sub(self.points.len())?;
+        let (y, cost, network) = (0..=limit)
+            .filter_map(|start| {
+                let y = start as i32;
+                let network = self.plans.iter().find(|n| n.fits(board, y));
+                (self.plans.is_empty() || network.is_some())
+                    .then(|| (y, self.vertical(y, weight), network))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let peak = self.rates.iter().copied().fold(0., f64::max);
+        let Some(net) = network else {
+            return Some((cost, 0, peak / 240.));
+        };
+        // A terminal to the right of its target must double back.
+        let reverse = self
+            .points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let back = (net.terminal(i) + 1 - p.0).max(0);
+                f64::from(2 * back + i32::from(back > 0 && y + i as i32 == p.1) * 2)
+            })
+            .sum::<f64>();
+        Some((
+            cost + reverse,
+            net.splitter_count(),
+            peak.max(net.peak(&self.rates, true)) / 240.,
+        ))
+    }
 }
 
 pub(super) fn connect(
@@ -149,8 +258,8 @@ pub(super) fn connect(
     let InletPolicy {
         inlets,
         balanced,
-        reserve,
         weight,
+        ..
     } = policy;
     let mut links = g
         .edges
@@ -173,65 +282,36 @@ pub(super) fn connect(
     let pin = |z: Endpoint| g.sink(z).pin.shift(offsets[z.owner]);
     let mut banks = Vec::new();
     let height = size.1 as usize;
-    for (item, mut targets) in items {
-        targets.sort_by_key(|&p| {
-            let P(x, y) = pin(p).p;
-            (y, x)
-        });
-        let points = targets.iter().map(|&z| pin(z).p).collect::<Vec<_>>();
+    for (item, targets) in items {
         let width = targets.len();
         if width > height {
             return Err(format!("{item} 的入口超过工厂宽度"));
         }
         let cap = data().belt_rate(&item);
         let count = inlets.get(&item).copied().unwrap_or(width);
-        let mut plans = vec![];
-        let rate = |z: Endpoint| g.sink(z).rate * 240. / cap;
-        if count < width {
-            let tight = balanced.contains(&item);
-            if tight {
-                let mut light = targets
-                    .iter()
-                    .enumerate()
-                    .filter(|&(_, p)| rate(*p) <= 120. + EPS)
-                    .map(|(i, _)| i);
-                if let (Some(i), None) = (light.next(), light.next()) {
-                    let t = targets.remove(i);
-                    targets.insert(if i * 2 < width { 0 } else { width - 1 }, t);
-                }
-            }
-            let demand = targets.iter().copied().map(rate).collect::<Vec<_>>();
-            let (order, candidates) =
-                manifold::ordered(&demand, count, if tight { None } else { reserve })
-                    .map_err(|s| format!("{item} {s}"))?;
-            targets = order.into_iter().map(|i| targets[i]).collect();
-            plans = candidates;
-        }
-        let rates = targets.iter().copied().map(rate).collect();
+        let taps = targets
+            .iter()
+            .map(|&p| (pin(p).p, g.sink(p).rate * 240. / cap))
+            .collect::<Vec<_>>();
+        let supply = Supply::prepare(&taps, count, balanced.contains(&item), policy)
+            .map_err(|s| format!("{item} {s}"))?;
         let costs = (0..=height - width)
             .map(|y| {
-                if !plans.is_empty() && !plans.iter().any(|v| v.fits(b, y as i32)) {
+                if !supply.plans.is_empty() && !supply.plans.iter().any(|v| v.fits(b, y as i32)) {
                     return f64::INFINITY;
                 }
-                points
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        f64::from((y as i32 + i as i32 - p.1).abs())
-                            * (1. + weight * 12. / f64::from(p.0.max(2)))
-                    })
-                    .sum()
+                supply.vertical(y as i32, weight)
             })
             .collect();
         banks.push(Bank {
             item,
             liquid: false,
             width,
-            center: median(&points),
+            center: median(&supply.points),
             costs,
-            targets,
-            rates,
-            networks: plans,
+            targets: supply.order.into_iter().map(|i| targets[i]).collect(),
+            rates: supply.rates,
+            networks: supply.plans,
         });
     }
     // Network ordering follows the logical graph even when placement orders
