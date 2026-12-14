@@ -16,6 +16,8 @@ pub(crate) fn input_price(job: &Job, name: &str) -> f64 {
 
 pub type Answer<T> = Result<T, String>;
 
+mod alternatives;
+pub(crate) use alternatives::layout_candidates;
 mod balance;
 mod equipment;
 mod job;
@@ -85,7 +87,7 @@ pub struct Plan {
 }
 
 fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
-    let mut scope = Scope::new(job, site)?;
+    let mut scope = Scope::at(job, site, layout)?;
     let result = match scope.solve() {
         Err(_) if layout && job.raw.is_none() => {
             scope.infer_inputs();

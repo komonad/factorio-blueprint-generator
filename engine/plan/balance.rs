@@ -141,7 +141,7 @@ pub(super) fn select<C: Ord + Clone, M: Ord + Clone>(
     terminals: &BTreeSet<M>,
     targets: &BTreeSet<M>,
     fixed: bool,
-    preferred: impl Fn(&C, &M) -> bool,
+    preferred: impl Fn(&C, &M) -> Option<String>,
     is_shipment: impl Fn(&C) -> bool,
 ) -> Result<BTreeSet<C>, M> {
     trim(&mut columns, raw, targets);
@@ -191,13 +191,13 @@ pub(super) fn select<C: Ord + Clone, M: Ord + Clone>(
             return Err(item);
         };
         let primary = if fixed {
-            providers.iter().find(|c| preferred(c, &item))
+            providers.iter().find_map(|c| preferred(c, &item))
         } else {
             None
         };
         for key in providers {
             if (terminals.contains(&item) && !is_shipment(key))
-                || primary.is_some_and(|p| p != key)
+                || (primary.is_some() && preferred(key, &item) != primary)
                 || !active.insert(key.clone())
             {
                 continue;
@@ -292,21 +292,32 @@ impl Scope<'_> {
             .filter(|k| !self.job.recipes.contains_key(*k))
             .cloned()
             .collect();
-        let columns = self
-            .choices
-            .iter()
-            .map(|(k, p)| (k.clone(), p.net.clone()))
-            .collect();
-        let mut recipes = select(
+        let mut columns = Columns::new();
+        let mut alternate_items = Map::<BTreeSet<String>>::new();
+        for name in self.choices.keys() {
+            for (index, net) in self.routes(name).into_iter().enumerate() {
+                if index > 0 {
+                    alternate_items
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(net.keys().cloned());
+                }
+                columns.insert((name.clone(), index), net);
+            }
+        }
+        let selected = select(
             columns,
             &self.raw,
             &terminals,
             &targets,
             fixed,
-            |name: &String, product| name.starts_with("casting-") || name == product,
+            |(name, _), product| {
+                (name.starts_with("casting-") || name == product).then(|| name.clone())
+            },
             |_| false,
         )
         .map_err(|k| self.explain(&k))?;
+        let mut recipes: BTreeSet<String> = selected.into_iter().map(|(r, _)| r).collect();
         if recipes.contains("advanced-oil-processing") {
             if self.job.oil == "crude" && recipes.contains("light-oil-cracking") {
                 recipes.remove("basic-oil-processing");
@@ -316,6 +327,11 @@ impl Scope<'_> {
         }
         let mut rows = Map::<Terms>::new();
         for (i, r) in recipes.iter().enumerate() {
+            if let Some(items) = alternate_items.get(r) {
+                for k in items {
+                    rows.entry(k.clone()).or_default();
+                }
+            }
             for (k, q) in &self.choices[r].net {
                 rows.entry(k.clone()).or_default().insert(i, q.clone());
             }
@@ -375,8 +391,43 @@ impl Scope<'_> {
         }))
     }
 
+    /// A supply limit can reject the fastest setup yet admit a slower, more
+    /// productive one. Per-material limits bound flows directly. A shared
+    /// budget counts whole belts because unused capacity cannot be pooled.
+    fn inlet_limits(&self, program: &mut Program, inputs: &Map<usize>) -> bool {
+        let total = self
+            .job
+            .constraints
+            .get("max_input_belts")
+            .and_then(Value::as_f64);
+        let individual = self.job.floor.get("inlets");
+        if self.job.equipment.is_empty() || (total.is_none() && individual.is_none()) {
+            return false;
+        }
+        let mut belts = Terms::new();
+        for (item, &i) in inputs {
+            if self.db.is_fluid(item) {
+                continue;
+            }
+            let capacity = decimal(self.db.belt_rate(item));
+            if let Some(n) = individual.and_then(|v| v[item].as_u64()) {
+                program.at_most(Terms::from([(i, Q::one())]), whole(n) * &capacity);
+            }
+            if total.is_some() {
+                let n = program.variable(0., None, true);
+                program.at_most(Terms::from([(i, Q::one()), (n, -capacity)]), Q::zero());
+                belts.insert(n, Q::one());
+            }
+        }
+        if let Some(n) = total.filter(|_| !belts.is_empty()) {
+            program.at_most(belts, decimal(n.floor()));
+            return true;
+        }
+        false
+    }
+
     fn optimize(&self, model: &System, integer: bool, automatic: bool) -> Answer<ResultPlan> {
-        let optimized = integer || automatic;
+        let optimized = integer || automatic || !self.job.equipment.is_empty();
         let objective = if optimized { self.job.goal() } else { "inputs" };
         let mut program = Program::default();
         let mut balances = Map::<Terms>::new();
@@ -412,6 +463,7 @@ impl Scope<'_> {
                 primary.insert(i, price);
             }
         }
+        let integer_inlets = self.inlet_limits(&mut program, &inputs);
         for recipe in &model.recipes {
             let mut group = Vec::new();
             for variant in self.variants(recipe, automatic, objective) {
@@ -496,7 +548,11 @@ impl Scope<'_> {
             }
         }
         ledger.check()?;
-        let engine = if integer { "Rust MILP" } else { "Rust LP" };
+        let engine = if integer || integer_inlets {
+            "Rust MILP"
+        } else {
+            "Rust LP"
+        };
         let proof = if optimized {
             let value = scalar(&solution.value);
             json!({"engine":engine,"value":value,"bound":value,"counts":counts,"variants":variants})
@@ -511,7 +567,11 @@ impl Scope<'_> {
             return Err("目标物品必须由本地生产".into());
         }
         let fixed = self.job.planner == "fixed";
-        if !fixed || self.job.byproducts || !self.job.recycle.is_empty() {
+        if !fixed
+            || self.job.byproducts
+            || !self.job.recycle.is_empty()
+            || !self.job.equipment.is_empty()
+        {
             return self.optimize(
                 &self.system(fixed)?,
                 self.job.planner == "milp",

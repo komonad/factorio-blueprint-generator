@@ -92,6 +92,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
                 "recipes",
                 "buildings",
                 "productivity_modules",
+                "equipment",
                 "input_limits_s",
                 "input_prices",
             ],
@@ -265,17 +266,18 @@ fn active(
                 terminals.insert(key);
             }
         }
-        for (name, setup) in &scope.choices {
-            let net = setup
-                .net
-                .iter()
-                .map(|(k, q)| ((site.clone(), k.clone()), q.clone()))
-                .collect();
-            columns.insert(Step::Craft((site.clone(), name.clone())), net);
+        for name in scope.choices.keys() {
+            for (index, route) in scope.routes(name).into_iter().enumerate() {
+                let net = route
+                    .into_iter()
+                    .map(|(k, q)| ((site.clone(), k), q))
+                    .collect();
+                columns.insert((Step::Craft((site.clone(), name.clone())), index), net);
+            }
         }
     }
     for leg in routes.cargo.keys() {
-        columns.insert(Step::Ship(leg.clone()), leg.column());
+        columns.insert((Step::Ship(leg.clone()), 0), leg.column());
     }
     select(
         columns,
@@ -283,9 +285,10 @@ fn active(
         &terminals,
         &targets.keys().cloned().collect(),
         false,
-        |_, _| false,
-        |c| matches!(c, Step::Ship(_)),
+        |_, _| None,
+        |(c, _)| matches!(c, Step::Ship(_)),
     )
+    .map(|active| active.into_iter().map(|(step, _)| step).collect())
     .map_err(|(site, k)| format!("no local or shipping route for {k} on {site}"))
 }
 

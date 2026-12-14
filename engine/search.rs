@@ -175,7 +175,7 @@ struct Score {
 
 pub struct Search {
     job: Job,
-    plan: Plan,
+    plans: Vec<Plan>,
     pub n: usize,
     pub steps: usize,
     passes: Vec<Score>,
@@ -187,12 +187,17 @@ pub struct Search {
 impl Search {
     pub fn new(config: &str) -> Answer<Self> {
         let job = Job::parse(config)?;
-        let plan = plan::for_layout(&job)?;
-        let cold = data().heating.contains(&plan.surface);
-        let steps = job.attempts.unwrap_or(if cold { 16 } else { 5 });
+        let mut steps = job.attempts.unwrap_or(5);
+        let mut plans = plan::layout_candidates(&job, steps)?;
+        if job.attempts.is_none() && data().heating.contains(&plans[0].surface) {
+            steps = 16;
+            if plans.len() == 5 {
+                plans = plan::layout_candidates(&job, steps)?;
+            }
+        }
         Ok(Self {
             job,
-            plan,
+            plans,
             n: 0,
             steps,
             passes: Vec::new(),
@@ -206,15 +211,28 @@ impl Search {
         if more == 0 {
             return Err("追加轮数应为正整数".into());
         }
-        self.steps = self.steps.checked_add(more).ok_or("累计轮数超出整数范围")?;
+        let steps = self.steps.checked_add(more).ok_or("累计轮数超出整数范围")?;
+        // A full plan list is a prefix of the next enumeration. Once all
+        // equipment combinations have been exhausted, only geometry varies.
+        if !self.job.equipment.is_empty() && self.plans.len() == self.steps {
+            self.plans = plan::layout_candidates(&self.job, steps)?;
+        }
+        self.steps = steps;
         Ok(())
+    }
+
+    fn candidate(&self, trial: usize) -> Answer<Candidate> {
+        let count = self.plans.len();
+        let mut result = attempt(&self.job, &self.plans[trial % count], trial / count)?;
+        result.trial = trial;
+        Ok(result)
     }
 
     pub fn step(&mut self) {
         if self.n >= self.steps {
             return;
         }
-        match attempt(&self.job, &self.plan, self.n) {
+        match self.candidate(self.n) {
             Ok(v) => {
                 self.solved += 1;
                 let mut metrics = v.metrics.clone();
@@ -257,13 +275,21 @@ impl Search {
     fn layout(&mut self, ix: usize) -> Answer<Value> {
         let trial = self.passes[ix].trial;
         if self.cached.as_ref().is_none_or(|v| v.trial != trial) {
-            self.cached = Some(attempt(&self.job, &self.plan, trial)?);
+            self.cached = Some(self.candidate(trial)?);
         }
-        Ok(self
-            .cached
-            .as_ref()
-            .unwrap()
-            .report(&self.plan, self.n, self.solved))
+        let count = self.plans.len();
+        let selected = trial % count;
+        let mut result =
+            self.cached
+                .as_ref()
+                .unwrap()
+                .report(&self.plans[selected], self.n, self.solved);
+        if !self.job.equipment.is_empty() {
+            result["search"]["plan_count"] = json!(count);
+            result["search"]["plan_index"] = json!(selected);
+            result["search"]["layout_trial"] = json!(trial / count);
+        }
+        Ok(result)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -359,8 +385,17 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
         return Ok(None);
     }
     let trial = layout["search"]["trial"].as_u64().ok_or("缺少候选编号")? as usize;
-    let plan = plan::for_layout(&job)?;
-    let mut candidate = attempt(&job, &plan, trial)?;
+    let index = layout["search"]["plan_index"].as_u64().unwrap_or(0) as usize;
+    let layout_trial = layout["search"]["layout_trial"]
+        .as_u64()
+        .unwrap_or(trial as u64) as usize;
+    let count = index.checked_add(1).ok_or("无效的生产方案序号")?;
+    let plan = plan::layout_candidates(&job, count)?
+        .into_iter()
+        .nth(index)
+        .ok_or("无法复现所选生产方案")?;
+    let mut candidate = attempt(&job, &plan, layout_trial)?;
+    candidate.trial = trial;
     let previous = &layout["search"]["repair"];
     let Some(changes) = crate::discharge::repair(&mut candidate.b, previous, feedback)? else {
         return Ok(None);
@@ -372,6 +407,11 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
         layout["search"]["attempts"].as_u64().unwrap_or(1) as usize,
         layout["search"]["solved"].as_u64().unwrap_or(1) as usize,
     );
+    for key in ["plan_index", "plan_count", "layout_trial"] {
+        if let Some(v) = layout["search"].get(key) {
+            result["search"][key] = v.clone();
+        }
+    }
     result["search"]["repair"] = changes;
     Ok(Some(result))
 }
@@ -380,6 +420,55 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
 mod tests {
     use super::*;
 
+    fn alternatives(n: usize) -> String {
+        json!({
+          "per_min":{"electronic-circuit":3600},"raw":["iron-plate","copper-cable"],
+          "equipment":{"electronic-circuit":{"electromagnetic-plant":[0,3,5],"assembling-machine-3":[0,4]}},
+          "objective":"inputs","attempts":n
+        }).to_string()
+    }
+
+    #[test]
+    fn search_compares_formulas_on_the_same_geometry_trial() {
+        let mut run = Search::new(&alternatives(2)).unwrap();
+        assert_eq!(run.plans.len(), 2);
+        let t = run
+            .plans
+            .iter()
+            .map(|p| p.processes[0].machine.clone())
+            .collect::<Vec<_>>();
+        assert_ne!(t[0], t[1]);
+        run.step();
+        run.step();
+        assert_eq!(run.solved, 2, "{:?}", run.errors);
+        let v: Value = serde_json::from_str(&run.finish().unwrap()).unwrap();
+        assert_eq!(v["search"]["plan_index"], 0);
+        assert_eq!(v["search"]["plan_count"], 2);
+        assert_eq!(v["processes"][0]["machine"], "electromagnetic-plant");
+        assert_eq!(v["processes"][0]["prod"], 5);
+        let first = run.candidate(0).unwrap();
+        assert_eq!(v["metrics"], first.metrics);
+        let other = run.layout(1).unwrap();
+        assert_eq!(other["processes"][0]["machine"], "assembling-machine-3");
+        assert_eq!(other["search"]["layout_trial"], 0);
+        assert!(other["inputs_s"]["iron-plate"].as_f64() > v["inputs_s"]["iron-plate"].as_f64());
+    }
+
+    #[test]
+    fn adding_equipment_options_does_not_relabel_a_cached_layout() {
+        let mut small = Search::new(&alternatives(1)).unwrap();
+        small.step();
+        small.extend(5).unwrap();
+        let mut full = Search::new(&alternatives(6)).unwrap();
+        while small.n < small.steps {
+            small.step();
+        }
+        while full.n < full.steps {
+            full.step();
+        }
+        assert_eq!(small.plans.len(), 5);
+        assert_eq!(small.finish().unwrap(), full.finish().unwrap());
+    }
     #[test]
     fn extension_resumes_at_the_next_trial() {
         let mut search =

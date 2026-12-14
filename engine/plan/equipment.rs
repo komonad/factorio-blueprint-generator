@@ -166,12 +166,31 @@ pub(crate) struct Scope<'a> {
 
 impl<'a> Scope<'a> {
     pub fn new(job: &'a Job, site: &str) -> Answer<Self> {
+        Self::at(job, site, false)
+    }
+
+    pub(super) fn at(job: &'a Job, site: &str, layout: bool) -> Answer<Self> {
         let db = job.rules();
         let mut options = Map::new();
         let mut choices = Map::new();
         let mut excluded = Map::new();
         for (name, r) in &db.recipes {
-            let machines = db.options(r, Some(site));
+            let mut machines = db.options(r, Some(site));
+            let domain = job.equipment.get(name);
+            if let Some(allowed) = domain {
+                machines.retain(|&m| allowed.contains_key(m));
+                let physical = |&m: &&str| {
+                    let machine = &db.machines[m];
+                    machine.beacons
+                        && !machine.planning_only
+                        && machine.burner.as_ref().is_none_or(|fuel| {
+                            job.raw.as_ref().is_none_or(|raw| raw.contains(&fuel.item))
+                        })
+                };
+                if layout && machines.iter().any(physical) {
+                    machines.retain(physical);
+                }
+            }
             let reasons = db.exclusion(r, Some(site), job.expected, &machines);
             if !reasons.is_empty() {
                 excluded.insert(name.clone(), reasons);
@@ -187,7 +206,10 @@ impl<'a> Scope<'a> {
             } else {
                 0
             };
-            let prod = job.productivity_modules.get(name).copied().unwrap_or(max);
+            let prod = domain
+                .and_then(|m| m[machine].last().copied())
+                .or_else(|| job.productivity_modules.get(name).copied())
+                .unwrap_or(max);
             if prod > max {
                 return Err(format!(
                     "{machine} 执行 {name} 时最多可安装 {max} 个产能插件"
@@ -202,6 +224,7 @@ impl<'a> Scope<'a> {
             .values()
             .chain(job.buildings.keys())
             .chain(job.productivity_modules.keys())
+            .chain(job.equipment.keys())
         {
             if let Some(reasons) = excluded.get(name) {
                 return Err(format!("{name}: {}", reasons.join(", ")));
@@ -234,7 +257,9 @@ impl<'a> Scope<'a> {
     pub fn variants(&self, recipe: &str, automatic: bool, objective: &str) -> Vec<Variant> {
         let db = self.db;
         let base = &self.choices[recipe];
-        let options = if automatic && !self.job.buildings.contains_key(recipe) {
+        let domain = self.job.equipment.get(recipe);
+        let options = if domain.is_some() || (automatic && !self.job.buildings.contains_key(recipe))
+        {
             self.options[recipe].clone()
         } else {
             vec![base.machine.as_str()]
@@ -242,17 +267,15 @@ impl<'a> Scope<'a> {
         let mut all = Vec::new();
         for &machine in &options {
             let m = &db.machines[machine];
-            if !m.beacons && options.len() > 1 {
+            if !m.beacons && options.len() > 1 && domain.is_none() {
                 continue;
             }
             let max = if db.recipes[recipe].prod { m.slots } else { 0 };
-            let counts = if automatic && !self.job.productivity_modules.contains_key(recipe) {
-                0..=max
-            } else {
-                base.prod..=base.prod
-            };
-            for prod in counts {
-                if prod > max {
+            let pinned = !automatic || self.job.productivity_modules.contains_key(recipe);
+            for prod in 0..=max {
+                let legal =
+                    domain.map_or(!pinned || prod == base.prod, |m| m[machine].contains(&prod));
+                if !legal {
                     continue;
                 }
                 let setup = if machine == base.machine && prod == base.prod {
@@ -280,6 +303,21 @@ impl<'a> Scope<'a> {
             }
         }
         kept
+    }
+
+    /// A burner and an electric machine can execute the same recipe with
+    /// different ingredient sets. Keep their routes separate until reachability
+    /// is known. Identical material columns need only one reachability check.
+    pub(super) fn routes(&self, recipe: &str) -> Vec<Amounts> {
+        let mut routes = vec![self.choices[recipe].net.clone()];
+        if self.job.equipment.contains_key(recipe) {
+            for v in self.variants(recipe, false, "inputs") {
+                if !routes.contains(&v.setup.net) {
+                    routes.push(v.setup.net);
+                }
+            }
+        }
+        routes
     }
 
     pub fn explain(&self, item: &str) -> String {

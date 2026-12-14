@@ -208,6 +208,8 @@ pub struct Job {
     pub recipes: Map<String>,
     pub buildings: Map<String>,
     pub productivity_modules: Map<usize>,
+    #[serde(skip)]
+    pub(crate) equipment: super::alternatives::Equipment,
     pub input_prices: Rates,
     pub build_prices: Rates,
     pub input_limits_s: Rates,
@@ -392,6 +394,7 @@ impl Job {
         ] {
             obj.entry(k).or_insert(v);
         }
+        let equipment = obj.remove("equipment");
         let mut exact = quantities(&mut data, "per_min")?;
         let caps = quantities(&mut data, "input_limits_s")?;
         let mut job: Job =
@@ -407,6 +410,9 @@ impl Job {
         job.exact_rates = exact;
         job.exact_caps = caps;
         job.validate(site)?;
+        if let Some(options) = equipment {
+            job.equipment = super::alternatives::parse(&job, &options)?;
+        }
         Ok(job)
     }
     pub fn rules(&self) -> &'static Catalog {
