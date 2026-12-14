@@ -74,7 +74,8 @@ select {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-button {
+button,
+.masthead nav a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -93,11 +94,13 @@ fieldset:disabled {
   opacity: 0.55;
   cursor: default;
 }
-button:not(:disabled):hover {
+button:not(:disabled):hover,
+.masthead nav a:hover {
   background-color: var(--hover);
   color: var(--text);
 }
 button:focus-visible,
+.masthead nav a:focus-visible,
 canvas:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
@@ -226,14 +229,20 @@ dialog footer,
 .masthead nav {
   gap: 6px;
 }
-.masthead button {
+.masthead nav a {
+  text-decoration: none;
+}
+.masthead button,
+.masthead nav a {
   color: #384257;
   font-size: 13px;
 }
-.masthead button > svg {
+.masthead button > svg,
+.masthead nav a > svg {
   color: #637082;
 }
-.masthead button:hover > svg {
+.masthead button:hover > svg,
+.masthead nav a:hover > svg {
   color: var(--text);
 }
 .menu {
@@ -1893,7 +1902,7 @@ noscript {
   }
 }
 @media (min-width: 861px) and (max-width: 960px) {
-  .masthead nav button {
+  .masthead nav :is(button, a) {
     padding-inline: 7px;
   }
 }
@@ -1941,7 +1950,7 @@ noscript {
     width: 28px;
     height: 28px;
   }
-  .masthead nav button {
+  .masthead nav :is(button, a) {
     font-size: 0;
     gap: 0;
     width: 40px;
@@ -1950,7 +1959,7 @@ noscript {
   .masthead nav button i {
     display: none;
   }
-  .masthead nav button > svg.icon {
+  .masthead nav :is(button, a) > svg.icon {
     width: 20px;
     height: 20px;
   }
@@ -2168,8 +2177,14 @@ noscript {
     display: none;
   }
 }
+@media (max-width: 399px) {
+  .masthead nav :is(button, a) {
+    width: 36px;
+    padding-inline: 6px;
+  }
+}
 @media (max-width: 365px) {
-  .masthead nav button {
+  .masthead nav :is(button, a) {
     width: 32px;
     padding-inline: 4px;
   }
