@@ -1,16 +1,23 @@
+#import "template.typ": tabular
+
 = Introduction <sec:intro>
 
-A _blueprint_ in Factorio records the positions, recipes, transport links and control circuits of a factory #cite(<blueprint>). We study how to construct a working blueprint from available materials and required delivery rates. How closely can the result approach a skilled player's design? Our reference is a factory designed by Undertow for six science packs. Each product must fill one turbo belt stacked four items high, delivering 14,400 items per minute.
+A Factorio blueprint records the positions, recipes, transport links and control circuits of a factory #cite(<blueprint>). We study how to generate compact factories for several simultaneous delivery targets. A material balance determines how often each process must run. Actual delivery also depends on whether the resulting routes carry materials to each consumer on time.
 
-Our smallest generated factory costs less to build and occupies fewer tiles with equipment. Its bounding rectangle is nevertheless larger than the expert's. Gaps between groups of machines account for more area than the equipment saves.
+Two lines in our experiments each have a target of 72 items per second. In the first, 14 assembling machines discharge processing units onto a common belt. Each inserter places one item per swing, leaving a single layer on the belt. Its two lanes carry only 60 items per second. In the second, 68 electric furnaces reach the outlet in one second, yet the consumer collects all 72 on time using stock already in transit. Checking aggregate machine capacity misses the first bottleneck. Checking arrivals alone counts the second fluctuation as a shortage.
 
-Consider where to make electronic circuits. A central plant allows several lines to share the spare capacity of its last machine, at the cost of a route to each consumer. Local production permits direct transfer by inserter but can require extra machines. Even machine capacity depends on placement. Two rows of machines can share a row of speed beacons. Moving a machine to accommodate an underground belt exit can take it out of range and leave the row short of capacity.
+We carry consumer demand through planning, placement and verification. We first propagate rates upstream to individual rows, branches and belt lanes. We then search over machine placement, shared beacons and routes. Two rows can share a line of speed beacons, but moving a machine to make room for an underground belt exit can take it out of range. After routing, we recompute the capacity of each machine under its actual speed bonuses and select the number and hand size of its output inserters. Finally, a simulated consumer withdraws items at the requested rate. We record outstanding demand at every tick and trace shortages upstream.
 
-A connected route can still miss its target. An inserter may miss an opening on a saturated belt as it swings back to collect a load. A single stack arriving in the next second then leaves a shortfall. On a partially loaded belt, accumulated stock can absorb that variation. We measure arrivals and withdrawals separately to determine when the consumer actually runs short.
+#ref(<tab:generator-sealed>) lists the seven whole-factory tasks and their target rates. They cover science packs, electronic components, engines, flying robot frames, furnaces and modules. The two examples above come from Q03 and Q07. We compare blueprint generators on these tasks. A separate set of seven published instances from Patterson et al. #cite(<patterson>) tests the optimal value of the planning model. A two-product experiment held machines and circuits fixed. Changing one row to a short side-loading belt eliminated shortfalls on that row and left the other row’s delivery sequence unchanged.
 
-We derive machine groups and port demands from a material balance, search over placement, beacon coverage and routing, and use in-game measurements to revise individual transfers. We compare floor occupancy, area, update time and construction cost, and quantify regularity through grid alignment and continuity of beacon rows. A separate experiment varies two discharge paths independently while holding the machines and control circuits fixed.
+#import "../generator-data.typ": task-overview
+#tabular(
+  task-overview(),
+  caption: [Product demand and inputs for seven factory tasks],
+  note: [Every task imports iron plates, copper plates and plastic bars. Column three lists the remaining imports. The last column counts distinct recipes.],
+) <tab:generator-sealed>
 
-We compare production planning on seven published instances and blueprint generation on seven multi-product tasks. Assigning supply capacity to individual rows and lanes and sizing transfers after beacon placement yielded layouts that sustained all 19 outlets in the latter set.
+At larger scale we use a six-product factory designed by Undertow as a human reference. Each science pack must fill one turbo belt stacked four items high, delivering 14,400 items per minute. We decompose the bounding area into occupied and vacant tiles to examine how the arrangement of production cells and the length of the interface edge affect both components.
 
 = Related work <sec:related>
 

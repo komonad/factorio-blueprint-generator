@@ -26,6 +26,13 @@
 
 #for (file, description) in (
   ("compact.txt", "Compact blueprint for six science packs at 14,400 items per minute each"),
+  ("science-narrow.txt", "Rust six-product blueprint, 235 × 70 tiles"),
+  ("science-61.txt", "Rust six-product blueprint, 282 × 61 tiles"),
+  ("science-compact.txt", "Rust six-product blueprint, 275 × 59 tiles"),
+  ("paper-narrow.csv", "Interface limits, layout inventories, areas and delivery results"),
+  ("interface-timing.csv", "Array timings and paired empty baselines for 32 copies"),
+  ("paper-narrow-plan.csv", "Common plan for 38 processes in the interface experiment"),
+  ("paper-narrow-series.csv", "Arrivals from startup, withdrawals and receiving stock under interface limits"),
   ("mixed-supply.txt", "Copper cable factory with two production routes"),
   ("cryogenic-baseline.txt", "Individual heat contacts on Aquilo"),
   ("cryogenic-baseline-validation.json", "Cold start and delivery with individual heat contacts"),

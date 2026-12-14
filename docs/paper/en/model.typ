@@ -1,4 +1,4 @@
-#import "template.typ": section, formula, resource
+#import "template.typ": section, formula, resource, tabular
 
 = Problem formulation <sec:problem>
 
@@ -16,7 +16,7 @@ We use two rule sets extracted from Factorio 2.1.25. The #resource("fbg/resource
 
 #ref(<tab:symbols>) distinguishes a production configuration from a physical machine. Several machines may execute the same recipe concurrently. Conversely, a single machine may alternate between recipes, in which case their processing times share one budget.
 
-#figure(
+#tabular(
   table(
     columns: (19%, 56%, 25%),
     inset: (x: 3.5pt, y: 3pt), align: left,
@@ -32,7 +32,8 @@ We use two rule sets extracted from Factorio 2.1.25. The #resource("fbg/resource
     [$D,W,A,rho$], [Depth, interface width, area and occupancy], [Lengths, area, ratio],
     [$Y_(o i t)$], [Delivery of $i$ by copy $o$ in simulated second $t$], [Units],
   ),
-  caption: [Notation. The unit of a material is one item or one unit of fluid.],
+  caption: [Notation and units],
+  note: [One material unit denotes one item or one unit of fluid.],
 ) <tab:symbols>
 
 The footprints $F_e (X_e,O_e)$ must be pairwise disjoint. An underground span occupies only its two endpoints on the surface. A separate pairing constraint determines whether these endpoints connect to each other. Each machine must receive the required materials, power and speed bonuses. On some surfaces it also needs protection against freezing or lightning.
@@ -48,7 +49,8 @@ A positive flow requires compatible materials and orientations. Flow is conserve
 Inputs occupy the left edge and outputs the right. Both edge columns are reserved for their respective ports. Inlets carrying the same solid form a contiguous group. Groups may be separated, and the router can choose the order of outlets. For measurement we remove the external supply, sink and power interfaces and ignore decorative paving. Let $F$ be the union of the remaining entity footprints. Take $D$ and $W$ to be the horizontal and vertical lengths of its smallest enclosing axis-aligned rectangle, including both extreme tiles. We record
 
 $
-  A = D W, quad rho = frac(abs(F), D W), quad K = sum_(e,q) N_(e q) pi_(e q), quad J = sum_i w_i b_i .
+  A &= D W, quad rho = frac(abs(F), D W), \
+  K &= sum_(e,q) N_(e q) pi_(e q), quad J = sum_i w_i b_i .
 $ <eq:geometry>
 
 We report floor occupancy $rho$, area $A$, update time for an equal number of factories and construction cost $K$. A detour can raise occupancy without reducing area or increasing delivery. Inserter counts describe the equipment, and in-game timing measures computational cost.
@@ -79,7 +81,7 @@ Each stage preserves decisions needed by the next one (#ref(<tab:stages>)). If a
     [Simulation], [Deliveries, inventories, blocking and machine states], [Single-factory and replicated delivery criteria],
     [Comparison], [Dimensions, equipment, cost and wall-clock time], [Boundary, blueprint identity and timing protocol],
   ),
-  caption: [Information passed between stages of the search.],
+  caption: [Search stages and feasibility checks],
 ) <tab:stages>
 
 = Production planning <sec:planning>

@@ -1,4 +1,5 @@
-#import "template.typ": section, formula, resource
+#import "../drawing.typ": drawing
+#import "template.typ": section, formula, resource, legend
 
 = From material flows to production cells <sec:cells>
 
@@ -16,6 +17,8 @@ At a stack height of four, turbo and express belts carry 240 and 180 items per s
 
 A common machine row accepts up to four solid ingredients on two belts of different tiers. A single item can occupy both lanes, or two items can use one lane each. The input heuristic budgets at most 104 and 78 items per second per lane on the two tiers, capped by the physical limit for that item. This leaves room for pickup and merging on the local input tracks. Output belts can run at full capacity. Neighboring rows may differ in feed side, travel direction and longitudinal offset.
 
+A common feed lane serves rows numbered $1,dots.h,m$ in the direction of travel. If row $j$ takes $q_j$ items/s, the lane immediately upstream of that tap must carry at least $sum_(l=j)^m q_l$ items/s. We accumulate this load from the last tap toward the inlet. At a fork, each branch must serve its own consumers and the common segment must carry their sum. Splitting the flow evenly between rows with unequal loads can starve one row despite sufficient aggregate supply.
+
 == Allocation among sources <sec:sources>
 
 Let $r_1,dots.h,r_s$ be the remaining supplies of a single material and $q_1,dots.h,q_m$ the requests at downstream ports. The balance ensures $sum_j r_j=sum_l q_l$. Supplying each port entirely from one source avoids a merge. To test whether such an assignment exists, we order the requests by decreasing rate, initialize $cal(R)_0={(r_1,dots.h,r_s)}$, and compute
@@ -29,8 +32,8 @@ Here $bold(e)_j$ is the $j$th unit vector. Partial assignments with identical re
 In the #resource("examples/mixed-supply.json")[copper cable instance] on Vulcanus, the target is 240 cables per second and at most 20 copper plates per second are available. Electromagnetic plants convert those plates to 110 cables per second. Foundries use 130 units of molten copper per second to make the other 130. Assigning one source to each 120-item lane would leave one 10 items short and the other 10 over. We split the foundry stream into 120 and 10, merging the latter with the 110 from the electromagnetic plants (#ref(<fig:cable>)).
 
 #figure(
-  image("../../figures/paper-cable-en.svg", width: 100%, alt: "Two electromagnetic plants and two foundries supply a single copper cable outlet."),
-  caption: [Two sources on Vulcanus share an outlet. The combinators below the first foundry meter the branch carrying 10 cables per second. Solid blue lines are pipes, dashed lines join underground endpoints and arrows at machine boundaries give the direction of flow. The drawing includes external interfaces. The area measure excludes them. The attached file `mixed-supply.txt` contains the blueprint.],
+  drawing(read("../../figures/paper-cable-en.svg"), alt: "Two electromagnetic plants and two foundries supply a single copper cable outlet."),
+  caption: [Allocation of two copper cable streams on Vulcanus#legend[Two combinators meter the branch carrying 10 cables per second. The attached `mixed-supply.txt` contains the factory blueprint.]],
 ) <fig:cable>
 
 == Machine rows and direct insertion <sec:machine-rows>
@@ -95,7 +98,7 @@ The belt runs on a positive $G_t$. Resetting the credit at the upper limit bound
 
 == An area relaxation and an initial placement <sec:area>
 
-How much space do the machines and beacons require even if transport were free? Consider square machines at least three tiles wide. A beacon occupies $3 times 3$ tiles and affects a $9 times 9$ square. For every machine it affects, choose a $3 times 3$ subsquare of that machine intersecting its range. With the beacon at the origin, the centers of these subsquares are integer points in $[-5,5]^2$ outside $[-2,2]^2$. Partition each axis into $[-5,-3]$, $[-2,0]$, $[1,2]$ and $[3,5]$. The central four boxes lie inside the forbidden square. Each of the twelve remaining boxes contains at most one center, since two subsquares with centers in the same box would overlap. A beacon can therefore serve at most twelve such machines. We can charge at least $9 slash 12$ tiles of beacon area per machine-beacon incidence.
+We derive a lower bound on the space required by machines and beacons, omitting transport. The machines are square and at least three tiles wide. A beacon occupies $3 times 3$ tiles and affects a $9 times 9$ square. For every machine it affects, choose a $3 times 3$ subsquare of that machine intersecting its range. With the beacon at the origin, the centers of these subsquares are integer points in $[-5,5]^2$ outside $[-2,2]^2$. Partition each axis into $[-5,-3]$, $[-2,0]$, $[1,2]$ and $[3,5]$. The central four boxes lie inside the forbidden square. Each of the twelve remaining boxes contains at most one center, since two subsquares with centers in the same box would overlap. A beacon can therefore serve at most twelve such machines. We can charge at least $9 slash 12$ tiles of beacon area per machine-beacon incidence.
 
 Conversely, eligible beacon centers form a ring three tiles thick around a machine of side $s_v$. Partitioning the ring into four corners and four strips bounds the number of beacons by $4+4ceil((s_v+2) slash 3)$. We cap this by the length of the beacon profile and denote the result by $k_v^max$. Let $e_v$ count how many of the two roles, solid input and solid output, the machine requires. Charging half an inserter tile per role allows direct insertion to serve both endpoints of a transfer. A relaxation of the production area is
 
@@ -143,6 +146,8 @@ $ C_"group" = sum_g min_l (alpha_(g l) sum_(j in J_(g l)) hat(c)_j) . $ <eq:chai
 Each chain has one output variable bounded by every stage in that chain. For outlets below full load, the strict check also estimates how many complete stacks each machine can release independently. Partial loads held by different inserters remain separate.
 
 The beacon objective charges for selected sites, conflicts with routes and capacity slack. Allowing slack identifies the most constrained machine groups. After routing, only physically available beacons count. A group with a capacity-to-demand ratio below 0.99999 requires reassignment or rejection. This numerical tolerance applies to static floating-point arithmetic. Delivery of solid items is counted in integers.
+
+Beacon placement also determines the load at each discharge. The Rust implementation chooses the inserter count when constructing a row. After placement and routing, a machine $j$ producing a single solid output $i$ through $n_j$ stack inserters without circuit control imposes a load on the outlet belt. Each inserter must carry $y_(i v)c_v(k_j)/n_j$ items/s. An isolated legendary stack inserter with a hand size of 4, 8, 12 or 16 delivers 30, 53.33, 72 or 80 items/s, respectively. If the original setting falls short, we raise it to the smallest allowed full-stack setting that covers the load, or to the maximum if none does. This keeps the inserters in place and accounts for machines running faster than the row average. The simulation tests for saturation and competition on the actual lane.
 
 == Boundary assignment and negotiated routing <sec:routing>
 

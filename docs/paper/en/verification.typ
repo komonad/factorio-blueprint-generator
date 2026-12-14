@@ -20,11 +20,13 @@ Let $D_i(t)$ be the cumulative number of items withdrawn from outlet $i$ by time
 
 $ D_i(k P)-D_i((k-1)P) >= r_i P , quad 1 <= k <= floor(T/P). $ <eq:consumer>
 
-Withdrawals cannot exceed cumulative demand, so the backlog must vanish at every period boundary. For solids, demand over a period must be integral. The program can enumerate whole-second periods that recur at least twice and report the shortest feasible one and any remaining tail. In #section(<sec:fixed-tasks>) we fix $P=1$ second in advance. We also record outstanding demand every tick and the opening and closing stock.
+Withdrawals cannot exceed cumulative demand, so the backlog must vanish at every period boundary. For solids, demand over a period must be integral. The program can enumerate whole-second periods that recur at least twice and report the shortest feasible one and any remaining tail.
+
+In the generator comparison (#section(<sec:fixed-tasks>)) we check the cumulative backlog $L_i(t)=floor(r_i t) - D_i(t)$ at every second and record delays at individual ticks separately. For integral rates, zero backlog every second is equivalent to #formula(<eq:consumer>) with $P=1$ second. When several outlets share one product and have fractional rates, we round cumulative demand down separately at each outlet. An offset of $10^(-8)$ items before rounding compensates for floating-point error near integers. Stock at one outlet cannot cover debt at another.
 
 For instrumented recipe switches, we inspect buffers and consumers' input slots every tick. An empty buffer or a consumer waiting for ingredients is visible even while a stock of finished goods sustains delivery. We separately check the signals that control the metered merge in #section(<sec:metering>) and the thermostat in #section(<sec:infrastructure>).
 
-We also ask how much inventory a downstream consumer would need to withdraw $d$ items every second from the observed stream. Assume an initially full buffer, discard overflow and settle withdrawals at the end of each second. With $B_0=0$, the minimum capacity for this trace is given by
+We estimate the storage needed for a consumer withdrawing $d$ items each second from the observed stream. The buffer starts full, discards overflow and serves withdrawals at the end of each second. With $B_0=0$, the minimum capacity for this trace is given by
 
 $ B_t = max{0, B_(t-1) + d - Y_t}, quad B_"need" = max_(1 <= t <= T) B_t . $ <eq:inventory>
 
@@ -60,7 +62,7 @@ We start with direct discharge. A shortfall identifies an outlet and a lane, whi
     (0, [Apply the objective priorities and tolerances and report the nondominated members of $F$.]),
   ),
   kind: "algorithm", supplement: [Algorithm],
-  caption: [Generating and testing layouts under an attempt budget],
+  caption: [Layout search and delivery testing],
 ) <alg:feedback>
 
 The Rust implementation separates layout search from simulation. It ranks all structurally feasible layouts found in $B$ attempts and selects the top $K$ for testing. A resumed search adds new candidates to the same ranking.
@@ -69,7 +71,7 @@ The short test in #ref(<alg:feedback>) screens for early shortfalls. Surviving c
 
 == Selection and computational cost <sec:complexity>
 
-We report nondominated layouts among those that satisfy the constraints. For ordered objectives, let $m^ast$ be the best value in the remaining set. Keep all candidates within $epsilon_m abs(m^ast)$ of that value and proceed to the next objective. For a benefit such as the number of direct transfers, the best value is the maximum. Update time can eliminate a design only if paired measurements cover the candidates and distinguish the difference from both measurement noise and the stated tolerance.
+We report nondominated layouts among those that satisfy the constraints. For ordered objectives, let $m^ast$ be the best value in the remaining set. The search retains candidates within $epsilon_m abs(m^ast)$ of that value for the next objective. For a benefit such as the number of direct transfers, the best value is the maximum. Update time can eliminate a design only if paired measurements cover the candidates and distinguish the difference from both measurement noise and the stated tolerance.
 
 For a dense material system of order $n$ with a unique solution, rational elimination takes $O(n^3)$ arithmetic operations. Bit complexity also depends on the growth of numerators and denominators. Equipment exclusivity can require exponentially many subsets. With $R$ residual vectors at each layer and $s$ suppliers, #formula(<eq:assignment>) tries at most $R s$ transitions per layer. Copying a vector takes $O(s)$ time. Truncating the list bounds memory at the risk of losing a feasible assignment.
 
@@ -81,7 +83,7 @@ The motif library, draft deduplication, integer solver time limits, rerouting ro
 
 We preserve three intermediate records. A plan gives process configurations and rates. A layout gives entities and ports. An experiment gives probe locations and time series. This separation lets us compare a pair of connections by importing their two exchange strings without repeating a randomized placement search.
 
-Consider the continuous material problem on a single surface. Write $xi=(x,b,u)$ and $cal(A)=[M quad I quad -I]$, with $I$ the identity on materials. Replacing each equality in #formula(<eq:balance>) with two inequalities and gathering import bounds and process constraints in $L xi <= h$ yields
+The continuous material problem on a single surface has variables $xi=(x,b,u)$ and matrix $cal(A)=[M quad I quad -I]$, with $I$ the identity on materials. Replacing each equality in #formula(<eq:balance>) with two inequalities and gathering import bounds and process constraints in $L xi <= h$ yields
 
 $
   min_(xi >= 0) c^sans("T") xi, quad mat(delim: "[", cal(A); -cal(A); L) xi <= mat(delim: "[", d; -d; h) .
