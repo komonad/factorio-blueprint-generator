@@ -8,12 +8,14 @@ use crate::weave;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+mod inventory;
 mod perimeter;
 mod supply;
+pub(crate) use inventory::limit_routed_inventory;
 pub(crate) use supply::branch_margin;
 
-/// Keep a perishable input queue below one shelf life. Each belt tile can
-/// hold four stacks on either lane, including items waiting for the pickup.
+/// Estimate the input buffer before routing. The completed board also exposes
+/// the actual detours and the rate remaining after each branch and pickup.
 pub(crate) fn limit_inventory(b: &mut Board, id: usize, k: &str, rate: f64, sinks: &[Flow]) {
     let db = data();
     let Some(&ticks) = db.spoil_ticks.get(k) else {
@@ -40,10 +42,7 @@ pub(crate) fn limit_inventory(b: &mut Board, id: usize, k: &str, rate: f64, sink
         return;
     }
     let one = db.belt_rate(k) / stack as f64;
-    let desired = (rate / (one * 0.75) - EPS).ceil().max(1.) as usize;
-    if desired < stack {
-        b.entities[id].attrs["belt_stack_size_override"] = json!(desired);
-    }
+    inventory::set_depth(&mut b.entities[id], rate / (one * 0.75), stack);
 }
 
 #[derive(Clone)]

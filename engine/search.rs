@@ -194,6 +194,7 @@ fn finish(
     }
     crate::inserters::fit(b, plan);
     let (capacity, machines) = crate::towers::capacity(b, plan, &cells, &draft.offsets)?;
+    cell::limit_routed_inventory(b, plan, &machines);
     if let Some(op) = plan
         .processes
         .iter()
