@@ -102,7 +102,7 @@ pub(crate) fn annotate(b: &mut Board) {
             "express-underground-belt" => (7, 9),
             "fast-underground-belt" => (5, 7),
             "underground-belt" => (4, 5),
-            "pipe-to-ground" => (3, 11),
+            "pipe-to-ground" => (3, 10),
             _ => continue,
         };
         if !pipe && e.attrs["type"] != "input" {
@@ -126,7 +126,9 @@ pub(crate) fn annotate(b: &mut Board) {
                 });
                 break;
             }
-            if !pipe && q.d == d {
+            // A nearer collinear pipe mouth blocks the bore even when it
+            // faces away. A perpendicular mouth belongs to the other axis.
+            if pipe || q.d == d {
                 break;
             }
         }
@@ -168,6 +170,36 @@ pub(crate) fn inspect(text: &str) -> Answer<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pipe_pairs_use_the_first_collinear_mouth_within_ten_tiles() -> Answer<()> {
+        for d in [E, N, W, S] {
+            let at = |n| P(0, 0).step(d, n);
+            for (middle, distance, expected) in [
+                (d, 10, Some((0, 3))),
+                (d ^ 2, 10, Some((3, 10))),
+                (d ^ 1, 10, Some((0, 10))),
+                (d ^ 1, 11, None),
+            ] {
+                let mut b = Board::default();
+                for (n, face) in [(0, d ^ 2), (3, middle), (distance, d)] {
+                    b.add("pipe-to-ground", at(n), face, json!({}))?;
+                }
+                annotate(&mut b);
+                let ranges = b
+                    .tunnels
+                    .iter()
+                    .map(|t| {
+                        let a = t.a.distance(at(0));
+                        let z = t.b.distance(at(0));
+                        (a.min(z), a.max(z))
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(ranges.as_slice(), expected.as_slice());
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn count_only_matched_underground_pairs() {
         let mut b = Board::default();
