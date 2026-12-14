@@ -110,3 +110,94 @@ fn a_side_feed_cannot_enter_a_new_surface_span() -> Answer<()> {
     assert!(served(&b, P(8, 3)));
     Ok(())
 }
+
+fn assert_consistent(grid: &Grid, f: &Forest) {
+    let active = f.depth.iter().map(|&d| d > 0).collect::<Vec<_>>();
+    let replay = grid.connected(&active);
+    assert_eq!(replay.depth, f.depth);
+    assert_eq!(replay.cover, f.cover);
+    assert!(!f.cover.contains(&0));
+    assert!(grid.tiles.iter().zip(active).all(|(t, on)| !t.fixed || on));
+}
+
+#[test]
+fn two_short_private_stems_share_one_new_contact() -> Answer<()> {
+    let base = line(6)?;
+    let mut b = base.clone();
+    for y in [4, 6] {
+        for x in 6..=7 {
+            b.add(HEAT, P(x, y), N, json!({}))?;
+        }
+        b.pipe(P(8, y), "water")?;
+    }
+    let (mut grid, mut f) = Grid::build(&b, &base, P(12, 9));
+    grid.prune(&mut f);
+    assert!(grid.segments(&f).is_empty());
+    assert_eq!(f.score().1, 6);
+    let best = grid.polish(f);
+    assert_consistent(&grid, &best);
+    assert_eq!(best.score().1, 3);
+    assert_eq!(best.depth[P(7, 5).index(12)], 3);
+    Ok(())
+}
+
+#[test]
+fn a_shortcut_can_reuse_a_deep_live_tail() -> Answer<()> {
+    let base = line(6)?;
+    let mut b = base.clone();
+    for x in 6..=10 {
+        b.add(HEAT, P(x, 3), N, json!({}))?;
+    }
+    for x in [6, 10] {
+        b.add(HEAT, P(x, 4), N, json!({}))?;
+    }
+    for x in 10..=12 {
+        b.add(HEAT, P(x, 5), N, json!({}))?;
+    }
+    b.pipe(P(13, 5), "water")?;
+    let (grid, f) = Grid::build(&b, &base, P(16, 9));
+    assert_eq!(f.depth[P(12, 5).index(16)], 12);
+    let g = &grid.groups[0];
+    assert!(grid.bridge(&f, g, 7).is_none());
+    let path = grid.bridge(&f, g, 8).unwrap();
+    assert_eq!(path, [7, 8, 9].map(|x| P(x, 5).index(16)));
+    let mut active = f.depth.iter().map(|&d| d > 0).collect::<Vec<_>>();
+    for i in path {
+        active[i] = true;
+    }
+    let mut best = grid.connected(&active);
+    grid.prune(&mut best);
+    assert_consistent(&grid, &best);
+    assert_eq!(best.score().1, 8);
+    assert_eq!(best.depth[P(12, 5).index(16)], 8);
+    Ok(())
+}
+
+#[test]
+fn overlapping_cuts_preserve_exact_root_distances_and_contact_counts() -> Answer<()> {
+    for period in 3..=7 {
+        let base = line(6)?;
+        let mut b = base.clone();
+        for x in 7..=25 {
+            for y in 2..=15 {
+                let p = P(x, y);
+                if (x + 2 * y) % period == 0 && y != 5 && x != 7 {
+                    b.pipe(p, "water")?;
+                } else {
+                    b.add(HEAT, p, N, json!({}))?;
+                }
+            }
+        }
+        let size = P(28, 18);
+        let (mut grid, mut f) = Grid::build(&b, &base, size);
+        grid.prune(&mut f);
+        assert_consistent(&grid, &f);
+        let (_, count, peak, sum) = f.score();
+        grid.confine(&b, size, &f);
+        let best = grid.polish(f);
+        assert_consistent(&grid, &best);
+        let (_, n, d, s) = best.score();
+        assert!(n <= count && d <= peak && n * peak - s <= count * peak - sum);
+    }
+    Ok(())
+}

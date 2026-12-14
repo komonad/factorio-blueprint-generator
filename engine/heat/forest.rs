@@ -8,6 +8,9 @@ use serde_json::json;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
+#[path = "forest/branches.rs"]
+mod branches;
+
 #[derive(Default)]
 struct Tile {
     edges: Vec<usize>,
@@ -34,6 +37,28 @@ struct Grid {
 struct Forest {
     depth: Vec<usize>,
     cover: Vec<usize>,
+}
+
+// Candidate reconnections reuse the queue and generation stamps. The path
+// contains every changed depth, including shorter routes on existing pipes.
+struct Growth {
+    queue: BinaryHeap<Reverse<(usize, usize, usize)>>,
+    seen: Vec<usize>,
+    prev: Vec<usize>,
+    epoch: usize,
+    path: Vec<usize>,
+}
+
+impl Growth {
+    fn new(n: usize) -> Self {
+        Self {
+            queue: BinaryHeap::new(),
+            seen: vec![0; n],
+            prev: vec![0; n],
+            epoch: 0,
+            path: Vec::new(),
+        }
+    }
 }
 
 impl Grid {
@@ -206,12 +231,34 @@ impl Grid {
         depth_cost: usize,
         reward: usize,
     ) -> Option<Forest> {
-        let n = self.tiles.len();
-        let mut queue = BinaryHeap::new();
-        let mut seen = vec![usize::MAX; n];
-        let mut prev = vec![0; n];
-        let mut path = Vec::new();
-        for (index, &g) in order.iter().enumerate() {
+        self.extend(
+            &mut f,
+            order,
+            depth_cost,
+            reward,
+            &mut Growth::new(self.tiles.len()),
+        )?;
+        Some(f)
+    }
+
+    fn extend(
+        &self,
+        f: &mut Forest,
+        order: &[usize],
+        depth_cost: usize,
+        reward: usize,
+        scratch: &mut Growth,
+    ) -> Option<usize> {
+        let Growth {
+            queue,
+            seen,
+            prev,
+            epoch,
+            path,
+        } = scratch;
+        path.clear();
+        let mut added = 0;
+        for &g in order {
             if f.cover[g] > 0 {
                 continue;
             }
@@ -220,7 +267,8 @@ impl Grid {
             // Search outside a clear span first. An interior crossing is an
             // alternative only if a new surface belt cannot be heated.
             for (attempt, sites) in [&group.sites, &group.span].into_iter().enumerate() {
-                let number = index * 2 + attempt;
+                *epoch += 1;
+                let number = *epoch;
                 let mut push = |i: usize,
                                 parent: usize,
                                 cost: usize,
@@ -244,7 +292,7 @@ impl Grid {
                     queue.push(Reverse((cost + price, hops + 1, i)));
                 };
                 for &i in sites {
-                    push(i, i, 0, 0, &mut queue);
+                    push(i, i, 0, 0, queue);
                 }
                 while let Some(Reverse((cost, hops, i))) = queue.pop() {
                     if best.is_some_and(|(v, _, _)| cost > v) {
@@ -256,7 +304,7 @@ impl Grid {
                         if f.depth[j] > 0 {
                             d = d.min(f.depth[j]);
                         } else {
-                            push(j, i, cost, hops, &mut queue);
+                            push(j, i, cost, hops, queue);
                         }
                     }
                     if d <= self.limit - hops {
@@ -272,10 +320,11 @@ impl Grid {
                 }
             }
             let (_, mut d, mut i) = best?;
-            path.clear();
+            let mut cursor = path.len();
             loop {
                 d += 1;
                 f.depth[i] = d;
+                added += 1;
                 for &k in &self.tiles[i].hits {
                     f.cover[k] += 1;
                 }
@@ -286,7 +335,6 @@ impl Grid {
                 i = prev[i];
             }
             // A new path can shorten the distance of a pre-existing limb.
-            let mut cursor = 0;
             while cursor < path.len() {
                 let i = path[cursor];
                 cursor += 1;
@@ -298,7 +346,7 @@ impl Grid {
                 }
             }
         }
-        Some(f)
+        Some(added)
     }
 
     fn prune(&self, f: &mut Forest) {
@@ -307,25 +355,30 @@ impl Grid {
             .collect::<Vec<_>>();
         order.sort_unstable_by_key(|&i| Reverse((f.depth[i], i)));
         for &i in &order {
-            let tile = &self.tiles[i];
-            if tile.hits.iter().any(|&k| f.cover[k] < 2) {
-                continue;
-            }
-            let needed = tile.edges.iter().any(|&j| {
-                f.depth[j] > f.depth[i]
-                    && !self.tiles[j]
-                        .edges
-                        .iter()
-                        .any(|&k| k != i && f.depth[k] > 0 && f.depth[k] < f.depth[j])
-            });
-            if needed {
-                continue;
-            }
-            f.depth[i] = 0;
-            for &k in &tile.hits {
-                f.cover[k] -= 1;
-            }
+            self.remove_redundant(f, i);
         }
+    }
+
+    fn remove_redundant(&self, f: &mut Forest, i: usize) -> bool {
+        let tile = &self.tiles[i];
+        if tile.hits.iter().any(|&k| f.cover[k] < 2) {
+            return false;
+        }
+        let needed = tile.edges.iter().any(|&j| {
+            f.depth[j] > f.depth[i]
+                && !self.tiles[j]
+                    .edges
+                    .iter()
+                    .any(|&k| k != i && f.depth[k] > 0 && f.depth[k] < f.depth[j])
+        });
+        if needed {
+            return false;
+        }
+        f.depth[i] = 0;
+        for &k in &tile.hits {
+            f.cover[k] -= 1;
+        }
+        true
     }
 
     // Maximal unbranched paths have no mandatory internal junctions.
@@ -423,7 +476,36 @@ impl Grid {
         }
         self.reconnect(best)
     }
+
+    // Replacing outer pipes can shrink the footprint. Recompute feasible
+    // distances within the remaining rectangle before shortening branches.
+    fn confine(&mut self, b: &Board, size: P, best: &Forest) {
+        let point = |i: usize| P(i as i32 % size.0, i as i32 / size.0);
+        let occupied = b
+            .occ
+            .iter()
+            .filter(|&(_, &id)| b.entities[id].name != HEAT)
+            .map(|(&p, _)| p);
+        let pipes = best
+            .depth
+            .iter()
+            .enumerate()
+            .filter(|&(_, &d)| d != 0)
+            .map(|(i, _)| point(i));
+        let (mut lo, mut hi) = (size, P(0, 0));
+        for p in occupied.chain(pipes) {
+            lo.0 = lo.0.min(p.0);
+            lo.1 = lo.1.min(p.1);
+            hi.0 = hi.0.max(p.0 + 1);
+            hi.1 = hi.1.max(p.1 + 1);
+        }
+        let active = (0..self.tiles.len())
+            .map(|i| (point(i) - lo).inside(hi - lo))
+            .collect::<Vec<_>>();
+        self.lower = self.distances(&active);
+    }
 }
+
 impl Forest {
     fn score(&self) -> (usize, usize, usize, usize) {
         let count = self.depth.iter().filter(|&&d| d > 0).count();
@@ -434,8 +516,10 @@ impl Forest {
 }
 
 pub(super) fn refine(b: &mut Board, base: &Board, size: P) -> Answer<()> {
-    let (grid, initial) = Grid::build(b, base, size);
+    let (mut grid, initial) = Grid::build(b, base, size);
     let best = grid.optimize(initial);
+    grid.confine(b, size, &best);
+    let best = grid.polish(best);
     let mut remove = BTreeSet::new();
     for (i, &d) in best.depth.iter().enumerate() {
         let p = P(i as i32 % size.0, i as i32 / size.0);
