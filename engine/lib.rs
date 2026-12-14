@@ -19,6 +19,7 @@ mod pack;
 mod placement;
 mod plan;
 mod power;
+mod quality;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ranking;
 mod recovery;
@@ -42,6 +43,12 @@ use plan::{Answer, Job};
 
 pub fn catalog() -> String {
     catalog::data().display().to_string()
+}
+
+/// Feasible equipment for the active production plan and site.
+pub fn equipment(config: &str) -> Answer<String> {
+    let job = Job::parse(config)?;
+    plan::equipment(&job).map(|settings| settings.to_string())
 }
 
 pub fn plan(config: &str) -> Answer<String> {

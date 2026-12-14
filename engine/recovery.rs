@@ -63,9 +63,9 @@ impl Conversion {
     fn slots(&self, crafts_s: f64) -> Answer<usize> {
         let db = data();
         let machine = &db.machines[RECYCLER];
-        let quality = db.quality_multiplier();
-        let base = quality * machine.speed / self.seconds;
-        let bonus = quality * db.modules["speed-module-3"]["speed"];
+        let quality = crate::quality::active();
+        let base = quality.machines.multiplier(db) * machine.speed / self.seconds;
+        let bonus = quality.modules.multiplier(db) * db.modules["speed-module-3"]["speed"];
         (0..=machine.slots)
             .find(|&n| base * (1. + n as f64 * bonus) + EPS >= crafts_s)
             .ok_or_else(|| format!("回收机需求超出机内插件容量 · {crafts_s:.2} 次/秒"))

@@ -343,7 +343,7 @@ impl Candidate {
         }
         json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":preview(b),
           "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
-          "surface":p.surface,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
+          "surface":p.surface,"quality":p.quality,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
           "pipes":fluids,"search":search})
     }
 }

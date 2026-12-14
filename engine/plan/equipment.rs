@@ -1,6 +1,7 @@
 use super::{Amounts, Answer, Job};
 use crate::catalog::{Catalog, Map, Rates};
 use crate::linear::{decimal, frac, whole, Q};
+use crate::quality::{Grade, Quality};
 use num_traits::{One, Signed, Zero};
 use serde::Deserialize;
 use std::{collections::BTreeSet, sync::OnceLock};
@@ -19,11 +20,12 @@ fn price(job: &Job, name: &str) -> Q {
     let db = TABLE.get_or_init(|| {
         serde_json::from_str(include_str!("../../fbg/resources/prices.json")).expect("price table")
     });
-    let grade = if job.game == "base" {
-        "normal"
+    let grade = if matches!(name, PROD | SPEED) {
+        job.quality.modules
     } else {
-        "legendary"
-    };
+        job.quality.machines
+    }
+    .name();
     if let Some(v) = job.build_prices.get(&format!("{name}@{grade}")) {
         return decimal(*v);
     }
@@ -51,12 +53,13 @@ pub(super) fn default_price(name: &str) -> Q {
     }
 }
 
-fn quality(db: &Catalog) -> Q {
-    Q::one() + frac(3, 10) * decimal(db.quality())
+fn multiplier(db: &Catalog, grade: Grade) -> Q {
+    Q::one() + frac(3, 10) * decimal(grade.level(db))
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Setup {
+    quality: Quality,
     pub recipe: String,
     pub machine: String,
     pub prod: usize,
@@ -76,9 +79,12 @@ impl Setup {
         });
         let bonus = decimal(m.prod)
             + research
-            + whole(prod) * decimal(db.modules[PROD]["productivity"]) * quality(db);
+            + whole(prod)
+                * decimal(db.modules[PROD]["productivity"])
+                * multiplier(db, job.quality.modules);
         let factor = Q::one() + bonus.min(decimal(r.limit));
         let mut setup = Self {
+            quality: job.quality,
             recipe: recipe.into(),
             machine: machine.into(),
             prod,
@@ -121,7 +127,8 @@ impl Setup {
         if towers > 0 && m.beacons {
             n += whole(towers)
                 * decimal(b.slots)
-                * (decimal(b.base) + decimal(db.quality()) * decimal(b.per_quality))
+                * (decimal(b.base)
+                    + decimal(self.quality.beacons.level(db)) * decimal(b.per_quality))
                 * decimal(b.profile[towers - 1]);
         }
         n
@@ -129,8 +136,12 @@ impl Setup {
     pub fn capacity(&self, db: &Catalog, towers: usize) -> Q {
         let effect = Q::one()
             + whole(self.prod) * decimal(db.modules[PROD]["speed"])
-            + self.accelerators(db, towers) * quality(db) * decimal(db.modules[SPEED]["speed"]);
-        effect.max(frac(1, 5)) * quality(db) * decimal(db.machines[&self.machine].speed)
+            + self.accelerators(db, towers)
+                * multiplier(db, self.quality.modules)
+                * decimal(db.modules[SPEED]["speed"]);
+        effect.max(frac(1, 5))
+            * multiplier(db, self.quality.machines)
+            * decimal(db.machines[&self.machine].speed)
             / decimal(db.recipes[&self.recipe].time)
     }
     pub fn cost(&self, job: &Job, objective: &str) -> Q {

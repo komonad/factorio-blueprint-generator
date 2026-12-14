@@ -46,6 +46,7 @@ fn dispatch(op: u32) -> Result<String, String> {
         match op {
             1 => crate::plan(config),
             2 => crate::generate(config),
+            11 => crate::equipment(config),
             3 => {
                 let job = Search::new(config)?;
                 let steps = job.steps;

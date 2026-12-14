@@ -209,6 +209,7 @@ pub struct Job {
     pub levels: Map<u32>,
     pub recipes: Map<String>,
     pub buildings: Map<String>,
+    pub(crate) quality: crate::quality::Quality,
     pub productivity_modules: Map<usize>,
     #[serde(skip)]
     pub(crate) equipment: super::alternatives::Equipment,
@@ -397,6 +398,14 @@ impl Job {
         ] {
             obj.entry(k).or_insert(v);
         }
+        if obj["game"] == "base" && !obj.contains_key("quality") {
+            obj.insert(
+                "quality".into(),
+                json!(crate::quality::Quality::uniform(
+                    crate::quality::Grade::Normal
+                )),
+            );
+        }
         let equipment = obj.remove("equipment");
         let mut exact = quantities(&mut data, "per_min")?;
         let caps = quantities(&mut data, "input_limits_s")?;
@@ -467,6 +476,11 @@ impl Job {
 
     fn validate(&mut self, site: bool) -> Answer<()> {
         let db = profile(&self.game)?;
+        if self.game == "base"
+            && self.quality != crate::quality::Quality::uniform(crate::quality::Grade::Normal)
+        {
+            return Err("纯本体仅支持普通品质".into());
+        }
         if let Some(v) = self.allocation.get("reserve_margin") {
             if !v.as_f64().is_some_and(|x| (0.0..=1.0).contains(&x)) {
                 return Err("allocation.reserve_margin 需要 0 至 1 的数值".into());

@@ -409,6 +409,9 @@ impl Spec {
             }
         }
         let power = power(&b)?;
+        let quality: crate::quality::Quality =
+            serde_json::from_value(layout.get("quality").cloned().unwrap_or_else(|| json!({})))
+                .map_err(|e| format!("设备品质无效 · {e}"))?;
         let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
         let mut equipment = Map::<usize>::new();
         let mut counts = Map::<usize>::new();
@@ -419,8 +422,8 @@ impl Spec {
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             let machine = db.machines.contains_key(&e.name);
-            let expected = if machine || e.name == BEACON || e.name.ends_with("inserter") {
-                LEGENDARY
+            let expected = if let Some(grade) = quality.entity(&e.name, db) {
+                grade.name()
             } else if power["pole"] == e.name {
                 text(&power["quality"])?
             } else {
@@ -437,7 +440,7 @@ impl Spec {
             }
             let (mut prod, mut speed) = (0, 0);
             for entry in e.attrs["items"].as_array().into_iter().flatten() {
-                if entry["id"]["quality"] != LEGENDARY {
+                if entry["id"]["quality"].as_str().unwrap_or("normal") != quality.modules.name() {
                     return Err(format!("插件品质错误 {:?}", e.pos));
                 }
                 let mut total = 0u64;
@@ -479,7 +482,7 @@ impl Spec {
         let mut raw = json!({
             "id":id,"surface":site,"properties":properties,"text":encoded,"width":size.0,"height":size.1,
             "left":lo.0,"top":lo.1,"min_x":min_x,"min_y":min_y,"entities":b.entities.len(),
-            "modules":modules,"loadouts":loadouts,"power":power,"clean_edges":true,
+            "modules":modules,"quality":quality,"loadouts":loadouts,"power":power,"clean_edges":true,
             "sinks":outlets(layout,&b,&active)?,"heating":heat,"lightning":lightning(&b,site)?,
             "bonuses":db.bonus,"catalyst_limits":limits,"hidden_products":hidden,"regulators":[]
         });

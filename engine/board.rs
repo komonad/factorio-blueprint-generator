@@ -23,7 +23,6 @@ pub const BULK: &str = "bulk-inserter";
 pub const TOWER: &str = "heating-tower";
 pub const HEAT: &str = "heat-pipe";
 pub const BEACON: &str = "beacon";
-pub const LEGENDARY: &str = "legendary";
 
 #[derive(Clone, Copy, Default, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub struct P(pub i32, pub i32);
@@ -161,8 +160,8 @@ pub struct Entity {
 }
 impl Entity {
     pub fn new(name: &str, pos: P, d: u8, mut attrs: Value) -> Self {
-        if name == BEACON || name.ends_with("inserter") || data().machines.contains_key(name) {
-            attrs["quality"] = json!(LEGENDARY);
+        if let Some(grade) = crate::quality::active().entity(name, data()) {
+            attrs["quality"] = json!(grade);
         }
         Self {
             pos,
@@ -264,7 +263,7 @@ pub(crate) fn modules(prod: usize, total: usize, inventory: i32) -> Vec<Value> {
         let slots = range
             .map(|i| json!({"inventory":inventory,"stack":i,"count":1}))
             .collect::<Vec<_>>();
-        json!({"id":{"name":name,"quality":LEGENDARY},"items":{"in_inventory":slots}})
+        json!({"id":{"name":name,"quality":crate::quality::active().modules},"items":{"in_inventory":slots}})
     })
     .collect()
 }

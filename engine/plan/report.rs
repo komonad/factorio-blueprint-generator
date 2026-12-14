@@ -91,7 +91,7 @@ impl Ledger {
         let db = job.rules();
         let mut issues = Vec::new();
         if job.game != "space-age" {
-            issues.push("physical layouts use Space Age machinery, legendary modules and stacked turbo belts".to_owned());
+            issues.push("实体布局采用太空时代设备和堆叠高速传送带".to_owned());
         }
         if job.connected() && !db.allowed("roboport", site) {
             issues.push(format!("roboports cannot be built on {site}"));
@@ -274,7 +274,7 @@ impl Ledger {
             }
             operations.insert(name.clone(), detail);
         }
-        json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,
+        json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,"quality":job.quality,
             "towers":job.towers,"alternatives":job.recipes,
             "targets":floats(&self.targets),"inputs":floats(&self.inputs),
             "materials":self.materials(db),"startup_blocked":self.blocked(self.inputs.keys().cloned().collect()),

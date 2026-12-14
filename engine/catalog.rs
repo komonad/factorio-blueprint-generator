@@ -255,19 +255,13 @@ impl Catalog {
         };
         belt * 480. * stack as f64
     }
-    pub fn quality(&self) -> f64 {
-        self.levels.get("legendary").copied().unwrap_or_default()
-    }
-    pub fn quality_multiplier(&self) -> f64 {
-        1.0 + 0.3 * self.quality()
-    }
-    pub fn transmission(&self, towers: usize) -> f64 {
+    pub(crate) fn transmission(&self, towers: usize, beacon: crate::quality::Grade) -> f64 {
         if towers == 0 {
             return 0.;
         }
         let b = &self.beacon;
         let n = towers.min(b.profile.len());
-        n as f64 * b.slots * (b.base + self.quality() * b.per_quality) * b.profile[n - 1]
+        n as f64 * b.slots * (b.base + beacon.level(self) * b.per_quality) * b.profile[n - 1]
     }
     pub fn building(&self, r: &Recipe, site: &str, choice: Option<&String>) -> Option<&str> {
         let props = self.surfaces.get(site)?;
@@ -333,7 +327,7 @@ impl Catalog {
         }).collect();
         let mut sites = self.surfaces.keys().collect::<Vec<_>>();
         sites.sort_by_key(|s| (*s != "nauvis", *s == "space-platform", *s));
-        json!({"version":self.version,"surfaces":sites,"items":items,"labels":labels(),"base_raw":BASE})
+        json!({"version":self.version,"surfaces":sites,"items":items,"labels":labels(),"base_raw":BASE, "settings":crate::plan::defaults(self)})
     }
     pub fn materials(&self) -> BTreeSet<&str> {
         self.recipes

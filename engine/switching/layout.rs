@@ -189,7 +189,8 @@ fn buffers(board: &mut Board, parts: [Part<'_>; 2], center: P, burst: f64) -> An
     let machine = shared(board, &parts, supplier)?;
     // The measured discharge capacity can exceed demand at an open sink.
     // Dimension the supply path for this actual burst as well.
-    let extra = burst * (parts[0].rate + parts[1].rate) > 92. + EPS;
+    let extra = burst * (parts[0].rate + parts[1].rate)
+        > 92. * crate::inserters::throughput(STACK, "direct") / 120. + EPS;
     let mut bins = Vec::new();
     for (i, part) in parts.iter().enumerate() {
         let chest = center + P(-radius - 2, if i == 0 { -1 } else { 1 });
@@ -245,7 +246,7 @@ pub(super) fn adjacent(
     let side = radius * 2 + 1;
     let (item, qty) = target.solid_output().ok_or("直供缓存缺少成品接口")?;
     let rate = runs * qty;
-    let cap = (db.stack(item) as f64 * 5.).min(75.);
+    let cap = crate::inserters::drop_limit(db.stack(item));
     let hands = (rate * 1.1 / cap).ceil() as i32;
     if hands > side {
         return Err("成品端面不足".into());
@@ -266,7 +267,7 @@ pub(super) fn adjacent(
             continue;
         }
         let rate = runs * qty;
-        let cap = db.stack(item).min(12) as f64 * 5.5;
+        let cap = crate::inserters::pickup_limit(db.stack(item));
         let hands = (peak_runs * qty * 1.1 / cap).ceil() as i32;
         if hands > side || !inputs.is_empty() {
             return Err("额外进料端面不足".into());

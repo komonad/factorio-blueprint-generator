@@ -93,6 +93,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
                 "buildings",
                 "productivity_modules",
                 "equipment",
+                "quality",
                 "input_limits_s",
                 "input_prices",
             ],
@@ -454,6 +455,9 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
     }
     if site != "nauvis" {
         spec["surface"] = json!(site);
+    }
+    if job.quality != crate::quality::Quality::default() {
+        spec["quality"] = json!(job.quality);
     }
     if job.levels != defaults() {
         spec["levels"] = json!(job.levels);

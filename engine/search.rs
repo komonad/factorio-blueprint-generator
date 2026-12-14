@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
+    job.quality.build(|| build(job, plan, trial))
+}
+
+fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let mut result = assemble(job, plan, trial)?;
     if !job.beacon_passes.is_empty() {
         for &radius in &job.beacon_passes {
@@ -586,7 +590,10 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
     let mut candidate = reproduce(&job, &plan, layout_trial, replay)?;
     candidate.trial = trial;
     let previous = &layout["search"]["repair"];
-    let Some(changes) = crate::discharge::repair(&mut candidate.b, previous, feedback)? else {
+    let Some(changes) = job
+        .quality
+        .build(|| crate::discharge::repair(&mut candidate.b, previous, feedback))?
+    else {
         return Ok(None);
     };
     candidate.replay = Value::Null;

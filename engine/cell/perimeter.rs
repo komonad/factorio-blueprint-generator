@@ -42,7 +42,7 @@ fn transfers(row: Row<'_>) -> Vec<Transfer> {
         .filter(|(k, _)| !db.is_fluid(k))
         .map(|(k, q)| {
             let rate = q * row.runs;
-            let speed = db.stack(k).min(12) as f64 * 5.5;
+            let speed = crate::inserters::pickup_limit(db.stack(k));
             Transfer {
                 item: k.clone(),
                 rate,
@@ -53,7 +53,7 @@ fn transfers(row: Row<'_>) -> Vec<Transfer> {
         .collect::<Vec<_>>();
     if let Some((k, q)) = row.op.solid_output() {
         let rate = q * row.runs;
-        let speed = (db.stack(k) as f64 * 5.).min(75.);
+        let speed = crate::inserters::drop_limit(db.stack(k));
         tasks.push(Transfer {
             item: k.into(),
             rate,

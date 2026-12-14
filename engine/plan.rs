@@ -24,6 +24,8 @@ mod job;
 mod network;
 pub use network::{network, payload};
 mod report;
+mod settings;
+pub(crate) use settings::{defaults, equipment};
 type Amounts = Map<linear::Q>;
 pub use job::Job;
 
@@ -37,6 +39,8 @@ pub struct Process {
     pub runs_s: f64,
     #[serde(skip)]
     base: bool,
+    #[serde(skip)]
+    quality: crate::quality::Quality,
 }
 
 impl Process {
@@ -50,17 +54,18 @@ impl Process {
     pub fn capacity(&self, towers: usize) -> f64 {
         let db = self.rules();
         let m = &db.machines[&self.machine];
-        let q = db.quality_multiplier();
+        let q = self.quality.modules.multiplier(db);
         let speed = m.slots - self.prod;
         let sent = if m.beacons {
-            db.transmission(towers)
+            db.transmission(towers, self.quality.beacons)
         } else {
             0.
         };
         let factor = 1.
             + self.prod as f64 * db.modules["productivity-module-3"]["speed"]
             + (speed as f64 + sent) * q * db.modules["speed-module-3"]["speed"];
-        q * m.speed * factor.max(0.2) / db.recipes[&self.recipe].time
+        self.quality.machines.multiplier(db) * m.speed * factor.max(0.2)
+            / db.recipes[&self.recipe].time
     }
     pub fn solid_output(&self) -> Option<(&str, f64)> {
         self.outputs
@@ -72,6 +77,7 @@ impl Process {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Plan {
+    pub(crate) quality: crate::quality::Quality,
     pub surface: String,
     pub outputs_s: Rates,
     pub inputs_s: Rates,
@@ -122,6 +128,7 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
             outputs: floats(&op.outputs),
             runs_s: scalar(n),
             base: job.game == "base",
+            quality: job.quality,
         })
         .collect();
     let mut outputs_s = floats(&ledger.outlets());
@@ -131,6 +138,7 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
         .filter_map(|k| outputs_s.remove(k).map(|rate| (k.clone(), rate)))
         .collect();
     let plan = Plan {
+        quality: job.quality,
         surface: site.to_owned(),
         outputs_s,
         recycle_s,

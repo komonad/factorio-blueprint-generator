@@ -209,7 +209,7 @@ fn equipment(c: &mut Value, s: &Spec, activity: bool, ticks: u64) -> Result<()> 
     let spec = &s.raw;
     let expected = integer(&spec["modules"])?;
     let modules = if expected > 0 {
-        json!({"legendary":expected})
+        json!({(spec["quality"]["modules"].as_str().unwrap_or("legendary")):expected})
     } else {
         json!({})
     };
@@ -347,7 +347,9 @@ pub(super) fn inspect(
     } else if outputs.iter().any(|o| o.get("demand").is_some()) {
         return Err("未声明限速测量但出口含取货记录".into());
     }
-    counters::reconcile(c, levels, w.seconds)?;
+    let quality = serde_json::from_value(spec.get("quality").cloned().unwrap_or_else(|| json!({})))
+        .map_err(|e| format!("设备品质无效 · {e}"))?;
+    counters::reconcile(c, levels, quality, w.seconds)?;
     if c["counter_residual"] != json!({}) {
         faults.push(json!(format!("生产统计残差 · {}", c["counter_residual"])));
     }

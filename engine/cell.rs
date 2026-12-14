@@ -185,7 +185,7 @@ fn inlet(b: &mut Board, inputs: &mut Vec<Flow>, items: &[Stream], p: P, tier: &s
 }
 
 fn hand_load(s: &Stream, count: usize) -> f64 {
-    s.rate / (data().stack(&s.name).min(12) as f64 * 5.5 * count as f64)
+    s.rate / (crate::inserters::pickup_limit(data().stack(&s.name)) * count as f64)
 }
 
 fn hand_count(stream: &[Stream], count: usize, margin: f64) -> usize {
@@ -471,7 +471,7 @@ impl Row<'_> {
             let total = self.runs * quantity;
             let rate = total / count as f64;
             let limit = db.stack(item);
-            let hand_rate = (limit as f64 * 5.).min(75.);
+            let hand_rate = crate::inserters::drop_limit(limit);
             let amount = (rate * self.margin / hand_rate).ceil().max(1.) as usize;
             let mut positions = Vec::new();
             for center in &machines {

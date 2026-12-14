@@ -1,5 +1,5 @@
 //! Inserter service curves in items per second for each contact type.
-use crate::board::{LEGENDARY, STACK};
+use crate::board::STACK;
 use crate::catalog::Rates;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -9,30 +9,38 @@ mod commission;
 pub(crate) use commission::fit;
 
 pub(crate) fn throughput(arm: &str, mode: &str) -> f64 {
-    static RATES: OnceLock<BTreeMap<&'static str, Rates>> = OnceLock::new();
+    static RATES: OnceLock<BTreeMap<(&'static str, &'static str), Rates>> = OnceLock::new();
     let rates = RATES.get_or_init(|| {
         let mut rows = include_str!("../fbg/resources/inserters.csv").lines();
         let keys = rows.next().unwrap().split(',').skip(2).collect::<Vec<_>>();
         rows.filter_map(|line| {
             let mut v = line.split(',');
-            if v.next()? != LEGENDARY {
-                return None;
-            }
+            let grade = v.next()?;
             let name = v.next()?;
             let table = keys
                 .iter()
                 .zip(v)
                 .filter_map(|(k, v)| Some((k.to_string(), v.parse().ok()?)))
                 .collect();
-            Some((name, table))
+            Some(((grade, name), table))
         })
         .collect()
     });
     rates
-        .get(arm)
+        .get(&(crate::quality::active().inserters.name(), arm))
         .and_then(|m| m.get(mode))
         .copied()
         .unwrap_or(0.)
+}
+
+/// Capacity of a bulk pickup including the stack limit of the carried item.
+pub(crate) fn pickup_limit(stack: usize) -> f64 {
+    let strokes = throughput(crate::board::BULK, "feed") / 12.;
+    stack.min(12) as f64 * strokes * (5.5 / 6.)
+}
+
+pub(crate) fn drop_limit(stack: usize) -> f64 {
+    extract_capacity(stack.min(16)).min(throughput(STACK, "extract") * (75. / 80.))
 }
 
 /// A partial belt stack occupies a whole slot even when the next inserter

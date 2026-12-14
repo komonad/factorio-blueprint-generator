@@ -1,0 +1,94 @@
+//! Quality is fixed for a production job. Item recipes, fuel, transport and
+//! control circuits use normal quality. Grid quality belongs to the pole model.
+
+use crate::catalog::Catalog;
+use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Grade {
+    Normal,
+    Uncommon,
+    Rare,
+    Epic,
+    #[default]
+    Legendary,
+}
+
+impl Grade {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Uncommon => "uncommon",
+            Self::Rare => "rare",
+            Self::Epic => "epic",
+            Self::Legendary => "legendary",
+        }
+    }
+
+    pub(crate) fn level(self, db: &Catalog) -> f64 {
+        db.levels[self.name()]
+    }
+
+    pub(crate) fn multiplier(self, db: &Catalog) -> f64 {
+        1. + 0.3 * self.level(db)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Quality {
+    pub machines: Grade,
+    pub modules: Grade,
+    pub beacons: Grade,
+    pub inserters: Grade,
+}
+
+impl Quality {
+    pub const fn uniform(grade: Grade) -> Self {
+        Self {
+            machines: grade,
+            modules: grade,
+            beacons: grade,
+            inserters: grade,
+        }
+    }
+
+    pub fn entity(self, name: &str, db: &Catalog) -> Option<Grade> {
+        if name == crate::board::BEACON {
+            Some(self.beacons)
+        } else if name.ends_with("inserter") {
+            Some(self.inserters)
+        } else if db.machines.contains_key(name) {
+            Some(self.machines)
+        } else {
+            None
+        }
+    }
+
+    // A trial builds many transient sub-boards. All entity constructors and
+    // inserter service curves must agree, even when a trial is replayed during
+    // a different search. The scope never spans a yield to a worker.
+    pub fn build<R>(self, f: impl FnOnce() -> R) -> R {
+        struct Restore(Quality);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ACTIVE.set(self.0);
+            }
+        }
+        let _restore = Restore(ACTIVE.replace(self));
+        f()
+    }
+}
+
+thread_local! {
+    static ACTIVE: Cell<Quality> = const { Cell::new(Quality::uniform(Grade::Legendary)) };
+}
+
+pub(crate) fn active() -> Quality {
+    ACTIVE.get()
+}
+
+#[cfg(test)]
+mod tests;

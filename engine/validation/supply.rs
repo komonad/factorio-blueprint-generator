@@ -83,20 +83,46 @@ pub(super) fn apply(
     src
 }
 
+fn with_quality(src: &str) -> String {
+    apply(src.to_owned(), [
+        (r#"      local special=is_machine(e) or e.type=="beacon" or e.type=="inserter"
+      local expected=special and "legendary" or "normal""#, r#"      local grades=spec.quality or {}
+      local expected="normal"
+      if is_machine(e) then expected=grades.machines or "legendary"
+      elseif e.type=="beacon" then expected=grades.beacons or "legendary"
+      elseif e.type=="inserter" then expected=grades.inserters or "legendary" end"#.into()),
+        (r#"      local prod_slots=modules and modules.get_item_count{name="productivity-module-3",quality="legendary"} or 0
+      local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality="legendary"} or 0"#, r#"      local grade=c.spec.quality and c.spec.quality.modules or "legendary"
+      local prod_slots=modules and modules.get_item_count{name="productivity-module-3",quality=grade} or 0
+      local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality=grade} or 0"#.into()),
+    ])
+}
+
 pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static str {
     static EXTENDED: OnceLock<String> = OnceLock::new();
     static LIQUIDS: OnceLock<String> = OnceLock::new();
+    static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     let mut fuel = false;
+    let mut liquids = false;
+    let mut graded = false;
     for s in raw {
-        if s["liquid_controls"].is_array() {
-            return LIQUIDS.get_or_init(|| with_liquids(instrument()));
-        }
+        liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
+        graded |= s["quality"]
+            .as_object()
+            .is_some_and(|q| q.values().any(|v| v != "legendary"));
     }
-    if fuel {
-        EXTENDED.get_or_init(instrument)
+    let (kind, source): (usize, &str) = if liquids {
+        (2, LIQUIDS.get_or_init(|| with_liquids(instrument())))
+    } else if fuel {
+        (1, EXTENDED.get_or_init(instrument))
     } else {
-        CONTROL
+        (0, CONTROL)
+    };
+    if graded {
+        GRADED[kind].get_or_init(|| with_quality(source))
+    } else {
+        source
     }
 }
 
