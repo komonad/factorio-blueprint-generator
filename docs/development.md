@@ -2,7 +2,7 @@
 
 命令行和网页共用 [Rust 库](../engine/lib.rs)。用同一个任务文件定位问题时，先找出最早出现差异的阶段。例如，出口缺料可能始于产能估计、带道合流或游戏内机械臂等待。先核对用量，再核对走线，最后看逐秒记录和机器状态，可以缩小需要重新求解的范围。
 
-## 从一份任务追到蓝图
+## 生成流程与代码入口
 
 | 阶段 | 主要入口 | 在此处检查什么 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ cargo test --locked --release --lib width_constrained_search_preserves_and_repla
 
 若改动涉及 [WebAssembly 接口](../engine/wasm.rs)、[网页构建程序](../engine/site.rs)或交互逻辑，还需要按[浏览器版说明](web.md)构建网页。对同一任务，先核对命令行和网页显示的规格，再在网页内重新生成，比较两个蓝图串。示例缩略图来自构建时保存的结果，单独打开示例无法验证浏览器里的求解。
 
-## 核对回放与交付
+## 回放和交付校验
 
 [安装命令行](getting-started.md)后，先生成一次，再用输出目录中的回放文件重建选中的候选。固定原型数据和程序版本，检查两份 `blueprint.txt` 是否相同。
 
@@ -53,7 +53,7 @@ cargo test --locked --release --test production_chains -- --ignored --nocapture
 
 前两条命令检查六个限速出口，再由原始计数复核测量报告。最后一条命令为[七个多产品任务](../tests/fixtures/production_chains)各生成一张图，在游戏中测量并保存逐秒记录。出现短缺时，从报告里找到出口、时间和副本编号，再沿实际物流连接检查上游机器。扩大预热窗口后仍周期性出现的短缺，需结合每个周期的交付量判断。多副本计时与复测方法见[验收与计时](measurement.md)。
 
-## 更新原型和机械臂数据
+## 原型与机械臂数据更新
 
 ```shell
 fbg prototypes --fresh -o output/prototypes

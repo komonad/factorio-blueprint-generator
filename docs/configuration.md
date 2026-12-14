@@ -4,7 +4,7 @@
 
 把生产问题写成 JSON，先用 `fbg plan 目标.json` 检查物料，再用 `fbg generate 目标.json -o output/run01` 搜索。日常只需要调整产量、硬约束和排序。没有给出的字段采用 [Job](../engine/plan/job.rs) 的默认值。
 
-## 1. 选产物
+## 1. 产物与配方
 
 六种科技包使用相同目标时，写 `{"spm": 14400}`。这里的数值指**每一种**科技包每分钟的数量。多品种或不等产量用下方的形式。
 
@@ -22,28 +22,28 @@
 | 字段 | 含义 | 默认 |
 | --- | --- | --- |
 | `game` | `space-age` 或 `base`。纯本体可查配方、计算用量 | `space-age` |
-| `surface` | `nauvis`、`vulcanus`、`gleba`、`fulgora`、`aquilo`、`space-platform`。用 [`auto`](production.md#不知道该选哪个地点时) 比较各地的单厂方案。纯本体只有 `nauvis` | `nauvis` |
+| `surface` | `nauvis`、`vulcanus`、`gleba`、`fulgora`、`aquilo`、`space-platform`。用 [`auto`](production.md#自动选择生产地表) 比较各地的单厂方案。纯本体只有 `nauvis` | `nauvis` |
 | `raw` | 允许外供的物品及流体，整个列表替换。设定星球不会自动推断当地原料 | 石头、煤、熔融铁、熔融铜、水、原油。纯本体用铁矿和铜矿替换熔融金属 |
 | `expected` | 允许对概率配方按期望值做物料规划 | `false` |
-| `byproducts` | 允许额外产物，余量列入 `surplus_s`。能布局时为它们[分配出口](production.md#成品通过管道出厂)并一并验收 | `false` |
+| `byproducts` | 允许额外产物，余量列入 `surplus_s`。能布局时为它们[分配出口](production.md#流体成品出口)并一并验收 | `false` |
 | `levels` | 增产科技等级，按配方表中的科技键覆盖 | 太空时代蓝板 1、轻质框架 1、塑料 0、钢材 6，其余 0 |
 | `planner` | `fixed` 使用配方优先次序，`auto` 联合选配方、机器、插件，`milp` 对固定的设备配置求整数台数 | `fixed` |
 | `recipes` | 物品名到配方名的映射 | 优先使用可用的铸造配方 |
 | `buildings` | 配方名到机器名的映射 | 由配方类别决定，部分化工配方使用低温工厂 |
 | `productivity_modules` | 配方名到产能插件数的映射，余槽用速度插件 | 在允许的工序装满产能插件，`auto` 枚举可用数量 |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
-| `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条路线怎样合做一条满带) | 无上限 |
+| `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条工艺路线的合流) | 无上限 |
 | `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../engine/plan/equipment.rs)、[建筑成本](../engine/report.rs) |
 
 `surface` 决定在哪里生产，`planner` 决定怎样挑选配方和设备。两者可以独立取 `auto`，例如 `fbg plan examples/steel.json --surface auto --planner auto`。需要给不同地点分配不同的原料、产量或运力时，使用[跨地表任务](network.md)。
 
-例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#多条路线如何选)。
+例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#工艺路线选择)。
 
-同一种物料既能外供也能在本地生产时，把它同时列入 `raw` 和 `recipes`。例如允许铁矿和铁板输入，指定 `"recipes": {"iron-plate": "iron-plate"}`，并设置 `"input_limits_s": {"iron-plate": 40}`。用 `"planner": "auto"` 求解时，本地电炉可以补足超过每秒 40 块的需求。把外供改为定期到货的情况见[两地铁箱工厂](network.md#一部分自己炼一部分从外地运)。
+同一种物料既能外供也能在本地生产时，把它同时列入 `raw` 和 `recipes`。例如允许铁矿和铁板输入，指定 `"recipes": {"iron-plate": "iron-plate"}`，并设置 `"input_limits_s": {"iron-plate": 40}`。用 `"planner": "auto"` 求解时，本地电炉可以补足超过每秒 40 块的需求。把外供改为定期到货的情况见[两地铁箱工厂](network.md#本地生产与进口合流)。
 
 `inputs_s` 列出每秒外部用量。按配方核算时，用 `processes` 中的速率乘以每次生产的投入量。默认六色 14,400/min 使用低温工厂，每秒约消耗 707.49 煤和 1,933.33 石头。按每带每秒 240 件向上取整，分别需要 3 带和 9 带。更改科技、机器或配方后重新计算。
 
-### 让求解器比较几种设备
+### 建筑与插件的候选范围
 
 如果几种机器都能做同一配方，可以用 `equipment` 规定允许的组合。下面的工厂每分钟需要 3,600 块绿板。电磁工厂可用 0、3 或 5 个产能插件，三级组装机可用 0 或 4 个。两种机型的余槽都用速度插件。
 
@@ -66,7 +66,7 @@
 
 把数量列表换成 `"all"` 可以枚举该机型的合法产能插件数。只关心机型时，直接写配方到机型列表的映射。指定 `buildings` 或 `productivity_modules` 会进一步缩小允许范围。结果中的 `processes[].machine` 和 `processes[].prod` 给出实际选择。
 
-## 2. 规定哪些布局可行
+## 2. 布局约束
 
 ```json
 {
@@ -97,7 +97,7 @@
 - `adaptive` 根据负载和障碍物选取横纵坐标，允许相邻行列的间距不同。
 - `strict` 强制矩形网格。密集方案可能因此无解。
 
-## 3. 规定可行解之间怎样取舍
+## 3. 优化目标
 
 `optimize` 是有顺序的列表。每一步只在上一步留下的候选中比较。单独写指标表示只保留该项最优值。写成 `{"area": 0.02}` 表示允许相对偏差 2%。
 
@@ -116,7 +116,7 @@
 
 [指标表](../engine/plan/job.rs) 同时定义可以加 `max_` 或 `min_` 前缀的硬约束。计时缺少匹配的重复试验时，不利用单轮耗时淘汰候选。性能测量见[验收与计时](measurement.md)。
 
-## 4. 控制搜索成本
+## 4. 搜索预算
 
 | 字段 | 默认值 | 作用 |
 | --- | --- | --- |

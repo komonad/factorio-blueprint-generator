@@ -6,7 +6,7 @@
 
 首次使用可从[生成一座双产品工厂](getting-started.md)开始。要在游戏里查看六产品实验，打开 [Compact 蓝图交换串](figures/compact.txt)，复制文件全文，用《异星工厂》的“导入字符串”功能载入。该实例的六种科技包各需每分钟 14,400 件，边界供料使用 Editor Extensions。实验环境、初始科技和测量窗口见论文第 3.1 节、第 8 节及[测量说明](measurement.md)。
 
-## 从需求到一张可测的蓝图
+## 生成与验证流程
 
 以[六色窄版](../examples/science-narrow.json)为例。给定六个各为 240 个/秒的出口，外供边界确定哪些物料可以从左侧进入。搜索先建立生产计划，再决定哪些产能放在一起，最后才知道一条具体线路经过哪些格子。每层都提供下一层能检查的中间结果。
 
@@ -44,19 +44,19 @@
 | 实验设计和结果 | [第 8–9 节](paper/sections/experiments.typ) | [原始记录目录](figures/)、[表格统计方法](paper/results.typ) |
 | 结果的适用范围 | [第 10–11 节](paper/sections/discussion.typ) | [复现实验附录](paper/sections/appendix.typ) |
 
-## 多条路线如何选
+## 工艺路线选择
 
 同样是每秒生产 20 块钢，直接铸钢与先铸铁板再炼钢的熔融铁用量和装机成本不同。论文第 4.3 节给出目标函数，第 9.1 节表 4 在相同科技等级下比较五种规划设置。[钢材示例](../examples/steel.json)和[生产规划说明](production.md)可用于重新计算。
 
-## 一种物品由多条路线生产
+## 多工艺联合供料
 
 当一种原料的供应量有上限时，多个工艺可能需要共用一个出口。论文第 5.2 节用[铜缆工厂](../examples/mixed-supply.json)说明如何把各来源的流量分给两条车道。第 9.5 节把这个问题扩展到[跨地表供应](network.md)，并给出[各站点逐秒记录](figures/paper-sites.csv)。
 
-## 怎样让两种配方按份额合流
+## 带道合流与比例控制
 
 铜缆工厂的一条侧入支路只需供应每秒 10 根。第 5.5 节给出计量电路如何根据已经通过的物品数开闭支路。可结合[实体图](figures/paper-cable.svg)和[交换串](figures/mixed-supply.txt)核对落料方向和计数带的位置。
 
-## 同一张草图加两个落料缓存会怎样
+## 出货缓存对交付的影响
 
 第 8.2 节和第 9.2 节固定两排机器及其供电和控制连接，分别改变两排末端的出货方式。可先看[两种连接与逐刻到达时刻](figures/paper-discharge.svg)，再核对[单厂及阵列逐秒统计](figures/paper-duo.csv)、[末端机械臂统计](figures/paper-discharge.csv)、[长间隔记录](figures/paper-discharge-gaps.csv)和[作图时间窗](figures/paper-discharge-example.csv)。
 

@@ -1,4 +1,4 @@
-# 从生产目标到游戏验收
+# 本地生成与验收
 
 [首页](../README.md) · [生成参数](configuration.md) · [引擎实现](architecture.md)
 
@@ -6,7 +6,7 @@
 
 单张蓝图交换串足以在游戏里导入工厂，也能用于几何分析。要判断产量是否达到目标，还需要知道应该在哪个地表建造、采用哪些科技等级、每个出口承担多少产量。因此验收的输入是包含交换串和这些信息的 `layout.json`。
 
-## 1　生成一张可以复测的蓝图
+## 1　生成与复测
 
 在仓库根目录构建程序。下文用 `fbg` 表示 Windows 下的 `.\target\release\fbg.exe`，或 Linux 和 macOS 下的 `./target/release/fbg`。
 
@@ -31,7 +31,7 @@ fbg inspect output/gears
 | `power_links`、`axial_links` | 蓝图中显式记录的变电站间铜线数，以及其中两端同一行或列的铜线数 |
 | `beacons`、`interior`、`in_run` | 插件塔总数、处在连续三塔正中的塔数、属于至少一段连续三塔的塔数。连续三塔要求同一行或列且相邻中心间距为 3 格 |
 
-## 2　准备本机游戏
+## 2　本机游戏环境
 
 生成和检查几何均可离线进行。运行 `fbg doctor` 可以检查游戏路径和依赖文件。实验使用 Factorio 2.1.25 的太空时代环境，额外模组为 `flib_0.17.2.zip` 和 `EditorExtensions_2.6.1.zip`。实验会核对游戏版本、模组版本和蓝图使用的实体。
 
@@ -44,7 +44,7 @@ fbg inspect output/gears
 
 实验会在 `$FBG_HOME/.work/fbg/<job>` 内创建写入目录、配置、模组副本、日志和独立存档。默认地图种子为 1907。`--fresh` 重建实验存档。相同实验名共享存档和文件锁，并行运行应使用不同的 `--job` 名称。名字可含字母、数字、连字符和下划线。
 
-## 3　选择验收范围
+## 3　验收范围
 
 ```shell
 fbg validate output/gears --warmup 90 --seconds 60 --job gears -o output/gear-run
@@ -67,7 +67,7 @@ fbg audit output/ice
 | `--stall A B` | 在预热中从第 A 秒到第 B 秒暂停出口，要求 0 < A < B < 预热秒数 |
 | `--no-activity`、`--no-hands`、`--no-surface-activity` | 分别关闭机器活动、机械臂和地上带占用观测。关掉某类观测会减少可用于定位缺额的证据 |
 
-### 3.1　候选如何进入游戏
+### 3.1　候选布局的导入
 
 `--attempts` 限制生成器探索的布局轮数。`--candidates` 单独限制进入游戏的不同交换串数量，默认 4，也可以在配置中写 `keep`。相同 SHA-256 的交换串只计一次，修改过的布局占用新的名额。
 
@@ -79,7 +79,7 @@ fbg audit output/ice
 
 启用验收的生成目录会增加 `measurement.json`、`options.json` 和 `verification.json`。最后一份文件中的 `attempts` 记录候选来源、父候选索引、测量阶段和缺额。索引从 0 开始。`selected` 指向根目录保存的那张图，其余候选的布局和报告保存在各自记录中。使用单文件输出时，同样的信息放在 `measurement`、`options`、`verification` 字段里。
 
-### 3.2　怎样读验收证据
+### 3.2　测量记录
 
 一份蓝图的一个出口在 60 个连续游戏 tick 内交付的数量构成一个出口秒。比如 32 份双出口布局连续测量 166 秒，会得到 10,624 个出口秒。每个出口都有独立的目标。一个副本多交付的物料不能抵消另一个副本的短缺。
 
@@ -104,7 +104,7 @@ fbg audit output/ice
 
 在供热地表上，验收从交换串重建热网、供热塔、燃料入口和控制连接。供热设备必须由燃料实际启动。报告的 `heating.ready_tick` 应落在预热期内，正式测量的 `frozen_ticks` 必须为零，`minimum_c` 必须达到地表的解冻温度。消耗的燃料热量还应与维持生产的耗热量和热网储能变化相符。由于热管有热容，短窗口中没有新增燃料消耗也可能维持正常生产。
 
-### 3.3　不启动游戏复核归档
+### 3.3　离线复核
 
 ```shell
 fbg review output/ice
@@ -122,7 +122,7 @@ fbg audit output/ice/measurement.json output/ice/layout.json --options output/ic
 
 `review` 与 `audit` 处理普通单图、批量布局和多副本吞吐报告。联运总报告、执行时间基准和配方全集索引分别包含额外的实验结构，不能直接作为单图验收报告传入。
 
-## 4　比较同一生产任务的执行时间
+## 4　执行时间对比
 
 ```shell
 fbg generate examples/duo.json --attempts 16 --objective area -o output/area
@@ -146,7 +146,7 @@ fbg microbenchmark --method direct-bulk --method belt-mixed --side 24 --repeats 
 
 `direct` 表示一只机械臂直插，`dual` 表示两只直插，`belt` 表示通过传送带转运。机械臂类型可选 `standard`、`fast`、`bulk`、`stack`，直插还支持 `long`。`belt-mixed` 使用堆叠机械臂放货、集装机械臂取货。先按相同负载比较 `rate` 与 `equal_output`。后者要求达到单元理论产量的 99.7% 以上。产量不同时，较低的更新时间也可能源于产量较低。单独的性能分析轮次只提供分项耗时。
 
-## 5　按配方和地表做回归测试
+## 5　配方与地表回归测试
 
 ```shell
 fbg coverage --surface all --recipe iron-gear-wheel --offline -o output/drafts
@@ -184,7 +184,7 @@ fbg verify-network output/network --warmup 240 --seconds 200 -o output/network-r
 
 报告中的 `deliveries` 记录批次，`inventory` 记录起止库存，`mixed_inputs` 区分本地与进口的同一种物料，`outputs` 是终端出口。只有 `status=verified` 表示通过联运验收。`local` 表示没有跨地表运输，`planning-only` 会给出暂时无法实测的原因。
 
-## 7　在 Rust 程序中复用验收
+## 7　Rust 验收接口
 
 本机程序可以直接调用 `fbg_core::validation`。模块使用 `serde_json::Value` 传递布局、选项和报告，验收失败和运行出错分别通过 `passed=false` 和 `Err` 表达。
 

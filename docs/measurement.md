@@ -2,7 +2,7 @@
 
 [入门](../README.md) · [参数](configuration.md) · [求解流程](architecture.md)
 
-## 复测六色窄版
+## 六色窄版复测
 
 [任务文件](../examples/science-narrow.json)将每种科技包的需求设为每分钟 14,400 个，接口边上限为 70 格。运行下面三条命令，会对同一份交换串分别测量无限制出口和定速取货时的交付。计时单位为游戏秒。
 
@@ -24,7 +24,7 @@ fbg validate output/narrow --native --warmup 960 --seconds 120 --period 1 --job 
 
 最后一列从建造完成开始计时，取六路中最晚的一次缺口。三份蓝图都在第 960 秒结束预热。在 61 格版中，黑瓶带在启动后曾连续一段时间满载，之后又有短缺。只观察第一次满带的时刻会低估预热时间。复测时可以从 `outputs[].series` 检查整个启动过程。
 
-## 读产量
+## 产量指标
 
 一个**出口秒**是一份蓝图的一个出口在连续 60 个游戏 tick 内交付的物料数量。32 份六色蓝图连续测 120 秒，共有 32 × 6 × 120 = 23,040 个出口秒。它们用于定位缺口，不能当作 23,040 次独立的计时试验。
 
@@ -46,7 +46,7 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 
 在 `replicas.validation` 中，`failures` 只统计出口缺口。`buffer_defects` 另记切配方下游的断料和缓存耗尽事件，两项都会影响验收。看 `replicas.plots` 可以定位副本和机器，`empty_ticks` 是库存为零的刻数，`shortage_ticks` 是下游机器因缺料停机的刻数。`missing` 记录该机器当时不足一次生产的所有固体原料。某个缓存一直有货，仍有可能因为第三种原料或出料堵塞后补料不及而停机。
 
-### 怎样量出流体交付量
+### 流体交付量的测量
 
 [流体工厂蓝图书](figures/fluids.txt)里的右侧出口使用[永续管过滤设置](https://lua-api.factorio.com/latest/concepts/InfinityPipeFilter.html)，模式为 `at-most`，目标液位为零。它会抽走对应流体。单看机器的生产统计无法知道抽走了多少，因为流体还可能留在厂里。对每份工厂的每个出口，按相邻两次采样间的守恒关系计算。
 
@@ -73,7 +73,7 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 
 这里每个目标都是最低要求。设备台数要取整，插件塔可能覆盖多台机器，永续输入又能持续供料，因而实测可能超过目标。流体出口没有传送带的满带上限，默认按均值判断，表中配置启用 `strict` 逐秒检查。
 
-## 换地表后重新验收
+## 原生地表验收
 
 [五地科技包蓝图书](figures/science-book.txt)含五座各自独立的工厂。每张图的目标都是每分钟 1,200 个科技包，使用 `strict` 要求每个出口每秒至少交付 20 个。表中本体尺寸为进深 × 接口边长，均值取原生地表单份复测，范围取同一份蓝图在 32 个位置的全部读数。
 
@@ -97,11 +97,11 @@ fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out outp
 - 行星测试调用游戏的[行星地表接口](https://lua-api.factorio.com/latest/classes/LuaPlanet.html#create_surface)，关闭敌人，清理测试区并铺混凝土。当地天气和冻结规则生效。每个地块的 `environment.name` 和 `properties` 都要与任务一致。
 - 太空测试默认在新地星轨道使用[平台启动包](https://lua-api.factorio.com/latest/classes/LuaSpacePlatform.html#apply_starter_pack)，从枢纽延伸基石，预留独立地块。报告中的 `environment.kind` 是 `platform`，`orbit` 是 `nauvis`。蓝图书只包含工厂，导入时需要已建好的平台和可用基石。
 
-日常生成用隔离测试场设置对应的气压、重力和磁场等属性。玄冥星的冻结和雷神星的避雷针建造条件无法单靠这些数值复现，这两地默认使用原生行星地表。报告会分别标明 `lab`、`planet` 或 `platform`。上述数字衡量已整平场地上的工厂产能，未计入地形改造、航行或平台补给。跨地表整批收发另做[联合验收](network.md#检验整批到货的影响)。
+日常生成用隔离测试场设置对应的气压、重力和磁场等属性。玄冥星的冻结和雷神星的避雷针建造条件无法单靠这些数值复现，这两地默认使用原生行星地表。报告会分别标明 `lab`、`planet` 或 `platform`。上述数字衡量已整平场地上的工厂产能，未计入地形改造、航行或平台补给。跨地表整批收发另做[联合验收](network.md#批量到货仿真)。
 
-### 怎样换一颗行星的轨道
+### 轨道选择
 
-`space-platform` 决定配方可用性。平台绕哪颗星球运行，由 `verify --orbit` 指定。这个选项会启用原生地表，并检查报告中实际的 `environment.orbit`。直接复测[推进剂工厂](production.md#成品通过管道出厂)时，先生成 `output/propellants`，再运行下列命令。
+`space-platform` 决定配方可用性。平台绕哪颗星球运行，由 `verify --orbit` 指定。这个选项会启用原生地表，并检查报告中实际的 `environment.orbit`。直接复测[推进剂工厂](production.md#流体成品出口)时，先生成 `output/propellants`，再运行下列命令。
 
 ```shell
 fbg verify output/propellants --orbit vulcanus --copies 1 --out output/vulcanus-orbit.json
@@ -110,7 +110,7 @@ fbg verify output/propellants --orbit aquilo --clear-asteroids --copies 4 --warm
 
 默认保留小行星。若撞毁了设备，测试会中断并报告实体、位置、时刻和原因。仅测生产时可以显式加 `--clear-asteroids`。测试器每秒清理测试平台附近的小行星，记录 `environment.clearance.removed`。多份图在同一平台上共用这个计数。清理操作也消耗更新时间，因此这类报告用来检查产量，不能据此判断平台生存能力或与未清理的结果比较性能。
 
-### 单步覆盖能说明什么
+### 单步配方覆盖范围
 
 [单配方测试](../engine/validation/coverage.rs)为每道可独立运行的工序生成一座小厂，直接外供所需原料。筛选条件是设备有实体生成模型、配方产量确定、至多产出一种固体，且无需将产物送回同一道配方。流体可单独产出，也可和其他产物联产。每秒最多执行 5 次配方，每种固体的流量最多占一条满带的 75%。
 
@@ -134,9 +134,9 @@ fbg verify output/propellants --orbit aquilo --clear-asteroids --copies 4 --warm
 
 单步测试回答了每种工序能否接上原料并出货。把工序接成一座工厂后，多个单元会共用输送能力、塔位和布线空间，还要独立验收整座厂。满带出口始终逐秒验收。
 
-### 怎样检查合流比例
+### 合流比例检查
 
-[祝融星铜线示例](production.md#两条路线怎样合做一条满带)中，两种配方供应同一条满带。目标为每秒 240 根，额外的计量支路只应贡献 10 根。要分别检查两项目标，需要在最终出口和受控支路各设一个测点。
+[祝融星铜线示例](production.md#两条工艺路线的合流)中，两种配方供应同一条满带。目标为每秒 240 根，额外的计量支路只应贡献 10 根。要分别检查两项目标，需要在最终出口和受控支路各设一个测点。
 
 测试器从蓝图连线和运算器常数恢复支路的目标流量，在计数带上逐刻读取物品栈标识，只统计新进入的栈。对单厂观测期和每个副本，分别把计量带两车道的读数相加。每个连续观察窗口允许一次 32 件的额度清零和两刻的待处理脉冲，每刻最多有两叠各 4 件，合计允许偏差 48 件。满带成品的补充支路检查上下界。内部支路或非满带产品可能因为下游暂时停收而降低流量，只检查上界并保留实测通过量。出口仍按逐秒目标验收。
 
@@ -144,7 +144,7 @@ fbg verify output/propellants --orbit aquilo --clear-asteroids --copies 4 --warm
 
 可用[逐秒记录](figures/paper-sites.csv)中的 `mixed-supply` 行核对交付量和支路偏差，用[物料收支](figures/paper-sites-balance.csv)核对单厂的生产和消耗计数。
 
-## 比较性能
+## 运行性能对比
 
 两个候选需要相同的产量目标、科技、模组和阵列几何。下例用已有布局及其等效塔位整理版做实验。多份计时在固定的工作目录中生成测试存档，磁盘空间和耗时随规模增长。
 
@@ -172,7 +172,7 @@ fbg rank output/original output/regular --timing output/timing.json --catalog ou
 
 配对区间使用完整区组作为重复试验单位。区组太少、区间跨零时，报告保留各轮差值和胜负次数。后台负载、调频和温度都会影响耗时。不要把同一轮内的多个窗口当作独立的重复试验。
 
-### 接入已有蓝图
+### 已有蓝图的测量
 
 外部蓝图需要申明出口物料和速率。用 `benchmark` 计时会保留原有走线。独立地下带端点可用于筛选半带，程序先从交换串定位这些端点，再和每个副本中的实际连接逐一核对。`transport_survey` 列出未配对的带口、管口、没有跨过实体的地下带对数和缺乏流体标注的管道格数。生成蓝图的验收仍要求隧道成对、地下带跨越实体、管网有明确的物料标注。
 
