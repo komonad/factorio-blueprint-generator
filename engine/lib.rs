@@ -16,6 +16,7 @@ mod inserters;
 mod linear;
 pub mod normalize;
 mod pack;
+mod pipeline;
 mod placement;
 mod plan;
 mod power;

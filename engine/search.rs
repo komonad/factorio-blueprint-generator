@@ -168,7 +168,7 @@ fn finish(
     mut draft: floor::Draft,
     joint: bool,
 ) -> Answer<Candidate> {
-    let size = draft.size;
+    let mut size = draft.size;
     let b = &mut draft.b;
     let cold = data().heating.contains(&plan.surface);
     let (rounds, heating) = if cold {
@@ -189,6 +189,13 @@ fn finish(
         } else {
             fabric::route(b, size, &draft.links, job.seed.wrapping_add(trial as u32))?
         };
+        if size.0.max(size.1) > crate::pipeline::LIMIT {
+            let (updated, shift) = crate::pipeline::stage(b, size, plan, job)?;
+            size = updated;
+            for pos in &mut draft.offsets {
+                *pos = *pos + shift;
+            }
+        }
         b.open_spans()?;
         power::construction(b, size, job)?;
         (rounds, Value::Null)
@@ -222,6 +229,9 @@ fn finish(
     }
     if !cold {
         crate::normalize::pipes::compact(b, job);
+    }
+    if size.0.max(size.1) > crate::pipeline::LIMIT {
+        crate::pipeline::check(b, crate::pipeline::LIMIT)?;
     }
     let metrics = report::estimate(b, job, plan, &heating);
     let candidate = Candidate {
