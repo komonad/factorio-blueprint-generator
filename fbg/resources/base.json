@@ -281,7 +281,27 @@
       "beacons": true,
       "fluid_ports": []
     },
+    "stone-furnace": {
+      "automatic": true,
+      "burner": {
+        "item": "coal",
+        "joules": 4000000,
+        "watts": 90000,
+        "effectivity": 1
+      },
+      "size": 2,
+      "slots": 0,
+      "speed": 1,
+      "categories": [
+        "smelting"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": false,
+      "fluid_ports": []
+    },
     "electric-furnace": {
+      "automatic": true,
       "size": 3,
       "slots": 2,
       "speed": 2,
@@ -292,9 +312,35 @@
       "surface_conditions": [],
       "beacons": true,
       "fluid_ports": []
+    },
+    "steel-furnace": {
+      "automatic": true,
+      "burner": {
+        "item": "coal",
+        "joules": 4000000,
+        "watts": 90000,
+        "effectivity": 1
+      },
+      "size": 2,
+      "slots": 0,
+      "speed": 2,
+      "categories": [
+        "smelting"
+      ],
+      "prod": 0,
+      "surface_conditions": [],
+      "beacons": false,
+      "fluid_ports": []
     }
   },
   "bonus": {},
+  "furnace_fuels": {
+    "coal": 4000000,
+    "nuclear-fuel": 1210000000,
+    "rocket-fuel": 100000000,
+    "solid-fuel": 12000000,
+    "wood": 2000000
+  },
   "beacon": {
     "base": 1.5,
     "per_quality": 0.2,

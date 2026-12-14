@@ -670,7 +670,32 @@
         ]
       ]
     },
+    "stone-furnace": {
+      "automatic": true,
+      "burner": {
+        "item": "coal",
+        "joules": 4000000,
+        "watts": 90000,
+        "effectivity": 1
+      },
+      "size": 2,
+      "slots": 0,
+      "speed": 1,
+      "categories": [
+        "smelting"
+      ],
+      "prod": 0,
+      "surface_conditions": [
+        {
+          "property": "pressure",
+          "min": 10
+        }
+      ],
+      "beacons": false,
+      "fluid_ports": []
+    },
     "electric-furnace": {
+      "automatic": true,
       "size": 3,
       "slots": 2,
       "speed": 2,
@@ -680,6 +705,30 @@
       "prod": 0,
       "surface_conditions": [],
       "beacons": true,
+      "fluid_ports": []
+    },
+    "steel-furnace": {
+      "automatic": true,
+      "burner": {
+        "item": "coal",
+        "joules": 4000000,
+        "watts": 90000,
+        "effectivity": 1
+      },
+      "size": 2,
+      "slots": 0,
+      "speed": 2,
+      "categories": [
+        "smelting"
+      ],
+      "prod": 0,
+      "surface_conditions": [
+        {
+          "property": "pressure",
+          "min": 10
+        }
+      ],
+      "beacons": false,
       "fluid_ports": []
     },
     "recycler": {
@@ -773,6 +822,24 @@
       "rocket-part",
       0.1
     ]
+  },
+  "furnace_fuels": {
+    "biter-egg": 6000000,
+    "carbon": 2000000,
+    "coal": 4000000,
+    "jelly": 1000000,
+    "jellynut": 10000000,
+    "jellynut-seed": 4000000,
+    "nuclear-fuel": 1210000000,
+    "pentapod-egg": 5000000,
+    "rocket-fuel": 100000000,
+    "solid-fuel": 12000000,
+    "spoilage": 250000,
+    "tree-seed": 100000,
+    "wood": 2000000,
+    "yumako": 2000000,
+    "yumako-mash": 1000000,
+    "yumako-seed": 4000000
   },
   "thermal": {
     "freezing": 30,

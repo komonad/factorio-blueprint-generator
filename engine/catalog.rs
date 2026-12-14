@@ -81,6 +81,8 @@ pub struct Burner {
 }
 #[derive(Deserialize)]
 pub struct Machine {
+    #[serde(default)]
+    pub automatic: bool,
     pub size: i32,
     pub slots: usize,
     pub speed: f64,
@@ -193,6 +195,8 @@ pub struct Catalog {
     pub spoil_ticks: Map<u64>,
     pub version: String,
     pub surfaces: Map<Rates>,
+    #[serde(default)]
+    pub furnace_fuels: Rates,
     pub machines: Map<Machine>,
     pub fluids: Rates,
     pub recipes: Map<Recipe>,

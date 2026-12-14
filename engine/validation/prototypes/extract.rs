@@ -65,9 +65,12 @@ fn recipe(r: &Value) -> Result<Value> {
     Ok(out)
 }
 
-fn machine(m: &Value, fuels: &Fuels) -> Result<Value> {
+fn machine(m: &Value, fuels: &Fuels, smelter: bool) -> Result<Value> {
     let energy_source = &m["energy_source"];
     let mut out = json!({});
+    if smelter {
+        out["automatic"] = json!(true);
+    }
     if energy_source["type"] != "electric" {
         let mut choices = Vec::new();
         for category in rows(&energy_source["fuel_categories"])? {
@@ -75,8 +78,14 @@ fn machine(m: &Value, fuels: &Fuels) -> Result<Value> {
                 choices.extend_from_slice(group);
             }
         }
-        let [(item, joules)] = choices.as_slice() else {
-            return Err(format!("设备 {} 的燃料选择不唯一", m["name"]));
+        let (item, joules) = match choices.as_slice() {
+            [only] => *only,
+            _ if smelter => choices
+                .iter()
+                .copied()
+                .find(|&(k, _)| k == "coal")
+                .ok_or_else(|| format!("{} 缺少默认燃料", m["name"]))?,
+            _ => return Err(format!("设备 {} 的燃料选择不唯一", m["name"])),
         };
         out["burner"] = json!({
             "item":item,"joules":joules,"watts":energy(&m["energy_usage"])?,
@@ -88,7 +97,7 @@ fn machine(m: &Value, fuels: &Fuels) -> Result<Value> {
     };
     let (w, h) = (size(0)?, size(1)?);
     let slots = m["module_slots"].as_u64().unwrap_or(0);
-    if w != h || (out.get("burner").is_some() && slots == 0) {
+    if w != h || (!smelter && out.get("burner").is_some() && slots == 0) {
         out["planning_only"] = json!(true);
         out["footprint"] = json!([w, h]);
     }
@@ -295,10 +304,32 @@ pub(super) fn rules(raw: &Value, game: &str, version: &str) -> Result<Value> {
     for kind in ["assembling-machine", "furnace"] {
         for (k, m) in map(&raw[kind])? {
             let src = &m["energy_source"];
-            if src["type"] == "electric"
+            let smelter = kind == "furnace"
+                && rows(&m["crafting_categories"])?
+                    .iter()
+                    .any(|c| c == "smelting");
+            if smelter && src["type"] == "burner" {
+                let mut allowed = BTreeMap::new();
+                for category in rows(&src["fuel_categories"])? {
+                    let group = fuels
+                        .get(text(category)?)
+                        .ok_or_else(|| format!("未知燃料分类 {category}"))?;
+                    allowed.extend(group.iter().copied());
+                }
+                let options = json!(allowed);
+                if let Some(old) = rules.get("furnace_fuels") {
+                    if old != &options {
+                        return Err(format!("熔炉 {k} 燃料分类不一致"));
+                    }
+                } else {
+                    rules["furnace_fuels"] = options;
+                }
+            }
+            if smelter
+                || src["type"] == "electric"
                 || matches!(src["burner_usage"].as_str(), Some("nutrients" | "food"))
             {
-                rules["machines"][k] = machine(m, &fuels)?;
+                rules["machines"][k] = machine(m, &fuels, smelter)?;
             }
         }
     }
@@ -340,6 +371,26 @@ mod tests {
         for s in ["12", "2.3.4W", "9PJ", "8MJ/s", "10 kW"] {
             assert!(energy(&json!(s)).is_err());
         }
+    }
+
+    #[test]
+    fn smelting_keeps_the_chemical_choices_and_automatic_recipe() -> Result<()> {
+        let proto = json!({
+            "name":"stone-furnace", "collision_box":[[-0.7,-0.7],[0.7,0.7]],
+            "crafting_categories":["smelting"],"crafting_speed":1,
+            "energy_source":{"type":"burner","fuel_categories":["chemical"]},
+            "energy_usage":"90kW","effect_receiver":{"uses_beacon_effects":false}
+        });
+        let fuels = BTreeMap::from([("chemical", vec![("wood", 2_000_000), ("coal", 4_000_000)])]);
+        let furnace = machine(&proto, &fuels, true)?;
+        assert_eq!(furnace["automatic"], true);
+        assert_eq!(furnace["size"], 2);
+        assert_eq!(furnace["slots"], 0);
+        assert_eq!(furnace["beacons"], false);
+        assert_eq!(furnace["burner"]["item"], "coal");
+        assert_eq!(furnace["burner"]["watts"], 90000);
+        assert!(furnace.get("planning_only").is_none());
+        Ok(())
     }
 
     #[test]
