@@ -3,14 +3,135 @@
 use super::{integer, num, rows, text, Result};
 use crate::{board::*, catalog::data, geometry::fluid_sockets, heat::regulator::sockets};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn bind(b: &Board, labels: &mut BTreeMap<P, String>) -> Result<Vec<Value>> {
+type Pipes = BTreeMap<P, BTreeSet<P>>;
+
+fn connected(b: &Board, p: P, face: u8) -> bool {
+    b.get(p).is_some_and(|e| {
+        matches!(e.name.as_str(), FLUID | "pipe") || e.name == "pipe-to-ground" && e.d == face
+    })
+}
+
+/// A pressure segment is bounded by its physical footprint. Underground
+/// connections count their full span even when no surface pipes intervene.
+fn segments(b: &Board, edges: &Pipes, bridges: &[(P, P)]) -> Result<()> {
+    if bridges.is_empty() {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        let (lo, hi) = b.bounds();
+        if hi.0 - lo.0 <= 320 && hi.1 - lo.1 <= 320 {
+            return Ok(());
+        }
+    }
+    let mut owner = BTreeMap::new();
+    for &start in edges.keys() {
+        if owner.contains_key(&start) {
+            continue;
+        }
+        let mut todo = vec![start];
+        let (mut lo, mut hi) = (start, start);
+        while let Some(p) = todo.pop() {
+            if owner.insert(p, start).is_some() {
+                continue;
+            }
+            let extent = i32::from(b.get(p).is_some_and(|e| e.name == "storage-tank"));
+            lo = P(lo.0.min(p.0 - extent), lo.1.min(p.1 - extent));
+            hi = P(hi.0.max(p.0 + extent), hi.1.max(p.1 + extent));
+            todo.extend(edges.get(&p).into_iter().flatten().copied());
+        }
+        let len = (hi.0 - lo.0).max(hi.1 - lo.1) + 1;
+        if len > 320 {
+            return Err(format!(
+                "管网 {lo:?} 至 {hi:?} 跨度 {len} 格，超过 320 格，需要加压泵分段"
+            ));
+        }
+    }
+    if bridges.is_empty() {
+        return Ok(());
+    }
+    let segment = |p: P| owner.get(&p).copied().unwrap_or(p);
+    let mut feeds = BTreeSet::new();
+    let mut drains = BTreeSet::new();
+    for e in &b.entities {
+        if e.name == FLUID {
+            if crate::import::is_output(e) {
+                drains.insert(segment(e.pos));
+            } else {
+                feeds.insert(segment(e.pos));
+            }
+        } else if !e.recipe.is_empty() && data().machines.contains_key(&e.name) {
+            for socket in fluid_sockets(&e.name, &e.recipe, e.d)? {
+                if socket.inlet {
+                    continue;
+                }
+                let p = e.pos + P(socket.dx, socket.dy);
+                if connected(b, p, socket.direction ^ 2) {
+                    feeds.insert(segment(p));
+                }
+            }
+        }
+    }
+    // Reduce parallel pumps to one edge. A branch supplied only through
+    // pumps must be reachable in the forward direction.
+    let mut next = BTreeMap::<P, BTreeSet<P>>::new();
+    for &(a, z) in bridges {
+        let (i, j) = (segment(a), segment(z));
+        next.entry(i).or_default().insert(j);
+    }
+    let mut queue = feeds.iter().copied().collect::<Vec<_>>();
+    while let Some(p) = queue.pop() {
+        for &q in next.get(&p).into_iter().flatten() {
+            if feeds.insert(q) {
+                queue.push(q);
+            }
+        }
+    }
+    for &(a, z) in bridges {
+        let (i, j) = (segment(a), segment(z));
+        if !feeds.contains(&i) && feeds.contains(&j) || drains.contains(&i) && !drains.contains(&j)
+        {
+            return Err(format!("加压泵的流向与供液方向相反 {a:?} → {z:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn direct(b: &Board, back: P, d: u8) -> Result<(P, P)> {
+    let ports = (back.step(d, -1), back.step(d, 2));
+    for (p, face) in [(ports.0, d), (ports.1, d ^ 2)] {
+        if !connected(b, p, face) {
+            return Err(format!("加压泵没有接通管道 {p:?}"));
+        }
+    }
+    Ok(ports)
+}
+
+pub(super) fn bind(
+    b: &Board,
+    labels: &mut BTreeMap<P, String>,
+    edges: &mut Pipes,
+    survey: bool,
+) -> Result<Vec<Value>> {
+    let mut bridges = Vec::new();
     let mut result = Vec::new();
     for pump in b.entities.iter().filter(|e| e.name == "pump") {
         let p = pump.pos;
         let d = pump.d;
+        let back = if matches!(d, N | W) { p } else { p.step(d, -1) };
+        let a = b.occ[&p] + 1;
         let control = &pump.attrs["control_behavior"];
+        if control.is_null() {
+            if b.wires.iter().any(|w| w[0] == a || w[2] == a) {
+                return Err(format!("加压泵接有未定义用途的电路 {p:?}"));
+            }
+            if !pump.attrs["filter"].is_null() || !pump.attrs["fluid_filter"].is_null() {
+                return Err(format!("加压泵设有流体过滤 {p:?}"));
+            }
+            bridges.push(direct(b, back, d)?);
+            continue;
+        }
         let rule = &control["circuit_condition"];
         let material = text(&rule["first_signal"]["name"])?;
         let threshold = integer(&rule["constant"])?;
@@ -26,7 +147,6 @@ pub(super) fn bind(b: &Board, labels: &mut BTreeMap<P, String>) -> Result<Vec<Va
             "<" => false,
             _ => return Err(format!("泵的液位比较条件错误 {p:?}")),
         };
-        let back = if matches!(d, N | W) { p } else { p.step(d, -1) };
         let front = back.step(d, 1);
         let (near, outer, flow) = if overflow {
             (back, front, d)
@@ -37,8 +157,7 @@ pub(super) fn bind(b: &Board, labels: &mut BTreeMap<P, String>) -> Result<Vec<Va
             .get(near.step(flow, -1))
             .filter(|e| e.name == "storage-tank" && sockets(e.pos, e.d).contains(&near))
             .ok_or_else(|| format!("储罐与泵未对接 {p:?}"))?;
-        let a = integer(&pump.attrs["entity_number"])? as usize;
-        let z = integer(&t.attrs["entity_number"])? as usize;
+        let z = b.occ[&t.pos] + 1;
         let mut wires = b
             .wires
             .iter()
@@ -91,6 +210,10 @@ pub(super) fn bind(b: &Board, labels: &mut BTreeMap<P, String>) -> Result<Vec<Va
                 _ => N,
             };
             if q != near && contact(q, dir, None)? {
+                if connected(b, q, dir ^ 2) {
+                    edges.entry(q).or_default().insert(t.pos);
+                    edges.entry(t.pos).or_default().insert(q);
+                }
                 contacts += 1;
             }
         }
@@ -101,6 +224,14 @@ pub(super) fn bind(b: &Board, labels: &mut BTreeMap<P, String>) -> Result<Vec<Va
             json!({"pump":pump.center(),"tank":t.center(),"direction":d*4,
             "fluid":material,"threshold":threshold,"mode":if overflow{"overflow"}else{"top-up"}}),
         );
+    }
+    if !survey {
+        segments(b, edges, &bridges)?;
+    }
+    // Only the fluid identity propagates through a pump in both directions.
+    for (a, z) in bridges {
+        edges.entry(a).or_default().insert(z);
+        edges.entry(z).or_default().insert(a);
     }
     Ok(result)
 }

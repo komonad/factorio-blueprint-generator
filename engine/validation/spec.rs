@@ -301,7 +301,7 @@ fn pipe_network(b: &Board, anchors: &Value, survey: bool) -> Result<Connections>
             return Err(format!("空跨地下带 {p:?}"));
         }
     }
-    let controls = super::liquids::bind(b, &mut fluids)?;
+    let controls = super::liquids::bind(b, &mut fluids, &mut edges, survey)?;
     for a in anchors.as_array().into_iter().flatten() {
         let coord = |v: &Value| {
             v.as_i64()
@@ -556,6 +556,96 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_limit_counts_the_footprint_including_buried_spans() {
+        for d in [N, E, S, W] {
+            let mut b = Board::default();
+            let p = P(4, 7);
+            b.port(p, "water", false).unwrap();
+            for offset in (1..318).step_by(11) {
+                b.underground(p.step(d, offset), p.step(d, offset + 10), d, 3)
+                    .unwrap();
+            }
+            let full = pipe_network(&b, &Value::Null, false).unwrap();
+            assert_eq!(full.meters.len(), 59);
+            b.pipe(p.step(d, 320), "water").unwrap();
+            assert!(matches!(pipe_network(&b,&Value::Null,false),Err(e) if e.contains("321")));
+        }
+    }
+
+    #[test]
+    fn a_pump_separates_pressure_but_preserves_fluid_identity() {
+        for d in [N, E, S, W] {
+            let mut b = Board::default();
+            let p = P(12, 4);
+            b.port(p, "water", false).unwrap();
+            let back = p.step(d, 1);
+            let pump = if matches!(d, N | W) {
+                back
+            } else {
+                back.step(d, 1)
+            };
+            b.add("pump", pump, d, json!({})).unwrap();
+            assert!(pipe_network(&b, &Value::Null, false).is_err());
+            b.underground(p.step(d, 3), p.step(d, 13), d, 3).unwrap();
+            for offset in 14..323 {
+                b.pipe(p.step(d, offset), "water").unwrap();
+            }
+            let observed = pipe_network(&b, &Value::Null, false).unwrap();
+            assert!(observed.controls.is_empty());
+            assert_eq!(observed.meters.len(), 312);
+            assert!(observed.meters.iter().all(|v| v[2] == "water"));
+            let P(x, y) = p.step(d, 322);
+            assert!(pipe_network(&b, &json!([[x, y, "steam"]]), false).is_err());
+            b.entities[b.occ[&pump]].d = d ^ 2;
+            assert!(matches!(pipe_network(&b,&Value::Null,false),Err(e) if e.contains("流向")));
+        }
+    }
+
+    #[test]
+    fn a_straight_pump_needs_open_faces_and_no_control_wires() {
+        let mut b = Board::default();
+        let first = b.port(P(0, 0), "water", false).unwrap();
+        let pump = b.add("pump", P(2, 0), E, json!({})).unwrap();
+        b.underground(P(3, 0), P(3, 5), S, 3).unwrap();
+        assert!(matches!(pipe_network(&b,&Value::Null,false),Err(e) if e.contains("没有接通")));
+        b.wire(first, pump, 1);
+        assert!(matches!(pipe_network(&b,&Value::Null,false),Err(e) if e.contains("电路")));
+    }
+
+    #[test]
+    fn a_tank_pump_keeps_an_independent_level_meter() {
+        use crate::heat::regulator::{self, Mode};
+        for mode in [Mode::Overflow, Mode::TopUp] {
+            let mut b = Board::default();
+            let (inlet, outlet) =
+                regulator::install(&mut b, P(8, 7), E, 1, "water", mode, 2500).unwrap();
+            b.port(inlet, "water", false).unwrap();
+            b.pipe(outlet, "water").unwrap();
+            let observed = pipe_network(&b, &Value::Null, false).unwrap();
+            assert_eq!(observed.controls.len(), 1);
+            assert_eq!(observed.controls[0]["threshold"], 2500);
+            assert_eq!(observed.meters.len(), 2);
+            b.wires.clear();
+            assert!(pipe_network(&b, &Value::Null, false).is_err());
+        }
+    }
+
+    #[test]
+    fn parallel_pumps_share_pressure_segments_on_both_sides() {
+        let mut b = Board::default();
+        b.port(P(0, 0), "water", false).unwrap();
+        for y in 0..3 {
+            b.pipe(P(1, y), "water").unwrap();
+            b.add("pump", P(3, y), E, json!({})).unwrap();
+            b.pipe(P(4, y), "water").unwrap();
+        }
+        b.port(P(5, 1), "water", true).unwrap();
+        let observed = pipe_network(&b, &Value::Null, false).unwrap();
+        assert!(observed.controls.is_empty());
+        assert_eq!(observed.meters.len(), 8);
+    }
 
     #[test]
     fn survey_distinguishes_open_pairs_from_unpaired_filter_ends() {
