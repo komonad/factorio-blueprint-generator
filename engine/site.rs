@@ -26,7 +26,8 @@ fn examples() -> Result<Value, Box<dyn Error>> {
         ("gleba", "农业科技包"),
         ("fulgora", "电磁科技包"),
         ("propellants", "推进器燃料与氧化剂"),
-        ("science-narrow", "六色科技包 · 窄版"),
+        ("science-narrow", "六色科技包 · 70 格"),
+        ("science-61", "六色科技包 · 61 格"),
     ] {
         let mut config: Value =
             serde_json::from_str(&fs::read_to_string(format!("examples/{key}.json"))?)?;

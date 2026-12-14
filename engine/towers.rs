@@ -374,6 +374,71 @@ pub fn assign(
     Ok(())
 }
 
+/// Use powered, unoccupied pads for residual capacity only. The gain of a pad
+/// is capped by each row's remaining shortfall, including time-shared machines.
+pub(crate) fn reserve(
+    b: &mut Board,
+    size: P,
+    job: &crate::plan::Job,
+    plan: &Plan,
+    cells: &[Cell],
+    offsets: &[P],
+) -> Answer<()> {
+    let Some(margin) = job
+        .allocation
+        .get("reserve_margin")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|&m| m > 0.)
+    else {
+        return Ok(());
+    };
+    let mut m = Model::new(b, size, &[], plan, cells, offsets);
+    let supplied = crate::power::supplied_tiles(b, job)?;
+    let (lo, hi) = b.bounds();
+    m.sites.retain(|s| {
+        square(s.pos, 3).any(|p| supplied.contains(&p))
+            && square(s.pos, 3).all(|p| (p - lo).inside(hi - lo))
+    });
+    let mut remaining: Vec<_> = m.demand.iter().map(|q| q * (1. + margin)).collect();
+    for (consumer, &n) in m.clients.iter().zip(&m.fixed) {
+        remaining[consumer.group] -= m.speeds[consumer.group][n];
+    }
+    loop {
+        let mut best = None;
+        let mut high = EPS;
+        for s in &m.sites {
+            let mut change = BTreeMap::<usize, f64>::new();
+            for &i in &s.ids {
+                let k = m.clients[i].group;
+                let n = m.fixed[i];
+                *change.entry(k).or_default() += m.speeds[k][n + 1] - m.speeds[k][n];
+            }
+            let gain = change
+                .iter()
+                .map(|(&k, &v)| v.min(remaining[k].max(0.)) / m.demand[k].max(EPS))
+                .sum::<f64>();
+            if gain > high {
+                high = gain;
+                best = Some((s, change));
+            }
+        }
+        let Some((s, change)) = best else {
+            break;
+        };
+        let p = s.pos;
+        b.beacon(p)?;
+        for (k, q) in change {
+            remaining[k] -= q;
+        }
+        for &i in &s.ids {
+            m.fixed[i] += 1;
+        }
+        m.sites
+            .retain(|t| (p.0 - t.pos.0).abs() >= 3 || (p.1 - t.pos.1).abs() >= 3);
+    }
+    Ok(())
+}
+
 pub fn capacity(
     b: &Board,
     plan: &Plan,

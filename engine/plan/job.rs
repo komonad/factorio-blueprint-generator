@@ -99,6 +99,7 @@ const FLOOR: &[&str] = &[
 ];
 const ALLOCATION: &[&str] = &[
     "margin",
+    "reserve_margin",
     "price",
     "pre_seconds",
     "post_seconds",
@@ -466,6 +467,11 @@ impl Job {
 
     fn validate(&mut self, site: bool) -> Answer<()> {
         let db = profile(&self.game)?;
+        if let Some(v) = self.allocation.get("reserve_margin") {
+            if !v.as_f64().is_some_and(|x| (0.0..=1.0).contains(&x)) {
+                return Err("allocation.reserve_margin 需要 0 至 1 的数值".into());
+            }
+        }
         for &radius in &self.beacon_passes {
             crate::normalize::validate_radius(radius)?;
         }

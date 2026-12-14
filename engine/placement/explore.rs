@@ -274,5 +274,6 @@ pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
             break;
         }
     }
-    winner.map(|(_, result)| result).ok_or(last)
+    let (_, result) = winner.ok_or(last)?;
+    Ok(refine::repack(demand, &graph, &result, trial).unwrap_or(result))
 }

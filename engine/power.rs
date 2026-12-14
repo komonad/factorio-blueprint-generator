@@ -143,6 +143,15 @@ impl<'a> Grid<'a> {
     }
 }
 
+pub(crate) fn supplied_tiles(b: &Board, job: &Job) -> Answer<BTreeSet<P>> {
+    let grid = Grid::parse(job)?;
+    Ok(b.entities
+        .iter()
+        .filter(|e| e.name == grid.name)
+        .flat_map(|e| grid.serve(e.pos))
+        .collect())
+}
+
 fn free(b: &Board, size: P, p: P, s: i32) -> bool {
     square(p, s).all(|q| {
         q.inside(size)

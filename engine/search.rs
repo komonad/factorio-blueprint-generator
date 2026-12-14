@@ -185,6 +185,9 @@ fn finish(
         (rounds, Value::Null)
     };
     power::install(b, size, job, &plan.surface)?;
+    if joint && !data().lightning.contains_key(&plan.surface) {
+        crate::towers::reserve(b, size, job, plan, &cells, &draft.offsets)?;
+    }
     crate::inserters::fit(b, plan);
     let (capacity, machines) = crate::towers::capacity(b, plan, &cells, &draft.offsets)?;
     if let Some(op) = plan
@@ -605,6 +608,34 @@ mod tests {
         let replayed = run.layout(0).unwrap();
         assert!(replayed["blueprint"] == result["blueprint"]);
         assert_eq!(replayed["metrics"], result["metrics"]);
+    }
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "Full-size routing runs in the release suite"
+    )]
+    fn tight_interface_repartitions_the_initial_production_graph() {
+        let config = include_str!("../examples/science-61.json");
+        let order: Value = serde_json::from_str(config).unwrap();
+        let result: Value = serde_json::from_str(&crate::generate(config).unwrap()).unwrap();
+        let metrics = &result["metrics"];
+        let width = order["constraints"]["max_interface_width"]
+            .as_u64()
+            .unwrap();
+        assert!(metrics["interface_width"].as_u64().unwrap() <= width);
+        assert!(metrics["area"].as_u64().unwrap() <= 17_202);
+        assert_eq!(metrics["construction_missing"], 0);
+        assert_eq!(metrics["input_belts"], 12);
+        let mut replay = order;
+        replay
+            .as_object_mut()
+            .unwrap()
+            .extend(result["search"]["replay"].as_object().unwrap().clone());
+        let copy: Value =
+            serde_json::from_str(&crate::generate(&replay.to_string()).unwrap()).unwrap();
+        assert!(copy["blueprint"] == result["blueprint"]);
+        assert_eq!(copy["metrics"], *metrics);
     }
 
     fn alternatives(n: usize) -> String {
