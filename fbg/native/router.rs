@@ -33,18 +33,126 @@ struct Slot {
     belt_end: bool,
 }
 
+type Priority = Reverse<(i32, i32, usize)>;
+type Bucket = BinaryHeap<Reverse<(i32, u32)>>;
+
+/// A* orders states by (estimated total, negative cost so far, state).
+/// Two bitmaps select the least nonempty integer cost in the common range.
+/// The overflow heap preserves the same order for large prices and detours.
+struct Frontier {
+    rows: u64,
+    columns: [u64; 64],
+    buckets: Vec<Bucket>,
+    spare: Vec<Bucket>,
+    overflow: BinaryHeap<Priority>,
+}
+
+impl Frontier {
+    fn new(cells: usize) -> Self {
+        // A tile has at most four directional states. Larger grids keep
+        // their full-width state IDs in the overflow heap.
+        let count = if cells <= u32::MAX as usize / 4 {
+            cells.clamp(64, 64 * 64)
+        } else {
+            0
+        };
+        Self {
+            rows: 0,
+            columns: [0; 64],
+            buckets: vec![BinaryHeap::new(); count],
+            spare: Vec::new(),
+            overflow: BinaryHeap::new(),
+        }
+    }
+
+    #[inline]
+    fn first(&self) -> usize {
+        let row = self.rows.trailing_zeros() as usize;
+        row * 64 + self.columns[row].trailing_zeros() as usize
+    }
+
+    #[inline]
+    fn remove_first(&mut self, index: usize) {
+        // A price can be popular in one query and absent in the next.
+        // Retain at most 128 bytes per idle bucket and 128 KiB of shared spares.
+        if self.buckets[index].capacity() > 16 {
+            let empty = std::mem::take(&mut self.buckets[index]);
+            if empty.capacity() <= 256 && self.spare.len() < 64 {
+                self.spare.push(empty);
+            }
+        }
+        let bits = &mut self.columns[index / 64];
+        *bits &= *bits - 1;
+        if *bits == 0 {
+            self.rows &= self.rows - 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.overflow.clear();
+        while self.rows != 0 {
+            let index = self.first();
+            self.buckets[index].clear();
+            self.remove_first(index);
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, entry: Priority) {
+        let Reverse((score, neg, state)) = entry;
+        let index = score as usize;
+        let Some(bucket) = self.buckets.get_mut(index) else {
+            self.overflow.push(entry);
+            return;
+        };
+        if bucket.is_empty() {
+            if bucket.capacity() == 0 {
+                if let Some(empty) = self.spare.pop() {
+                    *bucket = empty;
+                }
+            }
+            self.columns[index / 64] |= 1 << (index % 64);
+            self.rows |= 1 << (index / 64);
+        }
+        bucket.push(Reverse((neg, state as u32)));
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<Priority> {
+        if self.rows == 0
+            || self
+                .overflow
+                .peek()
+                .is_some_and(|Reverse((f, _, _))| *f < 0)
+        {
+            return self.overflow.pop();
+        }
+        let index = self.first();
+        let bucket = &mut self.buckets[index];
+        let Reverse((neg, state)) = bucket.pop().unwrap();
+        if bucket.is_empty() {
+            self.remove_first(index);
+        }
+        Some(Reverse((index as i32, neg, state as usize)))
+    }
+}
+
 struct Grid {
     w: usize,
     n: usize,
+    height: usize,
+    coords: Vec<[i32; 2]>,
     slots: Vec<Slot>,
     weight: i32,
     fixed: Vec<usize>,
     wet: Vec<usize>,
+    wet_cache: Vec<(u32, i32)>,
+    epoch: u32,
     tree: Vec<bool>,
     local: Vec<bool>,
     dist: Vec<i32>,
     back: Vec<(usize, usize)>,
-    queue: BinaryHeap<Reverse<(i32, i32, usize)>>,
+    queue: Frontier,
     touched: Vec<usize>,
     compact: bool,
     polish: i32,
@@ -220,15 +328,21 @@ impl Grid {
         Self {
             w,
             n,
+            height: h,
+            coords: (0..h)
+                .flat_map(|y| (0..w).map(move |x| [x as i32, y as i32]))
+                .collect(),
             slots: vec![Slot::default(); n * 9],
             weight: 0,
             fixed: vec![0; n],
             wet: vec![0; n],
+            wet_cache: vec![(0, 0); n],
+            epoch: 0,
             tree: vec![false; n],
             local: vec![false; n * 5],
             dist: vec![INF; 4 * n],
             back: vec![(0, 0); 4 * n],
-            queue: BinaryHeap::new(),
+            queue: Frontier::new(n),
             touched: vec![],
             compact,
             polish: 0,
@@ -246,15 +360,30 @@ impl Grid {
     fn step(&self, p: usize, d: usize) -> Option<usize> {
         match d {
             0 if p >= self.w => Some(p - self.w),
-            1 if p % self.w + 1 < self.w => Some(p + 1),
+            1 if (self.coords[p][0] as usize) + 1 < self.w => Some(p + 1),
             2 if p + self.w < self.n => Some(p + self.w),
-            3 if !p.is_multiple_of(self.w) => Some(p - 1),
+            3 if self.coords[p][0] != 0 => Some(p - 1),
             _ => None,
         }
     }
+    /// A tunnel advances by a fixed offset until the grid boundary. The
+    /// number of legal steps bounds every signed addition on that ray.
+    #[inline]
+    fn ray(&self, p: usize, d: usize) -> (i32, isize) {
+        let [x, y] = self.coords[p];
+        match d {
+            0 => (y, -(self.w as isize)),
+            1 => (self.w as i32 - 1 - x, 1),
+            2 => (self.height as i32 - 1 - y, self.w as isize),
+            _ => (x, -1),
+        }
+    }
+
     #[inline]
     fn distance(&self, a: usize, b: usize) -> i32 {
-        ((a % self.w).abs_diff(b % self.w) + (a / self.w).abs_diff(b / self.w)) as i32
+        let [ax, ay] = self.coords[a];
+        let [bx, by] = self.coords[b];
+        (ax - bx).abs() + (ay - by).abs()
     }
     #[inline]
     fn price(&self, p: usize) -> i32 {
@@ -350,16 +479,18 @@ impl Grid {
                 } else {
                     16 + self.bend
                 };
-                let exit = if flex && self.step(q, nd) == Some(finish) && nd != end_d {
-                    self.bend
-                } else {
-                    0
-                };
+                let exit =
+                    if flex && h == step_cost && self.step(q, nd) == Some(finish) && nd != end_d {
+                        self.bend
+                    } else {
+                        0
+                    };
                 self.push(q * 4 + nd, i, nd, v + price + cost + exit, h);
             }
             if q == goal {
                 continue;
             }
+            let (max_len, step) = self.ray(q, dir);
             for blue in 0..=usize::from(express) {
                 let layer = (1 + dir % 2 + 6 * blue) * self.n;
                 let mut penalty = self.price(layer + q);
@@ -367,7 +498,7 @@ impl Grid {
                 let mut occupied = false;
                 let mut fixed = false;
                 let mut crosses_end = false;
-                for len in 1..=if blue == 0 { 11 } else { 9 } {
+                for len in 1..=max_len.min(if blue == 0 { 11 } else { 9 }) {
                     // A tunnel in the fixed-layout pass needs a surface obstruction
                     // strictly between its mouths. Movable crossings are audited again
                     // after all simultaneous path exchanges.
@@ -377,8 +508,7 @@ impl Grid {
                         occupied |= fixed || tile.usage > 0;
                         crosses_end |= tile.belt_end;
                     }
-                    let Some(s) = self.step(r, dir) else { break };
-                    r = s;
+                    r = r.wrapping_add_signed(step);
                     let usage = self.price(layer + r);
                     if usage >= INF || penalty >= INF {
                         break;
@@ -387,9 +517,12 @@ impl Grid {
                     if len < 2
                         || (self.hardware > 0 && !occupied)
                         || (crosses_end && !fixed)
-                        || self.price(r) >= INF
                         || (r == goal && dir != end_d)
                     {
+                        continue;
+                    }
+                    let end_price = self.price(r);
+                    if end_price >= INF {
                         continue;
                     }
                     let edge = if self.hardware > 0 {
@@ -406,18 +539,21 @@ impl Grid {
                     } else {
                         12 * blue as i32
                     };
-                    let exit = if flex && self.step(r, dir) == Some(finish) && dir != end_d {
+                    let base = v + price + edge + penalty + end_price + extra;
+                    if base >= self.dist[r * 4 + dir] && self.bend >= 0 {
+                        continue;
+                    }
+                    let h = self.distance(r, goal) * step_cost;
+                    let exit = if flex
+                        && h == step_cost
+                        && self.step(r, dir) == Some(finish)
+                        && dir != end_d
+                    {
                         self.bend
                     } else {
                         0
                     };
-                    self.push(
-                        r * 4 + dir,
-                        i,
-                        4 + dir + 9 * blue,
-                        v + price + edge + penalty + self.price(r) + extra + exit,
-                        self.distance(r, goal) * step_cost,
-                    );
+                    self.push(r * 4 + dir, i, 4 + dir + 9 * blue, base + exit, h);
                 }
             }
         }
@@ -847,8 +983,20 @@ impl Grid {
     fn seam(&self, p: usize, q: usize) -> usize {
         p.min(q) + self.n * (if p.abs_diff(q) == 1 { 5 } else { 6 })
     }
+    // A single path query has a fixed tree, local footprint and congestion map.
+    // All incoming directions share the same price for a surface connection.
     #[inline]
-    fn wet_price(&self, p: usize, net: usize) -> i32 {
+    fn wet_price(&mut self, p: usize, net: usize) -> i32 {
+        let state = self.wet_cache[p];
+        if state.0 == self.epoch {
+            return state.1;
+        }
+        let price = self.wet_cost(p, net);
+        self.wet_cache[p] = (self.epoch, price);
+        price
+    }
+    #[inline]
+    fn wet_cost(&self, p: usize, net: usize) -> i32 {
         if self.tree[p] {
             return 0;
         }
@@ -1127,6 +1275,11 @@ impl Grid {
         net: usize,
         bans: &[(usize, usize)],
     ) -> Option<(Vec<Edge>, usize)> {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.wet_cache.fill((0, 0));
+            self.epoch = 1;
+        }
         // Use heading states during finishing. Congestion negotiation can use
         // one state per tile because its fluid cost is direction independent.
         let stride = if self.bend > 0 { 4 } else { 1 };
@@ -1178,34 +1331,36 @@ impl Grid {
                 let heading = d % stride;
                 let turn =
                     self.bend * i32::from(self.back[key].0 != key && key % stride != heading);
-                if !bans.contains(&(a, a)) {
-                    self.push(
-                        a * stride + heading,
-                        key,
-                        8,
-                        v + 10 + turn + self.wet_price(a, net),
-                        h,
-                    );
+                if v + 10 + turn < self.dist[a * stride + heading] && !bans.contains(&(a, a)) {
+                    let wet = self.wet_price(a, net);
+                    self.push(a * stride + heading, key, 8, v + 10 + turn + wet, h);
                 }
-                if self.price(a) >= INF {
+                let inlet = self.price(a);
+                if inlet >= INF {
                     continue;
                 }
                 let layer = (3 + d % 2) * self.n;
                 let mut cost = self.price(layer + a);
                 let mut r = a;
-                for len in 1..=10 {
-                    let Some(q) = self.step(r, d) else { break };
-                    r = q;
+                let (max_len, step) = self.ray(a, d);
+                for len in 1..=10.min(max_len - 1) {
+                    r = r.wrapping_add_signed(step);
                     let price = self.price(layer + r);
                     if price >= INF || cost >= INF {
                         break;
                     }
                     cost += price;
-                    if len < 2 || self.price(r) >= INF {
+                    let outlet = self.price(r);
+                    if len < 2 || outlet >= INF {
                         continue;
                     }
-                    let Some(s) = self.step(r, d) else { break };
+                    let s = r.wrapping_add_signed(step);
                     if bans.contains(&(s, s)) || bans.contains(&(a.min(r), a.max(r))) {
+                        continue;
+                    }
+                    let short = (5 - len).max(0) * self.bend / 4;
+                    let base = v + 31 + 5 * len + turn + short + cost + inlet + outlet;
+                    if base >= self.dist[s * stride + heading] {
                         continue;
                     }
                     let price = self.wet_price(s, net);
@@ -1213,21 +1368,7 @@ impl Grid {
                         continue;
                     }
                     let h = goal.map_or(0, |q| self.heuristic(s, q));
-                    let short = (5 - len).max(0) * self.bend / 4;
-                    self.push(
-                        s * stride + heading,
-                        key,
-                        9 + d,
-                        v + 31
-                            + 5 * len
-                            + turn
-                            + short
-                            + price
-                            + cost
-                            + self.price(a)
-                            + self.price(r),
-                        h,
-                    );
+                    self.push(s * stride + heading, key, 9 + d, base + price, h);
                 }
             }
         }
@@ -1682,6 +1823,86 @@ pub fn solve(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integer_frontier_preserves_ties_and_overflow_across_resets() {
+        for cells in [1, 65, 4096, 20000, u32::MAX as usize / 4 + 1] {
+            let mut queue = Frontier::new(cells);
+            let mut sorted = BinaryHeap::new();
+            let mut seed = 81013_u64;
+            for n in 0..2048 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let costs = [
+                    -1,
+                    0,
+                    1,
+                    63,
+                    64,
+                    65,
+                    4094,
+                    4095,
+                    4096,
+                    INF,
+                    (seed >> 52) as i32,
+                ];
+                let key = Reverse((
+                    costs[n % costs.len()],
+                    -(n as i32 % 7),
+                    (seed >> 32) as usize,
+                ));
+                queue.push(key);
+                sorted.push(key);
+                if n % 3 == 0 {
+                    assert_eq!(queue.pop(), sorted.pop());
+                }
+                if n % 761 == 0 {
+                    queue.clear();
+                    sorted.clear();
+                    assert_eq!(queue.pop(), None);
+                }
+            }
+            while let Some(item) = sorted.pop() {
+                assert_eq!(queue.pop(), Some(item));
+            }
+            assert_eq!(queue.pop(), None);
+        }
+    }
+
+    #[test]
+    fn tunnel_steps_end_at_the_grid_boundary() {
+        for (w, h) in [(1, 1), (1, 12), (5, 3), (16, 9)] {
+            let g = Grid::new(w, h, false);
+            for start in 0..g.n {
+                for dir in 0..4 {
+                    let (limit, delta) = g.ray(start, dir);
+                    let mut cell = start;
+                    for distance in 1..=limit {
+                        let next = cell.wrapping_add_signed(delta);
+                        assert_eq!(g.step(cell, dir), Some(next));
+                        assert_eq!(g.distance(start, next), distance);
+                        cell = next;
+                    }
+                    assert_eq!(g.step(cell, dir), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fluid_path_reprices_cells_when_the_network_changes() {
+        let mut g = Grid::new(3, 1, false);
+        g.fixed[0] = 1;
+        g.fixed[2] = 1;
+        g.tree[2] = true;
+        assert!(g.pipe_path(&[0], Some(2), 1, &[]).is_some());
+        g.wet[1] = 2;
+        assert!(g.pipe_path(&[0], Some(2), 1, &[]).is_none());
+        g.wet[1] = 0;
+        g.epoch = u32::MAX;
+        assert!(g.pipe_path(&[0], Some(2), 1, &[]).is_some());
+        g.slots[1].blocked = true;
+        assert!(g.pipe_path(&[0], Some(2), 1, &[]).is_none());
+    }
 
     fn occupying(p: usize) -> Route {
         Route {
