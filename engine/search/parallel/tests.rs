@@ -13,7 +13,7 @@ fn execute(worker: &Search, task: &Value) -> Value {
 }
 
 #[test]
-fn completed_trials_update_before_the_first_worker_and_merge_in_order() {
+fn completed_trials_update_the_winner_before_the_first_worker_finishes() {
     let mut search = Search::new(BASIC).unwrap();
     let mut q = Queue::default();
     let batch = call(&mut q, &mut search, 3, vec![]);
@@ -23,8 +23,9 @@ fn completed_trials_update_before_the_first_worker_and_merge_in_order() {
     let tail = execute(&search, &tasks[2]);
     let first = call(&mut q, &mut search, 0, vec![tail]);
     assert_eq!(first["completed"], 1);
-    assert_eq!(first["step"], 0);
-    assert_eq!(first["solved"], 0);
+    assert_eq!(first["step"], 1);
+    assert_eq!(first["solved"], 1);
+    assert_eq!(first["best_trial"], 2);
     assert!(first["tasks"].as_array().unwrap().is_empty());
     let answers = tasks[..2]
         .iter()
@@ -60,10 +61,10 @@ fn worker_snapshot_uses_the_exact_ticket_and_committed_counts() {
     let work = |worker: &mut Queue, search: &Search, t: &Value| -> Value {
         serde_json::from_str(&worker.worker(search, &t.to_string()).unwrap()).unwrap()
     };
-    let answer = work(&mut worker, &search, &batch["tasks"][0]);
+    let answer = work(&mut worker, &search, &batch["tasks"][1]);
     assert_eq!(answer["cached"], true);
     let status = call(&mut q, &mut search, 0, vec![answer]);
-    assert_eq!(status["best_id"], batch["tasks"][0]["id"]);
+    assert_eq!(status["best_id"], batch["tasks"][1]["id"]);
     let query = json!({"id":status["best_id"],"trial":status["best_trial"],"committed":status["committed"],"solved":status["solved"]});
     assert_eq!(
         worker.fetch(&search, &query.to_string()).unwrap(),
@@ -73,7 +74,7 @@ fn worker_snapshot_uses_the_exact_ticket_and_committed_counts() {
     wrong["id"] = json!(123);
     let miss = json!({"miss":true}).to_string();
     assert_eq!(worker.fetch(&search, &wrong.to_string()).unwrap(), miss);
-    let second = work(&mut worker, &search, &batch["tasks"][1]);
+    let second = work(&mut worker, &search, &batch["tasks"][0]);
     assert_eq!(second["cached"], true);
     assert_eq!(worker.fetch(&search, &query.to_string()).unwrap(), miss);
     let after = call(&mut q, &mut search, 0, vec![second]);
@@ -84,7 +85,7 @@ fn worker_snapshot_uses_the_exact_ticket_and_committed_counts() {
 }
 
 #[test]
-fn reorder_buffer_preserves_the_best_board_without_metadata_replay() {
+fn reverse_completion_keeps_the_best_board_without_metadata_replay() {
     let mut search = Search::new(BASIC).unwrap();
     let mut queue = Queue::default();
     let tasks = queue.issue(&search, search.steps).unwrap();
@@ -99,7 +100,7 @@ fn reorder_buffer_preserves_the_best_board_without_metadata_replay() {
         search.cached.as_ref().unwrap().trial,
         search.passes[winner].trial
     );
-    assert!(queue.boards.is_empty());
+    assert!(queue.idle());
     assert_eq!(search.finish(), crate::generate(BASIC));
 }
 
@@ -123,48 +124,112 @@ fn fake(task: &Value, value: Outcome) -> Value {
 }
 
 #[test]
-fn an_ineligible_parent_replaces_its_prefetch_in_both_completion_orders() {
-    for late in [false, true] {
-        let mut search = Search::new(BASIC).unwrap();
-        search.steps = 2;
-        let mut q = Queue::default();
-        let batch = call(&mut q, &mut search, 2, vec![]);
-        let parent = fake(&batch["tasks"][0], dependent());
-        let stale = execute(&search, &batch["tasks"][1]);
-        let inbox = if late {
-            vec![parent]
-        } else {
-            vec![stale.clone(), parent]
-        };
-        let replacement = call(&mut q, &mut search, 1, inbox);
-        assert_eq!(replacement["step"], 1);
-        let task = &replacement["tasks"][0];
-        assert_eq!(task["trial"], 1);
-        assert_ne!(task["id"], stale["id"]);
-        let pending: Pending = serde_json::from_str(task["payload"].as_str().unwrap()).unwrap();
-        assert_eq!(pending.replay["floor"]["seed"], 9007199254740993_u64);
-        assert!(matches!(
-            pending.movement,
-            Refinement::Contract { gap: 4, .. }
-        ));
-        let actual = fake(
+fn a_finished_branch_continues_before_other_roots_and_never_repeats_a_trial() {
+    let mut cfg: Value =
+        serde_json::from_str(include_str!("../../../examples/science-narrow.json")).unwrap();
+    cfg["attempts"] = json!(8);
+    let mut search = Search::new(&cfg.to_string()).unwrap();
+    let mut q = Queue::default();
+    let batch = call(&mut q, &mut search, 8, vec![]);
+    let roots = batch["tasks"].as_array().unwrap();
+    assert_eq!(roots.len(), 4);
+    let mut seen = std::collections::BTreeSet::new();
+    let fail = |task: &Value| {
+        fake(
             task,
             Outcome {
-                result: Err("moved".into()),
+                result: Err(format!("failure {}", task["trial"])),
                 next: None,
             },
-        );
-        let mut status = call(&mut q, &mut search, 0, vec![actual]);
-        if late {
-            assert_eq!(status["done"], false);
-            status = call(&mut q, &mut search, 0, vec![stale]);
+        )
+    };
+    for root in [2, 3, 1, 0] {
+        let task = &roots[root];
+        assert!(seen.insert(task["id"].as_u64().unwrap()));
+        assert_eq!(task["trial"], root);
+        assert!(task["parent"].is_null());
+        let answer = if root == 2 {
+            fake(task, dependent())
+        } else {
+            fail(task)
+        };
+        let ready = call(&mut q, &mut search, 4, vec![answer]);
+        let children = ready["tasks"].as_array().unwrap();
+        assert_eq!(children.len(), 1);
+        let child = &children[0];
+        assert_eq!(child["id"], root + 4);
+        assert!(seen.insert(child["id"].as_u64().unwrap()));
+        assert_eq!(child["trial"], root + 4);
+        assert_eq!(child["parent"], root);
+        assert_eq!(child["refinement"], root == 2);
+        if root == 2 {
+            let pending: Pending =
+                serde_json::from_str(child["payload"].as_str().unwrap()).unwrap();
+            assert_eq!(pending.replay["floor"]["seed"], 9007199254740993_u64);
+            assert!(matches!(
+                pending.movement,
+                Refinement::Contract { gap: 4, .. }
+            ));
+        } else {
+            assert_eq!(child["payload"], "null");
         }
-        assert_eq!(status["done"], true);
-        assert_eq!(status["evaluated"], 3);
-        assert_eq!(status["completed"], 2);
-        assert_eq!(status["solved"], 0);
-        assert_eq!(search.errors, ["area exceeded", "moved"]);
+        let status = call(&mut q, &mut search, 4, vec![fail(child)]);
+        assert!(status["tasks"].as_array().unwrap().is_empty());
+        assert_eq!(status["evaluated"], seen.len());
+        assert_eq!(status["committed"], seen.len());
+        assert_eq!(status["done"], seen.len() == 8);
     }
+    assert_eq!(
+        search.errors,
+        [
+            (0, "failure 0".into()),
+            (1, "failure 1".into()),
+            (2, "area exceeded".into())
+        ]
+    );
+    assert!(q.idle());
+    assert!(search.pending.is_empty());
+}
+
+#[test]
+fn continuation_retains_each_branch_and_its_last_pending_move() {
+    let mut cfg: Value =
+        serde_json::from_str(include_str!("../../../examples/science-narrow.json")).unwrap();
+    let short = Search::new(&cfg.to_string()).unwrap();
+    assert_eq!(short.predecessor(1), Some(0));
+    assert_eq!(short.predecessor(2), Some(1));
+    cfg["attempts"] = json!(8);
+    let mut search = Search::new(&cfg.to_string()).unwrap();
+    let mut q = Queue::default();
+    let mut batch = call(&mut q, &mut search, 8, vec![]);
+    for _ in 0..2 {
+        let answers = batch["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .map(|t| fake(t, dependent()))
+            .collect();
+        batch = call(&mut q, &mut search, 8, answers);
+    }
+    assert!(q.idle());
+    assert_eq!(
+        search.pending.keys().copied().collect::<Vec<_>>(),
+        [4, 5, 6, 7]
+    );
+    search.extend(16).unwrap();
+    for trial in 0..search.steps {
+        assert_eq!(search.predecessor(trial), trial.checked_sub(4));
+    }
+    let next = call(&mut q, &mut search, 16, vec![]);
+    let mut ids = vec![];
+    for task in next["tasks"].as_array().unwrap() {
+        let id = task["id"].as_u64().unwrap();
+        assert_eq!(task["parent"], id - 4);
+        assert_eq!(task["refinement"], true);
+        ids.push(id);
+    }
+    assert_eq!(ids, [8, 9, 10, 11]);
 }
 
 #[test]
@@ -204,6 +269,72 @@ fn formulas(steps: usize) -> String {
     json!({"per_min":{"electronic-circuit":3600},"raw":["iron-plate","copper-cable"],
         "equipment":{"electronic-circuit":{"electromagnetic-plant":[0,3,5],"assembling-machine-3":[0,4]}},
         "optimize":[{"area":0.06},"inputs"],"attempts":steps}).to_string()
+}
+
+#[test]
+fn independent_plans_fill_idle_slots_and_never_borrow_a_move() {
+    let mut search = Search::new(&formulas(12)).unwrap();
+    assert_eq!(search.plans.len(), 5);
+    search.dependent = vec![true, false, true, false, true];
+    let mut q = Queue::default();
+    let first = call(&mut q, &mut search, 12, vec![]);
+    let trials = |status: &Value| {
+        status["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["trial"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(trials(&first), [0, 1, 2, 3, 4, 6, 8, 11]);
+    let fail = |task: &Value| {
+        fake(
+            task,
+            Outcome {
+                result: Err("blocked".into()),
+                next: None,
+            },
+        )
+    };
+    let answers = first["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|t| {
+            if t["trial"] == 2 {
+                fake(t, dependent())
+            } else {
+                fail(t)
+            }
+        })
+        .collect();
+    let second = call(&mut q, &mut search, 12, answers);
+    assert_eq!(trials(&second), [5, 7, 9]);
+    for child in second["tasks"].as_array().unwrap() {
+        let n = child["trial"].as_u64().unwrap();
+        assert_eq!(child["parent"], n - 5);
+        assert_eq!(child["refinement"], n == 7);
+    }
+    let third = call(
+        &mut q,
+        &mut search,
+        12,
+        second["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(fail)
+            .collect(),
+    );
+    assert_eq!(trials(&third), [10]);
+    let last = call(&mut q, &mut search, 12, vec![fail(&third["tasks"][0])]);
+    assert_eq!(last["done"], true);
+    assert_eq!(last["evaluated"], 12);
+    assert_eq!(
+        search.errors,
+        [(0, "blocked".into()), (2, "area exceeded".into())]
+    );
 }
 
 #[test]

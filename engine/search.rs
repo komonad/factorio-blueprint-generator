@@ -309,9 +309,11 @@ pub struct Search {
     pub steps: usize,
     passes: Vec<Score>,
     pending: BTreeMap<usize, Pending>,
+    branches: usize,
+    dependent: Vec<bool>,
     cached: Option<Candidate>,
     solved: usize,
-    errors: Vec<String>,
+    errors: Vec<(usize, String)>,
     last_error: Option<String>,
 }
 
@@ -327,6 +329,16 @@ impl Search {
             }
         }
         check_limits(&job, &plans, steps)?;
+        // A fresh placement can contract once and then crop one boundary.
+        // Short searches preserve that full chain. Longer searches interleave
+        // independent roots, with the same branch count on every machine.
+        let roots = if steps <= 3 {
+            1
+        } else {
+            steps.div_ceil(3).max(4)
+        };
+        let branches = roots.div_ceil(plans.len());
+        let dependent = plans.iter().map(|p| Refinement::enabled(&job, p)).collect();
         Ok(Self {
             job,
             plans,
@@ -334,6 +346,8 @@ impl Search {
             steps,
             passes: Vec::new(),
             pending: BTreeMap::new(),
+            branches,
+            dependent,
             cached: None,
             solved: 0,
             errors: Vec::new(),
@@ -350,6 +364,11 @@ impl Search {
         // equipment combinations have been exhausted, only geometry varies.
         if !self.job.equipment.is_empty() && self.plans.len() == self.steps {
             self.plans = plan::layout_candidates(&self.job, steps)?;
+            self.dependent = self
+                .plans
+                .iter()
+                .map(|p| Refinement::enabled(&self.job, p))
+                .collect();
         }
         self.steps = steps;
         Ok(())
@@ -366,41 +385,43 @@ impl Search {
         let count = self.plans.len();
         let plan = &self.plans[trial % count];
         let round = trial / count;
-        let mut result = if let Some(saved) = self.score(trial) {
-            reproduce(&self.job, plan, round, &saved.replay)?
-        } else if let Some(parent) = self.pending.get(&(trial % count)) {
-            let mut proposal = resolve(&self.job, &parent.replay)?;
-            parent.movement.apply(&mut proposal);
-            attempt(&proposal, plan, 0)?
-        } else {
-            attempt(&self.job, plan, round)?
-        };
+        let saved = self.score(trial).ok_or("缺少已录取候选的回放参数")?;
+        let mut result = reproduce(&self.job, plan, round, &saved.replay)?;
         result.trial = trial;
         Ok(result)
     }
 
+    fn stride(&self, trial: usize) -> Option<usize> {
+        let count = self.plans.len();
+        self.dependent[trial % count].then_some(self.branches.saturating_mul(count))
+    }
+
+    fn predecessor(&self, trial: usize) -> Option<usize> {
+        trial.checked_sub(self.stride(trial)?)
+    }
+
     pub fn step(&mut self) {
         if self.n < self.steps {
-            let plans = self.plans.len();
-            let parent = self.pending.get(&(self.n % plans));
+            let parent = self.predecessor(self.n).and_then(|p| self.pending.get(&p));
             let (outcome, candidate) = parallel::evaluate(&self.job, &self.plans, self.n, parent);
-            self.accept(outcome, candidate);
+            self.accept(self.n, outcome, candidate);
         }
     }
 
-    fn accept(&mut self, outcome: parallel::Outcome, candidate: Option<Candidate>) {
-        let index = self.n % self.plans.len();
+    fn accept(&mut self, trial: usize, outcome: parallel::Outcome, candidate: Option<Candidate>) {
+        if let Some(parent) = self.predecessor(trial) {
+            self.pending.remove(&parent);
+        }
         if let Some(parent) = outcome.next {
-            self.pending.insert(index, parent);
-        } else {
-            self.pending.remove(&index);
+            self.pending.insert(trial, parent);
         }
         self.last_error = outcome.result.as_ref().err().cloned();
         match outcome.result {
             Ok(score) => {
-                debug_assert_eq!(score.trial, self.n);
+                debug_assert_eq!(score.trial, trial);
                 self.solved += 1;
-                self.passes.push(score);
+                let i = self.passes.partition_point(|v| v.trial < trial);
+                self.passes.insert(i, score);
                 if let Some(v) = candidate {
                     if self.cached.is_none()
                         || self
@@ -414,9 +435,14 @@ impl Search {
                 }
             }
             Err(e) => {
-                if self.errors.len() < 3 && !self.errors.contains(&e) {
-                    self.errors.push(e);
+                // Report the first occurrence of each failure in trial order.
+                if let Some((first, _)) = self.errors.iter_mut().find(|(_, msg)| *msg == e) {
+                    *first = (*first).min(trial);
+                } else {
+                    self.errors.push((trial, e));
                 }
+                self.errors.sort_unstable_by_key(|(n, _)| *n);
+                self.errors.truncate(3);
             }
         }
         self.n += 1;
@@ -457,8 +483,7 @@ impl Search {
             let errors = self
                 .errors
                 .iter()
-                .take(3)
-                .cloned()
+                .map(|(_, text)| text.as_str())
                 .collect::<Vec<_>>()
                 .join("；");
             Err(format!(

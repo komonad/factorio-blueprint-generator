@@ -1,6 +1,5 @@
-//! Workers evaluate complete trials without touching the ordered frontier.
-//! A speculative baseline is valid only if the preceding trial on the same
-//! equipment plan did not request a local move.
+//! Each logical branch advances as soon as its own previous trial finishes.
+//! Trial identifiers and rankings are independent of worker completion order.
 
 use super::{attempt, resolve, Answer, Candidate, Job, Pending, Plan, Refinement, Score, Search};
 use serde::{Deserialize, Serialize};
@@ -66,23 +65,49 @@ struct Task {
     parent: Option<Pending>,
 }
 
-#[derive(Clone, Copy)]
-struct Ticket {
-    trial: usize,
-    refinement: bool,
+/// Independent roots are enumerated lazily. A completed trial unblocks
+/// exactly one successor in the same plan and logical branch.
+struct Frontier {
+    start: usize,
+    roots: std::ops::Range<usize>,
+    ready: std::collections::BTreeSet<usize>,
+}
+
+impl Frontier {
+    fn new(search: &Search) -> Self {
+        // With only adaptive plans the first branch cycle holds every root.
+        // Later trials become ready on receipt of their direct predecessor.
+        let limit = if search.dependent.iter().all(|&b| b) {
+            let stride = search.branches.saturating_mul(search.plans.len());
+            search.steps.min(search.n.saturating_add(stride))
+        } else {
+            search.steps
+        };
+        Self {
+            start: search.n,
+            roots: search.n..limit,
+            ready: Default::default(),
+        }
+    }
+
+    fn next(&mut self, search: &Search) -> Option<usize> {
+        let earliest = self.ready.first().copied().unwrap_or(search.steps);
+        while self.roots.start < self.roots.end.min(earliest) {
+            let trial = self.roots.next()?;
+            if search.predecessor(trial).is_none_or(|p| p < self.start) {
+                return Some(trial);
+            }
+        }
+        self.ready.pop_first()
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    sequence: u64,
-    running: BTreeMap<u64, Ticket>,
-    ready: BTreeMap<usize, (bool, Outcome)>,
-    #[cfg(any(target_arch = "wasm32", test))]
-    observed: std::collections::BTreeSet<usize>,
+    running: BTreeMap<u64, usize>,
+    frontier: Option<Frontier>,
     #[cfg(any(target_arch = "wasm32", test))]
     remote: Option<(u64, Candidate)>,
-    boards: BTreeMap<usize, Candidate>,
-    capacity: usize,
 }
 
 impl Queue {
@@ -91,41 +116,21 @@ impl Queue {
             return Err(format!("最多允许 {MAX_THREADS} 个并发任务"));
         }
         let mut tasks = Vec::with_capacity(slots);
-        let count = search.plans.len();
-        // Bound out-of-order memory when the first placement is much harder
-        // than later ones. Short repairs have priority over new baselines.
-        self.capacity = self.capacity.max(self.running.len() + slots);
-        let window = 4 * self.capacity;
-        let stop = search.steps.min(search.n.saturating_add(window));
-        for trial in search.n..stop {
-            if tasks.len() == slots {
+        if search.n >= search.steps || slots == 0 {
+            return Ok(tasks);
+        }
+        let frontier = self.frontier.get_or_insert_with(|| Frontier::new(search));
+        while tasks.len() < slots {
+            let Some(trial) = frontier.next(search) else {
                 break;
-            }
-            let parent = if trial - search.n < count {
-                search.pending.get(&(trial % count))
-            } else {
-                None
             };
-            let refinement = parent.is_some();
-            if self
-                .ready
-                .get(&trial)
-                .is_some_and(|(kind, _)| *kind == refinement)
-                || self
-                    .running
-                    .values()
-                    .any(|t| t.trial == trial && t.refinement == refinement)
-            {
-                continue;
-            }
-            let id = self.sequence;
-            self.sequence = self.sequence.checked_add(1).ok_or("并发任务编号超出范围")?;
-            self.running.insert(id, Ticket { trial, refinement });
-            tasks.push(Task {
-                id,
-                trial,
-                parent: parent.cloned(),
-            });
+            let id = trial as u64;
+            self.running.insert(id, trial);
+            let parent = search
+                .predecessor(trial)
+                .and_then(|p| search.pending.get(&p))
+                .cloned();
+            tasks.push(Task { id, trial, parent });
         }
         Ok(tasks)
     }
@@ -138,48 +143,24 @@ impl Queue {
         outcome: Outcome,
         candidate: Option<Candidate>,
     ) -> Answer<()> {
-        let ticket = self.running.get(&id).ok_or("未知或已合入的搜索任务")?;
-        if ticket.trial != trial || outcome.result.as_ref().is_ok_and(|r| r.trial != trial) {
+        if self.running.get(&id) != Some(&trial)
+            || outcome.result.as_ref().is_ok_and(|s| s.trial != trial)
+        {
             return Err("试号与分发任务不一致".into());
         }
-        let refinement = ticket.refinement;
+        let frontier = self.frontier.as_mut().ok_or("搜索分支未初始化")?;
         self.running.remove(&id);
-        if trial < search.n {
-            return Ok(());
+        search.accept(trial, outcome, candidate);
+        if let Some(next) = search
+            .stride(trial)
+            .and_then(|s| trial.checked_add(s))
+            .filter(|&n| n < search.steps)
+        {
+            frontier.ready.insert(next);
         }
-        #[cfg(any(target_arch = "wasm32", test))]
-        self.observed.insert(trial);
-        let count = search.plans.len();
-        if trial - search.n < count && refinement != search.pending.contains_key(&(trial % count)) {
-            return Ok(());
-        }
-        // Cached boards are optional. Limit the reorder buffer to one board
-        // per worker, preferring trials closest to the committed prefix.
-        self.boards.remove(&trial);
-        if let Some(candidate) = candidate {
-            self.boards.insert(trial, candidate);
-            if self.boards.len() > self.capacity {
-                self.boards.pop_last();
-            }
-        }
-        self.ready.insert(trial, (refinement, outcome));
-        let before = search.solved;
-        while let Some((kind, result)) = self.ready.remove(&search.n) {
-            if kind != search.pending.contains_key(&(search.n % count)) {
-                self.boards.remove(&search.n);
-                break;
-            }
-            #[cfg(any(target_arch = "wasm32", test))]
-            self.observed.remove(&search.n);
-            search.accept(result, None);
-        }
-        if !self.boards.is_empty() && before != search.solved {
-            if let Some(ix) = search.best_index()? {
-                if let Some(v) = self.boards.remove(&search.passes[ix].trial) {
-                    search.cached = Some(v);
-                }
-            }
-            self.boards.retain(|&trial, _| trial >= search.n);
+        if search.n == search.steps {
+            debug_assert!(self.running.is_empty() && frontier.ready.is_empty());
+            self.frontier = None;
         }
         Ok(())
     }

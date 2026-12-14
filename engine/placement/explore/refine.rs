@@ -98,17 +98,20 @@ pub(super) fn repack(plan: &Plan, graph: &Graph, draft: &Draft, trial: usize) ->
 }
 
 impl Refinement {
+    pub(crate) fn enabled(base: &Job, plan: &Plan) -> bool {
+        large(base, plan)
+            && ["area", "interface_width", "occupancy", "used_fraction"]
+                .iter()
+                .any(|k| prefers(base, k))
+    }
+
     pub(crate) fn next(
         base: &Job,
         plan: &Plan,
         candidate: &Candidate,
         parent: Option<(u64, Self)>,
     ) -> Option<Self> {
-        if !large(base, plan)
-            || !["area", "interface_width", "occupancy", "used_fraction"]
-                .iter()
-                .any(|k| prefers(base, k))
-        {
+        if !Self::enabled(base, plan) {
             return None;
         }
         let replay = &candidate.replay;

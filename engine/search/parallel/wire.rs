@@ -12,6 +12,10 @@ struct Message {
     payload: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cached: Option<bool>,
+    #[serde(default)]
+    parent: Option<usize>,
+    #[serde(default)]
+    refinement: bool,
 }
 
 #[derive(Deserialize)]
@@ -40,7 +44,7 @@ fn encode(v: &impl Serialize) -> Answer<String> {
 
 impl Queue {
     pub(crate) fn idle(&self) -> bool {
-        self.running.is_empty() && self.ready.is_empty()
+        self.running.is_empty() && self.frontier.is_none()
     }
 
     pub(crate) fn worker(&mut self, search: &Search, request: &str) -> Answer<String> {
@@ -61,6 +65,8 @@ impl Queue {
             trial,
             payload: encode(&outcome)?,
             cached,
+            parent: search.predecessor(trial),
+            refinement: parent.is_some(),
         })
     }
 
@@ -72,10 +78,9 @@ impl Queue {
             solved,
         } = decode(request)?;
         if let Some((key, board)) = &self.remote {
-            // A prefetch and its replacement have the same trial number.
             if id == *key
                 && board.trial == trial
-                && trial < committed
+                && trial < search.steps
                 && committed <= search.steps
                 && solved > 0
                 && solved <= committed
@@ -100,7 +105,7 @@ impl Queue {
             id, trial, payload, ..
         } in answers
         {
-            if !received.insert(id) || self.running.get(&id).is_none_or(|t| t.trial != trial) {
+            if !received.insert(id) || self.running.get(&id) != Some(&trial) {
                 return Err("未知、重复或不匹配的搜索任务".into());
             }
             let mut outcome: Outcome = decode(&payload)?;
@@ -133,6 +138,8 @@ impl Queue {
                     trial: t.trial,
                     payload: encode(&t.parent)?,
                     cached: None,
+                    parent: search.predecessor(t.trial),
+                    refinement: t.parent.is_some(),
                 })
             })
             .collect::<Answer<Vec<_>>>()?;
@@ -144,8 +151,8 @@ impl Queue {
         status["best_id"] = json!(best_id);
         status["tasks"] = json!(tasks);
         status["committed"] = json!(search.n);
-        status["completed"] = json!(search.n + self.observed.len());
-        status["evaluated"] = json!(self.sequence - self.running.len() as u64);
+        status["completed"] = json!(search.n);
+        status["evaluated"] = json!(search.n);
         status["running"] = json!(self.running.len());
         status["done"] = json!(self.done(search));
         Ok(status.to_string())
