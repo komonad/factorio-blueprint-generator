@@ -16,7 +16,7 @@ fn check_draft(
     P(w, h): P,
     minimum: i32,
     f: &Settings,
-    cores: impl Iterator<Item = Core>,
+    column_loads: impl Iterator<Item = i64>,
 ) -> Answer<()> {
     let area = i64::from(w) * i64::from(h);
     if area > DRAFT_TILES {
@@ -31,14 +31,9 @@ fn check_draft(
     let width = (w - f.trim - west - east).max(0);
     let depth = if !f.stitch && !f.squeeze {
         i64::from(h)
-    } else if f.interlock {
-        i64::from(minimum)
     } else {
-        // In contour::vertical every shared column separates consecutive
-        // rectangles by three tiles. Horizontal trimming runs afterwards.
-        let tiled: i64 = cores
-            .map(|c| i64::from(c.width) * i64::from(c.height + 3))
-            .sum();
+        // Vertical separation uses the full pre-trim width.
+        let tiled: i64 = column_loads.sum();
         (tiled + i64::from(w) - 1) / i64::from(w) - 3 + 2 * i64::from(f.border)
     };
     let height = (depth - i64::from(north + south)).max(i64::from(minimum));
@@ -432,7 +427,9 @@ pub(super) fn initial(
         P(width, height),
         min_height,
         f,
-        t.shelves.iter().map(|&id| dims[id]),
+        t.shelves
+            .iter()
+            .map(|&id| contour::column_load(&g.blocks[id].cell, dims[id], f.interlock)),
     )?;
     let mut offsets = vec![P::default(); n];
     let mut order = Vec::with_capacity(t.shelves.len());
@@ -573,10 +570,26 @@ mod tests {
             ..Core::default()
         };
         let size = P(600, 230);
-        let cores = [row; 21];
-        assert!(check_draft(size, 5, &f, cores.into_iter()).is_err());
+        let mut block = crate::synthesis::Block::new("row", 0);
+        block
+            .cell
+            .board
+            .add(
+                "assembling-machine-3",
+                P(1, 2),
+                crate::board::N,
+                serde_json::json!({}),
+            )
+            .unwrap();
+        let load = |d, interlock| contour::column_load(&block.cell, d, interlock);
+        let loads = |interlock| std::iter::repeat_n(load(row, interlock), 21);
+        assert_eq!(load(row, false), 5860);
+        assert!(check_draft(size, 5, &f, loads(false)).is_err());
         f.interlock = true;
-        check_draft(size, 5, &f, cores.into_iter()).unwrap();
-        assert!(check_draft(size, 201, &f, cores.into_iter()).is_err());
+        assert_eq!(load(row, true), 586 * 9);
+        check_draft(size, 5, &f, loads(true)).unwrap();
+        assert!(check_draft(size, 201, &f, loads(true)).is_err());
+        assert_eq!(load(Core { top: -2, ..row }, true), 0);
+        assert!(check_draft(size, 5, &f, std::iter::repeat_n(load(row, true), 23)).is_err());
     }
 }

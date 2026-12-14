@@ -107,6 +107,23 @@ impl Strip {
     }
 }
 
+/// Count only intervals whose leading clearance starts at the core origin.
+/// For two such cores sharing a column, gap() reserves bottom + 4 tiles
+/// regardless of order. The last interval may extend three tiles past its
+/// core, which the height bound subtracts once per column.
+pub(super) fn column_load(c: &Cell, d: Core, interlock: bool) -> i64 {
+    let pitch = if interlock {
+        let strip = Strip::new(c, d, 0, true);
+        if strip.top > 0 {
+            return 0;
+        }
+        (strip.bottom + 4).max(0)
+    } else {
+        d.height + 3
+    };
+    i64::from(d.width) * i64::from(pitch)
+}
+
 pub(super) fn vertical(
     t: &Topology,
     f: &Settings,
