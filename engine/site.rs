@@ -26,7 +26,6 @@ fn examples() -> Result<Value, Box<dyn Error>> {
         ("steel", "钢"),
         ("planet-vulcanus", "祝融星 · 冶金科技包"),
         ("mixed-supply", "铜缆"),
-        ("planet-aquilo", "玄冥星 · 低温科技包"),
         ("cryogenic", "低温科技包 · 单条成品带"),
         ("propellants", "推进器燃料与氧化剂"),
         ("science-narrow", "六色科技包 · 70 格"),
@@ -52,7 +51,6 @@ fn examples() -> Result<Value, Box<dyn Error>> {
             "steel" => "按造价筛选铸造设备和插件组合。",
             "planet-vulcanus" => "将钨矿分给两条加工线，再把钨板和碳化钨送入铸造厂。",
             "mixed-supply" => "铜板每秒限供 20 块，用熔融铜补足差额，分两条车道合流。",
-            "planet-aquilo" => "分配两条成品带的负荷。厂内生产固体燃料，先供热，再回收余量。",
             "propellants" => "融冰供水，连接两种推进剂的独立管网。",
             _ => "",
         };
