@@ -1,6 +1,8 @@
 //! Per-hand throughput is measured in the placement mode used at the contact.
 use super::*;
-use crate::inserters::{product_slots, throughput};
+use crate::inserters::product_slots;
+#[cfg(test)]
+use crate::inserters::throughput;
 
 #[derive(Clone, Debug)]
 pub(super) struct Hand {
@@ -28,11 +30,12 @@ fn choose(mode: &str, loads: &[(&str, f64)], available: usize, policy: &Policy) 
     ] {
         if !crate::inserters::allowed(arm)
             || (mixed && arm == STACK)
-            || (mode == "extract" && arm != STACK)
+            || (mode == "extract" && arm != crate::inserters::output())
         {
             continue;
         }
-        let speed = throughput(arm, mode) * policy.hand_use * if mixed { 0.76 } else { 1. };
+        let speed =
+            crate::inserters::speed(arm, mode) * policy.hand_use * if mixed { 0.76 } else { 1. };
         let effort = loads
             .iter()
             .map(|&(k, q)| q * cap as f64 / data().stack(k).min(cap) as f64)

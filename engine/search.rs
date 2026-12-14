@@ -19,7 +19,7 @@ fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
 
 fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     check_grid_bound(std::slice::from_ref(plan))?;
-    let mut result = assemble(job, plan, trial)?;
+    let mut result = crate::inserters::supply(plan, || assemble(job, plan, trial))?;
     if !job.beacon_passes.is_empty() {
         for &radius in &job.beacon_passes {
             crate::normalize::align(&mut result.b, radius);

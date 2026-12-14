@@ -8,9 +8,11 @@ use std::sync::OnceLock;
 mod allowed;
 mod commission;
 mod long;
+mod supply;
 pub(crate) use allowed::{allowed, Allowed};
 pub(crate) use commission::fit;
 pub(crate) use long::shorten;
+pub(crate) use supply::{output, pickup, speed, stacked, supply};
 
 pub(crate) const LONG: &str = "long-handed-inserter";
 
@@ -61,14 +63,21 @@ pub(crate) fn throughput(arm: &str, mode: &str) -> f64 {
         .unwrap_or(0.)
 }
 
-/// Capacity of a bulk pickup including the stack limit of the carried item.
+/// Limit a pickup by the arm's hand size and the stack limit of the item.
 pub(crate) fn pickup_limit(stack: usize) -> f64 {
-    let strokes = throughput(crate::board::BULK, "feed") / 12.;
-    stack.min(12) as f64 * strokes * (5.5 / 6.)
+    let arm = pickup();
+    let cap = supply::hand_capacity(arm);
+    let strokes = speed(arm, "feed") / cap as f64;
+    stack.min(cap) as f64 * strokes * (5.5 / 6.)
 }
 
 pub(crate) fn drop_limit(stack: usize) -> f64 {
-    extract_capacity(stack.min(16)).min(throughput(STACK, "extract") * (75. / 80.))
+    let arm = output();
+    if arm == STACK {
+        return extract_capacity(stack.min(16)).min(throughput(STACK, "extract") * (75. / 80.));
+    }
+    let cap = supply::hand_capacity(arm);
+    speed(arm, "extract") * stack.min(cap) as f64 / cap as f64 * (75. / 80.)
 }
 
 /// A partial belt stack occupies a whole slot even when the next inserter
@@ -94,6 +103,9 @@ pub(crate) fn discharge(rate: f64, limit: usize) -> (usize, f64) {
 }
 
 pub(crate) fn product_slots(rate: f64, limit: usize) -> Value {
+    if !allowed(STACK) {
+        return json!({});
+    }
     let (n, _) = discharge(rate, limit);
     if n < limit.min(16) {
         json!({"override_stack_size":n})

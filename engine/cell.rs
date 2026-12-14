@@ -188,6 +188,12 @@ fn hand_load(s: &Stream, count: usize) -> f64 {
 }
 
 fn hand_count(stream: &[Stream], count: usize, margin: f64) -> usize {
+    if stream.len() > 1 && crate::inserters::pickup() == STACK {
+        return stream
+            .iter()
+            .map(|s| hand_count(std::slice::from_ref(s), count, margin))
+            .sum();
+    }
     let load: f64 = stream.iter().map(|s| hand_load(s, count)).sum();
     (load * margin).ceil().max(1.) as usize
 }
@@ -195,7 +201,11 @@ fn hand_count(stream: &[Stream], count: usize, margin: f64) -> usize {
 /// Two busy lanes can compete for the same pickup ticks. Split the arms
 /// only if each lane can keep its share busy and the total count is unchanged.
 fn dedicated(stream: &[Stream], count: usize, margin: f64, hands: usize) -> Option<Vec<&str>> {
-    if stream.len() != 2 || hands < 2 || stream.iter().any(|s| hand_load(s, count) <= 0.5) {
+    if stream.len() != 2
+        || hands < 2
+        || (crate::inserters::pickup() != STACK
+            && stream.iter().any(|s| hand_load(s, count) <= 0.5))
+    {
         return None;
     }
     let mut assignments = Vec::new();
@@ -372,7 +382,10 @@ impl Row<'_> {
             let d = if i == 0 { E } else { W };
             let hand = P(if i == 0 { -1 } else { side }, side / 2);
             let belt = hand.step(d, -1);
-            b.add(BULK, hand, (d + 2) % 4, json!({}))?;
+            if hand_count(std::slice::from_ref(stream), count, self.margin) > 1 {
+                return Err("侧面机械臂运力不足".into());
+            }
+            b.add(crate::inserters::pickup(), hand, (d + 2) % 4, json!({}))?;
             b.belt(belt, d)?;
             b.tag(belt, &stream.name);
             b.tag(hand, &stream.name);
@@ -450,13 +463,13 @@ impl Row<'_> {
                         points.sort_unstable();
                         for (x, &item) in points.into_iter().zip(items) {
                             let p = P(x, -1);
-                            b.add(BULK,p,N,json!({"use_filters":true,"filter_mode":"whitelist",
+                            b.add(crate::inserters::pickup(),p,N,json!({"use_filters":true,"filter_mode":"whitelist",
                                 "filters":[{"comparator":"=","index":1,"name":item,"quality":"normal"}]}))?;
                             b.tag(p, item);
                         }
                     } else {
                         for x in points {
-                            b.add(BULK, P(x, -1), N, json!({}))?;
+                            b.add(crate::inserters::pickup(), P(x, -1), N, json!({}))?;
                             for item in &tracks[i] {
                                 b.tag(P(x, -1), &item.name);
                             }
@@ -477,7 +490,7 @@ impl Row<'_> {
                 let left = center.0 - side / 2;
                 for x in centered((left..left + side).collect(), center.0, amount, self.cold)? {
                     b.add(
-                        STACK,
+                        crate::inserters::output(),
                         P(x, side),
                         N,
                         product_slots(rate * self.margin / amount as f64, limit),

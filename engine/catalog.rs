@@ -248,7 +248,7 @@ impl Catalog {
     }
     pub fn belt_rate(&self, k: &str) -> f64 {
         let belt = self.belts.values().map(|b| b.speed).fold(0., f64::max);
-        let stack = if self.game == "base" {
+        let stack = if self.game == "base" || !crate::inserters::stacked(k) {
             1
         } else {
             self.stack(k).min(4)

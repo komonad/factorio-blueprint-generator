@@ -180,9 +180,9 @@ fn ports(
             b.tag(belt, &t.item);
             if t.output {
                 let attrs = product_slots(t.rate * margin / s.length as f64, data().stack(&t.item));
-                b.add(STACK, arm, inward, attrs)?;
+                b.add(crate::inserters::output(), arm, inward, attrs)?;
             } else {
-                b.add(BULK, arm, s.face, json!({}))?;
+                b.add(crate::inserters::pickup(), arm, s.face, json!({}))?;
             }
             b.tag(arm, &t.item);
             end = belt;
