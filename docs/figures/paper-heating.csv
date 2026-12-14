@@ -1,4 +1,0 @@
-blueprint,target_per_min,protocol,body_width,body_height,body_tiles,occupied_tiles,heat_pipes,heating_towers,subnetworks,max_path_tiles,substations,underground_pairs,outlets,warmup_s,measured_s,initial_c,preload_fuel,thaw_tick,thaw_s,min_c,frozen_ticks,fuel_replenished,tower_fuel_equivalent,stored_delta_MJ,design_MW,net_MW,produced_packs,arrivals_packs,withdrawn_packs,late_outlet_ticks
-cryogenic-baseline.txt,14400,per-second,153,51,7803,5056,2170,8,5,101,34,80,1,3690,180,15,22,182298,3038.3,49.266678,0,1024,1027.885926,11875.530931,105.351,105.339149,43251,43200,,
-cryogenic-14400.txt,14400,per-second,153,49,7497,4349,1475,8,5,101,29,76,1,3690,180,15,22,112567,1876.116667,90.35395,0,748,756.308148,3982.333113,103.911,103.927285,43210,43200,,
-cryogenic-28800.txt,28800,demand,152,98,14896,8652,2886,20,12,88,58,155,2,3690,180,15,44,116331,1938.85,79.715719,0,1308,1314.352593,1458.889058,210.955,210.953826,86388,86400,86400,0

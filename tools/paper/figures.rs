@@ -38,7 +38,7 @@ type Diagram = (&'static str, &'static str, fn(&Value) -> String);
 fn diagrams() -> [Diagram; 3] {
     [
         ("mixed-supply", "cable", cable),
-        ("cryogenic-28800", "heating", heating),
+        ("cryogenic-14400", "heating", heating),
         ("compact", "compact", compact),
     ]
 }

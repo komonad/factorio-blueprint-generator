@@ -14,7 +14,7 @@ The balance subtracts inventory growth as the pipes fill. We count machines and 
 
 In the continuous-drain tests we count arrivals each second. A fully stacked turbo belt carries 240 items per second. We also check the total for each lane separately in a single factory. In #section(<sec:discharge>) we apply the same per-second test to partial loads.
 
-In the generator comparison and the two-outlet cryogenic experiment, each solid outlet feeds a consumer through one inventory slot of its infinity loader. We disable automatic disposal. The loader continues to receive material from the belt until the slot fills. Further items then queue on the belt until the consumer draws from the slot. Demand runs throughout warm-up. At the end of warm-up we retain physical stock and cancel any outstanding start-up requests.
+In the generator comparison, each solid outlet feeds a consumer through one inventory slot of its infinity loader. We disable automatic disposal. The loader continues to receive material from the belt until the slot fills. Further items then queue on the belt until the consumer draws from the slot. Demand runs throughout warm-up. At the end of warm-up we retain physical stock and cancel any outstanding start-up requests.
 
 Let $D_i(t)$ be the cumulative number of items withdrawn from outlet $i$ by time $t$ in game seconds after warm-up. At tick $u$ cumulative demand is $floor(r_i u/60)$ for an outlet with target rate $r_i$. Each tick the consumer withdraws the outstanding amount up to the stock available. We call delivery stable over an observation window $T$ at a common period $P$ if every outlet satisfies
 
