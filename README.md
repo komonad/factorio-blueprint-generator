@@ -1,91 +1,58 @@
 # Factorio Blueprint Generator
 
-给定一组产品、每分钟的需求和允许从外部送来的原料，Factorio Blueprint Generator（FBG）会计算配方流量，选择机器和插件，排布工厂，连接物流和电网，导出可直接导入《异星工厂》的蓝图串。装有游戏的电脑还可以逐个试产。你可以从单个产品开始，也可以让几颗星球共同供应一条生产线。
+[在线生成蓝图](https://komonad.github.io/factorio-blueprint-generator/) · [示例库](examples/README.md) · [配置参考](docs/configuration.md) · [中文论文](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf) · [Paper in English](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator-en.pdf)
 
-[在线生成蓝图](https://komonad.github.io/factorio-blueprint-generator/) · [网页使用指南](docs/web.md) · [安装命令行工具](docs/getting-started.md) · [配置速查](docs/configuration.md) · [示例目录](examples/README.md)
+为《异星工厂》太空时代生成可导入的工厂蓝图。指定能供给的原料、要交付的产物和每分钟产量，生成器会选择配方与设备，排布生产线，连接传送带、管道和电网。可以限制地块大小，也可以让它在可行布局中优先节省面积、用料或造价。
 
-## 从哪个问题开始
+[![每分钟各 14,400 个六色科技包的工厂。进深 275 格，接口边长 59 格。](docs/figures/science-compact.png)](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact)
 
-| 想知道什么 | 安装后运行 | 如何读结果 |
-| --- | --- | --- |
-| 接口边留 70 格，六色科技包每种要 14,400 个/分 | `fbg generate examples/science-narrow.json -o output/narrow` | [查看窄版布局](#接口边只有-70-格时) |
-| 冶金科技包可以在哪里生产 | `fbg recipes --surface auto --produces metallurgic-science-pack` | [检查整座工厂所需的条件](docs/production.md#不知道该选哪个地点时) |
-| 每分钟 1,200 块钢，直接铸造还是先做铁板 | `fbg plan examples/steel.json` | [比较用料、机时和造价](docs/production.md) |
-| 铜板只能供 20 块/秒，如何拉满一条铜线带 | `fbg generate examples/mixed-supply.json -o output/supply` | [分配配方和控制合流](docs/production.md#两条路线怎样合做一条满带) |
-| 水要同时供给两种推进剂，怎么共用管网 | `fbg generate examples/propellants.json -o output/propellants` | [太空平台的两个流体出口](docs/production.md#成品通过管道出厂) |
-| 冷却液能回收多少，玄冥星上如何防冻 | `fbg generate examples/aquilo.json -o output/ice` | [低温工厂和供热管网](docs/production.md#流体回收和供热) |
-| 祝融星、雷神星每分钟各要发几次货 | `fbg network examples/network.json` | [分配生产与整批运输](docs/network.md) |
-| 铁板每 25 秒才到一批，怎样和本地生产合流 | `fbg network examples/iron-imports.json` | [从需求到两地蓝图书](docs/network.md#一部分自己炼一部分从外地运) |
-| 六条科技包生产线挤在一起，出口能否同时跑满 | `fbg generate examples/science.json -o output/science` | [从物料流到蓝图的求解流程](docs/architecture.md) |
+**六色科技包，每种 14,400 个/分**　[查看布局](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact) · [复制蓝图串](docs/figures/science-compact.txt) · [生成配置](examples/science-compact.json)
 
-命令行和浏览器使用同一套 Rust 求解器。项目收录 Factorio 2.1.25 纯本体与太空时代两套配方原型，实体生成面向太空时代。运行 `cargo install --locked --path . --bin fbg` 安装命令行程序。生成蓝图可以离线完成。加上 `--verify` 会调用本机游戏和 Editor Extensions，实测永续接口的供料与交付。
+## 在浏览器里试一条生产线
 
-单厂支持选择新地星、祝融星、雷神星、句芒星、玄冥星和太空平台。还没决定建在哪里时，给 `plan` 或 `generate` 加 `--surface auto`，即可比较整条生产链在各地的可行性。`raw` 列出基地可以供应的材料。跨地表任务会输出各地蓝图和运输计划，游戏测试用有限库存模拟成批运输。
+1. 打开[红绿科技包示例](https://komonad.github.io/factorio-blueprint-generator/?example=duo)，修改两种科技包的目标产量。
+2. 选择「外部输入 → 自选」。如果基地已经有铁板和铜板，就只勾选这两项。若改为供应熔融铁和熔融铜，铸造也会安排在厂内。
+3. 点击「生成蓝图」。在图上点击绿板，可以沿着传送带查看哪些机器生产它、哪些机器消耗它。选定方案后复制蓝图串，在游戏中导入。
 
-生成器在玄冥星接入热网，在雷神星布置避雷针。用 `fbg validate <目录> --native` 可以在隔离存档的[原生行星或太空平台上验收](docs/measurement.md#换地表后重新验收)。确定产量的联产配方可以把流体和一种固体分别送到右侧。涉及概率分流、多种固体联产或固体回送时，`plan` 会列出仍需要的结构。可查阅[306 种单步配方在各地的实测结果](docs/measurement.md#单步覆盖能说明什么)，了解能自动布局的范围。
+求解在浏览器本地运行。示例用 [Editor Extensions](https://mods.factorio.com/mod/EditorExtensions) 的永续接口和测试电源，便于独立试产。接到自己的基地时，需要用实际物流和供电设施替换这些接口。
 
-**可以直接导入游戏的示例**有[六色科技包工厂](docs/figures/compact.txt)、[五地科技包蓝图书](docs/figures/science-book.txt)、[流体工厂蓝图书](docs/figures/fluids.txt)、[跨三地的聚变发电机蓝图书](docs/figures/network.txt)和[生物结晶制硫蓝图书](docs/figures/bioflux.txt)。复制文本文件的全部内容，在游戏内导入。供电与供热使用编辑器设施。跨地运输由[联合测试脚本](docs/network.md#检验整批到货的影响)模拟，书中不含运输设施。
+## 给工厂留多大的地
 
-## 每条出口跑满是什么样子
+上图的左侧接入三带煤、九带石头，以及熔融铁、熔融铜、水和原油。六种科技包分别从右侧的一条四层堆叠绿带送出。每条带的目标都是每秒 240 个。
 
-下图是一次搜索得到的 Compact 方案。左边接煤、石头、熔融铁、熔融铜、水和原油，右边输出六种科技包。放大看左下角，紫瓶和消耗大量石头的铁轨生产线靠近原料入口。右侧的黄瓶则和飞行机器人框架生产线交错排列，部分框架可以由机械臂直接递给下一台机器。
-
-[![六色工厂俯视图。左侧为原料入口，中间分布中间品生产单元，右侧六条出口均为每秒 240 瓶。](docs/figures/compact.png)](docs/figures/compact.png)
-
-图中的目标是**每种**科技包每分钟 14,400 个，折合每秒 240 个。这个数值正好填满一条四层堆叠的绿带。出口已经没有多余的输送能力，某一秒少送一叠，下一秒就算机器把欠账补齐，带子也送不出去。因此，验收要在六条出口同时逐秒计数。
-
-在 Factorio 2.1.25 中，测试在同一地表放置 32 份 Compact，预热 665 秒，再连续观察 785 秒。32 份 × 6 个出口 × 785 秒，共 150,720 次计数，每次都是 240。这个结果覆盖上述时间和位置。工厂本体为 214 × 78 格，加上左右两列永续接口，需要 216 × 78 格的场地。
-
-## 接口边只有 70 格时
-
-[窄版任务](examples/science-narrow.json)把接口上限设为 70 格，要求固体输入带数取理论下界、机器人平台组成一个连通网络。在满足这些条件的图中，选本体面积最小的一张。浏览器的示例库提供同一份任务，选择“六色科技包 · 70 格”后可以调整条件并重新搜索。
-
-[![六色工厂窄版，左侧输入，右侧交付，本体进深 235 格，接口边长 70 格](docs/figures/science-narrow.png)](docs/figures/science-narrow.png)
-
-本体为 235 × 70 格，加上两列永续接口共需 237 × 70 格。[复制蓝图串](docs/figures/science-narrow.txt)即可导入。三条煤带连在一起，九条石头带另成一组。五座机器人平台覆盖整个矩形。实机从空场启动，分别在不限速和按需求取货的条件下预热 960 秒，再测 120 秒。每次六个出口各交付 28,800 个科技包，每秒 240 个。[复测命令和计量方式](docs/measurement.md#复测六色窄版)
-
-## 接口还能再缩短多少
-
-在[61 格任务](examples/science-61.json)中，求解器选用了五排生产单元。初步排布后，最紧张的一组机器即使利用现有塔位，预计也只能达到目标产能的 97.86%。求解器先缩小行列间距，重新分配共享支路，再布线。线路确定后，供电范围内仍有一些能放塔的空位。利用其中 9 处为余量不足的机器组补塔，得到下图。
-
-[![五排六色工厂，进深 282 格，接口边 61 格](docs/figures/science-61.png)](docs/figures/science-61.png)
-
-运行 `fbg generate examples/science-61.json -o output/slim` 或[直接复制蓝图串](docs/figures/science-61.txt)。包含永续接口时需要 284 × 61 格。与 70 格版相比，接口边短了 9 格，进深增加 47 格，多用 607 个带类实体。本体多占 752 格，两种出口条件下六路都能满带交付。[复测记录](docs/measurement.md#复测六色窄版)给出窗口和读数。
-
-## 同一个产量，为什么会有不同的图
-
-给工厂留地时，通常有两个不同的限制。沿着原料总线能开多长的接口，决定纵向能摆多少排机器。每排能向右延伸多远，决定横向进深。缩短其中一边，往往要把另一边拉长。
-
-下表按同一六色目标比较生成结果和人类设计。尺寸按**进深 × 接口边长**书写。面积只算工厂本体，去掉永续接口和装饰地板。占地率是矩形内真正被建筑、带子或管道占用的格数比例。
-
-| 布局 | 本体尺寸 | 面积 | 占地率 | 带类实体 | 管类实体 |
+| 相同产量的布局 | 进深 × 接口边长 | 本体面积 | 地面利用率 | 带类实体 | 管类实体 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Rust 61 格版](examples/science-61.json) | 282 × 61 | 17,202 | 78.3% | 4,913 | 884 |
-| [Rust 70 格版](examples/science-narrow.json) | 235 × 70 | 16,450 | 77.3% | 4,306 | 781 |
-| Slender | 240 × 72 | 17,280 | 72.9% | 3,589 | 813 |
-| Compact | 214 × 78 | 16,692 | 74.4% | 3,421 | 766 |
-| Rust 105 格版 | 152 × 105 | 15,960 | 76.6% | 3,687 | 774 |
-| Balance | 152 × 105 | 15,960 | 75.3% | 3,526 | 773 |
-| Undertow 参考布局 | 199 × 75 | 14,925 | 86.6% | 2,510 | 885 |
+| [紧凑布局](examples/science-compact.json) | 275 × 59 | 16,225 | 78.1% | 4,175 | 745 |
+| [较短进深](examples/science-narrow.json) | 235 × 70 | 16,450 | 77.3% | 4,306 | 781 |
+| 不限长宽比 | 152 × 105 | 15,960 | 76.6% | 3,687 | 774 |
+| Undertow 的人工设计 | 199 × 75 | 14,925 | 86.6% | 2,510 | 885 |
 
-在进深充足的地块，70 格版把接口从 105 格缩短到 70 格，代价是多占 490 格、增加 619 个带类实体。若进深受限，Compact 把进深缩短到 214 格，接口边需要 78 格。可以先把地块限制写进 `constraints`，再用 `optimize` 比较剩下的方案。
+面积按厂内实体的矩形包围盒计算，排除装饰地板和永续接口。紧凑布局连同两列接口需要 277 × 59 格。它比人工设计少占 16 格接口边长，面积多 8.7%，带类实体多 1,665 个。长距离输送和生产线之间的空隙仍有压缩空间。
 
-参考图由 Undertow 设计。70 格版比参考图少用 5 格接口，进深多出 36 格。两张图分别有 3,735 和 2,003 格空地，后续压缩要解决的是怎样把分散的空隙移到边界，同时减少长距离运输。已有布局的利用率可以靠增加设备提高，所以还要同时看矩形面积、造价和运行耗时。
+在 Factorio 2.1.25 中分别用不限速出口和按需取货的出口测试紧凑布局。每次预热 960 秒，随后连续测量 120 秒。两次测试中，六条出口每条都交付了 28,800 个科技包。[测量方法](docs/measurement.md) · [逐图数据](docs/figures/paper-narrow.csv)
 
-## 生成器怎样取舍
+## 从命令行生成和验证
 
-先从最紧张的原料算起。两份窄版采用低温工厂生产塑料，手雷每秒消耗 600 煤，塑料再用约 107.49 煤。三条绿带总共只能送 720 煤，余量约 12.51。即使总量足够，分流时让一条支路多拿，另一条支路仍会断供。因此求解器既计算入口要几条带，也检查每条支路实际能分到多少。
+安装稳定版 Rust，在仓库根目录运行以下命令。蓝图生成和网页共用 Rust 求解器，都可以离线运行。
 
-决定物料流量后，程序尝试不同的机器组合。两台机器之间如果只传一种中间品，紧挨着摆可以直接交货，省去装带和卸带。若一台机器要供多排工厂，拉一条共享带可能更合适。还有些配方各自只占一小部分工时，适合让一台机器分批生产。Compact 图中标有 A/B 的铸造厂就是一例。切走一个配方时，库存必须撑到下一批产品出炉。
+```sh
+cargo install --locked --path . --bin fbg
+fbg plan examples/duo.json -o output/plan
+fbg generate examples/science-compact.json -o output/compact
+```
 
-机器组合决定了哪些位置值得留空。两排工厂靠近时，中间一排插件塔可以同时给两边加速，但管道和进料带也想穿过这里。程序会先试放塔和电杆，再尝试走线。若一条线路占掉了维持产能所必需的塔位，就尝试改线、移动附近的生产单元或换一种供料方式。最后回到游戏中检查出口，以及切换配方时下游有没有停工。
+`output/compact/blueprint.txt` 可导入游戏。`layout.json` 记录用料、建筑清单、机器负载和布局指标。需要实测交付时，按[本地游戏配置](docs/getting-started.md)准备好 Factorio 和 Editor Extensions，再运行下面的命令。
 
-这是一种有预算的搜索。它能比较已经得到的方案，也能指出某次尝试卡在供料、空间还是产能上。上表中的最小面积只代表这批候选的结果。
+```sh
+fbg validate output/compact --native --warmup 960 --seconds 120 --period 1 -o output/delivery
+```
 
-## 检查自己的结果
+浏览器和命令行都检查布局、连接和预计产能。实际交付还取决于机器生产周期、机械臂取放时机和带上空位，游戏实测由本地命令行执行。
 
-`layout.json` 中的 `metrics` 记录本体尺寸、占地率、建筑和物流数量，`loads` 记录每种工序的额定产能与计划负载。实测目录还包含 `measurement.json` 和 `options.json`。前者保留出口计数、机器状态和切配方库存，后者记录预热和采样条件。运行 `fbg audit <目录>` 可以核对蓝图和测量结果。
+## 适用范围
 
-- [验收与计时](docs/measurement.md)说明如何区分预热不足、间歇缺料和性能波动，并列出各地表的测量结果。
-- [求解流程](docs/architecture.md)跟着一张红绿瓶工厂逐步解释生产单元、选塔、布线、仿真诊断和修复。
-- [开发与测试](docs/development.md)列出代码入口、原型数据来源、自动化测试和游戏内回归方法。
+- **生产规划**支持纯本体和太空时代的配方数据。可以指定某道工序允许使用的[建筑和插件组合](docs/configuration.md#让求解器比较几种设备)，也可以让多种配方[共同满足一项需求](docs/production.md#两条路线怎样合做一条满带)。
+- **实体布局**面向太空时代的五颗行星和太空平台。地表条件会影响设备选择、避雷和供热。随机产出、多种固体联产和需要初始库存的回路存在[布局限制](docs/production.md)。
+- **跨地表规划**分配各地的产量和运输批次，输出当地工厂蓝图。运输计划和[到货仿真](docs/network.md)独立于飞船设计。
+
+[网页操作](docs/web.md) · [求解算法](docs/architecture.md) · [开发与测试](docs/development.md) · [论文源文件](docs/paper/)
