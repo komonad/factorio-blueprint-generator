@@ -213,6 +213,10 @@ impl Crossings {
     }
 
     pub fn conflicts(&self, tree: &BTreeSet<P>) -> BTreeSet<P> {
+        self.prioritized(tree, &BTreeMap::new())
+    }
+
+    pub fn prioritized(&self, tree: &BTreeSet<P>, priorities: &BTreeMap<P, u32>) -> BTreeSet<P> {
         let mut rejected = BTreeSet::new();
         for (i, cuts) in self.selected(tree) {
             let line = &self.lines[i];
@@ -220,6 +224,13 @@ impl Crossings {
                 continue;
             }
             let mut accepted = BTreeSet::new();
+            let mut cuts = cuts.into_iter().collect::<Vec<_>>();
+            cuts.sort_by_key(|p| {
+                (
+                    std::cmp::Reverse(priorities.get(p).copied().unwrap_or_default()),
+                    *p,
+                )
+            });
             for p in cuts {
                 accepted.insert(p);
                 if line.plan(&accepted).is_none() {

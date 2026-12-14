@@ -8,6 +8,8 @@ use crate::plan::{Answer, Job, Plan, EPS};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[path = "heat/battery.rs"]
+mod battery;
 #[path = "heat/compact.rs"]
 mod compact;
 #[path = "heat/crossings.rs"]
@@ -20,19 +22,31 @@ pub(crate) mod ignition;
 mod prime;
 #[path = "heat/regulator.rs"]
 pub(crate) mod regulator;
+#[path = "heat/seams.rs"]
+mod seams;
 #[path = "heat/self_fueled.rs"]
 pub(crate) mod self_fueled;
 #[path = "heat/tree.rs"]
 mod tree;
+pub(crate) use battery::{profile, spacing, Spacing};
 pub(crate) use compact::startup;
 pub(crate) use crossings::Crossings;
+pub(crate) use seams::{append_shared, can_overlap};
 use tree::Grid;
 
 fn add_tower(b: &mut Board, p: P, row: i32, fuel: &str) -> Answer<()> {
-    let signal = json!({"type":"virtual","name":"signal-T"});
     b.port(P(0, row), fuel, false)?;
-    let arm = b.add("burner-inserter", P(1, row), W, json!({}))?;
-    b.tag(P(1, row), fuel);
+    controlled(b, p, P(1, row), fuel)
+}
+
+fn controlled(b: &mut Board, p: P, pickup: P, fuel: &str) -> Answer<()> {
+    controlled_at(b, p, pickup, W, fuel)
+}
+
+fn controlled_at(b: &mut Board, p: P, pickup: P, dir: u8, fuel: &str) -> Answer<()> {
+    let signal = json!({"type":"virtual","name":"signal-T"});
+    let arm = b.add("burner-inserter", pickup, dir, json!({}))?;
+    b.tag(pickup, fuel);
     let tower = b.add(
         TOWER,
         p,
@@ -46,12 +60,14 @@ fn add_tower(b: &mut Board, p: P, row: i32, fuel: &str) -> Answer<()> {
 pub fn reserve(b: &mut Board, size: P, plan: &Plan, trial: usize, job: &Job) -> Answer<()> {
     let t = &data().thermal;
     let load = heating(b);
+    let count = battery::planned(load, plan.processes.len(), trial);
     let mut fuels = ["solid-fuel", "rocket-fuel", "coal"];
     fuels.sort_by_key(|s| job.input_limits_s.contains_key(*s));
     let k = fuels
         .into_iter()
         .find(|s| {
-            !plan.inputs_s.contains_key(*s)
+            battery::can_feed(count, s)
+                && !plan.inputs_s.contains_key(*s)
                 && !plan.processes.iter().any(|op| op.outputs.contains_key(*s))
                 && job
                     .input_limits_s
@@ -59,14 +75,9 @@ pub fn reserve(b: &mut Board, size: P, plan: &Plan, trial: usize, job: &Job) -> 
                     .is_none_or(|v| load / t.fuels[*s] / t.effectivity < *v + EPS)
         })
         .ok_or("没有可供独立计量的供热燃料")?;
-    if load > 2. * t.watts {
-        return Err("供热功率超过相邻双塔的上限".into());
+    if count > 2 {
+        return battery::reserve(b, size, count, trial, k);
     }
-    let count = if load * 1.5 + plan.processes.len() as f64 * 800_000. > t.watts {
-        2
-    } else {
-        1
-    };
     if count * 3 > size.1 {
         return Err("热源供料端口数量不足".into());
     }
@@ -108,6 +119,10 @@ fn paired(b: &Board, size: P, offset: i32) -> Option<Board> {
     next.ports[0].0 .1 += offset;
     add_tower(&mut next, q, p.1 + 2 * offset, fuel).ok()?;
     Some(next)
+}
+
+pub(crate) fn source_count<'a>(boards: impl Iterator<Item = &'a Board>, processes: usize) -> i32 {
+    battery::count(boards.map(heating).sum(), processes)
 }
 
 fn heating(b: &Board) -> f64 {
@@ -190,6 +205,45 @@ fn solve(b: &mut Board, size: P, links: &[Link], job: &Job, trial: usize) -> Ans
     negotiate(b, size, links, job, trial, true)
 }
 
+/// Hold complete belt paths still while reconnecting the fluid networks
+/// around a feasible heat tree. New pipe mouths must also have heat.
+fn refit_pipes(
+    b: &Board,
+    fixed: &Board,
+    size: P,
+    plan: &tree::Network,
+    options: &Crossings,
+    seed: u32,
+) -> Answer<(Board, usize)> {
+    let extra_pipes = b
+        .entities
+        .iter()
+        .filter(|e| {
+            matches!(e.name.as_str(), "pipe" | "pipe-to-ground") && !fixed.occ.contains_key(&e.pos)
+        })
+        .map(|e| e.pos)
+        .collect::<BTreeSet<_>>();
+    if !plan.displace.is_subset(&extra_pipes) {
+        return Err("非管道交叉".into());
+    }
+    let mut fresh = b.clone();
+    crossings::remove(&mut fresh, &extra_pipes);
+    fresh
+        .tunnels
+        .retain(|t| t.layer != 3 || !extra_pipes.contains(&t.a));
+    fresh.pipes.clone_from(&fixed.pipes);
+    fresh.terminals.clone_from(&fixed.terminals);
+    install(&mut fresh, &plan.tree, options)?;
+    let prices = rect(P(1, 0), P(size.0 - 1, size.1))
+        .filter(|p| !fresh.occ.contains_key(p) && !extra_pipes.contains(p))
+        .map(|p| (p, 15))
+        .collect::<BTreeMap<_, _>>();
+    let passes = crate::fabric::priced(&mut fresh, size, &[], seed, &prices)?;
+    crossings::open(&mut fresh)?;
+    grow(&mut fresh, size, &[], &[])?;
+    Ok((fresh, passes))
+}
+
 pub(crate) fn negotiate(
     b: &mut Board,
     size: P,
@@ -206,7 +260,9 @@ pub(crate) fn negotiate(
             base = early;
         }
     }
-    let soft = matches!(trial % 4, 1 | 2);
+    let distributed = compact_tree && b.entities.iter().filter(|e| e.name == TOWER).count() > 2;
+    let priced_cuts = distributed && spacing(trial) == Spacing::Shared;
+    let soft = priced_cuts || matches!(trial % 4, 1 | 2);
     let mut prices = BTreeMap::new();
     if soft {
         for p in rect(P(1, 0), P(size.0 - 1, size.1)) {
@@ -216,7 +272,13 @@ pub(crate) fn negotiate(
         }
     }
     let mut rounds = 0;
-    for pass in 0..if compact_tree { 6 } else { 14 } {
+    let mut patches = 0;
+    let mut last_fit = usize::MAX;
+    for pass in 0..if compact_tree && heating(b) < data().thermal.watts {
+        6
+    } else {
+        14
+    } {
         let mut next = base.clone();
         let seed = job.seed.wrapping_add((trial + pass) as u32);
         rounds += crate::fabric::priced(&mut next, size, links, seed, &prices)?;
@@ -229,13 +291,39 @@ pub(crate) fn negotiate(
             .copied()
             .collect();
         let options = Crossings::new(&next, &BTreeSet::new());
-        let plan =
-            Grid::new(&next, size, &options, &BTreeSet::new(), &[], movable).plan(&options)?;
-        if plan.displace.is_empty() {
+        let grid = Grid::new(&next, size, &options, &BTreeSet::new(), &[], movable);
+        let plan = if priced_cuts {
+            grid.priced(&options)?
+        } else {
+            grid.plan(&options)?
+        };
+        let mut ready = plan.displace.is_empty();
+        if ready {
             install(&mut next, &plan.tree, &options)?;
+        } else if compact_tree
+            && patches < 4
+            && plan.displace.len() < last_fit
+            && plan.displace.iter().all(|&p| {
+                next.get(p)
+                    .is_some_and(|e| matches!(e.name.as_str(), "pipe" | "pipe-to-ground"))
+            })
+        {
+            patches += 1;
+            last_fit = plan.displace.len();
+            if let Ok((patched, n)) = refit_pipes(&next, &base, size, &plan, &options, seed) {
+                next = patched;
+                rounds += n;
+                ready = true;
+            }
+        }
+        if ready {
             next.open_spans()?;
             if compact_tree {
-                compact::refine(&mut next, size)?;
+                if distributed {
+                    forest::refine(&mut next, b, size)?;
+                } else {
+                    compact::refine(&mut next, size)?;
+                }
             } else if !base.heat_clearance.is_empty() {
                 forest::refine(&mut next, &base, size)?;
                 prime::connect(&mut next)?;
@@ -255,9 +343,7 @@ pub(crate) fn negotiate(
     Err("热管与物料路径无法同时连通".into())
 }
 
-pub fn finish(b: &mut Board) -> Answer<Value> {
-    let t = &data().thermal;
-    let demand = heating(b);
+fn distances(b: &Board, contacts: bool) -> Answer<BTreeMap<P, usize>> {
     let (ports, mut hot) = sources(b);
     let pipes: BTreeSet<_> = b
         .entities
@@ -265,12 +351,14 @@ pub fn finish(b: &mut Board) -> Answer<Value> {
         .filter(|e| e.name == HEAT)
         .map(|e| e.pos)
         .collect();
-    hot.extend(&pipes);
-    for e in &b.entities {
-        if data().heat_watts.get(&e.name).is_some_and(|v| *v > 0.)
-            && !e.contact().any(|p| hot.contains(&p))
-        {
-            return Err(format!("{} {:?} 缺少热管接触", e.name, e.pos));
+    if contacts {
+        hot.extend(&pipes);
+        for e in &b.entities {
+            if data().heat_watts.get(&e.name).is_some_and(|v| *v > 0.)
+                && !e.contact().any(|p| hot.contains(&p))
+            {
+                return Err(format!("{} {:?} 缺少热管接触", e.name, e.pos));
+            }
         }
     }
     let mut steps = BTreeMap::new();
@@ -291,27 +379,31 @@ pub fn finish(b: &mut Board) -> Answer<Value> {
     if steps.len() != pipes.len() {
         return Err("存在未接入供热网络的热管".into());
     }
+    Ok(steps)
+}
+
+pub fn finish(b: &mut Board) -> Answer<Value> {
+    let t = &data().thermal;
+    let demand = heating(b);
+    let steps = distances(b, true)?;
     let n = b.entities.iter().filter(|e| e.name == TOWER).count();
     if demand > t.watts * n as f64 {
         return Err("供热功率不足".into());
     }
     let longest = steps.values().max().copied().unwrap_or_default();
-    let c = ((t.freezing + 30. + longest as f64 * (1. + demand / 15e6)) / 10.).ceil() * 10.;
-    if c >= t.maximum {
-        return Err("最远热管温差超过允许范围".into());
-    }
+    let (c, estimate) = profile(b, demand, n, &steps)?;
     for e in b
         .entities
         .iter_mut()
         .filter(|e| e.name == "burner-inserter")
     {
         e.attrs["control_behavior"] = json!({"circuit_enabled":true,"circuit_condition":{
-            "first_signal":{"type":"virtual","name":"signal-T"},"comparator":"<","constant":c as i32}});
+            "first_signal":{"type":"virtual","name":"signal-T"},"comparator":"<","constant":c}});
     }
     let k = &b.ports[0].1;
     Ok(
-        json!({"watts":demand,"sources":n,"pipes":pipes.len(),"setpoint_c":c,"longest_path":longest,
-        "estimated_startup_s":startup(demand,n,steps.values().copied()),"fuel":k,"fuel_per_s":demand/t.fuels[k]/t.effectivity}),
+        json!({"watts":demand,"sources":n,"pipes":steps.len(),"setpoint_c":c,"longest_path":longest,
+        "estimated_startup_s":estimate,"fuel":k,"fuel_per_s":demand/t.fuels[k]/t.effectivity}),
     )
 }
 

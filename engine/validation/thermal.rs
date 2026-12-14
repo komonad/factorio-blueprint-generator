@@ -7,7 +7,55 @@ use crate::catalog::data;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-fn supply(b: &Board, tower: &Entity, left: i32, target: i64) -> Result<String> {
+/// A shared fuel line has one upstream path, with no side loads or cycles.
+fn fuel_inlet(b: &Board, mut p: P, left: i32) -> Result<&Entity> {
+    let mut visited = BTreeSet::new();
+    const UNDER: &str = "turbo-underground-belt";
+    while let Some(belt) = b
+        .get(p)
+        .filter(|e| matches!(e.name.as_str(), TURBO | UNDER))
+    {
+        if !visited.insert(p) {
+            return Err(format!("供热燃料带成环 {p:?}"));
+        }
+        if belt.name == UNDER && belt.attrs["type"] == "output" {
+            let upstream = (1..=data().belts["turbo"].reach).find_map(|n| {
+                b.get(p.step(belt.d, -n))
+                    .filter(|e| e.name == UNDER && e.d % 2 == belt.d % 2)
+            });
+            p = upstream
+                .filter(|e| e.d == belt.d && e.attrs["type"] == "input")
+                .ok_or_else(|| format!("供热燃料地下带未配对 {p:?}"))?
+                .pos;
+            continue;
+        }
+        let mut incoming = p.neighbors().into_iter().filter(|&q| {
+            b.get(q).is_some_and(|e| {
+                matches!(e.name.as_str(), TURBO | UNDER | LOAD)
+                    && q.step(e.d, 1) == p
+                    && e.attrs["type"] != "input"
+            })
+        });
+        let q = incoming
+            .next()
+            .ok_or_else(|| format!("供热燃料带断开 {p:?}"))?;
+        if incoming.next().is_some() || p.step(belt.d, 1) == q {
+            return Err(format!("供热燃料带接入错误 {p:?}"));
+        }
+        p = q;
+    }
+    b.get(p)
+        .filter(|e| {
+            e.name == LOAD
+                && e.d == E
+                && e.pos.0 == left
+                && e.attrs["type"] == "output"
+                && e.attrs["filter_mode"] == "whitelist"
+        })
+        .ok_or_else(|| format!("供热塔缺少燃料入口 {p:?}"))
+}
+
+fn supply(b: &Board, tower: &Entity, left: i32, target: i64) -> Result<(String, P, bool)> {
     let p = tower.pos;
     let signal = json!({"type":"virtual","name":"signal-T"});
     let control = &tower.attrs["control_behavior"];
@@ -17,23 +65,14 @@ fn supply(b: &Board, tower: &Entity, left: i32, target: i64) -> Result<String> {
     let id = tower.attrs["entity_number"]
         .as_u64()
         .ok_or("供热塔实体编号缺失")? as usize;
-    for y in p.1 - 1..=p.1 + 1 {
-        let Some(arm) = b
-            .get(P(p.0 - 2, y))
-            .filter(|e| e.name == "burner-inserter" && e.d == W)
-        else {
+    for q in square(p, 5) {
+        let Some(arm) = b.get(q).filter(|e| {
+            e.name == "burner-inserter" && b.get(q.step(e.d, -1)).is_some_and(|t| t.pos == p)
+        }) else {
             continue;
         };
-        let source = b
-            .get(P(p.0 - 3, y))
-            .filter(|e| {
-                e.name == LOAD
-                    && e.d == E
-                    && e.pos.0 == left
-                    && e.attrs["type"] == "output"
-                    && e.attrs["filter_mode"] == "whitelist"
-            })
-            .ok_or("供热塔缺少直接燃料输入")?;
+        let pickup = q.step(arm.d, 1);
+        let source = fuel_inlet(b, pickup, left)?;
         let filters = source.attrs["filters"]
             .as_array()
             .ok_or("供热燃料过滤条件缺失")?;
@@ -64,7 +103,7 @@ fn supply(b: &Board, tower: &Entity, left: i32, target: i64) -> Result<String> {
         {
             return Err(format!("供热塔温控回路错误 {p:?}"));
         }
-        return Ok(fuel.to_owned());
+        return Ok((fuel.to_owned(), source.pos, pickup == source.pos));
     }
     Err(format!("供热塔缺少供料臂 {p:?}"))
 }
@@ -104,15 +143,31 @@ pub(super) fn check(b: &Board) -> Result<(Value, u64)> {
     let mut pending = vec![first];
     let mut connected = BTreeSet::from([first]);
     while let Some(p) = pending.pop() {
+        if pipes.contains(&p) {
+            for q in p.neighbors() {
+                let Some(e) = b.get(q) else { continue };
+                if (e.name == HEAT
+                    || (e.name == TOWER
+                        && t.ports
+                            .iter()
+                            .any(|&(dx, dy, d)| (e.pos + P(dx, dy)).step((d / 4) as u8, 1) == p)))
+                    && connected.insert(e.pos)
+                {
+                    pending.push(e.pos);
+                }
+            }
+            continue;
+        }
         for &(dx, dy, d) in &t.ports {
-            let q = (p + P(2 * dx, 2 * dy)).step((d / 4) as u8, 1);
-            if towers.contains_key(&q) && connected.insert(q) {
-                pending.push(q);
+            let q = (p + P(dx, dy)).step((d / 4) as u8, 1);
+            let next = if pipes.contains(&q) { q } else { q + P(dx, dy) };
+            if (pipes.contains(&q) || towers.contains_key(&next)) && connected.insert(next) {
+                pending.push(next);
             }
         }
     }
-    if connected.len() != towers.len() {
-        return Err("供热塔之间缺少相邻热接口".into());
+    if !towers.keys().all(|p| connected.contains(p)) {
+        return Err("供热塔之间缺少连通的热接口".into());
     }
     let mut distances = BTreeMap::new();
     let mut queue = VecDeque::new();
@@ -151,23 +206,26 @@ pub(super) fn check(b: &Board) -> Result<(Value, u64)> {
         return Err("供热功率不足".into());
     }
     let longest = distances.values().max().copied().unwrap_or(0);
-    let target =
-        10 * ((t.freezing + 30. + longest as f64 * (1. + watts / 15e6)) / 10.).ceil() as i64;
-    if target as f64 >= t.maximum {
-        return Err("供热路径超出温差上限".into());
-    }
+    let (target, seconds) = crate::heat::profile(b, watts, towers.len(), &distances)?;
     let left = b.bounds().0 .0;
-    let fuels = towers
-        .values()
-        .map(|e| supply(b, e, left, target))
-        .collect::<Result<BTreeSet<_>>>()?;
+    let mut fuels = BTreeSet::new();
+    let mut inlets = BTreeSet::new();
+    let mut direct = 0;
+    for e in towers.values() {
+        let (fuel, source, starts) = supply(b, e, left, target)?;
+        fuels.insert(fuel);
+        inlets.insert(source.1);
+        direct += usize::from(starts);
+    }
+    if direct == 0 || inlets.last().unwrap() - inlets.first().unwrap() + 1 != inlets.len() as i32 {
+        return Err("供热燃料缺少直接点火入口或同类入口不相邻".into());
+    }
     if fuels.len() != 1 {
         return Err("多个供热塔的燃料种类不一致".into());
     }
     let fuel = fuels.into_iter().next().unwrap();
     let joules = t.fuels[&fuel];
     let heat = joules * t.effectivity;
-    let seconds = crate::heat::startup(watts, towers.len(), distances.values().copied());
     let record = json!({
         "consumers":consumers,"watts":watts,"capacity_watts":capacity,"sources":towers.len(),
         "pipes":pipes.len(),"longest_path":longest,"setpoint_c":target,"fuel":fuel,"fuel_joules":joules,
@@ -223,4 +281,64 @@ pub(super) fn verify(
         return Err(format!("供热、冻结或能量平衡校验失败 · {site}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn distributed() -> Board {
+        let mut b = Board::default();
+        let job = crate::plan::Job::parse(
+            r#"{"surface":"aquilo","per_min":{"iron-gear-wheel":60},"raw":["iron-plate"]}"#,
+        )
+        .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let size = P(120, 100);
+        for y in 0..6 {
+            for x in 0..32 {
+                b.beacon(P(11 + 3 * x, 9 + 4 * y)).unwrap();
+            }
+        }
+        crate::heat::reserve(&mut b, size, &plan, 0, &job).unwrap();
+        crate::heat::grow(&mut b, size, &[], &[]).unwrap();
+        crate::heat::finish(&mut b).unwrap();
+        for (i, e) in b.entities.iter_mut().enumerate() {
+            e.attrs["entity_number"] = json!(i + 1)
+        }
+        b
+    }
+
+    #[test]
+    fn shared_fuel_requires_an_unbroken_path_and_a_real_bridge() {
+        let b = distributed();
+        let (record, _) = check(&b).unwrap();
+        assert!(record["sources"].as_u64().unwrap() > 2);
+        let mut bad = b.clone();
+        let line = bad.occ[&P(5, 0)];
+        bad.entities[line].d = W;
+        assert!(check(&bad).is_err());
+        let mut broken = b;
+        let bridge = broken.occ[&P(5, 1)];
+        broken.entities[bridge].name = "pipe".into();
+        assert!(check(&broken).is_err());
+    }
+
+    #[test]
+    fn feeder_underpasses_end_at_the_first_matching_mouth() {
+        let mut b = Board::default();
+        b.port(P(0, 4), "solid-fuel", false).unwrap();
+        b.belt(P(1, 4), E).unwrap();
+        b.underground(P(2, 4), P(7, 4), E, 1).unwrap();
+        b.belt(P(8, 4), E).unwrap();
+        assert_eq!(fuel_inlet(&b, P(8, 4), 0).unwrap().pos, P(0, 4));
+        b.add(
+            "turbo-underground-belt",
+            P(5, 4),
+            W,
+            json!({"type":"input"}),
+        )
+        .unwrap();
+        assert!(fuel_inlet(&b, P(8, 4), 0).is_err());
+    }
 }

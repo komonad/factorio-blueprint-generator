@@ -6,7 +6,7 @@ use crate::board::*;
 use crate::catalog::data;
 use crate::plan::Answer;
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
 pub(super) struct Network {
     pub tree: BTreeSet<P>,
@@ -186,10 +186,19 @@ impl Grid {
         Ok(Network { tree, displace })
     }
 
-    pub fn plan(mut self, options: &Crossings) -> Answer<Network> {
-        for _ in 0..6 {
+    /// An isolated heat contact may have only one possible crossing. Delay
+    /// forbidding cuts until other branches have had a chance to detour.
+    pub fn priced(mut self, options: &Crossings) -> Answer<Network> {
+        let penalty = ((self.size.0 + self.size.1) * 20) as u32;
+        let mut priority = BTreeMap::<P, u32>::new();
+        for _ in 0..self.devices.len().clamp(6, 24) {
             let mut plan = self.connect()?;
-            let conflicts = options.conflicts(&plan.tree);
+            for &p in &plan.tree {
+                if self.costs[p.index(self.size.0)] >= penalty && options.allows(p) {
+                    *priority.entry(p).or_default() += 1;
+                }
+            }
+            let conflicts = options.prioritized(&plan.tree, &priority);
             if conflicts.is_empty() {
                 plan.displace.extend(
                     plan.tree
@@ -199,7 +208,38 @@ impl Grid {
                 return Ok(plan);
             }
             for p in conflicts {
-                self.costs[p.index(self.size.0)] = 0;
+                let i = p.index(self.size.0);
+                self.costs[i] = self.costs[i].saturating_add(penalty);
+            }
+            for (&p, &n) in &priority {
+                if n > 10 && self.movable.contains(&p) {
+                    self.costs[p.index(self.size.0)] = 0;
+                }
+            }
+        }
+        Err("地下带的取放口与热管存在冲突".into())
+    }
+
+    pub fn plan(mut self, options: &Crossings) -> Answer<Network> {
+        let mut reroute = BTreeSet::new();
+        for _ in 0..self.devices.len().clamp(6, 32) {
+            let mut plan = self.connect()?;
+            let conflicts = options.conflicts(&plan.tree);
+            if conflicts.is_empty() {
+                plan.displace.extend(
+                    plan.tree
+                        .intersection(&self.movable)
+                        .filter(|&&p| !options.allows(p) || reroute.contains(&p)),
+                );
+                return Ok(plan);
+            }
+            for p in conflicts {
+                self.costs[p.index(self.size.0)] = if self.movable.contains(&p) && reroute.insert(p)
+                {
+                    ((self.size.0 + self.size.1) * 4) as u32
+                } else {
+                    0
+                };
             }
         }
         Err("地下带的取放口与热管存在冲突".into())

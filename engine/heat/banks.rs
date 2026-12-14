@@ -157,6 +157,14 @@ pub(super) fn route(
 ) -> Answer<usize> {
     let mut best = b.clone();
     let mut rounds = super::solve(&mut best, size, links, job, trial)?;
+    let required = battery::required(&best);
+    if required > 2 && battery::augment(&mut best, size).is_err() {
+        // A second routing pass can change the load again. Prefer inserting
+        // sources on a completed feeder and rebuild it only if it cannot grow.
+        best = battery::rebuild(b, size, links, trial, required)?;
+        rounds += super::solve(&mut best, size, links, job, trial)?;
+        battery::augment(&mut best, size)?;
+    }
     let base = super::finish(&mut best)?;
     let penalty = compact::EXTRA_SOURCE_SECONDS;
     if base["sources"] == 1

@@ -521,7 +521,7 @@ impl Row<'_> {
         })
     }
 
-    fn choose(&self, job: &Job) -> Answer<Cell> {
+    fn choose(&self, job: &Job, separate: bool) -> Answer<Cell> {
         let op = self.op;
         let m = &data().machines[&op.machine];
         if self.perimeter {
@@ -557,7 +557,7 @@ impl Row<'_> {
         for (_, count, towers) in candidates {
             match self.build(count, towers) {
                 Ok(cell) => {
-                    if self.cold && self.phase % 4 >= 2 && cell.count > 1 {
+                    if separate && cell.count > 1 {
                         continue;
                     }
                     let arms = cell
@@ -674,8 +674,19 @@ fn lower(
     let perimeter = solids >= 3 && phase % 2 == 1 || orient(op, solids > 0).is_err();
     let best = (0..=5).map(|t| op.capacity(t)).fold(0., f64::max);
     let margin = reserve.unwrap_or([1.10, 1.06, 1.14, 1.08][trial % 4]);
-    if cold && !perimeter && trial % 4 >= 2 {
-        rows = rows.max((runs * 1.16 / best).ceil() as usize);
+    // A separate row gives a small load direct access to a belt. For a
+    // long production line the extra terminals can outnumber the available
+    // inlet rows, and every extra branch competes with the heat network.
+    let individual = (runs * 1.16 / best).ceil() as usize;
+    let separate = cold
+        && !perimeter
+        && phase % 4 >= 2
+        && individual <= rows.saturating_mul(db.machines[&op.machine].size as usize)
+        && job
+            .max_interface
+            .is_none_or(|limit| individual.saturating_mul(solids) <= limit as usize);
+    if separate {
+        rows = rows.max(individual);
     }
     if rows > 256 {
         return Err(format!(
@@ -717,10 +728,10 @@ fn lower(
                 phase,
                 margin,
             };
-            let mut candidate = row.choose(job);
+            let mut candidate = row.choose(job, separate);
             if candidate.is_err() && !cold && !perimeter_only {
                 row.perimeter = !row.perimeter;
-                candidate = row.choose(job);
+                candidate = row.choose(job, separate);
             }
             match candidate {
                 Ok(cell) => {

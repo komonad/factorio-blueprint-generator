@@ -56,7 +56,29 @@ fn pack(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<(Vec<P>,
     let factor = trial % 6;
     let pad = if cold { 5 } else { 3 } + ((trial % 5) / 2) as i32;
     let dx = pad + 2;
-    let dy = pad;
+    let distributed =
+        cold && crate::heat::source_count(cells.iter().map(|c| &c.board), plan.processes.len()) > 2;
+    let spacing = if distributed {
+        crate::heat::spacing(trial)
+    } else {
+        crate::heat::Spacing::Free
+    };
+    let shared = spacing == crate::heat::Spacing::Shared;
+    let central = shared || spacing == crate::heat::Spacing::Central;
+    let dy = match spacing {
+        crate::heat::Spacing::Shared => 2,
+        crate::heat::Spacing::Close => 3,
+        crate::heat::Spacing::Central => 5,
+        _ => pad,
+    };
+    let aisle = if shared {
+        10
+    } else if central {
+        6
+    } else {
+        dy
+    };
+    let pad = if central { 3 } else { pad };
     let width = if cold { 9 } else { 5 } + trial as i32 % 3;
     let area = cells
         .iter()
@@ -90,6 +112,19 @@ fn pack(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<(Vec<P>,
         .max(port_min(&plan.inputs_s, false))
         .max(port_min(&plan.outputs_s, true))
         .max(5);
+    // For a heated band, a single column of similarly wide rows keeps
+    // both heat and material paths short. Cap elongation and respect the
+    // interface limit before extending the packing target.
+    let single = cells.iter().map(|c| c.size.1 + dy).sum::<i32>() - dy + aisle - dy;
+    let widest = cells.iter().map(|c| c.size.0).max().unwrap_or(0);
+    let height = if spacing != crate::heat::Spacing::Free
+        && single <= widest * 3 / 2
+        && job.max_interface.is_none_or(|h| single + 2 * pad <= h)
+    {
+        height.max(single)
+    } else {
+        height
+    };
     let levels = depth(plan);
     let mut order = (0..cells.len()).collect::<Vec<_>>();
     let salt = job.seed.wrapping_add(trial as u32);
@@ -133,13 +168,39 @@ fn pack(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<(Vec<P>,
         if trial % 2 == 1 && col % 2 == 1 {
             ids.reverse();
         }
-        for i in ids {
+        let middle = ids.len() / 2;
+        let mut available = None;
+        for (rank, i) in ids.into_iter().enumerate() {
+            if central && rank == middle && rank != 0 {
+                y += aisle - dy;
+                available = None;
+            }
             let c = &cells[i];
             let left = if c.inputs.is_empty() {
                 x + w - c.size.0
             } else {
                 x + (w - c.size.0) / 2
             };
+            if shared {
+                // Keep one open service face per pair. Across the central
+                // aisle both faces remain accessible to the heated feeder.
+                let overlap = dimensions(BEACON, N).1;
+                let candidate = P(left, y - dy - overlap) - c.origin;
+                if available.is_some_and(|j: usize| {
+                    c.size.1 > overlap
+                        && cells[j].size.1 > overlap
+                        && crate::heat::can_overlap(
+                            &cells[j].board,
+                            &c.board,
+                            candidate - offsets[j],
+                        )
+                }) {
+                    y -= dy + overlap;
+                    available = None;
+                } else {
+                    available = Some(i);
+                }
+            }
             offsets[i] = P(left, y) - c.origin;
             max_h = max_h.max(y + c.size.1);
             y += c.size.1 + dy;
@@ -369,8 +430,14 @@ pub fn place(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Answer<Dra
     } else {
         pack(job, plan, cells, trial)?
     };
+    let shared = data().heating.contains(&plan.surface)
+        && crate::heat::spacing(trial) == crate::heat::Spacing::Shared;
     for (c, &offset) in cells.iter().zip(&offsets) {
-        b.append(&c.board, offset)?;
+        if shared {
+            crate::heat::append_shared(&mut b, &c.board, offset)?;
+        } else {
+            b.append(&c.board, offset)?;
+        }
         for t in &c.inputs {
             bus.add(t.clone(), offset, false);
         }
@@ -414,14 +481,19 @@ mod tests {
 
     #[test]
     fn crowded_edge_reuses_feeds_without_duplicating_previous_ports() {
-        let job = Job::parse(r#"{"per_min":{"iron-gear-wheel":180},"raw":["iron-plate"]}"#).unwrap();
+        let job =
+            Job::parse(r#"{"per_min":{"iron-gear-wheel":180},"raw":["iron-plate"]}"#).unwrap();
         let mut plan = crate::plan::for_layout(&job).unwrap();
         plan.inputs_s.insert("water".into(), 10.);
         let demand = plan.inputs_s["iron-plate"];
         let mut b = Board::default();
         let mut bus = Bus::default();
         for y in 0..3 {
-            bus.add(Flow::new("iron-plate", demand / 3., P(5, y), E), P(0, 0), false);
+            bus.add(
+                Flow::new("iron-plate", demand / 3., P(5, y), E),
+                P(0, 0),
+                false,
+            );
         }
         input_banks(&plan, &mut b, P(8, 3), &mut bus, true).unwrap();
         assert_eq!(b.ports.len(), 2);

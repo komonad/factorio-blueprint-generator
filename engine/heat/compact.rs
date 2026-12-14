@@ -10,6 +10,15 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, VecDeque};
 
 pub(crate) fn startup(watts: f64, count: usize, paths: impl Iterator<Item = usize>) -> u64 {
+    startup_gradient(watts * 0.5, count, paths, 1. + watts / 15e6)
+}
+
+pub(super) fn startup_gradient(
+    mean_draw: f64,
+    count: usize,
+    paths: impl Iterator<Item = usize>,
+    gradient: f64,
+) -> u64 {
     let t = &data().thermal;
     let (mut n, mut sum, mut longest) = (0, 0, 0);
     for d in paths {
@@ -18,10 +27,10 @@ pub(crate) fn startup(watts: f64, count: usize, paths: impl Iterator<Item = usiz
         longest = longest.max(d);
     }
     let delta = t.freezing - 15.;
-    let gradient = (1. + watts / 15e6).max(2.);
+    let gradient = gradient.max(2.);
     let tower = count as f64 * t.tower_capacity * (delta + gradient * longest as f64);
     let pipes = t.pipe_capacity * (n as f64 * delta + gradient * (n * longest - sum) as f64);
-    let net = count as f64 * t.watts - watts / 2.;
+    let net = count as f64 * t.watts - mean_draw;
     if net <= 0. {
         return u64::MAX;
     }
