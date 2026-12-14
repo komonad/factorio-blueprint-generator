@@ -6,6 +6,23 @@ fn parse(line: &str) -> Result<Args> {
 }
 
 #[test]
+fn prototype_export_requires_a_destination_directory() {
+    let cmd = parse("prototypes -o extracted --fresh").unwrap();
+    assert_eq!(files::directory(&cmd), Some(Path::new("extracted")));
+    assert_eq!(cmd.runtime, json!({"fresh": true}));
+    assert_eq!(parse("prototypes -o extracted").unwrap().runtime, json!({}));
+    for args in [
+        "prototypes",
+        "prototypes -o -",
+        "prototypes -o dump.json",
+        "prototypes input -o extracted",
+        "prototypes -o extracted --seconds 1",
+    ] {
+        assert!(parse(args).is_err(), "{args}");
+    }
+}
+
+#[test]
 fn explicit_targets_replace_the_previous_set_without_rounding() {
     let cmd=parse("plan --target steel-plate=1/3 input.json --planner auto --target copper-plate=4.25 --objective inputs").unwrap();
     let mut cfg = json!({"spm":100,"planner":"fixed","objective":"cost"});
@@ -142,6 +159,19 @@ fn misspelled_runtime_settings_cannot_revert_to_defaults() {
 }
 
 #[test]
+fn archive_sidecars_supersede_prior_inline_evidence() {
+    for passed in [true, false] {
+        let mut layout = json!({"blueprint":"x","verified":!passed,
+            "options":{"seconds":10},"measurement":{"passed":!passed},
+            "passed":!passed,"strict_passed":!passed,"verification":{"attempts":3}});
+        files::bind_measurement(&mut layout, Some(&json!({"passed":passed})));
+        assert_eq!(layout, json!({"blueprint":"x","verified":passed}));
+        files::bind_measurement(&mut layout, None);
+        assert_eq!(layout["verified"], false);
+    }
+}
+
+#[test]
 fn regularization_and_archive_arguments_have_separate_scopes() {
     let norm = parse("normalize draft --radius 2 --verify --strict --job verify-geometry").unwrap();
     assert_eq!(norm.op, "regularize");
@@ -161,6 +191,8 @@ fn regularization_and_archive_arguments_have_separate_scopes() {
     for bad in [
         "normalize draft --seconds 20",
         "regularize draft --radius -1",
+        "regularize draft --verify -o unmeasured.txt",
+        "generate --verify -o unmeasured.txt",
         "rank - --timing -",
         "rank one --objective cost --policy another",
         "book one --mean",

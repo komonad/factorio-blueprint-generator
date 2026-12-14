@@ -81,6 +81,7 @@ const RANK_INPUT: &[&str] = &["timing", "policy", "repetitions", "reference"];
 
 pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg catalog | doctor | payload ITEM
+  fbg prototypes -o DIR [--fresh]
   fbg recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]
   fbg plan [FILE] [--target ITEM=RATE ...] [--planner fixed|auto|milp] [--objective NAME]
   fbg generate [FILE] [--attempts N] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
@@ -116,6 +117,17 @@ consistent observations with shortfalls. See docs/runtime.md for examples."#;
 
 pub fn help(topic: Option<&str>) -> &'static str {
     match topic {
+        Some("prototypes") => {
+            r#"fbg prototypes -o DIR [--fresh]
+
+Export prototype data from an installed copy of Factorio. Missing prototype
+dumps and machine fluid connections are collected automatically. Use --fresh
+to run both dumps and the fluid connection probe again. The command writes
+base.json and rules.json to DIR and prints a JSON summary.
+
+  fbg prototypes -o extracted
+  fbg prototypes --fresh -o extracted"#
+        }
         Some("regularize" | "normalize") => {
             r#"fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR|FILE]
 
@@ -218,6 +230,7 @@ fn boolean(key: &str) -> bool {
 
 fn accepts(op: &str, key: &str) -> bool {
     match op {
+        "prototypes" => key == "fresh",
         "recipes" => QUERY.contains(&key),
         "plan" => PLAN.contains(&key),
         "generate" => PLAN.contains(&key) || MEASUREMENT.contains(&key) || FEEDBACK.contains(&key),
@@ -413,6 +426,16 @@ impl Args {
         if only && out.verify {
             return Err("--layout-only 与 --verify 不能一起使用".into());
         }
+        if (out.verify || out.op == "network")
+            && out.output.as_deref().is_some_and(|path| {
+                !path.is_dir()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+            })
+        {
+            return Err("联运或验收结果需要 JSON 文件或目录".into());
+        }
         if out.op == "regularize"
             && !out.verify
             && (out.runtime != json!({}) || out.options.is_some())
@@ -441,6 +464,11 @@ impl Args {
         }
         if out.output.as_deref().is_some_and(|p| p.as_os_str() == "-") {
             out.output = None;
+        }
+        if out.op == "prototypes"
+            && (!out.paths.is_empty() || super::files::directory(&out).is_none_or(|p| p.is_file()))
+        {
+            return Err("prototypes 只接受 -o 指定的输出目录与可选 --fresh".into());
         }
         Ok(out)
     }

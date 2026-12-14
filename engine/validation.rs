@@ -26,6 +26,8 @@ pub use fixtures::microbenchmark;
 mod lab;
 mod liquids;
 mod observations;
+mod prototypes;
+pub use prototypes::export_prototypes;
 pub(crate) mod replicas;
 mod spec;
 pub(crate) mod supply;

@@ -110,8 +110,8 @@ pub(super) fn blocks<'a>(
     cfg.schedule(warmup)?;
     if cfg.check != cfg.consecutive_s * 60
         || cfg.cols.checked_mul(cfg.rows).is_none()
-        || cfg.dx % 2 != 0
-        || cfg.dy % 2 != 0
+        || !cfg.dx.is_multiple_of(2)
+        || !cfg.dy.is_multiple_of(2)
     {
         return Err("计时阵列范围无效".into());
     }

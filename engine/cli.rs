@@ -126,7 +126,7 @@ fn measurement(args: &Args) -> Result<u8> {
             return network(args, files::file(&p.join("network.json"))?);
         }
     }
-    let layouts = files::layouts(&args.paths)?;
+    let mut layouts = files::layouts(&args.paths)?;
     if layouts.is_empty() || single && layouts.len() != 1 {
         return Err("需要单张布局，批量测量请使用 measure".into());
     }
@@ -139,6 +139,9 @@ fn measurement(args: &Args) -> Result<u8> {
         "measure" => validation::measure(&layouts, &options)?,
         _ => validation::validate(&layouts[0], &options)?,
     };
+    if layouts.len() == 1 && args.op != "benchmark" {
+        files::bind_measurement(&mut layouts[0], Some(&report));
+    }
     files::measured(args, &report, &layouts, &options)?;
     Ok(status(&report))
 }
@@ -239,6 +242,11 @@ fn run(args: Args) -> Result<u8> {
             "version.txt",
             concat!("fbg ", env!("CARGO_PKG_VERSION")),
         )?,
+        "prototypes" => {
+            let directory = files::directory(&args).ok_or("prototypes 需要 -o 指定输出目录")?;
+            let summary = validation::export_prototypes(directory, args.runtime["fresh"] == true)?;
+            files::stdout(&summary.to_string())?;
+        }
         "catalog" | "doctor" => {
             if !args.paths.is_empty() {
                 return Err(format!("{} 无需输入文件", args.op));

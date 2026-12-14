@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::Result;
 
-const PROBE: &str = "science-eda-lab";
+pub(super) const PROBE: &str = "science-eda-lab";
 const DEPS: [&str; 2] = ["flib_0.17.2.zip", "EditorExtensions_2.6.1.zip"];
 
 pub(super) fn verify_dependencies(report: &Value) -> Result<()> {
@@ -117,7 +117,7 @@ fn candidates(os: &str, user: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
 }
 
-pub fn locate() -> Result<Installation> {
+fn game_paths() -> Result<(PathBuf, PathBuf, Vec<PathBuf>)> {
     let (mut bins, mut mod_dirs) = candidates(env::consts::OS, &home().unwrap_or_default());
     if let Some(p) = env::var_os("PATH") {
         let name = if cfg!(windows) {
@@ -162,6 +162,11 @@ pub fn locate() -> Result<Installation> {
     if let Some(parent) = data.parent() {
         mod_dirs.push(parent.join("mods"));
     }
+    Ok((executable, data, mod_dirs))
+}
+
+pub fn locate() -> Result<Installation> {
+    let (executable, data, mod_dirs) = game_paths()?;
     let mods = env_path("FACTORIO_MODS")
         .or_else(|| {
             mod_dirs
@@ -216,67 +221,111 @@ pub(super) struct Lab {
     _lock: File,
 }
 
+/// Raw prototype dumps must exclude the measurement mod. Socket lookup
+/// uses a script, but only needs the official expansion prototypes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Profile {
+    Base,
+    Expansion,
+    Sockets,
+    Benchmark,
+}
+
+impl Profile {
+    pub(super) fn modules(self) -> Value {
+        let expansion = self != Self::Base;
+        let external = self == Self::Benchmark;
+        let probe = matches!(self, Self::Sockets | Self::Benchmark);
+        let flags = [
+            ("base", true),
+            ("elevated-rails", expansion),
+            ("quality", expansion),
+            ("recycler", expansion),
+            ("space-age", expansion),
+            ("flib", external),
+            ("EditorExtensions", external),
+            (PROBE, probe),
+        ];
+        json!({"mods":flags.map(|(name,enabled)|json!({"name":name,"enabled":enabled}))})
+    }
+}
+
+pub(super) fn job_root(job: &str) -> Result<PathBuf> {
+    if job.is_empty()
+        || job.len() > 120
+        || !job
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("实验名仅允许字母、数字、连字符和下划线".into());
+    }
+    let home = absolute(&env_path("FBG_HOME").unwrap_or_else(|| ".".into()))?;
+    Ok(home.join(".work/fbg").join(job))
+}
+
+pub(super) fn lock(root: &Path) -> Result<File> {
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".fbg.lock"))
+        .map_err(|e| format!("无法创建实验锁 · {e}"))?;
+    lock.try_lock()
+        .map_err(|e| format!("实验 {} 正在使用 · {e}", root.display()))?;
+    Ok(lock)
+}
+
 impl Lab {
     pub fn new(job: &str) -> Result<Self> {
-        if job.is_empty()
-            || job.len() > 120
-            || !job
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err("实验名仅允许字母、数字、连字符和下划线".into());
-        }
-        let installation = locate()?;
-        let home = absolute(&env_path("FBG_HOME").unwrap_or_else(|| ".".into()))?;
-        let root = home.join(".work/fbg").join(job);
+        Self::open(job, Profile::Benchmark)
+    }
+
+    pub(super) fn open(job: &str, profile: Profile) -> Result<Self> {
+        let root = job_root(job)?;
+        let (executable, data, external) = if profile == Profile::Benchmark {
+            let inst = locate()?;
+            (inst.executable, inst.data, Some(inst.mods))
+        } else {
+            let (exe, data, _) = game_paths()?;
+            (exe, data, None)
+        };
         directory(&root)?;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(".fbg.lock"))
-            .map_err(|e| format!("无法创建实验锁 · {e}"))?;
-        lock.try_lock()
-            .map_err(|e| format!("实验 {job} 正在使用 · {e}"))?;
+        let lock = lock(&root)?;
         let output = root.join("script-output");
         let mods = root.join("mods");
         let script = mods.join(format!("{PROBE}_0.1.0"));
         directory(&output)?;
-        directory(&script)?;
+        directory(&mods)?;
         let mut dependencies = json!({});
-        for file in DEPS {
-            let target = mods.join(file);
-            let bytes = fs::read(installation.mods.join(file))
-                .map_err(|e| format!("无法读取 {file} · {e}"))?;
-            if fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {
-                write(&target, &bytes)?;
+        if let Some(source) = external {
+            for file in DEPS {
+                let target = mods.join(file);
+                let bytes =
+                    fs::read(source.join(file)).map_err(|e| format!("无法读取 {file} · {e}"))?;
+                if fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {
+                    write(&target, &bytes)?;
+                }
+                dependencies[file] = json!(digest(&bytes));
             }
-            dependencies[file] = json!(digest(&bytes));
         }
-        let modules = [
-            "base",
-            "elevated-rails",
-            "quality",
-            "recycler",
-            "space-age",
-            "flib",
-            "EditorExtensions",
-            PROBE,
-        ];
-        write(&script.join("info.json"),json!({
-            "name":PROBE,"title":"Factorio Blueprint Generator lab","author":"Factorio Blueprint Generator",
-            "version":"0.1.0","factorio_version":"2.1","dependencies":["base","space-age","EditorExtensions"]
-        }).to_string())?;
-        write(
-            &mods.join("mod-list.json"),
-            json!({"mods":modules.map(|name|json!({"name":name,"enabled":true}))}).to_string(),
-        )?;
+        if matches!(profile, Profile::Sockets | Profile::Benchmark) {
+            directory(&script)?;
+            let mut required = vec!["base", "space-age"];
+            if profile == Profile::Benchmark {
+                required.push("EditorExtensions");
+            }
+            write(&script.join("info.json"),json!({
+                "name":PROBE,"title":"Factorio Blueprint Generator lab","author":"Factorio Blueprint Generator",
+                "version":"0.1.0","factorio_version":"2.1","dependencies":required
+            }).to_string())?;
+        }
+        write(&mods.join("mod-list.json"), profile.modules().to_string())?;
         write(
             &root.join("config.ini"),
             format!(
                 "[path]\nread-data={}\nwrite-data={}\n[general]\nlocale=en\n",
-                config_path(&installation.data)?,
+                config_path(&data)?,
                 config_path(&root)?
             ),
         )?;
@@ -284,7 +333,7 @@ impl Lab {
             root,
             script,
             output,
-            exe: installation.executable,
+            exe: executable,
             dependencies,
             _lock: lock,
         })

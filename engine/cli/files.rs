@@ -216,20 +216,44 @@ pub fn plain(args: &Args, filename: &str, contents: &str) -> Result<()> {
     } else if let Some(path) = &args.output {
         write(path, contents)
     } else {
-        let mut stream = io::stdout().lock();
-        stream
-            .write_all(contents.as_bytes())
-            .map_err(|e| e.to_string())?;
-        if !contents.ends_with('\n') {
-            stream.write_all(b"\n").map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        stdout(contents)
     }
+}
+
+pub(super) fn stdout(contents: &str) -> Result<()> {
+    let mut stream = io::stdout().lock();
+    stream
+        .write_all(contents.as_bytes())
+        .map_err(|e| e.to_string())?;
+    if !contents.ends_with('\n') {
+        stream.write_all(b"\n").map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn document(path: &Path, data: &Value) -> Result<()> {
     let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
     write(path, &json)
+}
+
+// An archive reads embedded reports before its sidecar files. A fresh run must
+// remove any earlier embedded evidence before the new sidecars are written.
+pub(super) fn bind_measurement(layout: &mut Value, report: Option<&Value>) {
+    if let Some(fields) = layout.as_object_mut() {
+        for k in [
+            "measurement",
+            "options",
+            "verification",
+            "passed",
+            "strict_passed",
+        ] {
+            fields.remove(k);
+        }
+        fields.insert(
+            "verified".into(),
+            json!(report.is_some_and(|r| r["passed"] == true)),
+        );
+    }
 }
 
 pub fn result(args: &Args, filename: &str, data: &Value) -> Result<()> {

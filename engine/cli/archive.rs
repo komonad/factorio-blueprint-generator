@@ -102,12 +102,15 @@ pub(super) fn regularize(args: &Args) -> Result<u8> {
         usize::try_from(args.config["radius"].as_u64().unwrap_or(3)).map_err(|_| "规整半径过大")?;
     let mut layout = fbg_core::normalize::regularize(&raw, radius)?;
     let changed = layout["normalization"]["moved"] != 0;
-    if let Some(dir) = files::directory(args) {
-        let stale = dir.join("verification.json").is_file()
-            || (!args.verify && dir.join("measurement.json").is_file());
-        if stale && changed {
-            return Err("输出目录已有其他测量记录，请另选目录保留原始证据".into());
-        }
+    let destination = files::directory(args);
+    if changed
+        && destination.is_some_and(|dir| {
+            ["verification.json", "validation.json"]
+                .iter()
+                .any(|name| dir.join(name).is_file())
+        })
+    {
+        return Err("输出目录已有其他测量记录，请另选目录保留原始证据".into());
     }
     let job = match sibling(path, "job")? {
         Some(job) => job,
@@ -130,20 +133,14 @@ pub(super) fn regularize(args: &Args) -> Result<u8> {
     } else {
         None
     };
-    if let Some(meta) = layout.as_object_mut() {
-        for k in ["measurement", "options", "verification"] {
-            meta.remove(k);
-        }
-    }
-    layout["verified"] = json!(false);
+    files::bind_measurement(&mut layout, None);
     let check = if args.verify {
         if !layout["sinks"].is_array() && !layout["outputs_s"].is_object() {
             return Err("交换串中没有产量目标，--verify 需要带出口声明的布局".into());
         }
-        let mut options = files::options(args, settings()?)?;
-        if !options["job"].is_string() {
-            options["job"] = json!("regularize");
-        }
+        let mut base = settings()?;
+        files::merge(&mut base, &json!({"job":"regularize"}))?;
+        let options = files::options(args, base)?;
         let report = validation::validate(&layout, &options)?;
         Some((report, options))
     } else if let Some(report) = prior {
@@ -158,6 +155,9 @@ pub(super) fn regularize(args: &Args) -> Result<u8> {
     } else {
         None
     };
+    if check.is_none() && destination.is_some_and(|dir| dir.join("measurement.json").is_file()) {
+        return Err("输出目录包含无法沿用的实测记录，请另选目录".into());
+    }
     let code = check.as_ref().map_or(ACCEPTED, |(r, _)| status(r));
     files::generated(args, layout, &job, check)?;
     Ok(code)
