@@ -35,7 +35,7 @@ fn dispatch(op: u32) -> Result<String, String> {
                 job.step();
             }
             if op == 4 && job.n < job.steps {
-                return Ok(json!({"step":job.n,"steps":job.steps}).to_string());
+                return Ok(job.progress()?.to_string());
             }
             job.finish()
         });

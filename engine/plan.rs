@@ -100,7 +100,8 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
     let objective = ledger.score(job, &result.proof);
     let input_index = ledger.input_index(job);
     let issues = ledger.issues(job, site);
-    let lower_bound = if layout || !issues.is_empty() {
+    let bounded = job.max_interface.is_some() || job.constraints.contains_key("max_area");
+    let lower_bound = if (layout && !bounded) || !issues.is_empty() {
         Value::Null
     } else {
         ledger.lower_bound(job)?

@@ -255,6 +255,38 @@ fn reproduce(job: &Job, plan: &Plan, trial: usize, replay: &Value) -> Answer<Can
     }
 }
 
+fn check_limits(job: &Job, plans: &[Plan], budget: usize) -> Answer<()> {
+    // An enumerated prefix cannot rule out an untried machine combination.
+    if !job.equipment.is_empty() && plans.len() == budget {
+        return Ok(());
+    }
+    for (key, limit, label) in [
+        (
+            "minimum_interface",
+            job.max_interface.map(i64::from),
+            "接口宽度",
+        ),
+        (
+            "area",
+            job.constraints.get("max_area").and_then(Value::as_i64),
+            "厂内面积",
+        ),
+    ] {
+        let Some(maximum) = limit else { continue };
+        let bound = plans
+            .iter()
+            .map(|p| p.lower_bound[key].as_i64().unwrap_or(0))
+            .min()
+            .unwrap_or(0);
+        if bound > maximum {
+            return Err(format!(
+                "按当前用料和设备，{label}至少需要 {bound} 格，超过设定上限 {maximum} 格。"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub struct Search {
     job: Job,
     plans: Vec<Plan>,
@@ -265,6 +297,7 @@ pub struct Search {
     cached: Option<Candidate>,
     solved: usize,
     errors: Vec<String>,
+    last_error: Option<String>,
 }
 
 impl Search {
@@ -278,6 +311,7 @@ impl Search {
                 plans = plan::layout_candidates(&job, steps)?;
             }
         }
+        check_limits(&job, &plans, steps)?;
         Ok(Self {
             job,
             plans,
@@ -288,6 +322,7 @@ impl Search {
             cached: None,
             solved: 0,
             errors: Vec::new(),
+            last_error: None,
         })
     }
     #[cfg(any(target_arch = "wasm32", test))]
@@ -352,6 +387,7 @@ impl Search {
             v.check(&self.job, plan)?;
             Ok(v)
         });
+        self.last_error = result.as_ref().err().cloned();
         match result {
             Ok(v) => {
                 self.solved += 1;
@@ -367,13 +403,40 @@ impl Search {
                 self.cached = Some(v);
             }
             Err(e) => {
-                if !self.errors.contains(&e) {
+                if self.errors.len() < 3 && !self.errors.contains(&e) {
                     self.errors.push(e);
                 }
             }
         }
         self.n += 1;
     }
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn progress(&mut self) -> Answer<Value> {
+        let winner = self.best_index()?;
+        let best_trial = winner.map(|ix| self.passes[ix].trial);
+        // A strict, lexicographic ranking has a stable winner over every prefix.
+        // Tolerances and Pareto filtering can make earlier alternatives relevant.
+        if let Some(ix) = winner {
+            let strict = |key: &str| !matches!(key, "occupancy" | "used_fraction");
+            if self.passes.len() > 1
+                && strict(&self.job.objective)
+                && self
+                    .job
+                    .optimize
+                    .iter()
+                    .all(|k| k.as_str().is_some_and(strict))
+            {
+                let best = self.passes.swap_remove(ix);
+                self.passes.clear();
+                self.passes.push(best);
+            }
+        }
+        Ok(
+            json!({"step":self.n,"steps":self.steps,"best_trial":best_trial,
+          "solved":self.solved,"reason":self.last_error}),
+        )
+    }
+
     pub fn finish(&mut self) -> Answer<String> {
         if let Some(ix) = self.best_index()? {
             let layout = self.layout(ix)?;
@@ -687,6 +750,35 @@ mod tests {
         assert_eq!(small.plans.len(), 5);
         assert_eq!(small.finish().unwrap(), full.finish().unwrap());
     }
+    #[test]
+    fn incremental_progress_keeps_the_same_best_layout_as_batch_search() {
+        let mut stream = Search::new(&alternatives(1)).unwrap();
+        let mut batch = Search::new(&alternatives(7)).unwrap();
+        assert_eq!(stream.progress().unwrap()["best_trial"], Value::Null);
+        for n in 1..=7 {
+            if n > 1 {
+                stream.extend(1).unwrap();
+            }
+            stream.step();
+            batch.step();
+            let status = stream.progress().unwrap();
+            assert_eq!(status["step"], n);
+            assert!(stream.passes.len() <= 1);
+            assert_eq!(status["solved"], batch.solved);
+            assert_eq!(
+                status["best_trial"],
+                batch.passes[batch.best_index().unwrap().unwrap()].trial
+            );
+        }
+        assert_eq!(stream.finish().unwrap(), batch.finish().unwrap());
+    }
+
+    #[test]
+    fn infeasible_area_limit_is_detected_before_placement() {
+        let error = Search::new(r#"{"per_min":{"iron-gear-wheel":120},"raw":["iron-plate"],"constraints":{"max_area":1}}"#).err().unwrap();
+        assert!(error.contains("厂内面积至少需要"), "{error}");
+    }
+
     #[test]
     fn extension_resumes_at_the_next_trial() {
         let mut search =
