@@ -441,8 +441,7 @@ impl Layout<'_> {
     }
 
     fn run(&self, b: &mut Board) -> Answer<usize> {
-        let cfg = &self.settings;
-        let mut model = self.model(b, self.links);
+        let model = self.model(b, self.links);
         let pool = self
             .job
             .design
@@ -454,8 +453,33 @@ impl Layout<'_> {
             self.cells,
             self.offsets,
             pool,
+            false,
             Some((b, self.links)),
         );
+        let count = rows.len();
+        let first = self.route_rows(b, model, rows);
+        if first.is_ok() || !pool {
+            return first;
+        }
+        // Independent station targets give margin against uneven feeding.
+        // Relax them only when the common outlet can carry the pooled rate.
+        let model = self.model(b, self.links);
+        let pooled = solve::rows(
+            &model,
+            self.cells,
+            self.offsets,
+            pool,
+            true,
+            Some((b, self.links)),
+        );
+        if pooled.len() >= count {
+            return first;
+        }
+        self.route_rows(b, model, pooled)
+    }
+
+    fn route_rows(&self, b: &mut Board, mut model: Model, rows: Vec<Row>) -> Answer<usize> {
+        let cfg = &self.settings;
         let costs = solve::preferences(&model, cfg.share);
         let none = Pads {
             side: 1,
@@ -492,6 +516,10 @@ impl Layout<'_> {
             );
         }
         if !planned.valid() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if std::env::var_os("FBG_TRACE_TOWERS").is_some() {
+                self.trace(&base, &model, &planned, &planned, 0);
+            }
             return Err(format!(
                 "预布线前最弱生产组的插件塔覆盖率为 {:.2}%",
                 planned.minimum * 100.

@@ -345,7 +345,7 @@ pub(crate) fn local(
 ) -> Option<Vec<P>> {
     let cells = std::slice::from_ref(cell);
     let m = Model::new(b, size, &[], plan, cells, &[offset]);
-    let rows = allocation::rows(&m, cells, &[offset], false, None);
+    let rows = allocation::rows(&m, cells, &[offset], false, false, None);
     let none = crate::power::guard::Pads {
         side: 1,
         needs: Vec::new(),

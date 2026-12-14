@@ -45,6 +45,7 @@ pub(super) fn rows(
     cells: &[Cell],
     offsets: &[P],
     pool: bool,
+    through: bool,
     network: Option<(&super::Board, &[super::Link])>,
 ) -> Vec<Row> {
     let mut grouped = BTreeSet::new();
@@ -59,14 +60,36 @@ pub(super) fn rows(
             }
         }
         for (cell, &origin) in cells.iter().zip(offsets) {
-            if cell.outputs.len() != 1 || cell.services.len() < 4 {
+            if cell.services.len() < 4 || !through && cell.outputs.len() != 1 {
                 continue;
             }
-            let mut consumers = BTreeMap::<usize, BTreeSet<usize>>::new();
+            // A through belt forwards part of an inlet to the next row. Its
+            // exit is independent of the belt collecting finished products.
+            let finished = cell
+                .outputs
+                .iter()
+                .filter(|out| {
+                    out.name.split('|').any(|item| {
+                        !cell
+                            .inputs
+                            .iter()
+                            .any(|input| input.name.split('|').any(|part| part == item))
+                    })
+                })
+                .count();
+            if finished != 1 {
+                continue;
+            }
+            let mut consumers = BTreeSet::new();
+            let mut feeds = BTreeMap::<P, BTreeSet<usize>>::new();
             for service in &cell.services {
-                if service.step == cell.step && service.centers.len() == 1 {
-                    if let Some(&id) = groups.get(&(service.centers[0] + origin)) {
-                        consumers.insert(id, BTreeSet::new());
+                if service.step != cell.step {
+                    continue;
+                }
+                for &pos in &service.centers {
+                    if let Some(&id) = groups.get(&(pos + origin)) {
+                        consumers.insert(id);
+                        feeds.entry(pos + origin).or_default();
                     }
                 }
             }
@@ -86,20 +109,23 @@ pub(super) fn rows(
                 let Some(&source) = groups.get(&(producer.pos + origin)) else {
                     continue;
                 };
-                let Some(&sink) = groups.get(&(user.pos + origin)) else {
-                    continue;
-                };
-                if let Some(line) = consumers.get_mut(&sink) {
+                if let Some(line) = feeds.get_mut(&(user.pos + origin)) {
                     line.insert(source);
                 }
-            }
-            if consumers.values().any(BTreeSet::is_empty) {
-                continue;
             }
             let mut seen = BTreeSet::new();
             let mut lines = Vec::new();
             let mut recipe_order = None;
-            for (&end, feed) in &consumers {
+            for &end in &consumers {
+                // Machines on one shared outlet can exchange work only if each
+                // can draw from the same set of direct suppliers.
+                let sites = &m.groups[end].positions;
+                let Some(feed) = feeds.get(&sites[0]) else {
+                    break;
+                };
+                if feed.is_empty() || !sites.iter().all(|pos| feeds.get(pos) == Some(feed)) {
+                    break;
+                }
                 let line = std::iter::once(end)
                     .chain(feed.iter().copied())
                     .collect::<Vec<_>>();
@@ -852,5 +878,66 @@ pub(super) fn solve(
         }
         retained = result.anchors;
         active.extend(violated);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{for_layout, Job};
+    use crate::synthesis::lower;
+
+    #[test]
+    fn shared_output_pools_completed_units_but_not_intermediates() {
+        let job =
+            Job::parse(r#"{"spm":14400,"design":{"bridge":8,"feed_mode":"forward"}}"#).unwrap();
+        let plan = for_layout(&job).unwrap();
+        let g = lower(&job, &plan, 0).unwrap();
+        let b = g
+            .blocks
+            .iter()
+            .find(|b| b.details["bridge"].as_u64().is_some_and(|n| n >= 2))
+            .unwrap();
+        let cell = &b.cell;
+        let units = b.details["bridge"].as_u64().unwrap() as usize;
+        let offset = P(3, 3) - cell.origin;
+        let mut board = super::super::Board::default();
+        board.append(&cell.board, offset).unwrap();
+        let cells = std::slice::from_ref(cell);
+        let m = Model::new(&board, cell.size + P(6, 6), &[], &plan, cells, &[offset]);
+        let clauses = rows(&m, cells, &[offset], true, true, None);
+        let pooled = clauses.iter().find(|r| r.lines.len() == units).unwrap();
+        assert!(pooled.lines.iter().all(|t| t.len() == 2
+            && m.groups[t[0]].positions.len() == 2
+            && m.groups[t[1]].positions.len() == 1));
+        let mut capacity = m.demand.clone();
+        let (a, b) = (&pooled.lines[0], &pooled.lines[1]);
+        capacity[a[0]] *= 1.5;
+        capacity[b[0]] *= 0.5;
+        assert!(pooled.ratio(&m, &capacity) < 1.);
+        capacity[a[1]] *= 1.5;
+        assert!((pooled.ratio(&m, &capacity) - 1.).abs() < EPS);
+        assert!(rows(&m, cells, &[offset], false, true, None)
+            .iter()
+            .all(|r| r.lines.len() == 1));
+
+        let mut broken = cell.clone();
+        let isolated = m.groups[a[0]].positions[0] - offset;
+        let local = broken.board.clone();
+        broken.board.entities.retain(|e| {
+            !e.name.ends_with("inserter")
+                || local
+                    .get(e.pos.step(e.d, -1))
+                    .is_none_or(|t| t.pos != isolated)
+        });
+        let clauses = rows(
+            &m,
+            std::slice::from_ref(&broken),
+            &[offset],
+            true,
+            true,
+            None,
+        );
+        assert!(clauses.iter().all(|r| r.lines.len() == 1));
     }
 }

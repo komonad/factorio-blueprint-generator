@@ -116,7 +116,108 @@ pub(crate) fn negotiated(
     }
 }
 
+/// The tile beyond a pickup belt is empty in the source cell. A perpendicular
+/// route there would accept items from that belt even without an explicit link.
+fn open_ends(b: &Board, size: P, links: &[Link]) -> Vec<Pin> {
+    let outgoing = links
+        .iter()
+        .map(|link| (link.from.p, link.from.d))
+        .collect::<BTreeSet<_>>();
+    b.entities
+        .iter()
+        .filter(|e| {
+            e.name.ends_with("belt")
+                && e.attrs["type"] != "input"
+                && !outgoing.contains(&(e.pos, e.d))
+        })
+        .map(|e| Pin::new(e.pos, e.d))
+        .filter(|p| p.next().inside(size) && !b.occ.contains_key(&p.next()))
+        .collect()
+}
+
+fn isolate_ends(b: &mut Board, ends: &[Pin]) -> BTreeSet<P> {
+    let mut cuts = BTreeSet::new();
+    for &pin in ends {
+        let contact = pin.next();
+        let Some(downstream) = b.get(contact) else {
+            continue;
+        };
+        if !(downstream.name.ends_with("belt") || downstream.name.ends_with("splitter")) {
+            continue;
+        }
+        if downstream.d == (pin.d + 2) % 4 {
+            continue;
+        }
+        let mut turn = None;
+        let src = &b.entities[b.occ[&pin.p]];
+        if src.name.ends_with("transport-belt") {
+            let sides = [(pin.d + 1) % 4, (pin.d + 3) % 4];
+            // Turning a pickup towards its own hand leaves the pickup tile and
+            // both lanes intact when the belt has just one straight approach.
+            let straight = b.get(pin.before()).is_some_and(|e| {
+                e.name.ends_with("belt") && e.d == pin.d && e.attrs["type"] != "input"
+            });
+            let mixed = sides.iter().any(|&d| {
+                b.get(pin.p.step(d, 1)).is_some_and(|e| {
+                    (e.name.ends_with("belt") || e.name.ends_with("splitter") || e.name == LOAD)
+                        && e.d == (d + 2) % 4
+                        && e.attrs["type"] != "input"
+                })
+            });
+            if straight && !mixed {
+                turn = sides.into_iter().find(|&d| {
+                    b.get(pin.p.step(d, 1)).is_some_and(|e| {
+                        e.name.ends_with("inserter")
+                            && e.name != "long-handed-inserter"
+                            && e.d == (d + 2) % 4
+                    })
+                });
+            }
+        }
+        if let Some(d) = turn {
+            b.entities[b.occ[&pin.p]].d = d;
+        } else {
+            cuts.insert(contact);
+        }
+    }
+    cuts
+}
+
 fn solve(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    seed: u32,
+    prices: &BTreeMap<P, i32>,
+    rules: Option<&Rules>,
+) -> Answer<Run> {
+    let ends = open_ends(b, size, links);
+    if ends.is_empty() {
+        return solve_once(b, size, links, seed, prices, rules);
+    }
+    let mut draft = b.clone();
+    loop {
+        let run = solve_once(&mut draft, size, links, seed, prices, rules)?;
+        if let Run::Preview(..) = run {
+            return Ok(run);
+        }
+        let cuts = isolate_ends(&mut draft, &ends);
+        if cuts.is_empty() {
+            *b = draft;
+            return Ok(run);
+        }
+        let mut reserved = std::mem::take(&mut draft.reserved);
+        let n = reserved.len();
+        reserved.extend(cuts);
+        if reserved.len() == n {
+            return Err("独立供料带形成意外侧入".into());
+        }
+        draft = b.clone();
+        draft.reserved = reserved;
+    }
+}
+
+fn solve_once(
     b: &mut Board,
     size: P,
     links: &[Link],
@@ -366,6 +467,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terminal_turn_preserves_a_straight_pickup_and_excludes_mixed_inputs() {
+        let mut b = Board::default();
+        let p = P(4, 3);
+        b.belt(p.step(W, 1), E).unwrap();
+        b.belt(p, E).unwrap();
+        b.add(STACK, p.step(S, 1), N, serde_json::json!({}))
+            .unwrap();
+        let end = Pin::new(p, E);
+        let mut mixed = b.clone();
+        b.belt(end.next(), N).unwrap();
+        assert!(isolate_ends(&mut b, &[end]).is_empty());
+        assert_eq!(b.get(p).unwrap().d, S);
+        mixed.belt(end.next(), N).unwrap();
+        mixed.belt(p.step(N, 1), S).unwrap();
+        assert_eq!(
+            isolate_ends(&mut mixed, &[end]),
+            BTreeSet::from([end.next()])
+        );
+        assert_eq!(mixed.get(p).unwrap().d, E);
+    }
+
+    #[test]
     fn an_open_end_is_not_a_surface_obstruction() {
         let mut b = Board::default();
         let start = P(1, 4);
@@ -374,14 +497,17 @@ mod tests {
         b.belt(finish, E).unwrap();
         b.belt(P(6, 3), S).unwrap();
         let end = P(6, 4);
-        b.reserved.insert(end);
         let link = Link {
             from: Pin::new(start, E),
             to: Pin::new(finish, E),
             item: "iron-plate".into(),
             rate: 100.,
         };
-        route(&mut b, P(13, 8), &[link], 0).unwrap();
+        let size = P(13, 8);
+        let ends = open_ends(&b, size, std::slice::from_ref(&link));
+        assert!(ends.iter().any(|p| p.next() == end));
+        assert!(ends.iter().all(|p| p.next() != start.step(E, 1)));
+        route(&mut b, size, &[link], 0).unwrap();
         b.open_spans().unwrap();
         assert!(b.get(end).is_none());
     }
