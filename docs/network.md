@@ -77,6 +77,16 @@ fbg verify-network output/quantum --native --strict --warmup 660 --seconds 500 -
 
 科技等级 `levels`、单位造价 `build_prices`、`expected` 和 `byproducts` 在顶层共享。各地可独立指定 `recipes`、`buildings`、`productivity_modules` 和原料价格。需求与运力用每分钟，原料上限用每秒，`travel_s` 用游戏秒，省略时为零。
 
+### 一部分自己炼，一部分从外地运
+
+[铁箱任务](../examples/iron-imports.json)要求雷神星每分钟生产 900 个铁箱。每个铁箱消耗 8 块铁板，因此组装机每秒要收到 120 块铁板。祝融星可以铸造铁板，但每分钟最多发 2.4 次货，每批 1,000 块。满载时两批间隔 25 秒，平均只能供应 40 块/秒，剩余的 80 块/秒由雷神星的电炉补齐。
+
+```sh
+fbg network examples/iron-imports.json --generate -o output/iron-imports
+```
+
+打开 `network.json`，在 `sites.fulgora.production.materials.iron-plate` 下可以看到三个数。外来铁板的速率是 `rate_s`，本地电炉的供给量在 `internal_supply_s`，铁箱组装机的用量在 `consumers_s`。两路相加正好等于组装机的需求。`book.txt` 收录两个站点的蓝图，船期和库存的影响可以用[整批收发实验](#检验整批到货的影响)检查。
+
 ### 第一批货能否发出
 
 给三地任务增加一条从玄冥星到雷神星的返程航线，只运空桶。规划器会找到每分钟约 5.67 次发射的方案。雷神星发出桶装轻油和其他原料，玄冥星自己做超导体，再把空桶发回。按稳态计算，两个方向每分钟流过的桶数相同。

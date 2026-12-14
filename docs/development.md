@@ -1,79 +1,65 @@
 # 开发与测试
 
-修改一个求解阶段，先找到它要交给下一阶段的结果，再挑能直接检查这个结果的测试。比如改了增产公式，先看一次生产的净收支。若改了地下带配对，先看蓝图里的实际连接。两者最后都能表现为出口缺货，但分别从物料模型和实体连接入手更容易定位原因。
+命令行和网页共用 [Rust 库](../engine/lib.rs)。用同一个任务文件定位问题时，先找出最早出现差异的阶段。例如，出口缺料可能始于产能估计、带道合流或游戏内机械臂等待。先核对用量，再核对走线，最后看逐秒记录和机器状态，可以缩小需要重新求解的范围。
 
-## 从哪里跟代码
+## 从一份任务追到蓝图
 
-| 想改动的部分 | 入口和输出 | 回归测试所关心的条件 |
+| 阶段 | 主要入口 | 在此处检查什么 |
 | --- | --- | --- |
-| 地表、机器、插件和物料 | [原型筛选](../fbg/planning/catalog.py) → [配方流量](../fbg/planning/balance.py) → [用量汇总](../fbg/planning/model.py) | 每种物品收支平衡，催化剂返还、概率产物和燃料均按对应规则计算 |
-| 设备组合与跨地表分工 | [设备枚举](../fbg/planning/equipment.py)、[联合规划](../fbg/planning/network.py) | 每处的生产、进口和外购能覆盖消耗、出口与交付，运力符合限制 |
-| 把物料流变成实体 | [单元构造](../fbg/synthesis/cells.py) → [连接图](../fbg/synthesis/graph.py) → [空间分配](../fbg/solver/allocation.py) | 对接端的物料、速率一致，塔位、供电、施工和走线共用同一张占地表 |
-| 搜索与取舍 | [搜索循环](../fbg/search.py)、[多指标筛选](../fbg/reports/metrics.py) | 硬约束先排除不合格布局，再按目标顺序筛选 |
-| 游戏验证 | [测点与报告](../fbg/validation/simulation.py)、[逐刻采样](../fbg/validation/simulation.lua)、[多份验证](../fbg/validation/replicas.py) | 蓝图摘要、地表和观测窗口一致，每个位置都保留完整的出口和缓存计数 |
-| 运输验证 | [分批收发](../fbg/validation/transfers.lua)、[收支核对](../fbg/validation/transfers.py) | 发货、在途、到货和库存变化能逐条路线对账 |
+| 读取任务 | [配置](../engine/plan/job.rs)、[原型](../engine/catalog.rs) | 每分钟需求换算成每秒流量，地表、配方、机器和插件相容 |
+| 计算产量 | [物料收支](../engine/plan/balance.rs)、[设备](../engine/plan/equipment.rs)、[生产路线](../engine/plan/alternatives.rs) | 概率产物、增产豁免、回流和外部供应上限逐项守恒 |
+| 组织生产单元 | [构造单元](../engine/cell.rs)、[共享设备](../engine/switching.rs)、[回收](../engine/circulation.rs) | 相邻单元的需求、可供速率和带道容量相容，切换配方时下游有可用库存 |
+| 搜索几何布局 | [搜索循环](../engine/search.rs)、[布局候选](../engine/placement/explore.rs)、[压缩](../engine/placement/explore/refine.rs) | 记录候选序号和参数，检查占地、接口上限、塔的覆盖范围及布线余量 |
+| 构造实体 | [占地表](../engine/board.rs)、[布线](../fbg/native/router.rs)、[供热](../engine/heat.rs)、[供电](../engine/power.rs) | 核对每个端口的连接、地下段配对、热源可达性、供电与施工覆盖 |
+| 导出和复核 | [候选指标](../engine/report.rs)、[蓝图编码](../engine/exchange.rs)、[测量](../engine/validation.rs)、[排名](../engine/ranking.rs) | 导出的实体、回放参数和测点对应同一张图，排名引用相同口径的结果 |
 
-[求解流程](architecture.md)用一份可运行的例子说明这些阶段的关系。[配置速查](configuration.md)列出了用户需要指定的输入。
+[求解流程](architecture.md)给出各阶段的输入、输出与限制。[配置速查](configuration.md)说明哪些参数能直接改变搜索空间。
 
-## 不启动游戏的测试
+## 本地回归
 
-按[安装说明](getting-started.md)创建并激活虚拟环境。在仓库根目录安装开发依赖并执行以下命令。选择 pip 时，把第一行换成 `python -m pip install -r requirements.txt -e ".[dev]"`。
+在仓库根目录使用带有 rustfmt 和 Clippy 的稳定版 Rust 工具链。下面的测试直接读取仓库内的数据，不需要安装游戏。网页绘图测试使用 Node.js 的内置测试运行器。
 
 ```shell
-uv pip install -r requirements.txt -e ".[dev]"
-ruff check
-ruff format --check
-python -m unittest discover -q
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo test --locked --release --all-targets
+node --test tests/web_tracks.test.mjs
 ```
 
-Python 测试从包内载入配方和机械臂数据。Rust 测试覆盖[布局](../fbg/native/anneal.rs)和[布线](../fbg/native/router.rs)程序。只改一项约束时，可以先跑 `python -m unittest tests.test_geometry -v` 或其他对应测试模块。要检查实际生成的文件，再做一次离线生成。
+调试单个模块可以先运行 `cargo test --locked --lib placement::explore`。六色工厂的完整布线和回放测试在调试构建中默认跳过。用下面的命令单独检查接口边长约束、候选筛选和回放一致性。
 
 ```shell
-fbg plan examples/duo.json -o output/check-plan.json
-fbg generate examples/duo.json --layout-only -o output/check-layout
-fbg network examples/network.json -o output/check-network
+cargo test --locked --release --lib width_constrained_search_preserves_and_replays_a_feasible_descendant
 ```
 
-`plan.json` 保存物料平衡，`manifest.json` 把机器组、接口、塔数和布线结果联系起来。`--layout-only` 导出的 `probes.json` 保存测点与蓝图串的 SHA-256，可以在另一台有游戏的机器上使用 `fbg verify` 复测。修改了实体或接口后应重新生成测点。
+若改动涉及 [WebAssembly 接口](../engine/wasm.rs)、[网页构建程序](../engine/site.rs)或交互逻辑，还需要按[浏览器版说明](web.md)构建网页。对同一任务，先核对命令行和网页显示的规格，再在网页内重新生成，比较两个蓝图串。示例缩略图来自构建时保存的结果，单独打开示例无法验证浏览器里的求解。
 
-## 在本机游戏里定位回归
+## 核对回放与交付
 
-先运行 `fbg doctor` 检查本机依赖。游戏的读写路径在[安装检测](../fbg/installation.py)和[实验环境](../fbg/runtime.py)中分开处理。默认工作根目录为当前目录，可用 `FBG_HOME` 改变。配置、独立存档、运行日志和脚本输出放进 `.work/fbg/<任务名>/`。同时生成多份蓝图时用不同的 `--job` 和输出目录，避免两个进程争用同一个存档。
-
-| 需要验证的改动 | 建议先跑的实验 |
-| --- | --- |
-| 验证从生成到复测的基本流程 | `fbg generate examples/duo.json -o output/check-duo` |
-| 验证冷却液回流和供热 | `fbg generate examples/aquilo.json -o output/check-ice` |
-| 核对每个位置的出口、缓存和冻结状态 | `fbg verify output/check-ice --native --copies 32 --warmup 210 --seconds 240 --out output/ice-array.json` |
-| 验证联产出口和液体库存 | `fbg generate examples/lava.json -o output/check-lava` 后运行 `fbg verify output/check-lava --native --stall 30 50 --copies 1` |
-| 验证跨地表连续生产和整批到货 | `fbg network examples/network.json --generate --warmup 180 --seconds 600 -o output/check-chain` |
-
-要系统检查单配方构造器，使用一个空目录执行以下命令。运行脚本会为每道可测试的工序生成草图，再分批导入游戏。`coverage.json` 按配方列出地表和蓝图摘要。`targets_s` 给出每种产物的每秒目标，`outlets` 保存各自的均值与最低秒。`passed` 表示首张图通过，`recovered` 表示经过重新搜索后通过，可在 `draft` 中查到首次测量。`environment` 记录游戏实际创建的环境。默认每道配方取第一个可用地表。用 `--surface aquilo` 可以单独测试所有能在玄冥星建造的配方，包括其他地方也能制造的物品。只做离线构造时加 `--offline`。筛选条件和统计口径见[单步覆盖](measurement.md#单步覆盖能说明什么)。
+[安装命令行](getting-started.md)后，先生成一次，再用输出目录中的回放文件重建选中的候选。固定原型数据和程序版本，检查两份 `blueprint.txt` 是否相同。
 
 ```shell
-python -m fbg.benchmarks.coverage -o output/check-recipes
-python -m fbg.benchmarks.coverage --surface fulgora --native -o output/check-fulgora
+fbg generate examples/science-narrow.json -o output/narrow
+fbg generate output/narrow/replay.json -o output/replay
 ```
 
-`--native` 让测试直接使用行星或平台，和 `--offline` 互斥。每颗行星共用一套生产统计。为了把消耗量和产量归到对应蓝图，原生地表模式每次单独测试一个配方。普通属性测试场可以在同一进程里分批建多个互相独立的地表。检查低于目标的记录时，先看 `measurements/` 的逐秒序列，再对照 `drafts/<配方>/search.log` 和 `retries/<配方>/` 中的重新搜索记录。
-
-要复现[所有原生地表的结果](figures/recipes.csv)，以下命令为每个地表建立子目录，再按配方分批。不同地表有独立的生产统计，所以同一道配方在各地的蓝图可以在同一次仿真里测量。每个地表最多放一份，按地表和配方核对回传计数。一次遍历 1,687 个组合需要启动 306 轮仿真，重新搜索的轮次另计。只检查一处生成改动时，可以先运行上面的单地表命令。
+有游戏的机器上，先用 `fbg doctor` 核对安装路径和模组。每个进程使用独立的 `--job` 名称和输出目录。[实验环境](../engine/validation/lab.rs)在工作根目录的 `.work/fbg/` 下保存隔离配置、存档和脚本输出。环境变量 `FBG_HOME` 可指定工作根目录。
 
 ```shell
-python -m fbg.benchmarks.matrix output/matrix --run -o output/recipes.csv
+fbg validate output/narrow --native --warmup 960 --seconds 120 --period 1 --job narrow-paced -o output/delivery
+fbg audit output/delivery
+cargo test --locked --release --test production_chains -- --ignored --nocapture
 ```
 
-已有六个地表的测量目录时，去掉 `--run` 即可重新生成 CSV。汇总程序用当前配方表重建应测集合，检查测试时长、科技、地表、蓝图摘要和生产计数，再从逐秒值核对均值与最低值。一种配方有多个产物时，每个产物在 CSV 中独占一行。缺少组合、缺少产物或重复同一出口都会报告错误。
+前两条命令检查六个限速出口，再由原始计数复核测量报告。最后一条命令为[七个多产品任务](../tests/fixtures/production_chains)各生成一张图，在游戏中测量并保存逐秒记录。出现短缺时，从报告里找到出口、时间和副本编号，再沿实际物流连接检查上游机器。扩大预热窗口后仍周期性出现的短缺，需结合每个周期的交付量判断。多副本计时与复测方法见[验收与计时](measurement.md)。
 
-## 更新游戏数据
+## 更新原型和机械臂数据
 
-`python -m fbg.planning.recipes --dump --out output/prototypes` 启动游戏，分别为纯本体和太空时代执行 `--dump-data`。导出器用游戏原型提取配方、产物豁免、表面条件、实体尺寸和物流限制，再用[管口探针](../fbg/planning/sockets.lua)核对流体接口。省略 `--dump` 会复用工作目录中已有的原型文件。
+```shell
+fbg prototypes --fresh -o output/prototypes
+fbg probe -o output/inserters
+```
 
-生成的 `base.json` 和 `rules.json` 对应 [fbg/resources](../fbg/resources) 中的同名文件。换版本时先比较原型数、可用机器和配方限制，再更新资源并重跑测试。`fbg probe` 在独立的传送带、箱子和机械臂上实测吞吐，写入 `results/inserters.json` 与 `results/inserters.csv`。确认夹具与科技设置后，用 CSV 更新[机械臂速率表](../fbg/resources/inserters.csv)。饱和夹具给出的是参考速度，真实机器可能因为等待装满、缺料或落料位置被占而更慢。
+[原型导出器](../engine/validation/prototypes.rs)分别运行本体与太空时代的游戏数据导出，并采集机器的流体接口。去掉 `--fresh` 可复用已有的导出文件。将结果中的 `base.json` 和 `rules.json` 与[内置数据](../fbg/resources)比较，重点核对配方数量、增产豁免、地表条件、实体尺寸和管口方位。
 
-## 检查安装包
-
-`uv build --wheel` 构建的 wheel 包含 Python 模块、配方表、CSV、Lua、报告模板和两个 Rust 源文件。把 wheel 安装到新虚拟环境，在仓库外运行 `fbg doctor`、`fbg plan --target steel-plate=1200` 和 `fbg generate --target electronic-circuit=14400 --layout-only`。最后一项还会检查本机能否从已安装的包中编译并启动布局与布线程序。
+机械臂测试在独立夹具上测量吞吐。更新[速率表](../fbg/resources/inserters.csv)时要核对科技、品质、堆叠与取放对象。真实工厂中，缺料、等待装满和落点被占都会降低吞吐，最后仍需用整厂试产检查交付。

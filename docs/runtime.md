@@ -83,7 +83,9 @@ fbg audit output/ice
 
 一份蓝图的一个出口在 60 个连续游戏 tick 内交付的数量构成一个出口秒。比如 32 份双出口布局连续测量 166 秒，会得到 10,624 个出口秒。每个出口都有独立的目标。一个副本多交付的物料不能抵消另一个副本的短缺。
 
-默认 `--strict` 逐秒检查。对于固体，每秒只能交付整数件，若目标是 2.5/s，则严格验收每秒至少要交付 3 件。对于流体，每秒使用 $10^{-6}$ 的数值容差。指定 `--mean` 可以按整个窗口的均值检查非满带目标。`passed` 记录所选规则的结果，`strict_passed` 始终保留逐秒结果。
+独立工厂默认使用 `--period auto`。出口按目标速率取货，预热后枚举能在观测窗内重复至少两次的整秒周期，选择所有出口都能满足的最短周期。每个完整周期末，累计取货量都要达到累计需求。固体每周期的需求量必须为整数。末尾不足一个周期的长度和未交付量保留在报告中。显式指定 `--period N` 时允许只观察一个完整周期。例如每秒需要 2.5 件的出口可以在两秒内交付 5 件。
+
+`--strict` 让出口不限速并逐秒检查。对于固体，每秒只能交付整数件，若目标是 2.5/s，则严格验收每秒至少要交付 3 件。对于流体，每秒使用 $10^{-6}$ 的数值容差。指定 `--mean` 可以按整个窗口的均值检查非满带目标。`passed` 记录所选规则的结果，`strict_passed` 始终保留逐秒结果。
 
 满带有独立的物理上限。绿带每秒通过 60 个堆叠位置，四层堆叠科技包的目标是 240/s。即使启用了 `--mean`，每秒也必须恰好 240 件。单图还要求两侧车道在整个测量窗口各交付总量的一半。
 
@@ -125,7 +127,10 @@ fbg audit output/ice/measurement.json output/ice/layout.json --options output/ic
 ```shell
 fbg generate examples/duo.json --attempts 16 --objective area -o output/area
 fbg benchmark output/duo output/area --copies 32 --repeats 4 --seed 1907 -o output/timing
+fbg rank output/duo output/area --timing output/timing --objective time --catalog output/timing.html -o output/order.json
 ```
+
+当两份目录只有布局时，`rank` 依据 `benchmark.json` 中的原始副本和计时窗口复核交付。两份目录若都包含独立的单厂测量，程序还会校验单厂报告。参加一次阵列计时的布局需要全部提供。打开 `output/timing.html`，可切换总览、物流、设备和计时四张表，点击表头排序。
 
 比较前先确认两个目录的交换串不同。预算和优化目标不同仍可能收敛到同一张图。程序要求所有参测布局的地表、科技、轨道和出口目标一致。每个区组包括所有候选和一个空场地。种子确定第一个区组的随机顺序，第二个区组反向回放，然后重新洗牌。每次回放先验收所有副本的交付，关闭观测后才计时。
 

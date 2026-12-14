@@ -2,7 +2,7 @@
 
 [入门](getting-started.md) · [示例目录](../examples/README.md) · [跨地表配置](network.md)
 
-把生产问题写成 JSON，先用 `fbg plan 目标.json` 检查物料，再用 `fbg generate 目标.json -o output/run01` 搜索。日常只需要调整产量、硬约束和排序。没有给出的字段采用 [Job](../fbg/config.py) 的默认值。
+把生产问题写成 JSON，先用 `fbg plan 目标.json` 检查物料，再用 `fbg generate 目标.json -o output/run01` 搜索。日常只需要调整产量、硬约束和排序。没有给出的字段采用 [Job](../engine/plan/job.rs) 的默认值。
 
 ## 1. 选产物
 
@@ -33,7 +33,7 @@
 | `productivity_modules` | 配方名到产能插件数的映射，余槽用速度插件 | 在允许的工序装满产能插件，`auto` 枚举可用数量 |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
 | `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条路线怎样合做一条满带) | 无上限 |
-| `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../fbg/planning/optimizer.py)、[建筑单价](../fbg/reports/metrics.py) |
+| `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../engine/plan/equipment.rs)、[建筑成本](../engine/report.rs) |
 
 `surface` 决定在哪里生产，`planner` 决定怎样挑选配方和设备。两者可以独立取 `auto`，例如 `fbg plan examples/steel.json --surface auto --planner auto`。需要给不同地点分配不同的原料、产量或运力时，使用[跨地表任务](network.md)。
 
@@ -41,7 +41,30 @@
 
 同一种物料既能外供也能在本地生产时，把它同时列入 `raw` 和 `recipes`。例如允许铁矿和铁板输入，指定 `"recipes": {"iron-plate": "iron-plate"}`，并设置 `"input_limits_s": {"iron-plate": 40}`。用 `"planner": "auto"` 求解时，本地电炉可以补足超过每秒 40 块的需求。把外供改为定期到货的情况见[两地铁箱工厂](network.md#一部分自己炼一部分从外地运)。
 
-`summary.materials` 将每项外部输入拆到消耗它的配方。分数 `exact` 用于核算，`rate_s` 用于显示。默认六色 14,400/min 使用低温工厂，每秒约消耗 707.49 煤和 1,933.33 石头。按每带每秒 240 件向上取整，分别需要 3 带和 9 带。更改科技、机器或配方后重新计算。
+`inputs_s` 列出每秒外部用量。按配方核算时，用 `processes` 中的速率乘以每次生产的投入量。默认六色 14,400/min 使用低温工厂，每秒约消耗 707.49 煤和 1,933.33 石头。按每带每秒 240 件向上取整，分别需要 3 带和 9 带。更改科技、机器或配方后重新计算。
+
+### 让求解器比较几种设备
+
+如果几种机器都能做同一配方，可以用 `equipment` 规定允许的组合。下面的工厂每分钟需要 3,600 块绿板。电磁工厂可用 0、3 或 5 个产能插件，三级组装机可用 0 或 4 个。两种机型的余槽都用速度插件。
+
+```json
+{
+  "per_min": {"electronic-circuit": 3600},
+  "raw": ["iron-plate", "copper-cable"],
+  "equipment": {
+    "electronic-circuit": {
+      "electromagnetic-plant": [0, 3, 5],
+      "assembling-machine-3": [0, 4]
+    }
+  },
+  "objective": "inputs",
+  "attempts": 5
+}
+```
+
+每种选择都会改变配方的净产出、上游需求和设备速度。求解器先按物料目标排出候选，再把不同机型送入布局搜索。五次尝试可以在这个例子中各试一种配置。选项多于搜索预算时，优先比较不同机型。选择多种配方时，候选数可能随组合数量快速增加。
+
+把数量列表换成 `"all"` 可以枚举该机型的合法产能插件数。只关心机型时，直接写配方到机型列表的映射。指定 `buildings` 或 `productivity_modules` 会进一步缩小允许范围。结果中的 `processes[].machine` 和 `processes[].prod` 给出实际选择。
 
 ## 2. 规定哪些布局可行
 
@@ -89,24 +112,27 @@
 | 费用 | `cost`、`inputs`、`input_belts` | 越小越好 |
 | 排列 | `parallel_columns`、`beacon_stagger`、`diagonal_wires` | 越少越好 |
 | 共享 | `direct`、`shared_rows`、`beacon_joins` | 越多越好 |
-| 仿真 | `tick_us` | 同规模阵列的实测耗时，需 `copies` 至少为 2 |
+| 仿真 | `tick_us` | 通过 `benchmark` 计时，交给 `rank` 比较，离线布局阶段没有此项观测值 |
 
-[指标表](../fbg/objectives.py) 同时定义可以加 `max_` 或 `min_` 前缀的硬约束。计时缺少匹配的重复试验时，不利用单轮耗时淘汰候选。性能测量见[验收与计时](measurement.md)。
+[指标表](../engine/plan/job.rs) 同时定义可以加 `max_` 或 `min_` 前缀的硬约束。计时缺少匹配的重复试验时，不利用单轮耗时淘汰候选。性能测量见[验收与计时](measurement.md)。
 
 ## 4. 控制搜索成本
 
 | 字段 | 默认值 | 作用 |
 | --- | --- | --- |
-| `attempts` | 12 | 进入详细求解的最大尝试次数 |
-| `keep` | 1 | 达到指定可行候选数就结束。比较方案时应大于 1 |
-| `seed` | 104 | 控制候选采样 |
-| `warmup` | 340 | 游戏内预热秒数 |
-| `sample` | 48 | 首轮快速检查秒数，上限为 `seconds` |
-| `seconds` | 105 | 单份完整验收秒数 |
-| `copies` | 1 | 同一地表的副本数。多份测试包含额外的仿真开销 |
-| `strict` | `false` | 非满带和流体出口是否逐秒验收，关闭时看窗口均值。满带始终逐秒验收 |
-| `discharge` | `adaptive` | `adaptive` 根据仿真结果尝试局部侧入。`straight` 保留直接出货。两者都按出料速率选择抓取量 |
+| `attempts` | 5，需供暖的地表为 16 | 进入布局求解的次数。一次尝试可先筛选多个生产图和排布草案 |
+| `keep` | 实测时最多 4 个 | 合并生成和试产时的候选预算，命令行 `--candidates` 可覆盖 |
+| `seed` | 0 | 采样与布局的随机种子 |
+| `warmup` | `"auto"` | 实测前的预热时间，单位为游戏秒 |
+| `sample` | 15 | 逐秒试产时的初筛长度，小于 `seconds` 才启用 |
+| `seconds` | 105 | 完整验收窗口，单位为游戏秒 |
+| `copies` | 1 | 同一地表内的副本数 |
+| `period` | `"auto"` | 按目标速率取货，以完整周期检查交付。显式指定 `strict` 时省略此字段 |
+| `strict` | 显式指定时切换判据 | `true` 检查逐秒输出，`false` 检查窗口均值 |
+| `discharge` | `adaptive` | 允许在出货冲突处尝试侧入缓存，`straight` 只允许直接出货 |
 
 `objective` 选择搜索偏好，`optimize` 明确指定最终取舍。若想优先缩小面积，可同时使用 `"objective": "area"` 和 `"optimize": ["area", "interface_width"]`。
 
-`goals.json` 适合重新搜索。复现单个候选时将 `replay.json` 传给 `generate`，并选用新目录。它包含具体的 `design`、`floor` 和 `allocation`。保留实际蓝图串和软件版本，求解器时间限制及版本变动可能改变复现结果。
+[六色窄版](../examples/science-narrow.json)提供了一个有尺寸上限的搜索实例。在这份配置中，接口边上限为 70 格，第三轮才找到符合要求的布局。前两轮的中间结果可以继续收缩，计入搜索次数，只有满足全部硬约束的结果才计入 `search.solved`。网页的“追加搜索”沿用同一批候选状态。
+
+用 `job.json` 可以改动约束后重新搜索。共享布局的 `replay.json` 包含选中的生产结构、摆放、布线参数和候选序号。用同一版本执行 `fbg generate output/factory/replay.json -o output/replayed` 可以直接重算这个候选。运行 `fbg regularize` 改变了塔位时，回放文件中的 `beacon_passes` 会记下每次调整的搜索半径。保留 `blueprint.txt` 可以在更换求解器版本后直接导入原图。

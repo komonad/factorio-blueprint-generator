@@ -6,6 +6,19 @@
 
 首次使用可从[生成一座双产品工厂](getting-started.md)开始。要在游戏里查看六产品实验，打开 [Compact 蓝图交换串](figures/compact.txt)，复制文件全文，用《异星工厂》的“导入字符串”功能载入。该实例的六种科技包各需每分钟 14,400 件，边界供料使用 Editor Extensions。实验环境、初始科技和测量窗口见论文第 3.1 节、第 8 节及[测量说明](measurement.md)。
 
+## 从需求到一张可测的蓝图
+
+以[六色窄版](../examples/science-narrow.json)为例。给定六个各为 240 个/秒的出口，外供边界确定哪些物料可以从左侧进入。搜索先建立生产计划，再决定哪些产能放在一起，最后才知道一条具体线路经过哪些格子。每层都提供下一层能检查的中间结果。
+
+1. [物料平衡](../engine/plan.rs)根据工艺的输入、输出和净增产量求每秒执行次数。配方之间可以有环，催化剂返还和可增产的产物分开计算。候选设备与插件会改变单机产能和整座工厂的净需求。窄版计划含 38 种工序，煤约 707.49 个/秒，石头约 1,933.33 个/秒。按每带 240 个/秒分别向上取整，最少需要 3 带和 9 带。
+2. [生产单元](../engine/synthesis/lower.rs)把各工序按可服务的机器数拆成组。相邻上下游可直接传料，同一条带的左右车道可分别送两种物料。端点同时记录位置、方向、物品与速率。确定哪些组共用供料后，[连接检查](../engine/synthesis.rs)核对端点和总供给量。
+3. [分排和布局](../engine/placement/explore.rs)估计不同排数的矩形尺寸，按接口上限、跨排运输距离和塔位余量筛选。对候选行列做重排，允许相邻机器排独立翻转。输入按物品分组，出口可随末端机器的位置调整顺序。
+4. [布线与插件塔分配](../engine/towers/routing.rs)共用占地信息。预留塔位能提高覆盖，却会减少可通过的线路。求解器让线路承担占用候选塔位的代价，再按实际可用的塔位重算机器产能。空跨地下带展开为地上带。之后安装供电设施，检查建造范围和各工序负载。
+5. [局部收缩](../engine/placement/explore/refine.rs)保留已得到的生产结构与排数，先缩短行内间距并给行端留出绕线空间。若面积下降，再从多格设备较少的边尝试裁去一格，同时收紧进深，重新布线并核对覆盖。搜索按设备组合分别保留这些中间结果。[候选筛选](../engine/search.rs)只把符合全部约束的图交给目标函数比较。
+6. [实机验证](../engine/validation.rs)从交换串重建工厂，按计划设置科技，在预热后记录各出口、供料和机器状态。若末端卸货受相位影响，可以针对受阻的出口尝试短缓存与侧入合并，并对修改后的图重新实测。
+
+三轮搜索依次得到 246 × 71、236 × 71、235 × 70。前两张提供下一步的生产布局，只有第三张符合宽度限制。导出的 `replay.json` 记录第三张的设备、排布和布线设置，可用一轮直接重算。完整任务和回放的作用见[配置速查](configuration.md)。
+
 ## 论文与实验材料
 
 | 研究内容 | 论文源文件 | 可复查的材料 |
@@ -13,7 +26,7 @@
 | 设计问题与相关工作 | [第 1–2 节](paper/sections/introduction.typ) | [文献记录](paper/references.bib) |
 | 物料守恒、设备选择和跨地表运输 | [第 3–4 节](paper/sections/model.typ) | [钢材](../examples/steel.json)、[双产品](../examples/duo.json)、[跨地表供应](../examples/iron-imports.json) |
 | 机器排、共享塔位、传送带、管道和供热 | [第 5–6 节](paper/sections/physical.typ) | [机械臂测量](../fbg/resources/inserters.csv)、[多源铜缆](figures/mixed-supply.txt)、[低温科技包](figures/aquilo.txt) |
-| 交付计数和局部修正 | [第 7 节](paper/sections/verification.typ) | [配对蓝图与测点](figures/paper-duo-designs.csv)、[逐刻记录方法](../fbg/benchmarks/discharge.py) |
+| 交付计数和局部修正 | [第 7 节](paper/sections/verification.typ) | [配对蓝图与测点](figures/paper-duo-designs.csv)、[逐刻记录方法](../engine/validation/arms/phase.rs) |
 | 实验设计和结果 | [第 8–9 节](paper/sections/experiments.typ) | [原始记录目录](figures/)、[表格统计方法](paper/results.typ) |
 | 结果的适用范围 | [第 10–11 节](paper/sections/discussion.typ) | [复现实验附录](paper/sections/appendix.typ) |
 

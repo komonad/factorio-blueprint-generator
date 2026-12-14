@@ -1,6 +1,6 @@
 # 选择示例
 
-每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `fbg plan examples/duo.json` 看供料量，再用 `fbg generate examples/duo.json -o output/duo` 生成和实测。没有本机游戏时用 `--layout-only` 生成离线草图。安装步骤见[入门](../docs/getting-started.md)。
+每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `fbg plan examples/duo.json` 看供料量，再用 `fbg generate examples/duo.json -o output/duo` 离线生成蓝图。加上 `--verify` 可以在本机游戏里试产。安装步骤见[入门](../docs/getting-started.md)。
 
 ## 先做一座工厂
 
@@ -50,6 +50,7 @@
 
 | 配置 | 主要取舍 |
 | --- | --- |
+| [science-narrow.json](science-narrow.json) | 接口边最多 70 格，限定最少输入带与连通的建造网络，在三轮搜索中按面积选图。可[查看缩略图](../docs/figures/science-narrow.png)或[复制交换串](../docs/figures/science-narrow.txt) |
 | [science.json](science.json) | 先看面积，在接近的候选之间比较接口边长和物流 |
 | [slender.json](slender.json) | 接口边最多 78 格，铺 32 份测量更新耗时 |
 | [minimum.json](minimum.json) | 先找面积最小的候选，不限长宽比 |
