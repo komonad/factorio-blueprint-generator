@@ -14,7 +14,7 @@ mod feeds;
 mod replay;
 mod routing;
 pub(crate) use compact::place as assign_compact;
-pub(crate) use routing::route;
+pub(crate) use routing::{route, DEFAULT_PRICE};
 
 struct Consumer {
     group: usize,

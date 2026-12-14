@@ -1,10 +1,12 @@
 //! Incremental search. Trial indices identify complete deterministic layouts.
 
 use crate::catalog::data;
+use crate::placement::explore::Refinement;
 use crate::plan::{Answer, Job, Plan};
 use crate::report::Candidate;
 use crate::{cell, fabric, floor, heat, plan, power, report};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let trial = trial
@@ -23,7 +25,10 @@ fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
         .unwrap_or_else(|| plan.processes.len() >= 3 && !data().heating.contains(&plan.surface));
     if modular {
         let result = compact(job, plan, trial);
-        if shared.is_some() || result.is_ok() || crate::placement::explore::large(job, plan) {
+        if shared.is_some() || crate::placement::explore::large(job, plan) {
+            return result;
+        }
+        if result.as_ref().is_ok_and(|v| v.check(job, plan).is_ok()) {
             return result;
         }
     }
@@ -189,7 +194,7 @@ fn finish(
         }
     }
     let metrics = report::estimate(b, job, plan, &heating);
-    let result = Candidate {
+    Ok(Candidate {
         b: draft.b,
         metrics,
         trial,
@@ -197,9 +202,7 @@ fn finish(
         heating,
         loads: Value::Array(loads),
         replay: Value::Null,
-    };
-    result.check(job, plan)?;
-    Ok(result)
+    })
 }
 
 // Keep scalar scores for selection under relative tolerances. A later trial
@@ -207,6 +210,32 @@ fn finish(
 struct Score {
     trial: usize,
     metrics: Value,
+    replay: Value,
+}
+
+// A physical layout can exceed a geometric limit and still yield a feasible
+// neighbor. Keep this frontier separate from layouts eligible for selection.
+struct Pending {
+    replay: Value,
+    movement: Refinement,
+    area: u64,
+}
+
+fn resolve(base: &Job, replay: &Value) -> Answer<Job> {
+    let mut job = base.clone();
+    job.design = serde_json::from_value(replay["design"].clone()).map_err(|e| e.to_string())?;
+    job.floor = serde_json::from_value(replay["floor"].clone()).map_err(|e| e.to_string())?;
+    job.allocation =
+        serde_json::from_value(replay["allocation"].clone()).map_err(|e| e.to_string())?;
+    Ok(job)
+}
+
+fn reproduce(job: &Job, plan: &Plan, trial: usize, replay: &Value) -> Answer<Candidate> {
+    if replay.is_object() {
+        attempt(&resolve(job, replay)?, plan, 0)
+    } else {
+        attempt(job, plan, trial)
+    }
 }
 
 pub struct Search {
@@ -215,6 +244,7 @@ pub struct Search {
     pub n: usize,
     pub steps: usize,
     passes: Vec<Score>,
+    pending: BTreeMap<usize, Pending>,
     cached: Option<Candidate>,
     solved: usize,
     errors: Vec<String>,
@@ -237,6 +267,7 @@ impl Search {
             n: 0,
             steps,
             passes: Vec::new(),
+            pending: BTreeMap::new(),
             cached: None,
             solved: 0,
             errors: Vec::new(),
@@ -257,9 +288,26 @@ impl Search {
         Ok(())
     }
 
+    fn score(&self, trial: usize) -> Option<&Score> {
+        self.passes
+            .binary_search_by_key(&trial, |s| s.trial)
+            .ok()
+            .map(|i| &self.passes[i])
+    }
+
     fn candidate(&self, trial: usize) -> Answer<Candidate> {
         let count = self.plans.len();
-        let mut result = attempt(&self.job, &self.plans[trial % count], trial / count)?;
+        let plan = &self.plans[trial % count];
+        let round = trial / count;
+        let mut result = if let Some(saved) = self.score(trial) {
+            reproduce(&self.job, plan, round, &saved.replay)?
+        } else if let Some(parent) = self.pending.get(&(trial % count)) {
+            let mut proposal = resolve(&self.job, &parent.replay)?;
+            parent.movement.apply(&mut proposal);
+            attempt(&proposal, plan, 0)?
+        } else {
+            attempt(&self.job, plan, round)?
+        };
         result.trial = trial;
         Ok(result)
     }
@@ -268,7 +316,26 @@ impl Search {
         if self.n >= self.steps {
             return;
         }
-        match self.candidate(self.n) {
+        let index = self.n % self.plans.len();
+        let result = self.candidate(self.n);
+        let parent = self.pending.remove(&index);
+        let plan = &self.plans[index];
+        let result = result.and_then(|v| {
+            let source = parent.map(|s| (s.area, s.movement));
+            if let Some(movement) = Refinement::next(&self.job, plan, &v, source) {
+                self.pending.insert(
+                    index,
+                    Pending {
+                        replay: v.replay.clone(),
+                        movement,
+                        area: v.metrics["area"].as_u64().unwrap(),
+                    },
+                );
+            }
+            v.check(&self.job, plan)?;
+            Ok(v)
+        });
+        match result {
             Ok(v) => {
                 self.solved += 1;
                 let mut metrics = v.metrics.clone();
@@ -278,6 +345,7 @@ impl Search {
                 self.passes.push(Score {
                     trial: v.trial,
                     metrics,
+                    replay: v.replay.clone(),
                 });
                 self.cached = Some(v);
             }
@@ -311,7 +379,9 @@ impl Search {
     fn layout(&mut self, ix: usize) -> Answer<Value> {
         let trial = self.passes[ix].trial;
         if self.cached.as_ref().is_none_or(|v| v.trial != trial) {
-            self.cached = Some(self.candidate(trial)?);
+            let candidate = self.candidate(trial)?;
+            candidate.check(&self.job, &self.plans[trial % self.plans.len()])?;
+            self.cached = Some(candidate);
         }
         let count = self.plans.len();
         let selected = trial % count;
@@ -430,7 +500,10 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
         .into_iter()
         .nth(index)
         .ok_or("无法复现所选生产方案")?;
-    let mut candidate = attempt(&job, &plan, layout_trial)?;
+    let replay = layout["search"]
+        .get("base_replay")
+        .unwrap_or(&layout["search"]["replay"]);
+    let mut candidate = reproduce(&job, &plan, layout_trial, replay)?;
     candidate.trial = trial;
     let previous = &layout["search"]["repair"];
     let Some(changes) = crate::discharge::repair(&mut candidate.b, previous, feedback)? else {
@@ -448,6 +521,9 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
         if let Some(v) = layout["search"].get(key) {
             result["search"][key] = v.clone();
         }
+    }
+    if replay.is_object() {
+        result["search"]["base_replay"] = replay.clone();
     }
     result["search"]["repair"] = changes;
     Ok(Some(result))
@@ -487,6 +563,34 @@ mod tests {
         assert!(duplicate["blueprint"] == result["blueprint"]);
         assert_eq!(duplicate["metrics"], result["metrics"]);
         assert_eq!(duplicate["search"]["replay"], *replay);
+    }
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "Full-size routing runs in the release suite"
+    )]
+    fn width_constrained_search_preserves_and_replays_a_feasible_descendant() {
+        let mut run = Search::new(include_str!("../examples/science-narrow.json")).unwrap();
+        let limit = run.job.max_interface.unwrap() as u64;
+        while run.n < run.steps {
+            run.step();
+            assert!(run
+                .passes
+                .iter()
+                .all(|s| s.metrics["height"].as_u64().unwrap() <= limit));
+        }
+        let winner = run.best_index().unwrap().unwrap();
+        let result = run.layout(winner).unwrap();
+        assert!(result["metrics"]["area"].as_u64().unwrap() <= 16_450);
+        assert_eq!(result["metrics"]["construction_missing"], 0);
+        assert_eq!(result["metrics"]["input_belts"], 12);
+        run.passes
+            .retain(|s| s.trial == result["search"]["trial"].as_u64().unwrap() as usize);
+        run.cached = None;
+        let replayed = run.layout(0).unwrap();
+        assert!(replayed["blueprint"] == result["blueprint"]);
+        assert_eq!(replayed["metrics"], result["metrics"]);
     }
 
     fn alternatives(n: usize) -> String {

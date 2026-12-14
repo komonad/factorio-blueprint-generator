@@ -60,6 +60,9 @@ fn prefers(job: &Job, key: &str) -> bool {
             .any(|o| o == key || o.get(key).is_some())
 }
 
+mod refine;
+pub(crate) use refine::Refinement;
+
 fn policy(job: &Job, trial: usize, r: &mut Stream) -> Job {
     let mut candidate = job.clone();
     let focus = prefers(job, "area") || prefers(job, "occupancy");

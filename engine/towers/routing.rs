@@ -10,6 +10,8 @@ use crate::power::guard::{self, Pads};
 use solve::{Row, Solution};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) const DEFAULT_PRICE: f64 = 590.;
+
 struct Settings {
     margin: f64,
     price: f64,
@@ -36,7 +38,7 @@ impl Settings {
             .unwrap_or(job.seed);
         Self {
             margin: option("margin", 0.014).clamp(0., 0.5),
-            price: option("price", 590.).clamp(0., 10_000.),
+            price: option("price", DEFAULT_PRICE).clamp(0., 10_000.),
             share: option("share", 0.41).clamp(0., 0.95),
             reserve: option("reserve_power", 5.).clamp(0., 64.) as usize,
             previews: option("previews", 1.).clamp(0., 4.) as usize,
