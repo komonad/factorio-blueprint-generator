@@ -2,7 +2,7 @@
 
 给定一组产品、每分钟的需求和允许从外部送来的原料，Factorio Blueprint Generator（FBG）会计算配方流量，选择机器和插件，排布工厂，连接物流和电网，导出可直接导入《异星工厂》的蓝图串。装有游戏的电脑还可以逐个试产。你可以从单个产品开始，也可以让几颗星球共同供应一条生产线。
 
-[安装并生成第一张蓝图](docs/getting-started.md) · [浏览器版](docs/web.md) · [配置速查](docs/configuration.md) · [示例目录](examples/README.md)
+[在线生成蓝图](https://komonad.github.io/factorio-blueprint-generator/) · [网页使用指南](docs/web.md) · [安装命令行工具](docs/getting-started.md) · [配置速查](docs/configuration.md) · [示例目录](examples/README.md)
 
 ## 从哪个问题开始
 

@@ -1,6 +1,6 @@
 # 网页生成器
 
-网页版用《异星工厂》太空时代的配方数据，在浏览器中把生产目标转换为可导入的工厂蓝图。可以直接访问静态站点，也可以双击单文件版 `Factorio-Blueprint-Generator.html` 离线使用。两种方式都无需安装开发工具。
+[打开网页生成器](https://komonad.github.io/factorio-blueprint-generator/)，输入目标产量，即可用《异星工厂》太空时代的配方数据生成可导入的工厂蓝图。离线时可以双击单文件版 `Factorio-Blueprint-Generator.html`。两种方式都无需安装开发工具。
 
 ## 生成第一张蓝图
 
