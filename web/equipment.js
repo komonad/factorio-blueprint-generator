@@ -3,7 +3,16 @@ import { $, button, element, icon, showDialog, worlds } from "./controls.js";
 const production = ["machines", "beacons", "inserters"];
 const moduleNames = { productivity: "机内产能", speed: "机内速度", beacon: "塔内速度" };
 const tiers = [1, 2, 3];
-const bindingKeys = ["buildings", "productivity_modules", "equipment"];
+const bindingKeys = ["buildings", "productivity_modules", "speed_modules", "equipment"];
+const arms = [
+  "inserter",
+  "fast-inserter",
+  "bulk-inserter",
+  "stack-inserter",
+  "long-handed-inserter",
+  "burner-inserter",
+];
+const switches = { beacons: "allow-beacons", machine_modules: "machine-modules" };
 const poleFields = { pole: "pole", quality: "power-quality", alignment: "alignment" };
 
 export function equipmentError(config, settings) {
@@ -26,6 +35,22 @@ export function equipmentError(config, settings) {
       return moduleNames[role] + "插件等级应为 1、2 或 3。";
     if ("quality" in entry && !settings.grades.includes(entry.quality))
       return moduleNames[role] + "插件品质无效。";
+  }
+  for (const key of Object.keys(switches))
+    if (config[key] !== undefined && typeof config[key] !== "boolean") return key + " 应为布尔值。";
+  if (config.inserters !== undefined) {
+    const names = config.inserters;
+    if (!Array.isArray(names) || !names.length) return "至少允许一种机械臂。";
+    if (names.some((name) => !arms.includes(name))) return "配置中有不支持的机械臂。";
+    if (new Set(names).size !== names.length) return "机械臂列表有重复项。";
+  }
+  if (
+    config.furnace_fuel !== undefined &&
+    !Object.hasOwn(settings.furnace_fuels ?? {}, config.furnace_fuel)
+  )
+    return "此物品不能用作石炉或钢炉燃料。";
+  for (const [recipe, count] of Object.entries(config.speed_modules ?? {})) {
+    if (!Number.isSafeInteger(count) || count < 0) return recipe + " 的速度插件数量应为非负整数。";
   }
   const power = { ...settings.power, ...config.power };
   if (
@@ -77,12 +102,21 @@ function bound(config, name) {
   return bindingKeys.some((k) => Object.hasOwn(config[k] || {}, name));
 }
 
+export function slotOptions(config, recipe, machine) {
+  const speed = config.machine_modules === false ? 0 : config.speed_modules?.[recipe];
+  const room = machine.slots - (speed ?? 0);
+  const max = config.machine_modules === false ? 0 : Math.min(machine.max_prod, room);
+  return { max, speed };
+}
+
 export function readDomain(config, { recipe, machines, chosen }) {
   const pinned = config.buildings?.[recipe];
   const count = config.productivity_modules?.[recipe];
   const domain = config.equipment?.[recipe];
   const selected = {};
-  for (const { machine, max_prod } of machines) {
+  for (const option of machines) {
+    const { machine } = option;
+    const { max } = slotOptions(config, recipe, option);
     if (pinned && machine !== pinned) continue;
     if (
       domain &&
@@ -91,8 +125,8 @@ export function readDomain(config, { recipe, machines, chosen }) {
       continue;
     if (!pinned && !domain && chosen && machine !== chosen.machine) continue;
     const choices = domain?.[machine];
-    const all = Array.from({ length: max_prod + 1 }, (_, i) => i);
-    const values = Array.isArray(choices) ? choices : domain ? all : [chosen?.prod ?? max_prod];
+    const all = Array.from({ length: max + 1 }, (_, i) => i);
+    const values = Array.isArray(choices) ? choices : domain ? all : [chosen?.prod ?? max];
     const counts = count == null ? values : [count];
     const allowed = counts.filter((n) => all.includes(n));
     if (allowed.length) selected[machine] = [...new Set(allowed)].sort((a, b) => a - b);
@@ -101,8 +135,39 @@ export function readDomain(config, { recipe, machines, chosen }) {
 }
 
 export function writeDomain(config, recipe, selected) {
-  for (const key of bindingKeys) assign(config, key, recipe, undefined);
+  for (const key of bindingKeys)
+    if (!selected || key !== "speed_modules") assign(config, key, recipe, undefined);
   if (selected) assign(config, "equipment", recipe, structuredClone(selected));
+}
+
+export function setMachineModules(config, enabled) {
+  if (enabled) {
+    delete config.machine_modules;
+    return;
+  }
+  config.machine_modules = false;
+  delete config.productivity_modules;
+  delete config.speed_modules;
+  for (const [recipe, domain] of Object.entries(config.equipment ?? {})) {
+    if (!Array.isArray(domain)) config.equipment[recipe] = Object.keys(domain);
+  }
+}
+
+export function setInserters(config, names) {
+  if (names.length === arms.length && arms.every((name) => names.includes(name)))
+    delete config.inserters;
+  else config.inserters = names.slice();
+}
+
+function machineLabel(config, recipe, machine, chosen, label) {
+  const name = label(machine.machine);
+  if (!machine.slots) return machine.fuel ? name + " · " + label(machine.fuel) : name;
+  const speed =
+    config.machine_modules === false
+      ? 0
+      : (chosen.speed ?? config.speed_modules?.[recipe] ?? machine.slots - chosen.prod);
+  const empty = machine.slots - chosen.prod - speed;
+  return name + " · 产能 " + chosen.prod + " / 速度 " + speed + (empty ? " / 空 " + empty : "");
 }
 
 function checkbox(label, caption, checked) {
@@ -121,9 +186,7 @@ function recipeControl(config, row, label, changed) {
   box.dataset.recipe = recipe;
   const title = element("summary");
   const machine = machines.find((m) => m.machine === chosen?.machine);
-  const result = machine
-    ? label(machine.machine) + " · 产能 " + chosen.prod + " / 速度 " + (machine.slots - chosen.prod)
-    : "当前计划未使用";
+  const result = machine ? machineLabel(config, recipe, machine, chosen, label) : "当前计划未使用";
   const status = element("small");
   const updateStatus = () => {
     const custom = bound(config, recipe);
@@ -146,12 +209,15 @@ function recipeControl(config, row, label, changed) {
     changed();
   };
   options.append(header);
-  for (const { machine, slots, max_prod } of machines) {
+  for (const option of machines) {
+    const { machine, slots } = option;
+    const { max, speed } = slotOptions(config, recipe, option);
     const text = label(recipe) + "，" + label(machine);
     const line = element("div", "machine-line");
     const pick = checkbox(text, label(machine), Boolean(selected[machine]));
     const chips = element("div", "module-chips");
-    const counts = Array.from({ length: max_prod + 1 }, (_, i) => i);
+    const counts = Array.from({ length: max + 1 }, (_, i) => i);
+    pick.input.disabled = max < 0;
     const draw = () => {
       const current = selected[machine] || [];
       pick.input.checked = current.length > 0;
@@ -164,12 +230,12 @@ function recipeControl(config, row, label, changed) {
       changed();
     };
     pick.input.onchange = () => {
-      if (pick.input.checked) selected[machine] = [max_prod];
+      if (pick.input.checked) selected[machine] = [max];
       else delete selected[machine];
       draw();
     };
     for (const n of counts) {
-      const desc = text + "，" + n + " 个产能插件，" + (slots - n) + " 个速度插件";
+      const desc = text + "，" + n + " 个产能插件，" + (speed ?? slots - n) + " 个速度插件";
       const option = checkbox(desc, String(n), selected[machine]?.includes(n) || false);
       option.input.value = String(n);
       option.wrap.title = desc;
@@ -188,12 +254,52 @@ function recipeControl(config, row, label, changed) {
       selected[machine] = counts;
       draw();
     };
-    if (!max_prod) {
-      chips.append(element("small", "", slots ? "仅速度插件" : "无插件槽"));
+    if (max <= 0) {
+      const info =
+        max < 0
+          ? "速度插件超出槽位"
+          : option.fuel
+            ? label(option.fuel)
+            : !slots
+              ? "无插件槽"
+              : config.machine_modules === false
+                ? "空槽"
+                : "速度 " + (speed ?? slots);
+      chips.replaceChildren(element("small", "", info));
       all.hidden = true;
     }
     line.append(pick.wrap, chips, all);
     options.append(line);
+  }
+  if (config.machine_modules !== false && machines.some((m) => m.slots)) {
+    const controls = element("div", "slot-controls");
+    const caption = element("label", "", "速度插件");
+    const speed = element("select");
+    speed.setAttribute("aria-label", label(recipe) + "的速度插件数量");
+    speed.add(new Option("填满余槽", ""));
+    const limit = Math.max(...machines.map((m) => m.slots));
+    for (let n = 0; n <= limit; n++) {
+      const entry = new Option(n + " 个", String(n));
+      entry.disabled = machines.some((m) => selected[m.machine]?.some((p) => p + n > m.slots));
+      speed.add(entry);
+    }
+    speed.value = config.speed_modules?.[recipe] ?? "";
+    speed.onchange = () => {
+      assign(config, "speed_modules", recipe, speed.value === "" ? undefined : Number(speed.value));
+      updateStatus();
+      changed();
+    };
+    const bare = button(label(recipe) + "不装插件", null, "不装插件");
+    bare.onclick = () => {
+      for (const key of Object.keys(selected)) selected[key] = [0];
+      writeDomain(config, recipe, selected);
+      assign(config, "speed_modules", recipe, 0);
+      updateStatus();
+      changed();
+    };
+    caption.append(speed);
+    controls.append(caption, bare);
+    options.append(controls);
   }
   box.append(title, options);
   return box;
@@ -208,9 +314,61 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   const filter = $("filter-recipes");
   let draft, initial, calculation, timer;
   const fields = [...production.map((k) => $("grade-" + k)), $("power-quality")];
+  const armFields = new Map();
+  for (const name of arms) {
+    const choice = checkbox(label(name), label(name), true);
+    choice.input.value = name;
+    choice.input.onchange = () => {
+      setInserters(
+        draft,
+        arms.filter((id) => armFields.get(id).checked),
+      );
+      refresh();
+    };
+    armFields.set(name, choice.input);
+    $("arm-options").append(choice.wrap);
+  }
+  $("all-inserters").onclick = () => {
+    for (const field of armFields.values()) field.checked = true;
+    delete draft.inserters;
+    refresh();
+  };
+  const fuel = $("furnace-fuel");
+  $("fuel-setting").hidden = !settings.furnace_fuels;
+  for (const [item, joules] of Object.entries(settings.furnace_fuels ?? {})) {
+    fuel.add(new Option(label(item) + " · " + joules / 1e6 + " MJ", item));
+  }
+  fuel.onchange = () => {
+    if (fuel.value === settings.furnace_fuel) delete draft.furnace_fuel;
+    else draft.furnace_fuel = fuel.value;
+    refresh();
+  };
+  function syncModules() {
+    $("grade-beacons").disabled = draft.beacons === false;
+    for (const role of Object.keys(moduleNames)) {
+      const enabled = role === "beacon" ? draft.beacons !== false : draft.machine_modules !== false;
+      for (const part of ["quality", "tier"]) $("module-" + role + "-" + part).disabled = !enabled;
+    }
+  }
+  for (const [key, id] of Object.entries(switches)) {
+    $(id).onchange = () => {
+      const enabled = $(id).checked;
+      if (key === "machine_modules") {
+        setMachineModules(draft, enabled);
+        list.replaceChildren();
+      } else if (enabled) delete draft[key];
+      else draft[key] = false;
+      syncModules();
+      refresh();
+    };
+  }
   for (const [role, name] of Object.entries(moduleNames)) {
     const row = element("tr");
-    const header = element("th", "", role === "beacon" ? name + " ×" + settings.beacon_slots : name);
+    const header = element(
+      "th",
+      "",
+      role === "beacon" ? name + " ×" + settings.beacon_slots : name,
+    );
     header.scope = "row";
     row.append(header);
     for (const key of ["tier", "quality"]) {
@@ -323,6 +481,10 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   function refresh(delay = 180) {
     cancel();
     save.disabled = true;
+    if (draft.inserters?.length === 0) {
+      status.textContent = "至少允许一种机械臂";
+      return;
+    }
     const badLevel = $("research-levels").querySelector("input:invalid");
     const missing = list.querySelector(".invalid-domain");
     if (badLevel || missing) {
@@ -367,6 +529,11 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     $("research-hint").textContent = text || "均为 0 级";
   }
   function fill() {
+    for (const [key, id] of Object.entries(switches)) $(id).checked = draft[key] !== false;
+    for (const [name, field] of armFields)
+      field.checked = draft.inserters === undefined || draft.inserters.includes(name);
+    fuel.value = draft.furnace_fuel ?? settings.furnace_fuel ?? "";
+    syncModules();
     const levels = $("research-levels");
     levels.replaceChildren();
     for (const [key, maximum] of Object.entries(settings.research)) {
@@ -415,7 +582,17 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     $("equipment-body").scrollTop = 0;
   };
   $("reset-equipment").onclick = () => {
-    for (const key of [...bindingKeys, "quality", "modules", "power", "levels"]) delete draft[key];
+    for (const key of [
+      ...bindingKeys,
+      ...Object.keys(switches),
+      "quality",
+      "modules",
+      "power",
+      "levels",
+      "inserters",
+      "furnace_fuel",
+    ])
+      delete draft[key];
     fill();
   };
   save.onclick = () => {

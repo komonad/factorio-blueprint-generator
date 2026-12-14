@@ -506,7 +506,13 @@
       </header>
       <div id="equipment-body">
         <section>
-          <h3>设备品质</h3>
+          <div class="equipment-bar">
+            <h3>设备品质</h3>
+            <div class="equipment-switches">
+              <label><input type="checkbox" id="allow-beacons" />插件塔</label>
+              <label><input type="checkbox" id="machine-modules" />机内插件</label>
+            </div>
+          </div>
           <div class="grade-fields">
             <label>生产设备<select id="grade-machines"></select></label>
             <label>插件塔<select id="grade-beacons"></select></label>
@@ -524,6 +530,13 @@
             </thead>
             <tbody id="module-options"></tbody>
           </table>
+        </section>
+        <section>
+          <div class="equipment-bar">
+            <h3 id="inserter-label">允许的机械臂</h3>
+            <button id="all-inserters" type="button">全选</button>
+          </div>
+          <div id="arm-options" role="group" aria-labelledby="inserter-label"></div>
         </section>
         <section>
           <h3>供电</h3>
@@ -548,6 +561,10 @@
             </div>
           </div>
           <p id="grid-stats"></p>
+        </section>
+        <section id="fuel-setting" hidden>
+          <label for="furnace-fuel">石炉与钢炉燃料</label>
+          <select id="furnace-fuel"></select>
         </section>
         <details id="research">
           <summary>生产力科技 <small id="research-hint"></small><i data-icon="angle"></i></summary>
@@ -758,8 +775,12 @@
         </p>
         <h3>设备与电网</h3>
         <p id="machine-help">
-          每道配方可指定多种设备并设置产能插件数量。空余槽位使用速度插件。传送带、管道、箱子和电路元件使用普通品质。
+          取消勾选“插件塔”会禁用全厂的插件塔。取消“机内插件”会清空所有生产设备的插件槽。也可以在每道配方下限定机型、允许的产能插件数量和速度插件数量，两者总数小于槽位数时，剩余槽位留空。
         </p>
+        <p>
+          加长机械臂用于跨格取料，热能机械臂用于供暖启动。禁用堆叠机械臂后，厂内出货按单层运力规划。传送带、管道、箱子和电路元件使用普通品质。
+        </p>
+        <p>石炉与钢炉按投料自动选择配方。燃料参与物料平衡，可以直接外供，也可以在厂内生产。</p>
         <h3>工艺规划</h3>
         <p>
           打开“工艺规划”可预估每种原料的消耗、最少传送带和设备数。选择“应用设置”后，主界面会按选定工艺生成下一张蓝图。
@@ -771,9 +792,7 @@
         <p>
           在“工艺规划”中选择“跨地表运输”，为各地设置外部输入、产量和航线。点击“生成各地蓝图”，再按地表逐张查看和导出。发射次数由平均运量折算，航线本身不包含在工厂蓝图里。
         </p>
-        <p>
-          各地目标按每分钟填写。每条航线只走一个方向。保质期短于运输时间的货物无法送达。
-        </p>
+        <p>各地目标按每分钟填写。每条航线只走一个方向。保质期短于运输时间的货物无法送达。</p>
         <h3>布局条件</h3>
         <p>
           机器人平台选“生成并联网”时，平台组成一个物流网络，建造范围覆盖整个工厂。“仅检查外缘覆盖”只检查在边缘另设平台能否覆盖中心，图内不放平台。“不生成”取消覆盖要求。

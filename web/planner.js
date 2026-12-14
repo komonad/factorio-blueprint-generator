@@ -51,6 +51,8 @@ function fillSingle(cfg, label) {
             ? "auto"
             : value;
   }
+  $("towers").disabled = cfg.beacons === false;
+  if ($("towers").disabled) $("towers").value = 0;
   updatePlannerFields();
 }
 
@@ -86,9 +88,9 @@ function renderSingle(block, plan, label) {
     element(
       "p",
       "plan-note",
-      `按每台 ${s.towers} 塔估计需要 ${total} 台生产设备` +
-        (lower_bound ? "，面积下界 " + lower_bound.area + " 格。" : "。") +
-        "实际设备数取决于布局和物流。",
+      `估计 ${total} 台设备 · ` +
+        (s.beacons === false ? "禁用插件塔" : `每台 ${s.towers} 塔`) +
+        (lower_bound ? " · 面积下界 " + lower_bound.area + " 格" : ""),
     ),
   );
   if (plan.layout_limitations.length)

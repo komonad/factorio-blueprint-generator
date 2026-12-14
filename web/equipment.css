@@ -149,9 +149,79 @@
   white-space: nowrap;
   flex: 1;
 }
-#equipment .equipment-bar input {
+#equipment .equipment-bar input[type="search"] {
   margin: 0 0 0 auto;
   width: min(210px, 53%);
+}
+.equipment-switches,
+#arm-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.equipment-switches,
+#all-inserters {
+  margin-left: auto;
+}
+#all-inserters {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 0;
+  height: 22px;
+}
+#arm-options {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#equipment .equipment-switches label,
+#arm-options label,
+#equipment .slot-controls label {
+  display: flex;
+  align-items: center;
+  color: var(--text);
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+#equipment :is(.equipment-switches, #arm-options) input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+#equipment select:disabled {
+  color: var(--muted);
+  background: var(--base);
+  cursor: not-allowed;
+}
+#equipment #fuel-setting {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+#equipment #furnace-fuel {
+  width: auto;
+  max-width: 62%;
+  margin: 0;
+}
+.slot-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+#equipment .slot-controls select {
+  margin: 0;
+  width: auto;
+}
+.slot-controls button {
+  color: var(--accent);
+  font-size: 12px;
+  height: 30px;
+  padding: 0 4px;
 }
 #machine-options {
   margin-top: 10px;
@@ -280,6 +350,7 @@
   #equipment-status {
     font-size: 11px;
   }
+  #arm-options,
   .power-fields,
   #research-levels {
     grid-template-columns: repeat(2, minmax(0, 1fr));

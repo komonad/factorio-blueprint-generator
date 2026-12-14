@@ -30,7 +30,12 @@
 | `planner` | `fixed` 使用配方优先次序，`auto` 联合选配方、机器、插件，`milp` 对固定的设备配置求整数台数 | `fixed` |
 | `recipes` | 物品名到配方名的映射 | 优先使用可用的铸造配方 |
 | `buildings` | 配方名到机器名的映射 | 由配方类别决定，部分化工配方使用低温工厂 |
-| `productivity_modules` | 配方名到产能插件数的映射，余槽用速度插件 | 在允许的工序装满产能插件，`auto` 枚举可用数量 |
+| `productivity_modules` | 配方名到产能插件数的映射 | 在允许的工序装满可用槽，`auto` 枚举可用数量 |
+| `speed_modules` | 配方名到速度插件数的映射，显式指定后余槽留空 | 填满产能插件之外的槽位 |
+| `machine_modules` | 生产设备是否允许装插件 | `true` |
+| `beacons` | 是否允许放置插件塔 | `true` |
+| `inserters` | 允许使用的机械臂实体名列表 | 当前数据集可用的全部类型 |
+| `furnace_fuel` | 石炉与钢炉使用的燃料物品 | `coal` |
 | `quality` | 按 `machines`、`beacons`、`inserters`、`modules` 设置生产设备、插件塔、机械臂和插件的品质 | 太空时代为传说，纯本体为普通 |
 | `modules` | 分别设置机内产能、机内速度、塔内速度插件的等级和品质 | 3 级，品质沿用 `quality.modules` |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
@@ -66,7 +71,42 @@
 
 每种选择都会改变配方的净产出、上游需求和设备速度。求解器先按物料目标排出候选，再把不同机型送入布局搜索。五次尝试可以在这个例子中各试一种配置。选项多于搜索预算时，优先比较不同机型。选择多种配方时，候选数可能随组合数量快速增加。
 
-把数量列表换成 `"all"` 可以枚举该机型的合法产能插件数。只关心机型时，直接写配方到机型列表的映射。指定 `buildings` 或 `productivity_modules` 会进一步缩小允许范围。结果中的 `processes[].machine` 和 `processes[].prod` 给出实际选择。
+把数量列表换成 `"all"` 可以枚举该机型的合法产能插件数。只关心机型时，直接写配方到机型列表的映射。指定 `buildings` 或 `productivity_modules` 会进一步缩小允许范围。结果中的 `processes[].machine`、`processes[].prod` 和 `processes[].speed` 给出机型、产能插件数和速度插件数。
+
+### 空槽和插件塔
+
+`beacons: false` 禁止放置插件塔，`machine_modules: false` 禁止在生产设备中装插件。这两个条件相互独立。`towers` 是规划单机产能时的估算覆盖数。
+
+下例给每台生产铁齿轮的组装机 3 型装一枚产能插件和一枚速度插件，另两个槽位留空。把两项数量都设为零即可只让这道工序使用空槽。
+
+```json
+{
+  "per_min": {"iron-gear-wheel": 240},
+  "raw": ["iron-plate"],
+  "buildings": {"iron-gear-wheel": "assembling-machine-3"},
+  "productivity_modules": {"iron-gear-wheel": 1},
+  "speed_modules": {"iron-gear-wheel": 1},
+  "beacons": false
+}
+```
+
+### 机械臂
+
+`inserters` 至少包含一种机械臂。常规单格取放可选电力机械臂 `inserter`、高速机械臂 `fast-inserter` 和集装机械臂 `bulk-inserter`。堆叠机械臂 `stack-inserter` 支持在传送带上堆叠出货。禁用堆叠机械臂时，厂内生产线按单层卸货计算带宽。加长机械臂 `long-handed-inserter` 用于跨格取料，热能机械臂 `burner-inserter` 可给供热塔冷启动供料。机械臂的品质由 `quality.inserters` 控制。
+
+### 燃料炉
+
+石炉和钢炉根据投入的原料自动选择熔炼配方。燃料需求取决于工作功率、热值和有效加工速度，计入生产计划并参与布线。下例由钢炉先将铁矿熔成铁板，再把铁板炼成钢材，两道工序都从同一类外供燃料取煤。
+
+```json
+{
+  "per_min": {"steel-plate": 60},
+  "raw": ["iron-ore", "coal"],
+  "buildings": {"iron-plate": "steel-furnace", "steel-plate": "steel-furnace"},
+  "furnace_fuel": "coal",
+  "quality": {"machines": "normal", "inserters": "normal"}
+}
+```
 
 ### 插件等级与品质
 

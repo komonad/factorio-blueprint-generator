@@ -5,6 +5,9 @@ import {
   equipmentSummary,
   readDomain,
   readModule,
+  slotOptions,
+  setInserters,
+  setMachineModules,
   writeDomain,
   writeModule,
 } from "../web/equipment.js";
@@ -28,8 +31,8 @@ const settings = {
 const row = {
   recipe: "electronic-circuit",
   machines: [
-    { machine: "electromagnetic-plant", max_prod: 5 },
-    { machine: "assembling-machine-3", max_prod: 4 },
+    { machine: "electromagnetic-plant", slots: 5, max_prod: 5 },
+    { machine: "assembling-machine-3", slots: 4, max_prod: 4 },
   ],
   chosen: { machine: "electromagnetic-plant", prod: 4 },
 };
@@ -128,4 +131,55 @@ test("module roles, tier ranges and qualities are checked at import", () => {
     assert.match(equipmentError({ modules: { productivity: { tier } } }, settings), /等级/);
   for (const quality of ["rarely", null, 1])
     assert.match(equipmentError({ modules: { speed: { quality } } }, settings), /品质/);
+});
+
+test("speed module counts reserve slots and preserve the choice of zero", () => {
+  const config = { speed_modules: { [row.recipe]: 0 } };
+  writeDomain(config, row.recipe, { "electromagnetic-plant": [2] });
+  assert.equal(slotOptions(config, row.recipe, row.machines[0]).speed, 0);
+  assert.deepEqual(readDomain(config, row), { "electromagnetic-plant": [2] });
+  config.speed_modules[row.recipe] = 3;
+  assert.deepEqual(slotOptions(config, row.recipe, row.machines[0]), { max: 2, speed: 3 });
+  assert.equal(slotOptions(config, row.recipe, row.machines[1]).max, 1);
+  writeDomain(config, row.recipe);
+  assert.deepEqual(config, {});
+});
+
+test("a machine without modules keeps its equipment domain and independent beacon setting", () => {
+  const config = { beacons: false, speed_modules: { [row.recipe]: 1 } };
+  writeDomain(config, row.recipe, { "assembling-machine-3": [1, 2] });
+  setMachineModules(config, false);
+  assert.deepEqual(readDomain(config, row), { "assembling-machine-3": [0] });
+  assert.deepEqual(slotOptions(config, row.recipe, row.machines[0]), { max: 0, speed: 0 });
+  assert.equal(config.speed_modules, undefined);
+  setMachineModules(config, true);
+  assert.equal(config.machine_modules, undefined);
+  assert.equal(config.beacons, false);
+});
+
+test("inserter selections round trip independently of arm quality", () => {
+  const config = { quality: { inserters: "normal" } };
+  setInserters(config, ["fast-inserter", "bulk-inserter"]);
+  assert.equal(equipmentError(config, settings), undefined);
+  assert.deepEqual(config.inserters, ["fast-inserter", "bulk-inserter"]);
+  setInserters(config, [
+    "inserter",
+    "bulk-inserter",
+    "long-handed-inserter",
+    "fast-inserter",
+    "burner-inserter",
+    "stack-inserter",
+  ]);
+  assert.deepEqual(config, { quality: { inserters: "normal" } });
+  for (const invalid of [[], ["other"], ["inserter", "inserter"], "inserter", null])
+    assert.match(equipmentError({ inserters: invalid }, settings), /机械臂/);
+});
+
+test("equipment validation rejects unsupported furnace fuels and malformed counts", () => {
+  const fuels = { ...settings, furnace_fuels: { coal: 4000000 } };
+  assert.equal(equipmentError({ furnace_fuel: "coal" }, fuels), undefined);
+  assert.match(equipmentError({ furnace_fuel: "water" }, fuels), /燃料/);
+  assert.match(equipmentError({ speed_modules: { gears: -1 } }, settings), /非负整数/);
+  assert.match(equipmentError({ machine_modules: 0 }, settings), /布尔/);
+  assert.match(equipmentError({ beacons: "false" }, settings), /布尔/);
 });
