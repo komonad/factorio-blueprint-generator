@@ -176,7 +176,7 @@ pub(crate) fn body(b: &Board, prices: &Rates) -> Value {
         "used":used,"empty_tiles":size.area()-used,"occupancy":used as f64/size.area()as f64,
         "used_fraction":used as f64/size.area()as f64,"largest_void":void(b,lo,hi),
         "arms":total("inserter"),"machines":machines,"beacons":count(BEACON),"roboports":count("roboport"),
-        "splitters":total("splitter"),"surface_belts":total("transport-belt"),"underground_pairs":total("underground-belt")/2,
+        "splitters":total("splitter"),"surface_belts":total("transport-belt"),"underground_pairs":b.tunnels.iter().filter(|t| t.layer != 3).count(),
         "underground_ends":total("underground-belt"),"belt_entities":total("belt")+total("splitter"),
         "pipe_entities":count("pipe")+count("pipe-to-ground"),"heat_sources":count(TOWER),"heat_pipes":count(HEAT),
         "regularity":crate::regularity::from_board(b),

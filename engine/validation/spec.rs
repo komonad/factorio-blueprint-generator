@@ -371,7 +371,7 @@ impl Spec {
 
     /// Measure the supplied exchange string intact. Open spans affect material
     /// usage and tick cost but do not prevent a legal tunnel from operating.
-    pub(super) fn benchmark(layout: &Value, id: &str) -> Result<Self> {
+    pub(crate) fn benchmark(layout: &Value, id: &str) -> Result<Self> {
         Self::prepare(layout, id, Mode::Benchmark)
     }
 

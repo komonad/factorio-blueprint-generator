@@ -198,7 +198,14 @@ pub(super) fn meets(row: &Value, job: &Job, p: &Plan) -> Answer<bool> {
             return Ok(false);
         }
     }
-    let inputs = inputs(&row["inputs_s"])?;
+    let inputs = if row["inputs_s"].is_null() {
+        if !job.input_limits_s.is_empty() {
+            return Err("原料供应上限需要实测用量或完整生产计划".into());
+        }
+        Default::default()
+    } else {
+        inputs(&row["inputs_s"])?
+    };
     if req.get("minimum_input_belts").is_some_and(|v| v == true) {
         // Count independent banks per material. Summing widths alone would
         // allow spare capacity on one belt to hide a different missing input.

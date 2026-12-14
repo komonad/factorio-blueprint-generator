@@ -90,6 +90,12 @@ pub(super) fn blocks<'a>(
         if id == "empty" || k == "empty" || !labels.insert(k) {
             return Err("计时样本重复或占用保留名".into());
         }
+        if let Some(survey) = a.get("transport_survey") {
+            let expected = &e.spec.raw["transport_survey"];
+            if expected.is_object() && !consistent(expected, &survey[k]) {
+                return Err(format!("{k} 的地下连接记录与布局不符"));
+            }
+        }
         subjects.insert(k, (&e.spec, id));
     }
     if hashes.len() != subjects.len() {

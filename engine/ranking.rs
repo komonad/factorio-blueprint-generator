@@ -51,12 +51,13 @@ struct Entry {
     spec: Spec,
 }
 
-/// Each archive contains a name, a generated layout, a native measurement and its
-/// options. The optional generation job supplies the original price tables.
+/// Single-layout archives supply measurements and prices. A matched array
+/// experiment can also be audited directly against the full set of layouts.
 pub fn rank(archives: &[Value], settings: &Value) -> Answer<Value> {
     if archives.is_empty() {
         return Err("至少需要一个已验收样本".into());
     }
+    let timing_only = archives.iter().all(|a| a.get("measurement").is_none());
     let mut env = Value::Null;
     let mut seen = BTreeSet::new();
     let mut entries = Vec::new();
@@ -65,15 +66,35 @@ pub fn rank(archives: &[Value], settings: &Value) -> Answer<Value> {
         if !seen.insert(id) {
             return Err(format!("样本名称重复 · {id}"));
         }
-        entries.push(archive(a, &mut env).map_err(|e| format!("{id} · {e}"))?);
+        let entry = if timing_only {
+            metrics::array_entry(a, &settings["timing"], &mut env)
+        } else {
+            archive(a, &mut env)
+        };
+        entries.push(entry.map_err(|e| format!("{id} · {e}"))?);
     }
     // An imported layout can declare sinks without a production plan. Compare
     // every candidate on measured net withdrawals when a plan is unavailable.
     let observed = archives
         .iter()
         .any(|a| a["layout"].get("inputs_s").is_none());
-    env["input_basis"] = json!(if observed { "measured" } else { "planned" });
-    if observed {
+    let ports_only = timing_only && observed;
+    env["input_basis"] = json!(if ports_only {
+        "ports"
+    } else if observed {
+        "measured"
+    } else {
+        "planned"
+    });
+    if ports_only {
+        for entry in &mut entries {
+            entry.row["inputs_s"] = Value::Null;
+            entry.row["metrics"]
+                .as_object_mut()
+                .unwrap()
+                .remove("input_index");
+        }
+    } else if observed {
         for e in &mut entries {
             e.row["inputs_s"] = e.row["metrics"]["observed_inputs_s"].clone();
             e.row["metrics"]["input_index"] = e.row["metrics"]["observed_input_index"].clone();
@@ -81,6 +102,12 @@ pub fn rank(archives: &[Value], settings: &Value) -> Answer<Value> {
     }
     let array = timed(&mut entries, settings, &env)?;
     let mut rows = entries.into_iter().map(|e| e.row).collect::<Vec<_>>();
+    if timing_only {
+        for row in &mut rows {
+            row["metrics"]["passed"] = row["array"]["passed"].clone();
+            row["metrics"]["strict_passed"] = row["array"]["strict_passed"].clone();
+        }
+    }
     let mut reference = settings["reference"].clone();
     compare_reference(&mut reference, &mut rows, &env)?;
     let mut goal = settings["objective"]
@@ -109,7 +136,12 @@ pub fn rank(archives: &[Value], settings: &Value) -> Answer<Value> {
     if allowed.is_empty() {
         return Err("没有通过阵列验收的样本".into());
     }
-    let frontier = pareto(&rows, &allowed, AXES)?;
+    let axes = AXES
+        .iter()
+        .copied()
+        .filter(|k| !ports_only || *k != "input_index")
+        .collect::<Vec<_>>();
+    let frontier = pareto(&rows, &allowed, &axes)?;
     let repetitions = paired(&rows, &allowed)?;
     let mut selection = Value::Null;
     let chosen = if let Some(policy) = settings.get("policy").filter(|v| !v.is_null()) {

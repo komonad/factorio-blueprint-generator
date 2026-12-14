@@ -42,7 +42,7 @@ fn source(path: &Path) -> Result<Value> {
     input(path)
 }
 
-fn load(path: &Path) -> Result<Value> {
+fn load(path: &Path, timing: bool) -> Result<Value> {
     let mut layout = source(path)?;
     if layout["layout"]["blueprint"].is_string() && layout["measurement"].is_object() {
         return Ok(layout);
@@ -73,7 +73,7 @@ fn load(path: &Path) -> Result<Value> {
             a[key] = v;
         }
     }
-    if !a["measurement"].is_object() {
+    if !a["measurement"].is_object() && !timing {
         if layout["source"] == "archive" {
             return Err(
                 "历史探针记录可恢复出口目标，排序和打包需要通过当前版本的 validate 复验".into(),
@@ -89,9 +89,10 @@ fn archives(args: &Args) -> Result<Vec<Value>> {
     if args.paths.is_empty() {
         return Err("至少提供一个实测归档目录或内嵌实测的布局文件".into());
     }
+    let timing = args.op == "rank" && args.config["timing"].is_string();
     args.paths
         .iter()
-        .map(|p| load(p).map_err(|e| format!("{} · {e}", p.display())))
+        .map(|p| load(p, timing).map_err(|e| format!("{} · {e}", p.display())))
         .collect()
 }
 

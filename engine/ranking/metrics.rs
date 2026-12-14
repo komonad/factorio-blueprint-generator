@@ -243,6 +243,176 @@ fn hardware(b: &Board, m: &mut Value) {
     m["robot_networks"] = json!(networks);
 }
 
+fn layout_data(layout: &Value, spec: &Spec) -> Answer<(Board, Rates, Rates)> {
+    let mut goals = Rates::new();
+    for sink in rows(&spec.raw["sinks"])? {
+        *goals.entry(name(&sink["name"])?.into()).or_default() += num(&sink["rate"])?;
+    }
+    if layout.get("outputs_s").is_some() && !consistent(&json!(goals), &layout["outputs_s"]) {
+        return Err("出口速率和目标不符".into());
+    }
+    let b = normalize::board(&exchange::decode(name(&layout["blueprint"])?)?)?;
+    let mut inputs_s = Rates::new();
+    for e in b
+        .entities
+        .iter()
+        .filter(|e| e.external() && !crate::import::is_output(e))
+    {
+        if e.name == crate::board::FLUID {
+            inputs_s.insert(name(&e.attrs["infinity_settings"]["name"])?.into(), 0.);
+        } else {
+            for f in rows(&e.attrs["filters"])? {
+                inputs_s.insert(name(&f["name"])?.into(), 0.);
+            }
+        }
+    }
+    if let Some(raw) = layout.get("inputs_s") {
+        let rates = inputs(raw)?;
+        if rates.keys().ne(inputs_s.keys()) {
+            return Err("原料清单与实际输入端口不符".into());
+        }
+        inputs_s = rates;
+    }
+    Ok((b, goals, inputs_s))
+}
+
+/// The measurement fixture may extend an imported factory to the test ports.
+/// Only verified transport extensions outside the factory columns are removable.
+fn factory_body(full: &Board, encoded: &str) -> Answer<Board> {
+    let mut body = normalize::board(&exchange::decode(encoded)?)?;
+    let (lo, hi) = body.bounds();
+    let mut remap = BTreeMap::new();
+    for (i, e) in body.entities.iter().enumerate() {
+        let original = full.occ.get(&e.pos).ok_or("本体设备在测量蓝图中不存在")?;
+        if full.entities[*original].attrs != e.attrs {
+            return Err(format!("本体与实测设备不一致 {:?}", e.pos));
+        }
+        remap.insert(original + 1, i + 1);
+    }
+    for (i, e) in full.entities.iter().enumerate() {
+        if remap.contains_key(&(i + 1)) || e.external() || e.name == crate::board::POWER {
+            continue;
+        }
+        let adapter = matches!(e.name.as_str(), "pipe" | "pipe-to-ground")
+            || e.name.ends_with("transport-belt")
+            || e.name.ends_with("underground-belt");
+        if !adapter || e.tiles().any(|p| (lo.0..hi.0).contains(&p.0)) {
+            return Err(format!("本体缺少实测设备 {:?}", e.pos));
+        }
+    }
+    body.wires = full
+        .wires
+        .iter()
+        .filter_map(|[a, u, b, v]| Some([*remap.get(a)?, *u, *remap.get(b)?, *v]))
+        .collect();
+    Ok(body)
+}
+
+fn physical_metrics(layout: &Value, b: &Board, job: &Job) -> Answer<Value> {
+    let Some(encoded) = layout.get("body_blueprint") else {
+        let mut m = report::body(b, &job.build_prices);
+        hardware(b, &mut m);
+        return Ok(m);
+    };
+    let body = factory_body(b, name(encoded)?)?;
+    let mut m = report::body(&body, &job.build_prices);
+    hardware(&body, &mut m);
+    let mut fixture = report::body(b, &job.build_prices);
+    hardware(b, &mut fixture);
+    for key in [
+        "frame",
+        "ports",
+        "inlets",
+        "input_belts",
+        "construction_area",
+    ] {
+        m[key] = fixture[key].take();
+    }
+    m["fixture"] = json!({"area":fixture["area"],"cost_index":fixture["cost_index"],
+        "belt_entities":fixture["belt_entities"],"pipe_entities":fixture["pipe_entities"]});
+    Ok(m)
+}
+
+fn coverage(board: &Board, metrics: &mut Value) -> Answer<()> {
+    let sites = board
+        .entities
+        .iter()
+        .filter(|e| e.name == BEACON)
+        .map(|e| e.pos)
+        .collect::<BTreeSet<_>>();
+    let mut contacts = 0;
+    for e in board
+        .entities
+        .iter()
+        .filter(|e| data().machines.contains_key(&e.name))
+    {
+        let lo = e.pos - P(e.size.0 / 2, e.size.1 / 2);
+        contacts += crate::board::rect(lo - P(4, 4), lo + e.size + P(4, 4))
+            .filter(|p| sites.contains(p))
+            .count();
+    }
+    metrics["contacts"] = json!(contacts);
+    metrics["coverage_per_beacon"] = json!(contacts as f64 / sites.len().max(1) as f64);
+    metrics["towers_per_machine"] = json!(contacts as f64 / num(&metrics["machines"])?.max(1.));
+    Ok(())
+}
+
+/// An array records per-port delivery and update time. Material consumption
+/// requires a separate production plan or single-factory flow counters.
+pub(super) fn array_entry(a: &Value, timing: &Value, environment: &mut Value) -> Answer<Entry> {
+    let report = timing.get("report").unwrap_or(timing);
+    let run = rows(&report["runs"])?
+        .iter()
+        .find(|r| r["id"] != "empty")
+        .ok_or("缺少匹配的阵列计时")?;
+    if run["version"]["base"] != data().version {
+        return Err("计时游戏版本与物理模型不符".into());
+    }
+    let layout = &a["layout"];
+    let id = name(&a["name"])?;
+    let job = Job::parse(
+        &a.get("job")
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+            .to_string(),
+    )?;
+    let mut spec = Spec::benchmark(layout, id)?;
+    if layout.get("levels").is_some() && !consistent(&layout["levels"], &report["levels"]) {
+        return Err("布局与计时的科研等级不同".into());
+    }
+    let native = matches!(
+        run["environment"]["kind"].as_str(),
+        Some("planet" | "platform")
+    );
+    if native {
+        spec.raw["native"] = json!(true);
+    }
+    let (b, goals, inputs_s) = layout_data(layout, &spec)?;
+    let cfg = &report["array"];
+    let copies = cfg["cols"]
+        .as_u64()
+        .and_then(|cols| cols.checked_mul(cfg["rows"].as_u64()?))
+        .ok_or("阵列规模无效")?;
+    let ctx = json!({"game":job.game,"surface":spec.raw["surface"],"targets_s":goals,
+        "levels":report["levels"],"external":inputs_s.keys().collect::<Vec<_>>(),
+        "build_prices":job.build_prices,"input_prices":job.input_prices,"native":native,
+        "strict":cfg["strict"],"period":cfg["period"],"copies":copies,"seconds":cfg["consecutive_s"],
+        "version":run["version"],"dependencies":report["dependencies"],"evidence":"array"});
+    if !environment.is_null() && !consistent(&ctx, environment) {
+        return Err("目标、原料、价格或地表不同".into());
+    }
+    *environment = ctx;
+    let mut m = physical_metrics(layout, &b, &job)?;
+    coverage(&b, &mut m)?;
+    if layout.get("inputs_s").is_some() {
+        m["input_index"] = json!(index(&job, &inputs_s));
+    }
+    let row = json!({"name":id,"sha256":spec.checksum,"metrics":m,
+        "seconds":cfg["consecutive_s"],"warmup":report["warmup"],"inputs_s":inputs_s,
+        "transport_survey":spec.raw["transport_survey"]});
+    Ok(Entry { row, spec })
+}
+
 pub(super) fn archive(a: &Value, environment: &mut Value) -> Answer<Entry> {
     let id = name(&a["name"])?;
     let layout = &a["layout"];
@@ -277,35 +447,7 @@ pub(super) fn archive(a: &Value, environment: &mut Value) -> Answer<Entry> {
     if options["clear_asteroids"] == true {
         spec.raw["clear_asteroids"] = json!(true);
     }
-    let mut goals = Rates::new();
-    for sink in rows(&spec.raw["sinks"])? {
-        *goals.entry(name(&sink["name"])?.into()).or_default() += num(&sink["rate"])?;
-    }
-    if layout.get("outputs_s").is_some() && !consistent(&json!(goals), &layout["outputs_s"]) {
-        return Err("出口速率和目标不符".into());
-    }
-    let b = normalize::board(&exchange::decode(name(&layout["blueprint"])?)?)?;
-    let mut inputs_s = Rates::new();
-    for e in b
-        .entities
-        .iter()
-        .filter(|e| e.external() && !crate::import::is_output(e))
-    {
-        if e.name == crate::board::FLUID {
-            inputs_s.insert(name(&e.attrs["infinity_settings"]["name"])?.into(), 0.);
-        } else {
-            for f in rows(&e.attrs["filters"])? {
-                inputs_s.insert(name(&f["name"])?.into(), 0.);
-            }
-        }
-    }
-    if let Some(raw) = layout.get("inputs_s") {
-        let rates = inputs(raw)?;
-        if rates.keys().ne(inputs_s.keys()) {
-            return Err("原料清单与实际输入端口不符".into());
-        }
-        inputs_s = rates;
-    }
+    let (b, goals, inputs_s) = layout_data(layout, &spec)?;
     let ext = job
         .raw
         .clone()
@@ -326,7 +468,7 @@ pub(super) fn archive(a: &Value, environment: &mut Value) -> Answer<Entry> {
     }
     *environment = ctx;
     let c = &report["cases"][0];
-    let mut m = report::body(&b, &job.build_prices);
+    let mut m = physical_metrics(layout, &b, &job)?;
     m["input_index"] = json!(index(&job, &inputs_s));
     m["passed"] = proof["passed"].clone();
     m["strict_passed"] = proof["strict_passed"].clone();
@@ -337,7 +479,6 @@ pub(super) fn archive(a: &Value, environment: &mut Value) -> Answer<Entry> {
         m["heating_fuel"] = json!(fuel);
         m["heating_fuel_s"] = spec.raw["heating"]["fuel_per_s"].clone();
     }
-    hardware(&b, &mut m);
     let mut buildings = BTreeMap::new();
     for machine in rows(&c["machines"])? {
         *buildings.entry(name(&machine["name"])?).or_insert(0usize) += 1;
@@ -363,26 +504,7 @@ pub(super) fn compare_reference(
         let board = normalize::board(&exchange::decode(blueprint)?)?;
         let mut metrics = report::body(&board, &inputs(&env["build_prices"])?);
         hardware(&board, &mut metrics);
-        let sites = board
-            .entities
-            .iter()
-            .filter(|e| e.name == BEACON)
-            .map(|e| e.pos)
-            .collect::<BTreeSet<_>>();
-        let mut contacts = 0;
-        for e in board
-            .entities
-            .iter()
-            .filter(|e| data().machines.contains_key(&e.name))
-        {
-            let lo = e.pos - P(e.size.0 / 2, e.size.1 / 2);
-            contacts += crate::board::rect(lo - P(4, 4), lo + e.size + P(4, 4))
-                .filter(|p| sites.contains(p))
-                .count();
-        }
-        metrics["contacts"] = json!(contacts);
-        metrics["coverage_per_beacon"] = json!(contacts as f64 / sites.len().max(1) as f64);
-        metrics["towers_per_machine"] = json!(contacts as f64 / num(&metrics["machines"])?.max(1.));
+        coverage(&board, &mut metrics)?;
         *reference = json!({"metrics":metrics,"sha256":validation::digest(blueprint.as_bytes())});
     }
     if !reference["metrics"].is_object() {
@@ -449,4 +571,27 @@ pub(super) fn compare_reference(
         row["beacon_delta"] = json!(delta);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_factory_body_can_only_exclude_external_transport_extensions() {
+        let a =
+            json!({"entity_number":1,"name":"turbo-transport-belt","position":{"x":0.5,"y":1.5}});
+        let b = json!({"entity_number":2,"name":"substation","position":{"x":3,"y":3}});
+        let extra =
+            json!({"entity_number":3,"name":"turbo-transport-belt","position":{"x":3.5,"y":0.5}});
+        let doc = |entities: Vec<Value>| json!({"blueprint":{"entities":entities}});
+        let full = normalize::board(&doc(vec![a.clone(), b.clone(), extra.clone()])).unwrap();
+        let encoded = |items| exchange::encode(&doc(items));
+        assert!(factory_body(&full, &encoded(vec![extra.clone(), b.clone()])).is_ok());
+        assert!(factory_body(&full, &encoded(vec![a.clone(), b.clone()])).is_err());
+        assert!(factory_body(&full, &encoded(vec![a.clone()])).is_err());
+        let mut changed = b;
+        changed["quality"] = json!("legendary");
+        assert!(factory_body(&full, &encoded(vec![a, changed, extra])).is_err());
+    }
 }

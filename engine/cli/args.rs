@@ -144,8 +144,9 @@ string cannot inherit an earlier measurement. Output to .txt writes only the str
         Some("rank") => {
             r#"fbg rank ARCHIVE ... [--objective NAME] [--area-slack FRACTION] [-o FILE]
 
-Read archived measurements without launching Factorio. Each input needs the
-layout, measurement and validation options. Choose a common workload and policy.
+Read archived measurements without launching Factorio. Supply measured archives
+with their validation options, or a full set of layouts and --timing from one
+matched benchmark. The latter rechecks every replica, window and block.
 
   fbg rank a b --objective area --area-slack 0.05 --catalog comparison.html
   fbg rank a b --objective time --timing timings/benchmark.json -o ranking.json

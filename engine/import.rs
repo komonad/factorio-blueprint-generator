@@ -157,6 +157,30 @@ pub(crate) fn inspect(text: &str) -> Answer<Value> {
 mod tests {
     use super::*;
     #[test]
+    fn count_only_matched_underground_pairs() {
+        let mut b = Board::default();
+        b.underground(P(0, 0), P(9, 0), E, 7).unwrap();
+        b.add(
+            "express-underground-belt",
+            P(-1, 0),
+            E,
+            json!({"type":"input"}),
+        )
+        .unwrap();
+        b.add(
+            "turbo-underground-belt",
+            P(4, 2),
+            S,
+            json!({"type":"output"}),
+        )
+        .unwrap();
+        b.tunnels.clear();
+        annotate(&mut b);
+        let m = report::metrics(&b);
+        assert_eq!(m["underground_pairs"], 1);
+        assert_eq!(m["underground_ends"], 4);
+    }
+    #[test]
     fn references_use_local_wire_indices() {
         let bp = json!({"entities":[{"entity_number":99,"name":"substation","position":{"x":3,"y":1}},{"entity_number":4,"name":"substation","position":{"x":3,"y":5}}],"wires":[[4,5,99,5]]});
         let b = read_board(&bp, None).unwrap();

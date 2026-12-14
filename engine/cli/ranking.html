@@ -2,38 +2,143 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>蓝图比较 · Factorio Blueprint Generator</title>
+<title>蓝图对比 · Factorio Blueprint Generator</title>
 <style>
-:root{font:15px/1.55 system-ui,sans-serif;color:#22363d;background:#f3f5f2}
-body{max-width:1440px;margin:auto;padding:4vw}header{display:flex;align-items:center;justify-content:space-between;gap:1em;flex-wrap:wrap}
-h1{font-size:clamp(1.7rem,4vw,2.6rem);margin:.3em 0}small{color:#51666b;letter-spacing:.06em}
-#choice{font-size:1.3rem;color:#00624f;font-weight:700}section{overflow:auto;border:1px solid #cbd6d5;border-radius:8px}
-table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums;background:white;white-space:nowrap}
-td,th{padding:1em;border-bottom:1px solid #dce4e2;text-align:right}th{background:#e4eceb}
-tr:last-child td{border:0}td:first-child,th:first-child{text-align:left;position:sticky;left:0}td:first-child{background:white;font-weight:600}
-tr[data-selected] td{background:#d4efe5;color:#084d40}button{background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0}
-button:hover{text-decoration:underline}th[aria-sort=ascending] button:after{content:" ↑"}th[aria-sort=descending] button:after{content:" ↓"}
-#note{font-size:.9em;color:#53676c}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+:root{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#1d2d48;background:#f6f8fc;--line:#dce3ef;--blue:#2658ce}
+*{box-sizing:border-box}
+body{max-width:1410px;margin:auto;padding:40px 4vw 64px}
+header,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap}
+small{color:var(--blue);font-size:.8rem;letter-spacing:.08em}
+h1{font-size:clamp(1.65rem,4vw,2.35rem);font-weight:600;margin:.2em 0}
+h2{font-size:1.18rem;font-weight:600;margin:1.6em 0 .65em}
+p{color:#53647e;font-size:.92rem;margin:.7em 0}
+#context{margin:0}#choice{color:var(--blue);font-size:1rem}
+.toolbar{margin:2.2rem 0 .9rem}
+#tabs{display:flex;gap:.3rem}
+button{background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+#tabs button{color:#465675;padding:.38rem .8rem;border-radius:6px}
+#tabs [aria-pressed=true]{background:#e4ecff;color:#1a46b7;font-weight:600}
+label{font-size:.9rem;color:#425779}
+input{accent-color:var(--blue);vertical-align:middle}
+.panel{border:1px solid var(--line);border-radius:10px;background:white;overflow:auto}
+table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{padding:1rem .9rem;border-bottom:1px solid var(--line);text-align:right}
+th{background:#f1f5fb;color:#405374;font-size:.875rem;font-weight:500}
+tr:last-child td{border:0}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;padding-left:1.3rem}
+td:first-child{background:white;font-weight:500}
+tr[data-selected] td{background:#eff4ff;color:#143c9a}
+tr[data-selected] td:first-child{box-shadow:inset 3px 0 0 var(--blue)}
+th button:hover{color:var(--blue)}
+th[aria-sort=ascending] button:after{content:" ↑"}
+th[aria-sort=descending] button:after{content:" ↓"}
+#blocks{padding:1.2rem 1.5rem}
+.block{display:grid;grid-template-columns:minmax(8rem,16%) 1fr 6em;align-items:center;gap:1rem;font-size:.95rem;margin:.7rem 0}
+.block span:first-child{overflow-wrap:anywhere}
+.block span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.track{position:relative;height:1.6rem;background:linear-gradient(transparent 48%,#dde5f1 48% 54%,transparent 54%)}
+.band,.point,.median{position:absolute;display:block;border-radius:999px}
+.band{top:calc(50% - 2px);height:4px;background:#bbd0fb}
+.point{top:50%;width:.56rem;height:.56rem;transform:translate(-50%,-50%);background:#6188e7}
+.median{top:50%;width:.27rem;height:1.5rem;transform:translate(-50%,-50%);background:#152f6e}
+.line{padding:.9rem 1.15rem;border-bottom:1px solid var(--line)}
+.line:last-child{border:0}
+summary{cursor:pointer}
+pre{font-size:.86rem;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:650px){
+  body{padding:24px 14px 48px}.toolbar{margin-top:1.3rem}#tabs{gap:0}#tabs button{padding:.38rem .58rem}
+  td,th{padding:.85rem .7rem}td:first-child,th:first-child{padding-left:.8rem}
+  #blocks{padding:.6rem .9rem}.block{grid-template-columns:6.5rem 1fr 4.5em;gap:.6rem;font-size:.85rem}
+}
 </style>
-<header><div><small>FACTORIO BLUEPRINT GENERATOR</small><h1>蓝图比较</h1></div><label><input type="checkbox" id="front"> 只看帕累托前沿</label></header>
-<p id="choice"></p><p id="context"></p>
-<section><table><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table></section>
+<header><div><small>FACTORIO BLUEPRINT GENERATOR</small><h1>蓝图对比</h1></div><div id="choice"></div></header>
+<p id="context"></p>
+<div class="toolbar"><div id="tabs" role="group" aria-label="对比指标"></div>
+<label><input type="checkbox" id="front"> 只看帕累托前沿</label></div>
+<section class="panel" aria-label="布局指标"><table><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table></section>
 <p id="note"></p>
-<div id="metrics"></div>
-<details><summary>测量条件与筛选过程</summary><pre id="detail"></pre></details>
+<section id="timing" hidden>
+<h2>每份蓝图的更新耗时</h2>
+<div class="panel" id="blocks"></div>
+<p id="method"></p>
+</section>
+<h2>测量明细</h2>
+<div class="panel" id="metrics">
+<details class="line"><summary>试验条件、配对差异与筛选过程</summary><pre id="detail"></pre></details>
+</div>
 <script id="records" type="application/json">__TABLE__</script>
 <script>
 "use strict";
 const byId=id=>document.getElementById(id);
 const table=JSON.parse(byId("records").textContent);
-const format=n=>typeof n==="number"?n.toLocaleString("zh-CN",{maximumFractionDigits:3}):n??"—";
-const columns=[["name","方案"],["strict","逐秒验收"],["area","面积"],["depth","进深"],["interface_width","接口边长"],["occupancy","占地率"],["arms","机械臂"],["direct","直插"],["beacons","插件塔"],["underground_pairs","地下带对"],["splitters","分流器"],["belt_tiles","带长"],["pipe_tiles","管长"],["cost_index","造价"],["input_index","输入"],["tick_us","阵列 µs/tick"],["gross_per_copy_us","每份 µs/tick"]];
-let order="area",direction=1;
+const env=table.environment;
+const array=table.array;
+const copies=array?array.cols*array.rows:1;
 const reference=table.reference?{...table.reference,name:table.reference.name||table.reference.label||"参照布局"}:null;
 const records=reference?[...table.candidates,reference]:table.candidates;
-const value=(row,key)=>key==="name"?row.name:key==="strict"?(row===reference?null:row.metrics.strict_passed&&(!row.array||row.array.strict_passed)?"通过":"未通过"):row.metrics[key];
+const format=n=>typeof n==="number"?n.toLocaleString("zh-CN",{maximumFractionDigits:2}):n??"—";
+const net=array?.baseline_us!=null;
+const costKey=net?"net_per_copy_us":"gross_per_copy_us";
+const sections=[
+  ["总览",[["interface_width","接口边长"],["depth","进深"],["area","面积"],["occupancy","占地率"],
+    [costKey,"每份 µs/tick"],["cost_index","造价指数"],["input_belts","固体输入带"],["strict","逐秒交付"]]],
+  ["物流",[["belt_entities","带类实体"],["surface_belts","地上带"],["underground_pairs","地下带对"],
+    ["splitters","分流器"],["pipe_entities","管类实体"],["belt_tiles","带长"],["pipe_tiles","管长"],
+    ["direct","直插"],["turns","转弯"]]],
+  ["设备",[["machines","生产机器"],["arms","机械臂"],["beacons","插件塔"],["coverage_per_beacon","每塔覆盖"],
+    ["towers_per_machine","每机受塔"],["poles","电杆"],["roboports","机器人平台"],["construction_missing","建造漏格"],
+    ["input_index","原料指数"]]],
+  ["计时",[["tick_us","阵列 µs/tick"],["gross_per_copy_us","每份总耗时"],["net_per_copy_us","每份净耗时"],
+    ["entity_us","实体更新"],["transport_us","运输线更新"],["p95_us","阵列 P95"],["samples","出口秒窗"],["failures","缺口"]]]
+];
+if(!array)sections.pop();
+let order="area",direction=1,section=0,columns=[];
+function value(row,key){
+  if(key==="name")return row.name;
+  if(key==="strict")return row===reference?null:row.metrics.strict_passed&&(!row.array||row.array.strict_passed)?"通过":"有缺口";
+  return row.metrics[key]??row.array?.[key];
+}
+function elements(tag,parent,text){
+  const el=document.createElement(tag);
+  if(text!=null)el.textContent=text;
+  parent.append(el);
+  return el;
+}
+function plot(rows){
+  const groups=rows.filter(row=>row.array?.means_us?.length).map(row=>({
+    name:row.name,median:value(row,costKey),points:net?row.array.net_blocks_us:row.array.means_us.map(t=>t/copies)
+  }));
+  const all=groups.flatMap(g=>g.points);
+  byId("timing").hidden=!all.length;
+  if(!all.length)return;
+  const lo=Math.min(...all),hi=Math.max(...all);
+  const at=v=>hi===lo?50:3+94*(v-lo)/(hi-lo);
+  const panel=byId("blocks");
+  panel.replaceChildren();
+  for(const group of groups){
+    const line=elements("div",panel);
+    line.className="block";
+    elements("span",line,group.name);
+    const track=elements("div",line);
+    track.className="track";
+    const mark=(style,x,title)=>{
+      const el=elements("i",track);
+      el.className=style;
+      el.style.left=at(x)+"%";
+      el.title=title;
+      return el;
+    };
+    const a=Math.min(...group.points),b=Math.max(...group.points);
+    mark("band",a,"").style.width=(at(b)-at(a))+"%";
+    group.points.forEach((x,i)=>mark("point",x,"第 "+(i+1)+" 轮　"+format(x)+" µs/tick"));
+    mark("median",group.median,"中位数　"+format(group.median)+" µs/tick");
+    elements("span",line,format(group.median));
+  }
+  byId("method").textContent="各行共用 "+format(lo)+" 至 "+format(hi)+" µs/tick 的范围。每个点代表一轮，竖线和右侧数字为中位数。"+
+    (net?"每轮先减去同区组的空图耗时，再除以 "+copies+"。":"阵列总耗时除以 "+copies+"，包含地图开销。");
+}
 function render(){
-  byId("rows").replaceChildren();
   const rows=records.filter(row=>!byId("front").checked||row!==reference&&table.frontier.includes(row.name));
   rows.sort((a,b)=>{
     const x=value(a,order),y=value(b,order);
@@ -43,6 +148,7 @@ function render(){
   for(const cell of byId("columns").children){
     cell.setAttribute("aria-sort",cell.dataset.key===order?(direction>0?"ascending":"descending"):"none");
   }
+  byId("rows").replaceChildren();
   for(const row of rows){
     const tr=byId("rows").insertRow();
     if(row!==reference&&row.name===table.selected)tr.dataset.selected="";
@@ -51,24 +157,43 @@ function render(){
       tr.insertCell().textContent=key==="occupancy"&&v!=null?(v*100).toFixed(2)+"%":format(v);
     }
   }
+  plot(rows);
 }
-for(const [key,title] of columns){
-  const th=document.createElement("th"), button=document.createElement("button");
-  th.dataset.key=key; button.textContent=title;
-  button.addEventListener("click",()=>{direction=order===key?-direction:1;order=key;render()});
-  th.append(button);byId("columns").append(th);
+function choose(i){
+  section=i;
+  Array.from(byId("tabs").children).forEach((button,j)=>button.setAttribute("aria-pressed",String(i===j)));
+  columns=[["name","方案"],...sections[i][1].filter(([key])=>records.some(row=>value(row,key)!=null))];
+  if(!columns.some(([key])=>key===order)){
+    order=columns[1]?.[0]??"name";
+    direction=1;
+  }
+  byId("columns").replaceChildren();
+  for(const [key,title] of columns){
+    const th=elements("th",byId("columns"));
+    th.dataset.key=key;
+    const button=elements("button",th,title);
+    button.addEventListener("click",()=>{direction=order===key?-direction:1;order=key;render()});
+  }
+  const notes=["面积与造价按工厂本体计，剔除永续接口与装饰地板。","带类实体包含地上带、地下带端点和分流器。长度包括地下段。",
+    "受塔数按插件塔的几何覆盖计算。","耗时单位为 µs/tick。实体更新与运输线更新两列统计整座阵列。"];
+  byId("note").textContent=notes[section]+" 点击列名排序。";
+  render();
 }
-const env=table.environment;
+sections.forEach(([label],i)=>elements("button",byId("tabs"),label).addEventListener("click",()=>choose(i)));
 byId("choice").textContent="选中方案　"+table.selected;
-byId("context").textContent=[env.surface,table.objective,env.seconds+" 秒采样",table.candidates.length+" 个候选",table.frontier.length+" 个前沿方案"].join("　·　");
-byId("note").textContent="点击列名可排序。面积与造价剔除永续接口，输入按"+(env.input_basis==="measured"?"实测净消耗":"计划需求")+"折算。"+(table.array?"计时取各完整区组均值的中位数。":"未附匹配的阵列计时。")+(reference?"参照布局只比较几何与造价。":"");
+const summary=[env.surface,table.candidates.length+" 个方案",table.frontier.length+" 个前沿方案"];
+if(array)summary.push(copies+" 份 × "+array.repeats+" 轮","预热 "+array.warmup+" 秒","连续采样 "+array.consecutive_s+" 秒");
+else summary.push(env.seconds+" 秒采样");
+byId("context").textContent=summary.join("　·　");
 for(const row of records){
-  const panel=document.createElement("details"),title=document.createElement("summary"),body=document.createElement("pre");
-  title.textContent=row.name+" · 完整指标";
-  body.textContent=JSON.stringify({metrics:row.metrics,inputs_s:row.inputs_s,groups:row.groups,array:row.array},null,2);
-  panel.append(title,body);byId("metrics").append(panel);
+  const panel=elements("details",byId("metrics"));
+  panel.className="line";
+  elements("summary",panel,row.name+" · 完整指标");
+  elements("pre",panel,JSON.stringify({metrics:row.metrics,inputs_s:row.inputs_s,groups:row.groups,
+    array:row.array,transport_survey:row.transport_survey},null,2));
 }
 byId("detail").textContent=JSON.stringify({environment:env,selection:table.selection,array:table.array,repetitions:table.repetitions},null,2);
-byId("front").addEventListener("change",render);render();
+byId("front").addEventListener("change",render);
+choose(0);
 </script>
 </html>
