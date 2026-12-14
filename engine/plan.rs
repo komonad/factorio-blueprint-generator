@@ -34,6 +34,9 @@ pub struct Process {
     pub recipe: String,
     pub machine: String,
     pub prod: usize,
+    pub speed: usize,
+    #[serde(skip)]
+    pub(crate) beacons: bool,
     pub inputs: Rates,
     pub outputs: Rates,
     pub runs_s: f64,
@@ -56,13 +59,12 @@ impl Process {
     pub fn capacity(&self, towers: usize) -> f64 {
         let db = self.rules();
         let m = &db.machines[&self.machine];
-        let speed = m.slots - self.prod;
-        let sent = if m.beacons {
+        let sent = if self.beacons {
             db.transmission(towers, self.quality.beacons)
         } else {
             0.
         };
-        let factor = self.modules.speed_factor(db, self.prod, speed, sent);
+        let factor = self.modules.speed_factor(db, self.prod, self.speed, sent);
         self.quality.machines.multiplier(db) * m.speed * factor / db.recipes[&self.recipe].time
     }
     pub fn solid_output(&self) -> Option<(&str, f64)> {
@@ -117,6 +119,8 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
             recipe: op.recipe.clone(),
             machine: op.machine.clone(),
             prod: op.prod,
+            speed: op.speed,
+            beacons: op.beacons,
             inputs: floats(&op.inputs),
             outputs: floats(&op.outputs),
             runs_s: scalar(n),

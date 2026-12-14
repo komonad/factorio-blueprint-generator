@@ -75,14 +75,19 @@ pub(super) fn parse(job: &Job, value: &Value) -> Answer<Equipment> {
         if let Some(fixed) = job.buildings.get(name) {
             machines.retain(|machine, _| machine == fixed);
         }
-        if let Some(prod) = job.productivity_modules.get(name) {
-            machines.retain(|_, counts| {
-                counts.retain(|n| n == prod);
-                !counts.is_empty()
+        machines.retain(|m, counts| {
+            let Some(max) = job.max_prod(name, m) else {
+                return false;
+            };
+            counts.retain(|&n| {
+                n <= max && job.productivity_modules.get(name).is_none_or(|&p| p == n)
             });
-        }
+            !counts.is_empty()
+        });
         if machines.is_empty() {
-            return Err(format!("{name} 的 equipment 与指定设备或产能插件数量冲突"));
+            return Err(format!(
+                "{name} 的 equipment 与指定设备、产能或速度插件数量冲突"
+            ));
         }
         options.insert(name.clone(), machines);
     }
@@ -178,6 +183,7 @@ pub(crate) fn layout_candidates(job: &Job, limit: usize) -> Answer<Vec<Plan>> {
                     op.recipe.clone(),
                     op.machine.clone(),
                     op.prod,
+                    op.speed,
                     op.runs_s.to_bits(),
                 )
             })

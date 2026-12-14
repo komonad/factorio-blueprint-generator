@@ -49,6 +49,21 @@ fn multiplier(db: &Catalog, grade: Grade) -> Q {
     Q::one() + frac(3, 10) * decimal(grade.level(db))
 }
 
+impl Job {
+    /// Reserve an explicit speed count before enumerating productivity.
+    /// None excludes a machine that cannot fit the requested loadout.
+    pub(super) fn max_prod(&self, recipe: &str, machine: &str) -> Option<usize> {
+        let db = self.rules();
+        let slots = if self.machine_modules {
+            db.machines[machine].slots
+        } else {
+            0
+        };
+        let free = slots.checked_sub(self.speed_modules.get(recipe).copied().unwrap_or(0))?;
+        Some(if db.recipes[recipe].prod { free } else { 0 })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Setup {
     quality: Quality,
@@ -56,6 +71,8 @@ pub(crate) struct Setup {
     pub recipe: String,
     pub machine: String,
     pub prod: usize,
+    pub speed: usize,
+    pub beacons: bool,
     pub factor: Q,
     pub inputs: Amounts,
     pub outputs: Amounts,
@@ -67,6 +84,14 @@ impl Setup {
     fn new(job: &Job, db: &Catalog, recipe: &str, machine: &str, prod: usize) -> Self {
         let r = &db.recipes[recipe];
         let m = &db.machines[machine];
+        let speed = if job.machine_modules {
+            job.speed_modules
+                .get(recipe)
+                .copied()
+                .unwrap_or(m.slots - prod)
+        } else {
+            0
+        };
         let research = db.bonus.get(recipe).map_or_else(Q::zero, |(key, v)| {
             decimal(*v) * whole(*job.levels.get(key).unwrap_or(&0))
         });
@@ -79,6 +104,8 @@ impl Setup {
             recipe: recipe.into(),
             machine: machine.into(),
             prod,
+            speed,
+            beacons: job.beacons && m.beacons,
             inputs: r
                 .inputs
                 .iter()
@@ -96,8 +123,7 @@ impl Setup {
         if let Some(fuel) = &m.burner {
             let power = Q::one()
                 + whole(prod) * decimal(db.modules[job.modules.productivity_id()]["consumption"])
-                + whole(m.slots - prod)
-                    * decimal(db.modules[job.modules.speed_id()]["consumption"])
+                + whole(speed) * decimal(db.modules[job.modules.speed_id()]["consumption"])
                 + setup.transmitted(db, job.towers)
                     * decimal(db.modules[job.modules.beacon_id()]["consumption"]);
             let amount = decimal(fuel.watts) * power.max(frac(1, 5))
@@ -116,8 +142,7 @@ impl Setup {
     }
     fn transmitted(&self, db: &Catalog, towers: usize) -> Q {
         let b = &db.beacon;
-        let m = &db.machines[&self.machine];
-        if towers > 0 && m.beacons {
+        if towers > 0 && self.beacons {
             whole(towers)
                 * decimal(b.slots)
                 * (decimal(b.base)
@@ -130,8 +155,7 @@ impl Setup {
     pub fn capacity(&self, db: &Catalog, towers: usize) -> Q {
         let effect = Q::one()
             + whole(self.prod) * decimal(db.modules[self.modules.productivity_id()]["speed"])
-            + whole(db.machines[&self.machine].slots - self.prod)
-                * decimal(self.modules.speed_bonus(db))
+            + whole(self.speed) * decimal(self.modules.speed_bonus(db))
             + self.transmitted(db, towers) * decimal(self.modules.beacon_bonus(db));
         effect.max(frac(1, 5))
             * multiplier(db, self.quality.machines)
@@ -150,7 +174,7 @@ impl Setup {
                             self.modules.productivity_id(),
                             self.modules.productivity.quality,
                         )
-                    + whole(m.slots - self.prod)
+                    + whole(self.speed)
                         * price(job, self.modules.speed_id(), self.modules.speed.quality)
             }
             "area" => whole(m.size * (m.size + 7)),
@@ -193,8 +217,7 @@ impl<'a> Scope<'a> {
                 machines.retain(|&m| allowed.contains_key(m));
                 let physical = |&m: &&str| {
                     let machine = &db.machines[m];
-                    machine.beacons
-                        && !machine.planning_only
+                    !machine.planning_only
                         && machine.burner.as_ref().is_none_or(|fuel| {
                             job.raw.as_ref().is_none_or(|raw| raw.contains(&fuel.item))
                         })
@@ -203,6 +226,24 @@ impl<'a> Scope<'a> {
                     machines.retain(physical);
                 }
             }
+            let requested = job.productivity_modules.get(name).copied().unwrap_or(0);
+            let fits = |&m: &&str| job.max_prod(name, m).is_some_and(|max| requested <= max);
+            if let Some(m) = job
+                .buildings
+                .get(name)
+                .filter(|m| machines.contains(&m.as_str()))
+            {
+                if !fits(&m.as_str()) {
+                    return Err(format!(
+                        "{m} 执行 {name} 时无法安装指定的产能和速度插件，共有 {} 个插槽",
+                        db.machines[m].slots
+                    ));
+                }
+            }
+            if !machines.is_empty() && !machines.iter().any(fits) {
+                return Err(format!("{name} 没有能安装指定产能和速度插件的设备"));
+            }
+            machines.retain(fits);
             let reasons = db.exclusion_with_recovery(
                 r,
                 Some(site),
@@ -219,11 +260,7 @@ impl<'a> Scope<'a> {
                 Some(m) => return Err(format!("{m} cannot craft {name} on {site}")),
                 None => db.preferred(&machines).unwrap(),
             };
-            let max = if r.prod {
-                db.machines[machine].slots
-            } else {
-                0
-            };
+            let max = job.max_prod(name, machine).unwrap();
             let prod = domain
                 .and_then(|m| m[machine].last().copied())
                 .or_else(|| job.productivity_modules.get(name).copied())
@@ -242,6 +279,7 @@ impl<'a> Scope<'a> {
             .values()
             .chain(job.buildings.keys())
             .chain(job.productivity_modules.keys())
+            .chain(job.speed_modules.keys())
             .chain(job.equipment.keys())
         {
             if let Some(reasons) = excluded.get(name) {
@@ -284,11 +322,7 @@ impl<'a> Scope<'a> {
         };
         let mut all = Vec::new();
         for &machine in &options {
-            let m = &db.machines[machine];
-            if !m.beacons && options.len() > 1 && domain.is_none() {
-                continue;
-            }
-            let max = if db.recipes[recipe].prod { m.slots } else { 0 };
+            let max = self.job.max_prod(recipe, machine).unwrap();
             let pinned = !automatic || self.job.productivity_modules.contains_key(recipe);
             for prod in 0..=max {
                 let legal =

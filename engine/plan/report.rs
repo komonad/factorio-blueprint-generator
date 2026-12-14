@@ -133,9 +133,6 @@ impl Ledger {
                     ));
                 }
             }
-            if !machine.beacons {
-                issues.push(format!("{} cannot receive beacon effects", op.machine));
-            }
             let solids: Vec<_> = op.outputs.keys().filter(|k| !db.is_fluid(k)).collect();
             let feeds: BTreeSet<_> = op
                 .inputs
@@ -258,13 +255,14 @@ impl Ledger {
             let mut detail = json!({
                 "building":op.machine,
                 "productivity_modules":op.prod,
-                "speed_modules":db.machines[&op.machine].slots-op.prod,
+                "speed_modules":op.speed,
+                "empty_slots":db.machines[&op.machine].slots-op.prod-op.speed,
                 "crafts_s":scalar(n),"factor":scalar(&op.factor),
                 "minimum_machines":count,"nominal_crafts_s":scalar(&capacity),
                 "inputs":scaled(&op.inputs,n),"outputs":scaled(&op.outputs,n),"net_s":scaled(&op.net,n),
             });
             if let Some((item, amount)) = &op.fuel {
-                detail["fuel"] = json!({"item":item,"rate_s":scalar(&(amount*n)),"per_craft":scalar(amount),"towers":job.towers});
+                detail["fuel"] = json!({"item":item,"rate_s":scalar(&(amount*n)),"per_craft":scalar(amount),"towers":if op.beacons {job.towers} else {0}});
             }
             if recipe.random() {
                 detail["expected_output"] = json!(true);
@@ -275,7 +273,7 @@ impl Ledger {
             operations.insert(name.clone(), detail);
         }
         json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,"quality":job.quality,"modules":job.modules,
-            "towers":job.towers,"alternatives":job.recipes,
+            "towers":job.towers,"beacons":job.beacons,"machine_modules":job.machine_modules,"alternatives":job.recipes,
             "targets":floats(&self.targets),"inputs":floats(&self.inputs),
             "materials":self.materials(db),"startup_blocked":self.blocked(self.inputs.keys().cloned().collect()),
             "surplus_s":floats(&self.surplus),"minimum_machines":minimum,"operations":operations})
@@ -289,10 +287,14 @@ impl Ledger {
         let mut per_recipe = Map::new();
         for (name, (op, rate)) in &self.operations {
             let size = db.machines[&op.machine].size as usize;
-            if size < 3 {
+            if size < 3 && op.beacons {
                 return Err("面积松弛需要至少三格宽的生产设备".into());
             }
-            let maximum = db.beacon.profile.len().min(4 + 4 * (size + 2).div_ceil(3));
+            let maximum = if op.beacons {
+                db.beacon.profile.len().min(4 + 4 * (size + 2).div_ceil(3))
+            } else {
+                0
+            };
             let ends = [&op.inputs, &op.outputs]
                 .iter()
                 .filter(|items| items.keys().any(|k| !db.is_fluid(k)))

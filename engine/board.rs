@@ -376,13 +376,14 @@ impl Board {
         self.wires.push([a + 1, kind, b + 1, kind]);
     }
     pub fn machine(&mut self, process: &Process, pos: P, d: u8) -> Answer<usize> {
-        let n = data().machines[&process.machine].slots;
-        let mut e = Entity::new(
-            &process.machine,
-            pos,
-            d,
-            json!({"items":modules(process.prod,n,4)}),
-        );
+        let n = process.prod + process.speed;
+        debug_assert!(n <= data().machines[&process.machine].slots);
+        let inventory = if n == 0 {
+            json!({})
+        } else {
+            json!({"items":modules(process.prod,n,4)})
+        };
+        let mut e = Entity::new(&process.machine, pos, d, inventory);
         e.recipe = process.recipe.clone();
         e.cargo.extend(process.outputs.keys().cloned());
         self.insert(e)

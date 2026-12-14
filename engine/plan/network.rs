@@ -71,6 +71,8 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
             "expected",
             "byproducts",
             "build_prices",
+            "machine_modules",
+            "beacons",
             "sites",
             "routes",
             "objective",
@@ -92,6 +94,9 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
                 "recipes",
                 "buildings",
                 "productivity_modules",
+                "speed_modules",
+                "machine_modules",
+                "beacons",
                 "equipment",
                 "quality",
                 "modules",
@@ -101,7 +106,14 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
             "site",
         )?;
         let mut local = json!({"surface":site,"per_min":{},"raw":[]});
-        for k in ["levels", "expected", "byproducts", "build_prices"] {
+        for k in [
+            "levels",
+            "expected",
+            "byproducts",
+            "build_prices",
+            "machine_modules",
+            "beacons",
+        ] {
             if let Some(v) = root.get(k) {
                 local[k] = v.clone();
             }
@@ -424,6 +436,7 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
     let mut providers = Map::<Vec<String>>::new();
     let mut buildings = Map::new();
     let mut modules = Map::new();
+    let mut speed = Map::new();
     for (op, _) in ledger.operations.values() {
         for (k, q) in &op.net {
             if q.is_positive() {
@@ -435,6 +448,9 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
         }
         buildings.insert(op.recipe.clone(), op.machine.clone());
         modules.insert(op.recipe.clone(), op.prod);
+        if job.machine_modules && op.prod + op.speed < job.rules().machines[&op.machine].slots {
+            speed.insert(op.recipe.clone(), op.speed);
+        }
     }
     let mixed = providers.iter().any(|(k, recipes)| {
         !job.rules().is_fluid(k) && (recipes.len() > 1 || ledger.inputs.contains_key(k))
@@ -451,6 +467,15 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
         .collect();
     let mut spec = json!({"per_min":rates,"raw":ledger.inputs.keys().collect::<Vec<_>>(),
         "buildings":buildings,"productivity_modules":modules});
+    if !job.beacons {
+        spec["beacons"] = json!(false);
+    }
+    if !job.machine_modules {
+        spec["machine_modules"] = json!(false);
+    }
+    if !speed.is_empty() {
+        spec["speed_modules"] = json!(speed);
+    }
     if !recipes.is_empty() {
         spec["recipes"] = json!(recipes);
     }

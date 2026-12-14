@@ -20,6 +20,7 @@ pub(crate) fn defaults(db: &Catalog) -> Value {
     json!({
         "grades":grades,"quality":Quality::default(),"modules":crate::quality::Modules::default(),"levels":job::defaults(),
         "research":research,"poles":poles,"beacon_slots":db.beacon.slots,
+        "beacons":true, "machine_modules":true,
         "power":{"pole":"substation","quality":"normal","alignment":"adaptive"}
     })
 }
@@ -37,6 +38,7 @@ pub(crate) fn equipment(job: &Job) -> Answer<Value> {
         .copied()
         .chain(job.buildings.keys())
         .chain(job.productivity_modules.keys())
+        .chain(job.speed_modules.keys())
         .chain(job.equipment.keys())
         .collect::<BTreeSet<_>>();
     let options = recipes
@@ -49,7 +51,6 @@ pub(crate) fn equipment(job: &Job) -> Answer<Value> {
                 .filter_map(|name| {
                     let m = &db.machines[name];
                     if m.planning_only
-                        || !m.beacons
                         || m.burner.as_ref().is_some_and(|b| {
                             job.raw.as_ref().is_some_and(|raw| !raw.contains(&b.item))
                         })
@@ -57,7 +58,7 @@ pub(crate) fn equipment(job: &Job) -> Answer<Value> {
                         return None;
                     }
                     Some(json!({
-                        "machine":name, "slots":m.slots,
+                        "machine":name, "slots":m.slots, "beacons":m.beacons,
                         "max_prod":if recipe.prod {m.slots} else {0},
                         "speed":m.speed, "productivity":m.prod
                     }))
@@ -65,12 +66,13 @@ pub(crate) fn equipment(job: &Job) -> Answer<Value> {
                 .collect::<Vec<_>>();
             let chosen = active
                 .get(id)
-                .map(|op| json!({"machine":op.machine, "prod":op.prod}));
+                .map(|op| json!({"machine":op.machine, "prod":op.prod, "speed":op.speed}));
             json!({"recipe":id, "machines":machines, "chosen":chosen})
         })
         .collect::<Vec<_>>();
     Ok(
         json!({"surface":plan.surface,"options":options,"quality":plan.quality,"modules":plan.modules,
+        "beacons":job.beacons, "machine_modules":job.machine_modules,
         "inputs_s":plan.inputs_s, "layout_limitations":plan.layout_limitations}),
     )
 }
@@ -95,14 +97,16 @@ mod tests {
         assert!(choices
             .iter()
             .any(|m| m["machine"] == "assembling-machine-3" && m["max_prod"] == 4));
-        assert!(!choices
+        assert!(choices
             .iter()
-            .any(|m| m["machine"] == "assembling-machine-1"));
+            .any(|m| m["machine"] == "assembling-machine-1"
+                && m["slots"] == 0
+                && m["beacons"] == false));
         let pinned = Job::parse(r#"{"per_min":{"electronic-circuit":7200},"raw":["iron-plate","copper-cable"],"equipment":{"electronic-circuit":{"assembling-machine-3":[2]}}}"#).unwrap();
         let result = equipment(&pinned).unwrap();
         assert_eq!(
             result["options"][0]["chosen"],
-            json!({"machine":"assembling-machine-3","prod":2})
+            json!({"machine":"assembling-machine-3","prod":2,"speed":2})
         );
         assert!(result["options"][0]["machines"].as_array().unwrap().len() > 1);
     }

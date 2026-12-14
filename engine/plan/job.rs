@@ -214,6 +214,9 @@ pub struct Job {
     #[serde(skip)]
     pub(crate) modules: crate::quality::Modules,
     pub productivity_modules: Map<usize>,
+    pub speed_modules: Map<usize>,
+    pub machine_modules: bool,
+    pub beacons: bool,
     #[serde(skip)]
     pub(crate) equipment: super::alternatives::Equipment,
     pub input_prices: Rates,
@@ -396,6 +399,8 @@ impl Job {
             ("surface_activity", json!(true)),
             ("job", json!("verify")),
             ("towers", json!(8)),
+            ("beacons", json!(true)),
+            ("machine_modules", json!(true)),
             ("utilization", json!(1.)),
             ("area_slack", json!(0.05)),
         ] {
@@ -536,6 +541,19 @@ impl Job {
             || !(self.utilization > 0. && self.utilization <= 1.)
         {
             return Err("名义插件塔数或设备利用率无效".into());
+        }
+        if !self.beacons {
+            self.towers = 0;
+        }
+        if !self.machine_modules {
+            if let Some((recipe, _)) = self
+                .productivity_modules
+                .iter()
+                .chain(&self.speed_modules)
+                .find(|&(_, &n)| n > 0)
+            {
+                return Err(format!("已禁用机内插件，{recipe} 的插件数量必须为 0"));
+            }
         }
         let raw = self.external();
         if self.raw.as_ref().is_some_and(|a| a.len() != raw.len()) {

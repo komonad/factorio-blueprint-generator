@@ -12,6 +12,93 @@ fn net(spec: &str) -> Value {
 }
 
 #[test]
+fn exact_and_geometric_rates_use_only_installed_modules() {
+    let recipe = "iron-gear-wheel";
+    for planner in ["fixed", "auto", "milp"] {
+        let job = Job::parse(&json!({
+            "planner":planner,"per_min":{recipe:60},"raw":["iron-plate"],
+            "beacons":false,"buildings":{recipe:"assembling-machine-3"},
+            "productivity_modules":{recipe:1},"speed_modules":{recipe:1},
+            "build_prices":{"assembling-machine-3@legendary":7,"speed-module-3@legendary":3,"productivity-module-3@legendary":2}
+        }).to_string()).unwrap();
+        let p = solve(&job).unwrap();
+        let op = &p.processes[0];
+        assert_eq!((op.prod, op.speed, job.towers), (1, 1, 0));
+        let exact = &p.summary["operations"][recipe];
+        assert_eq!(exact["empty_slots"], 2);
+        assert_eq!(exact["speed_modules"], 1);
+        assert_eq!(p.lower_bound["per_recipe"][recipe]["beacons"], 0);
+        assert_eq!(op.capacity(0), op.capacity(8));
+        assert!((exact["nominal_crafts_s"].as_f64().unwrap() - op.capacity(8)).abs() < EPS);
+        let scope = Scope::new(&job, "nauvis").unwrap();
+        assert_eq!(scope.variants(recipe, false, "cost")[0].price, whole(12));
+    }
+}
+
+#[test]
+fn speed_count_narrows_the_equipment_domain_before_material_balance() {
+    let recipe = "iron-gear-wheel";
+    let mut spec = json!({"per_min":{recipe:60},"raw":["iron-plate"],
+        "equipment":{recipe:["assembling-machine-1","assembling-machine-2","assembling-machine-3"]},
+        "speed_modules":{recipe:3}});
+    let job = Job::parse(&spec.to_string()).unwrap();
+    assert_eq!(job.equipment[recipe].len(), 1);
+    assert_eq!(job.equipment[recipe]["assembling-machine-3"], [0, 1]);
+    for p in layout_candidates(&job, 4).unwrap() {
+        let op = &p.processes[0];
+        assert_eq!(op.speed, 3);
+        assert!(op.prod <= 1);
+    }
+    spec["productivity_modules"] = json!({recipe:2});
+    assert!(Job::parse(&spec.to_string()).is_err());
+    spec.as_object_mut().unwrap().remove("equipment");
+    spec["buildings"] = json!({recipe:"assembling-machine-3"});
+    assert!(solve(&Job::parse(&spec.to_string()).unwrap()).is_err());
+    spec["machine_modules"] = json!(false);
+    assert!(Job::parse(&spec.to_string()).is_err());
+}
+
+#[test]
+fn empty_slots_preserve_machine_bonuses_and_optional_beacon_effects() {
+    let recipe = "electronic-circuit";
+    let mut spec = json!({"per_min":{recipe:60},"raw":["iron-plate","copper-cable"],
+        "buildings":{recipe:"electromagnetic-plant"},"machine_modules":false});
+    let p = plan(spec.clone());
+    let op = &p.processes[0];
+    assert_eq!((op.prod, op.speed), (0, 0));
+    assert!(op.capacity(1) > op.capacity(0));
+    assert_eq!(p.summary["operations"][recipe]["factor"], 1.5);
+    spec["machine_modules"] = json!(true);
+    spec["speed_modules"] = json!({recipe:0});
+    spec["productivity_modules"] = json!({recipe:0});
+    assert_eq!(p.summary["operations"], plan(spec).summary["operations"]);
+}
+
+#[test]
+fn network_replay_keeps_disabled_beacons_and_partial_loadouts() {
+    let mut graph: Value =
+        serde_json::from_str(include_str!("../../examples/network.json")).unwrap();
+    graph["beacons"] = json!(false);
+    graph["sites"]["fulgora"]["machine_modules"] = json!(false);
+    graph["sites"]["vulcanus"]["productivity_modules"] = json!({"tungsten-plate":1});
+    graph["sites"]["vulcanus"]["speed_modules"] = json!({"tungsten-plate":0});
+    let p = net(&graph.to_string());
+    for site in p["sites"].as_object().unwrap().values() {
+        let local = plan(site["job"].clone());
+        assert_eq!(
+            local.summary["operations"],
+            site["production"]["operations"]
+        );
+        assert_eq!(local.summary["beacons"], false);
+    }
+    assert_eq!(p["sites"]["fulgora"]["job"]["machine_modules"], false);
+    assert_eq!(
+        p["sites"]["vulcanus"]["job"]["speed_modules"]["tungsten-plate"],
+        0
+    );
+}
+
+#[test]
 fn space_age_and_base_have_independent_recipe_inventory() {
     let base = profile("base").unwrap();
     assert_eq!(base.recipes.len(), 217);

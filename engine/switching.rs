@@ -67,6 +67,7 @@ fn compatible(a: Part<'_>, b: Part<'_>) -> bool {
     if a.item == b.item
         || p.machine != q.machine
         || p.prod != q.prod
+        || p.speed != q.speed
         || !p.inputs.keys().eq(q.inputs.keys())
     {
         return false;
