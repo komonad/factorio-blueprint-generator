@@ -300,7 +300,11 @@ fn prefill(
                 b.reserved.insert(p.step(W, 1));
             }
         }
-        let attempts = if share { 1 } else { 4 };
+        let attempts = if share || !plan.processes[c.step].beacons {
+            1
+        } else {
+            4
+        };
         let Some(covered) = (0..attempts).find_map(|phase| {
             let mut test = b.clone();
             if phase > 0 {

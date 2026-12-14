@@ -46,7 +46,16 @@ struct Site {
     span: i32,
 }
 
-fn possible(b: &Board, clients: &[Consumer], size: P, links: &[Link]) -> Vec<Site> {
+fn possible(
+    b: &Board,
+    clients: &[Consumer],
+    size: P,
+    links: &[Link],
+    speeds: &[Speeds],
+) -> Vec<Site> {
+    if !speeds.iter().any(Speeds::receives) {
+        return Vec::new();
+    }
     let mut blocked = vec![false; size.area() as usize];
     let mut ban = |p: P| {
         if p.inside(size) {
@@ -72,6 +81,9 @@ fn possible(b: &Board, clients: &[Consumer], size: P, links: &[Link]) -> Vec<Sit
     }
     let mut table = BTreeMap::<P, Vec<usize>>::new();
     for (i, m) in clients.iter().enumerate() {
+        if !speeds[m.group].receives() {
+            continue;
+        }
         for p in m.sites() {
             if p.0 < 2 || p.0 >= size.0 - 2 || p.1 < 1 || p.1 >= size.1 - 1 {
                 continue;
@@ -151,6 +163,12 @@ fn targets(groups: &[Group], plan: &Plan) -> Vec<Consumer> {
 }
 
 struct Speeds(Vec<f64>);
+
+impl Speeds {
+    fn receives(&self) -> bool {
+        self.0.len() > 1
+    }
+}
 
 impl std::ops::Index<usize> for Speeds {
     type Output = f64;
@@ -285,11 +303,13 @@ impl Model {
         let speeds = groups
             .iter()
             .map(|c| {
-                Speeds(
-                    (0..=data().beacon.profile.len())
-                        .map(|k| plan.processes[c.rates[0].0].capacity(k))
-                        .collect(),
-                )
+                let op = &plan.processes[c.rates[0].0];
+                let max = if op.beacons {
+                    data().beacon.profile.len()
+                } else {
+                    0
+                };
+                Speeds((0..=max).map(|k| op.capacity(k)).collect())
             })
             .collect::<Vec<_>>();
         let demand = groups.iter().map(|c| c.required(plan)).collect::<Vec<_>>();
@@ -301,9 +321,15 @@ impl Model {
             .collect();
         let fixed = clients
             .iter()
-            .map(|m| m.sites().filter(|p| anchors.contains(p)).count())
+            .map(|m| {
+                if speeds[m.group].receives() {
+                    m.sites().filter(|p| anchors.contains(p)).count()
+                } else {
+                    0
+                }
+            })
             .collect::<Vec<_>>();
-        let sites = possible(b, &clients, size, links);
+        let sites = possible(b, &clients, size, links, &speeds);
         Self {
             groups,
             clients,
@@ -384,6 +410,9 @@ pub(crate) fn reserve(
     cells: &[Cell],
     offsets: &[P],
 ) -> Answer<()> {
+    if !job.beacons {
+        return Ok(());
+    }
     let Some(margin) = job
         .allocation
         .get("reserve_margin")

@@ -164,7 +164,7 @@ impl Policy {
                         if n > job.rules().beacon.profile.len() {
                             return Err(format!("{item} 的插件塔数超出原型范围"));
                         }
-                        local.towers = n;
+                        local.towers = if job.beacons { n } else { 0 };
                     }
                     Some("reserve") => {
                         local.margin = 1.

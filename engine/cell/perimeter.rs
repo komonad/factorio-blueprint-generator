@@ -284,8 +284,8 @@ pub(super) fn build(row: Row<'_>) -> Answer<Cell> {
         return Err("侧面进料容量不足".into());
     }
     let required = row.runs * row.margin;
-    let towers = (0..=7)
-        .find(|&n| op.capacity(n) >= required && (m.burner.is_none() || n == 2))
+    let towers = row_coverage(op)
+        .find(|&n| op.capacity(n) >= required)
         .ok_or("单机容量不足")?;
     let options = tasks
         .iter()

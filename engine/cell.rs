@@ -293,6 +293,16 @@ fn place_beacons(
     Ok(())
 }
 
+fn row_coverage(op: &Process) -> std::ops::RangeInclusive<usize> {
+    if !op.beacons {
+        0..=0
+    } else if data().machines[&op.machine].burner.is_some() {
+        2..=2
+    } else {
+        0..=7
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Row<'a> {
     op: &'a Process,
@@ -544,10 +554,8 @@ impl Row<'_> {
         let mut best = None;
         let mut error = format!("{} 没有可用的生产行", label(&op.recipe));
         let mut candidates = Vec::new();
-        for towers in 0..=7usize {
-            if m.burner.is_some() && towers != 2 {
-                continue;
-            }
+        let installed = op.prod + op.speed;
+        for towers in row_coverage(op) {
             let min = (self.runs * self.margin / op.capacity(towers))
                 .ceil()
                 .max(1.) as usize;
@@ -560,7 +568,7 @@ impl Row<'_> {
                 }
                 let cost = match job.objective.as_str() {
                     "arms" | "machines" => count * 60 + towers * 3,
-                    "cost" => count * (m.slots * 6 + 5) + towers * 15,
+                    "cost" => count * (installed * 6 + 5) + towers * 15,
                     _ => count * (m.size as usize + 3) * 7 + towers * 13,
                 };
                 candidates.push((cost, count, towers));
@@ -589,7 +597,7 @@ impl Row<'_> {
                         "machines" => count as i32 * 10000 + cell.size.area(),
                         "arms" => arms * 1000 + cell.size.area(),
                         "cost" => {
-                            (towers * 14 + count as i32 * (8 + 5 * m.slots as i32)) * 10
+                            (towers * 14 + count as i32 * (8 + 5 * installed as i32)) * 10
                                 + arms * 20
                                 + cell.size.area()
                         }
