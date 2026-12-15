@@ -308,6 +308,7 @@ fn finish(
     if !cold {
         crate::normalize::pipes::compact(b, job);
         heat::compact_belts(b)?;
+        power::extend_lightning(b, size, job, &plan.surface)?;
     }
     let metrics = report::estimate(b, job, plan, &heating);
     let candidate = Candidate {

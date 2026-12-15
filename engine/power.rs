@@ -404,7 +404,22 @@ fn cover(b: &mut Board, size: P, grid: &Grid, bounds: Option<(P, P)>) -> Answer<
 }
 
 fn rods(b: &mut Board, open: &BTreeSet<P>, radius: f64) -> Answer<()> {
-    let centers = b.entities.iter().map(|e| e.center()).collect::<Vec<_>>();
+    let installed = b
+        .entities
+        .iter()
+        .filter(|e| e.name == "lightning-rod")
+        .map(Entity::center)
+        .collect::<Vec<_>>();
+    let centers = b
+        .entities
+        .iter()
+        .map(Entity::center)
+        .filter(|&(x, y)| {
+            !installed
+                .iter()
+                .any(|&(u, v)| (x - u).powi(2) + (y - v).powi(2) <= radius.powi(2))
+        })
+        .collect::<Vec<_>>();
     let mut uncovered = (0..centers.len()).collect::<BTreeSet<_>>();
     let mut options = BTreeMap::<P, Vec<usize>>::new();
     for (i, &(x, y)) in centers.iter().enumerate() {
@@ -435,6 +450,35 @@ fn rods(b: &mut Board, open: &BTreeSet<P>, radius: f64) -> Answer<()> {
         options.remove(&p);
     }
     Ok(())
+}
+
+/// Belt and pipe compaction can move an endpoint beyond a rod's radius.
+pub(crate) fn extend_lightning(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
+    let Some(&radius) = data().lightning.get(surface) else {
+        return Ok(());
+    };
+    let mut served = supplied_tiles(b, job)?;
+    served.retain(|p| p.inside(size) && p.0 > 0 && p.0 < size.0 - 1);
+    rods(b, &served, radius)
+}
+
+#[test]
+fn lightning_extends_only_beyond_the_covered_boundary() {
+    let job = Job::default();
+    let mut b = Board::default();
+    let size = P(24, 18);
+    b.add("lightning-rod", P(4, 8), N, json!({})).unwrap();
+    b.add(POLE, P(12, 8), N, json!({})).unwrap();
+    b.add("pipe", P(19, 8), N, json!({})).unwrap();
+    extend_lightning(&mut b, size, &job, "fulgora").unwrap();
+    assert_eq!(b.entities.len(), 3);
+    b.add("pipe-to-ground", P(19, 9), N, json!({})).unwrap();
+    extend_lightning(&mut b, size, &job, "fulgora").unwrap();
+    assert_eq!(b.entities.len(), 5);
+    assert_eq!(b.entities[4].name, "lightning-rod");
+    assert!(b.entities[4].pos.square(P(19, 9)) <= 225);
+    extend_lightning(&mut b, size, &job, "fulgora").unwrap();
+    assert_eq!(b.entities.len(), 5);
 }
 
 pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
