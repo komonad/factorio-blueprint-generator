@@ -1,7 +1,7 @@
 //! Ordered assignment of inserters to an exposed belt. The state records
 //! whether the preceding hand is still available to form a disjoint pair.
 use super::LONG;
-use crate::board::{rect, Board, Entity, P};
+use crate::board::{rect, BeltTier, Board, Entity, P};
 use crate::catalog::data;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,8 +141,12 @@ impl Limits {
             protected.extend(t.channel());
             protected.extend((-2..=0).map(|i| t.drop.step(t.forward, i)));
         }
-        for t in &b.tunnels {
-            if t.layer != 3 {
+        for t in b.tunnels.iter().filter(|t| t.layer != 3) {
+            // The crossing retains a surface obstruction if a machine spans it.
+            if !t
+                .inside()
+                .any(|q| b.get(q).is_some_and(|e| !e.recipe.is_empty()))
+            {
                 protected.extend(t.inside());
             }
         }
@@ -209,10 +213,44 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
     let Some(belt) = b.get(start) else {
         return choices;
     };
-    let d = belt.d;
+    let free = |q: P| {
+        !b.occ.contains_key(&q)
+            && !b.reserved.contains(&q)
+            && !limits.contacts.contains_key(&q)
+            && (limits.platform || limits.power.contains(&q))
+    };
     if machine.recipe.is_empty()
         || machine.attrs.get("control_behavior").is_some()
-        || !belt.name.ends_with("transport-belt")
+        || belt.attrs.get("control_behavior").is_some()
+    {
+        return choices;
+    }
+    if !belt.recipe.is_empty() {
+        // The overlap of two work faces defines the complete set of direct contacts.
+        for sign in [-1, 1] {
+            for n in 1.. {
+                let at = p.step((arm.d + 1) % 4, sign * n);
+                if b.get(at.step(arm.d, toward))
+                    .is_none_or(|e| e.pos != machine.pos)
+                    || b.get(at.step(arm.d, -toward))
+                        .is_none_or(|e| e.pos != belt.pos)
+                {
+                    break;
+                }
+                if free(at) {
+                    choices.push(Pad::stay(at));
+                }
+            }
+        }
+        return choices;
+    }
+    let Some(tier) = BeltTier::by_name(&belt.name) else {
+        return choices;
+    };
+    let d = belt.d;
+    let mouth = belt.name == tier.underground;
+    // Moving a discharge off a mouth changes when competing stacks enter the lane.
+    if mouth && !pickup
         || d % 2 == arm.d % 2
         || belt.cargo.is_empty()
         || belt
@@ -224,10 +262,10 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
         return choices;
     }
 
-    let plain = |q| {
+    let accessible = |q| {
         !limits.protected.contains(&q)
             && b.get(q).is_some_and(|e| {
-                e.name == belt.name
+                (e.name == tier.ground || q == start && e.name == tier.underground)
                     && e.d == d
                     && e.cargo == belt.cargo
                     && e.attrs.get("control_behavior").is_none()
@@ -235,11 +273,15 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
             && !incoming(b, q, (d + 1) % 4)
             && !incoming(b, q, (d + 3) % 4)
     };
-    if !plain(start) {
+    if !accessible(start) {
         return choices;
     }
-    let end = ends_at(b, start, d, pickup);
+    let end = !mouth && ends_at(b, start, d, pickup);
     for sign in [-1, 1] {
+        // Only the surface side of a mouth is contiguous with its belt.
+        if mouth && (sign > 0) != (belt.attrs["type"] == "output") {
+            continue;
+        }
         for n in 1.. {
             let at = p.step(d, sign * n);
             if b.get(at.step(arm.d, toward))
@@ -248,14 +290,10 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
                 break;
             }
             let q = at.step(arm.d, -toward);
-            if !plain(q) || limits.contacts.contains_key(&q) {
+            if !accessible(q) || limits.contacts.contains_key(&q) {
                 break;
             }
-            if b.occ.contains_key(&at)
-                || b.reserved.contains(&at)
-                || limits.contacts.contains_key(&at)
-                || (!limits.platform && !limits.power.contains(&at))
-            {
+            if !free(at) {
                 continue;
             }
             let cut =
@@ -312,7 +350,7 @@ pub(crate) fn space(b: &mut Board, platform: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{BULK, E, N, POLE, STACK};
+    use crate::board::{BULK, E, N, POLE, S, STACK};
     use serde_json::json;
 
     fn line() -> Board {
@@ -381,5 +419,94 @@ mod tests {
         assert_eq!(b.get(P(3, -2)).unwrap().name, BULK);
         assert_eq!(b.get(P(0, 3)).unwrap().d, E);
         assert_eq!(b.get(P(0, 4)).unwrap().d, N);
+    }
+
+    #[test]
+    fn direct_contacts_keep_both_machine_identities() {
+        let mut b = Board::default();
+        for x in [1, 5] {
+            for y in [1, 4] {
+                let id = b
+                    .add("assembling-machine-3", P(x, y), N, json!({}))
+                    .unwrap();
+                b.entities[id].recipe = "iron-gear-wheel".into();
+            }
+        }
+        b.add(POLE, P(7, 7), N, json!({})).unwrap();
+        let mut ends = Vec::new();
+        for y in [1, 4] {
+            b.add(BULK, P(3, y), E, json!({})).unwrap();
+            ends.push([b.occ[&P(2, y)], b.occ[&P(4, y)]]);
+        }
+        space(&mut b, false);
+        for (y, pair) in [2, 3].into_iter().zip(ends) {
+            assert_eq!(b.get(P(3, y)).unwrap().name, BULK);
+            assert_eq!([b.occ[&P(2, y)], b.occ[&P(4, y)]], pair);
+        }
+        assert_eq!(crate::regularity::from_board(&b)["arm_pairs"], 1);
+    }
+
+    #[test]
+    fn a_machine_preserves_the_crossing_when_an_endpoint_retracts() {
+        let mut b = line();
+        b.underground(P(0, -5), P(0, 5), S, 1).unwrap();
+        space(&mut b, false);
+        assert!(b.get(P(0, 3)).is_none());
+        assert_eq!(b.get(P(1, 2)).unwrap().name, STACK);
+        b.check_belt_spans().unwrap();
+    }
+
+    #[test]
+    fn discharges_keep_both_underground_contacts() {
+        let mut b = Board::default();
+        for x in [2, 7, 12] {
+            let id = b.add("foundry", P(x, 2), N, json!({})).unwrap();
+            b.entities[id].recipe = "tungsten-plate".into();
+        }
+        b.add(POLE, P(8, 9), N, json!({})).unwrap();
+        b.underground(P(3, 6), P(8, 6), E, 1).unwrap();
+        b.add("pipe", P(5, 6), N, json!({})).unwrap();
+        for x in [2, 9, 10, 11, 12] {
+            b.belt(P(x, 6), E).unwrap();
+        }
+        for x in [2, 3, 8, 9, 10, 11, 12] {
+            b.tag(P(x, 6), "tungsten-plate");
+        }
+        for x in [3, 8, 12] {
+            b.add(STACK, P(x, 5), N, json!({})).unwrap();
+        }
+        let limits = Limits::new(&b, false);
+        for x in [3, 8] {
+            assert_eq!(options(&b, &limits, b.get(P(x, 5)).unwrap()).len(), 1);
+        }
+        let original = b.occ.clone();
+        space(&mut b, false);
+        assert_eq!(b.occ, original);
+        b.check_belt_spans().unwrap();
+    }
+
+    #[test]
+    fn a_pickup_can_leave_a_mouth_only_on_its_surface_side() {
+        let mut b = Board::default();
+        let m = b
+            .add("assembling-machine-3", P(4, 3), N, json!({}))
+            .unwrap();
+        b.entities[m].recipe = "iron-gear-wheel".into();
+        b.add(POLE, P(8, 3), N, json!({})).unwrap();
+        let arm = b.add(BULK, P(4, 5), S, json!({})).unwrap();
+        b.underground(P(4, 6), P(8, 6), E, 1).unwrap();
+        for x in [3, 5] {
+            b.belt(P(x, 6), E).unwrap();
+        }
+        for x in [3, 4, 5, 8] {
+            b.tag(P(x, 6), "iron-plate");
+        }
+        let choices = options(&b, &Limits::new(&b, false), &b.entities[arm]);
+        assert_eq!(
+            choices.iter().map(|p| p.at).collect::<Vec<_>>(),
+            [P(4, 5), P(3, 5)]
+        );
+        assert!(choices.iter().all(|p| p.cut.is_none()));
+        b.check_belt_spans().unwrap();
     }
 }
