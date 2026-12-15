@@ -310,6 +310,7 @@ pub fn measure(layouts: &[Value], options: &Value) -> Result<Value> {
     }
     let base = supply::control(specs.iter().map(|s| &s.raw));
     let control = delivery::control(base, &cfg.period);
+    let control = observations::pickups(control, cfg.arm_activity);
     let groups = batches(&specs);
     if !cfg.shipments.is_null() && groups.len() != 1 {
         return Err("联运实验需要互相独立的地表".into());

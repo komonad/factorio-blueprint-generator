@@ -283,7 +283,14 @@ mod tests {
                     assert_eq!(control([&spec, &json!({"recovery":{}})]), script);
                     assert!(!original.contains("recovery_tick"));
                     assert_eq!(control([&spec]), original);
-                    let _ = crate::validation::delivery::control(script, &json!("auto"));
+                    let limited =
+                        crate::validation::delivery::control(instrumented, &json!("auto"));
+                    let probe = crate::validation::observations::pickups;
+                    assert_eq!(probe(limited.clone(), false), limited);
+                    let watched = probe(limited, true);
+                    assert_eq!(watched.matches("sample_pickups(c,event.tick").count(), 1);
+                    assert!(watched.contains("sample_recovery_arms(r,true)"));
+                    assert_eq!(watched.contains("track_liquids(c)"), liquids);
                 }
             }
         }

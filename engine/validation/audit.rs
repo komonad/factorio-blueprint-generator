@@ -134,6 +134,9 @@ pub fn review(layouts: &[Value], report: &Value, options: &Value) -> Result<Valu
     let w = cfg.window(&specs)?;
     let control = super::supply::control(specs.iter().map(|s| &s.raw));
     let control = super::delivery::control(control, &cfg.period);
+    // Archives with the original hand counter script contain no pickup samples.
+    let legacy = cfg.arm_activity && report["control_sha256"] == digest(control.as_bytes());
+    let control = super::observations::pickups(control, cfg.arm_activity && !legacy);
     conditions(&cfg, w, &levels, report, &control)?;
     let cases = rows(&report["cases"])?;
     if cases.len() != specs.len() {
@@ -142,6 +145,13 @@ pub fn review(layouts: &[Value], report: &Value, options: &Value) -> Result<Valu
     let mut verified = Vec::new();
     for (s, c) in specs.iter().zip(cases) {
         let id = text(&s.raw["id"])?;
+        if legacy
+            && rows(&c["hands"])?
+                .iter()
+                .any(|h| h.get("pickup_wait").is_some())
+        {
+            return Err(format!("{id} · 测量脚本不支持取料观察记录"));
+        }
         if c["blueprint_sha256"] != s.checksum || !rows(&c["errors"])?.is_empty() {
             return Err(format!("{id} · 蓝图摘要不同或检测到运行错误"));
         }

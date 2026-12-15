@@ -54,6 +54,10 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 
 查看 `cases[0].outputs` 中每个出口的 `target`、`minimum`、`rate` 和 `series`。序列含预热阶段，正式区间从下标 `warmup` 开始。只延长预热仍可能漏掉长周期断供，应保留原窗口，再延长连续采样时间核对复发位置。
 
+机器报缺料时，可用 `arm_activity` 区分取料格缺货和机械臂停取。对从地面带给固定配方工厂供料的无筛选机械臂，测试脚本逐刻观察手中物品。若一整秒都没有持货或放料，脚本在秒末同时检查机械臂状态、取料格两侧的货物和机器库存。机械臂等待来料、机器缺少某种原料且取料格已有该原料时，脚本在 `cases[].hands[].pickup_wait` 中按物品记一次。
+
+`first_s` 和 `last_s` 从预热后的第 1 秒起算，`samples` 是符合条件的秒末采样次数，`peak_items` 是这些采样中取料格上该物品的最大数量。若两次记录间隔很长，应先比较采样次数和时间跨度，再判断是否持续停取。该记录只用于定位问题，交付仍按出口实取量判定。
+
 多份验收用 `fbg verify output/duo --copies 32 --out output/array-check.json`。相同生产线在地表的位置不同，实体更新顺序和机械臂落料相位也可能不同。新测试保留连续的出口计数。较早的分段记录只覆盖抽查时段，不能与重叠的连续记录相加。
 
 在 `replicas.validation` 中，`failures` 只统计出口缺口。`buffer_defects` 另记切配方下游的断料和缓存耗尽事件，两项都会影响验收。看 `replicas.plots` 可以定位副本和机器，`empty_ticks` 是库存为零的刻数，`shortage_ticks` 是下游机器因缺料停机的刻数。`missing` 记录该机器当时不足一次生产的所有固体原料。某个缓存一直有货，仍有可能因为第三种原料或出料堵塞后补料不及而停机。

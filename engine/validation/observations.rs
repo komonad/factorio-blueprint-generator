@@ -6,7 +6,21 @@ use crate::{
     catalog::data,
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn pickups(src: Cow<'_, str>, enabled: bool) -> Cow<'_, str> {
+    if !enabled {
+        return src;
+    }
+    let inspect = "local function inspect(c,at_start)";
+    let tracked = "if cfg.arm_activity then track_hands(c) end";
+    Cow::Owned(super::supply::apply(src.into_owned(), [
+        (inspect, format!("{}\n{inspect}", include_str!("lua/pickups.lua"))),
+        ("  return machines", "  if at_start then watch_pickups(c) end\n  return machines".into()),
+        (tracked, format!("{tracked}\n      if event.tick%60==0 then sample_pickups(c,event.tick/60-cfg.warmup) end")),
+    ]))
+}
 
 fn at<'a>(b: &'a Board, point: &Value, center: bool) -> Result<&'a Entity> {
     let x = num(&point[0])?;

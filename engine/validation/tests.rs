@@ -270,6 +270,28 @@ fn native_entry_points_reject_incompatible_experiments_before_launch() {
 }
 
 #[test]
+fn pickup_samples_require_empty_hands_and_matching_time_bounds() {
+    let mut hand = json!({"occupied_ticks": 60});
+    checks::pickup_wait(&hand, 3).unwrap();
+    hand["pickup_wait"] = json!({"stone":{"first_s":1,"last_s":3,"samples":2,"peak_items":32}});
+    checks::pickup_wait(&hand, 3).unwrap();
+    for (field, v) in [
+        ("first_s", 0),
+        ("first_s", 3),
+        ("last_s", 4),
+        ("samples", 1),
+        ("samples", 3),
+        ("peak_items", 0),
+    ] {
+        let mut bad = hand.clone();
+        bad["pickup_wait"]["stone"][field] = json!(v);
+        assert!(checks::pickup_wait(&bad, 3).is_err());
+    }
+    hand["occupied_ticks"] = json!(61);
+    assert!(checks::pickup_wait(&hand, 3).is_err());
+}
+
+#[test]
 fn invalid_probe_positions_and_overflows_are_rejected() {
     let mut s = sample("sample", "nauvis");
     let p = P(3, 4);

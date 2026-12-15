@@ -255,6 +255,35 @@ fn equipment(c: &mut Value, s: &Spec, activity: bool, ticks: u64) -> Result<()> 
     Ok(())
 }
 
+pub(super) fn pickup_wait(hand: &Value, seconds: u64) -> Result<()> {
+    let Some(wait) = hand.get("pickup_wait") else {
+        return Ok(());
+    };
+    let samples = wait
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .ok_or("缺少取料观察记录")?;
+    let empty = seconds.saturating_sub(integer(&hand["occupied_ticks"])?.div_ceil(60));
+    for (item, record) in samples {
+        let first = integer(&record["first_s"])?;
+        let last = integer(&record["last_s"])?;
+        let count = integer(&record["samples"])?;
+        if item.is_empty()
+            || first == 0
+            || first > last
+            || last > seconds
+            || count == 0
+            || count > last - first + 1
+            || (count == 1) != (first == last)
+            || count > empty
+            || integer(&record["peak_items"])? == 0
+        {
+            return Err(format!("取料观察记录与采样窗口不符 · {item}"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn inspect(
     c: &mut Value,
     s: &Spec,
@@ -313,6 +342,7 @@ pub(super) fn inspect(
             {
                 return Err("机械臂取放计数不符".into());
             }
+            pickup_wait(h, w.seconds)?;
             h["rate"] = json!(moved as f64 / w.seconds as f64);
             h["holding_fraction"] = json!(occupied as f64 / ticks as f64);
         }
