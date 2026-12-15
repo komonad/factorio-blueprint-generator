@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { searchStatus } from "../web/controls.js";
 import { createSearch } from "../web/engine.js";
-import { upgradeInfo, useThumbnail } from "../web/preview.js";
+import { scene, upgradeInfo, useThumbnail } from "../web/preview.js";
 import {
   buildTracks,
   drawJunction,
@@ -490,6 +490,55 @@ test("the overview preserves pipe elbows and separates fluid from heat without a
     assert.deepEqual(stroke.path, close[i].path);
   }
   assert.deepEqual(paint(plan, 20), close);
+});
+
+test("recycler captions identify the process and keep every product traceable", () => {
+  const products = ["advanced-circuit", "ice", "iron-gear-wheel"];
+  const layout = {
+    width: 8,
+    height: 2,
+    entities: [
+      [2, 1, 4, 2, 4, "recycler", "scrap-recycling", "", "", "legendary", products],
+      [
+        6,
+        1,
+        4,
+        2,
+        4,
+        "recycler",
+        "",
+        "",
+        "",
+        "legendary",
+        [],
+        [["speed-module-3", "legendary", 4]],
+      ],
+    ],
+  };
+  const processes = [{ recipe: "scrap-recycling", inputs: { scrap: 1 }, outputs: {} }];
+  const [feed, mixed] = scene({ layout, processes }, (key) => key).units;
+  assert.equal(feed.title, "scrap-recycling");
+  assert.deepEqual(feed.flow, products);
+  assert.deepEqual(feed.consumes, ["scrap"]);
+  assert.equal(mixed.title, "recycler");
+  assert.equal(mixed.family, "machine");
+  assert.equal(mixed.group, feed.group);
+  assert.equal(mixed.upgrades.modules[0].count, 4);
+});
+
+test("direct pipe connections reserve caption space in both machines", () => {
+  const layout = {
+    width: 8,
+    height: 4,
+    entities: [2, 6].map((x) => [x, 2, 4, 4, 0, "electromagnetic-plant", "supercapacitor"]),
+    fluid_ports: [
+      [4.5, 1.5, 4, "water", true],
+      [3.5, 1.5, 12, "water", true],
+    ],
+  };
+  const { units } = scene({ layout }, (key) => key);
+  assert.ok(units[0].labelInset > 0);
+  assert.equal(units[0].labelInset, units[1].labelInset);
 });
 
 test("adjacent fluid boxes join once at reciprocal machine faces", () => {

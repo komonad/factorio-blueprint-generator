@@ -284,6 +284,13 @@ export function drawTracks(g, plan, z, options, active, overview = false) {
   g.globalAlpha = 1;
 }
 
+const connectorDepth = 0.4;
+const socketDepth = 0.28;
+
+export function socketInset(direct) {
+  return direct ? connectorDepth : socketDepth;
+}
+
 // Only an occupied socket gets a collar. At high zoom a triangle shows the fluid's travel.
 export function drawSockets(g, plan, z, options, active) {
   if (z < 3.5) return;
@@ -300,8 +307,8 @@ export function drawSockets(g, plan, z, options, active) {
     if (direct) {
       const edge = g.strokeStyle;
       g.beginPath();
-      g.moveTo(-0.4, 0);
-      g.lineTo(0.4, 0);
+      g.moveTo(-connectorDepth, 0);
+      g.lineTo(connectorDepth, 0);
       g.lineWidth = 0.51;
       g.stroke();
       g.strokeStyle = match && options.trace ? tones.trace[0] : tones.pipe[0];
@@ -313,7 +320,7 @@ export function drawSockets(g, plan, z, options, active) {
         continue;
       }
     }
-    g.lineWidth = arrow ? 0.56 : Math.min(0.38, Math.max(0.18, 1.7 / z));
+    g.lineWidth = arrow ? 2 * socketDepth : Math.min(0.38, Math.max(0.18, 1.7 / z));
     g.beginPath();
     g.moveTo(0, -0.34);
     g.lineTo(0, 0.34);

@@ -4,6 +4,7 @@ import {
   drawTracks,
   drawJunction,
   drawSockets,
+  socketInset,
   drawWires,
   tunnelPath,
   tunnelVisible,
@@ -27,6 +28,7 @@ const fullPlan = {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const families = {
   assembly: ["生产机器", "#7ccbb4"],
+  recycling: ["回收机", "#d0aa48"],
   smelting: ["冶炼", "#e8ab70"],
   refining: ["化工", "#b8a2dc"],
   beacon: ["插件塔", "#849ab8"],
@@ -56,7 +58,13 @@ function family([, , , , , name, recipe]) {
   )
     return "power";
   if (name.includes("combinator")) return "control";
-  if (recipe || name.includes("assembling-machine") || name.endsWith("furnace")) return "machine";
+  if (
+    recipe ||
+    name === "recycler" ||
+    name.includes("assembling-machine") ||
+    name.endsWith("furnace")
+  )
+    return "machine";
   return "other";
 }
 
@@ -71,6 +79,7 @@ const layer = {
 
 // Fill and outline match the printable diagrams in tools/paper/figures.rs.
 const palette = {
+  recycling: ["#f4e5ab", "#886622"],
   smelting: ["#f8c795", "#965329"],
   refining: ["#d1c3eb", "#705a97"],
   assembly: ["#bee8d7", "#007667"],
@@ -106,12 +115,13 @@ export function upgradeInfo(mark, label) {
 }
 
 function plateGroup(kind, name) {
+  if (name === "recycler") return "recycling";
   if (name === "foundry" || name.endsWith("furnace")) return "smelting";
   if (name === "chemical-plant" || name === "oil-refinery") return "refining";
   return kind === "machine" ? "assembly" : kind;
 }
 
-function scene(result, label) {
+export function scene(result, label) {
   const {
     width,
     height,
@@ -147,7 +157,7 @@ function scene(result, label) {
         ? Object.keys(process.outputs)
         : imported?.outputs || [];
     const flow = (items?.length ? items : fallback).filter(Boolean);
-    const primary = flow[0];
+    const primary = group === "recycling" ? recipe || name : flow[0];
     const unit = {
       mark,
       family: kind,
@@ -223,7 +233,14 @@ function scene(result, label) {
     fluid_ports,
     heat_ports,
   };
-  return Object.assign(plan, buildTracks(plan));
+  Object.assign(plan, buildTracks(plan));
+  for (const { e, host, u, direct } of plan.sockets) {
+    if (!u) continue;
+    const inset = socketInset(direct);
+    host.labelInset = Math.max(host.labelInset || 0, inset);
+    if (direct) e.labelInset = inset;
+  }
+  return plan;
 }
 
 function line(g, x1, y1, x2, y2, color, width = 1) {
@@ -301,7 +318,7 @@ function qualityDot(g, quality, x, y, z) {
 function equipmentLabels(g, e, z, ink) {
   const [x, y, w, h] = e.mark;
   const { quality, grade, modules } = e.upgrades;
-  const width = w * z - 10;
+  const width = (w - 2 * (e.labelInset || 0)) * z - 10;
   const rows = modules.length + 1;
   if (h * z < rows * 16 + 32) return false;
   const top = y - (rows * 8 + 2) / z;
@@ -313,7 +330,7 @@ function equipmentLabels(g, e, z, ink) {
     qualityDot(g, quality, left, cy, z);
     lettering(g, line, x + 6 / z, cy, 11, z, width - 12, ink);
   };
-  const name = e.family === "machine" ? grade + " · " + e.name : grade;
+  const name = e.family === "machine" && e.title !== e.name ? grade + " · " + e.name : grade;
   marked(quality, [name, grade], top);
   const title =
     e.family === "machine" ? compactLabel(e.primary, e.title, Math.floor(width / 16)) : e.name;
@@ -380,14 +397,15 @@ function device(g, e, z, selected, overview) {
   const code = machine ? e.code : classTags[e.family];
   const full = machine ? e.title : e.name;
   if (machine || px >= 34) {
-    const wide = px >= 80 && machine;
+    const wide = px >= 80 && machine && e.title !== e.name;
+    const available = (w - 2 * (e.labelInset || 0)) * z - 6;
     const font = clamp(Math.floor(px * 0.36), 11, wide ? 17 : 14);
-    const capacity = Math.floor((w * z - 7) / font);
+    const capacity = Math.floor(available / font);
     let caption = code;
     if (px >= 58 && full.length <= capacity) caption = full;
     else if (px >= 58 && machine) caption = compactLabel(e.primary, full, capacity);
-    lettering(g, caption, x, y - (wide ? 9 / z : 0), font, z, w * z - 2, ink);
-    if (wide) lettering(g, e.name, x, y + 12 / z, 12, z, w * z - 5, "#324057");
+    lettering(g, caption, x, y - (wide ? 9 / z : 0), font, z, available, ink);
+    if (wide) lettering(g, e.name, x, y + 12 / z, 12, z, available, "#324057");
   }
 }
 
@@ -584,7 +602,7 @@ function description(e, label) {
   if (!e.flow.length) return lines;
   const tip = document.createElement("small");
   tip.className = "trace-hint";
-  tip.textContent = e.flow.length > 1 ? "点击依次追踪带上的物料" : "点击追踪" + label(e.primary);
+  tip.textContent = e.flow.length > 1 ? "点击依次追踪物料" : "点击追踪" + label(e.flow[0]);
   return [...lines, tip];
 }
 
