@@ -213,6 +213,46 @@ impl<'a> Path<'a> {
         score
     }
 
+    // Across each cut the demand on one side can use all of its local
+    // sources. Any excess has to cross from the other side. When that
+    // side contributes a fresh belt, a fair split under contention can
+    // divert half of it to the next junction. Protect a direct terminal
+    // that needs more, subject to both lanes of every peer remaining fed.
+    fn protect(&mut self, net: &Network, start: usize, policy: &mut [Choice]) {
+        let balance = |i: usize, q: f64| {
+            if net.active(start + i) {
+                q - 2. * LANE
+            } else {
+                q
+            }
+        };
+        let mut right = self
+            .demand
+            .iter()
+            .enumerate()
+            .map(|(i, &q)| balance(i, q))
+            .sum::<f64>();
+        let mut left = 0.;
+        for i in 0..self.nodes.len() {
+            let delta = balance(i, self.demand[i]);
+            left += delta;
+            right -= delta;
+            if policy[i][1].is_some() {
+                continue;
+            }
+            let node = &self.nodes[i];
+            let side = match node.links {
+                [Link::Input, Link::Output] if node.fresh[1] && left > LANE + EPS => 0,
+                [Link::Output, Link::Input] if node.fresh[0] && right > LANE + EPS => 1,
+                _ => continue,
+            };
+            policy[i][1] = Some(side);
+            if self.score(policy).0 > 0 {
+                policy[i][1] = None;
+            }
+        }
+    }
+
     fn solve(&mut self, initial: &[Choice]) -> Option<Vec<Choice>> {
         let original = self.score(initial);
         if original.0 == 0 {
@@ -272,7 +312,9 @@ pub(super) fn improve(
     let opts = &mut settings[start..start + chain.len()];
     let initial = choices(opts);
     let mut path = Path::new(net, start, chain.len(), demand);
-    if let Some(solution) = path.solve(&initial) {
+    let mut solution = path.solve(&initial).unwrap_or_else(|| initial.clone());
+    path.protect(net, start, &mut solution);
+    if solution != initial {
         for (v, pair) in opts.iter_mut().zip(solution) {
             for (field, choice) in FIELDS.into_iter().zip(pair) {
                 if let Some(side) = choice {
@@ -332,6 +374,66 @@ mod tests {
         policy[1][0] = Some(0);
         assert_eq!(path.score(&policy).0, 0);
         assert_eq!(path.solve(&policy), None);
+    }
+
+    fn tapped_merge(demand: &[f64; 5], reverse: bool) -> Network {
+        let rate = demand.iter().sum::<f64>() / 3.;
+        let mut balance = 0.;
+        let flux = demand[..4]
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                balance += if i % 2 == 0 { rate } else { 0. };
+                balance -= q;
+                balance
+            })
+            .collect();
+        let mut columns = vec![1, 2, 3, 1];
+        if reverse {
+            columns.reverse();
+        }
+        Network {
+            first: 1,
+            count: 3,
+            columns,
+            flux,
+            spread: vec![0, 2, 4],
+        }
+    }
+
+    #[test]
+    fn a_contested_residual_uses_the_full_local_supply_before_requesting_priority() {
+        for reverse in [false, true] {
+            for (first, contested) in [(192., false), (208., true)] {
+                let mut demand = [first, 168., 108., 84., 120.];
+                if reverse {
+                    demand.reverse();
+                }
+                let net = tapped_merge(&demand, reverse);
+                let opts = super::super::fields(&net, &demand, &[]);
+                let (i, side) = if reverse { (2, 1) } else { (1, 0) };
+                let policy = choices(&opts);
+                assert_eq!(policy[i][1], contested.then_some(side));
+                let mut path = Path::new(&net, 0, opts.len(), &demand);
+                assert_eq!(path.score(&policy).0, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_heavier_terminal_cannot_claim_a_lane_its_peer_needs() {
+        let demand = [187., 180., 193., 43., 101.];
+        let net = tapped_merge(&demand, false);
+        let mut path = Path::new(&net, 0, 4, &demand);
+        let mut policy = [[None; 2]; 4];
+        policy[0][1] = Some(0);
+        policy[2][0] = Some(1);
+        assert_eq!(path.score(&policy).0, 0);
+        let mut blocked = policy;
+        blocked[1][1] = Some(0);
+        assert!(path.score(&blocked).0 > 0);
+        path.protect(&net, 0, &mut policy);
+        assert!(policy[1][1].is_none());
     }
 
     #[test]
