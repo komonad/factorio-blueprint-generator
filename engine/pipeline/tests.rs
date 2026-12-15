@@ -40,7 +40,16 @@ fn the_inlet_and_buried_distance_count_towards_extent() -> Answer<()> {
         assert_eq!(check(&b, GAME_LIMIT).is_ok(), length <= GAME_LIMIT);
     }
     let mut b = Board::default();
-    b.underground(P(0, 1), P(11, 1), E, 3)?;
+    assert!(b.underground(P(0, 1), P(11, 1), E, 3).is_err());
+    assert!(b.entities.is_empty());
+    b.add("pipe-to-ground", P(0, 1), W, json!({}))?;
+    b.add("pipe-to-ground", P(11, 1), E, json!({}))?;
+    b.tunnels.push(Tunnel {
+        a: P(0, 1),
+        b: P(11, 1),
+        d: E,
+        layer: 3,
+    });
     assert!(check(&b, LIMIT).is_err());
     Ok(())
 }

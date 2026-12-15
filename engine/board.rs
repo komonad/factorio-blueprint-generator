@@ -399,6 +399,21 @@ impl Board {
         self.add(TURBO, p, d, json!({}))
     }
     pub fn underground(&mut self, a: P, b: P, d: u8, layer: usize) -> Answer<()> {
+        let reach = match layer {
+            3 => 10,
+            7 => data().belts["express"].reach,
+            1 => data().belts["turbo"].reach,
+            _ => return Err(format!("未知的地下线路层 {layer}")),
+        };
+        let span = a.distance(b);
+        if !(1..=reach).contains(&span) || a.step(d, span) != b {
+            return Err(format!(
+                "地下线路 {a:?} 到 {b:?} 必须同向且端点间距不超过 {reach} 格"
+            ));
+        }
+        if self.get(a).is_some() || self.get(b).is_some() {
+            return Err(format!("地下线路端点已占用 {a:?} 到 {b:?}"));
+        }
         if layer == 3 {
             self.add("pipe-to-ground", a, (d + 2) % 4, json!({}))?;
             self.add("pipe-to-ground", b, d, json!({}))?;
