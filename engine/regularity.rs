@@ -11,6 +11,7 @@ const PITCH: i32 = 2 * 3;
 #[derive(Default)]
 struct Layout {
     stations: BTreeMap<u64, P>,
+    arms: BTreeSet<(P, u8)>,
     beacons: BTreeSet<P>,
     wires: BTreeSet<(u64, u64)>,
 }
@@ -81,7 +82,16 @@ impl Layout {
             }
             centers += usize::from(interior);
         }
-        json!({"substations":self.stations.len(),"two_axes":both,
+        // Parallel hands form paths. Matching from one end counts each arm once.
+        let mut paired = BTreeSet::new();
+        for &(p, d) in &self.arms {
+            let q = p + if d % 2 == 0 { P(2, 0) } else { P(0, 2) };
+            if !paired.contains(&p) && self.arms.contains(&(q, d)) {
+                paired.extend([p, q]);
+            }
+        }
+        json!({"arm_pairs":paired.len()/2, "unpaired_arms":self.arms.len()-paired.len(),
+               "substations":self.stations.len(),"two_axes":both,
                "grid_columns":columns.len(),"grid_rows":rows.len(),
                "power_links":self.wires.len(),"axial_links":straight,
                "beacons":self.beacons.len(),"interior":centers,"in_run":row.len()})
@@ -91,6 +101,9 @@ impl Layout {
 pub(crate) fn from_board(b: &Board) -> Value {
     let mut layout = Layout::default();
     for (i, e) in b.entities.iter().enumerate() {
+        if e.name.ends_with("inserter") {
+            layout.arms.insert((e.pos + e.pos + P(1, 1), e.d));
+        }
         if matches!(e.name.as_str(), POLE | BEACON) {
             let (x, y) = e.center();
             layout.insert((i + 1) as u64, &e.name, P((x * 2.) as i32, (y * 2.) as i32));
@@ -109,7 +122,7 @@ pub fn measure(blueprint: &Value) -> Result<Value, String> {
     let entities = blueprint["entities"].as_array().ok_or("缺少蓝图实体数组")?;
     for e in entities {
         let name = e["name"].as_str().ok_or("蓝图实体缺少名称")?;
-        if !matches!(name, POLE | BEACON) {
+        if !matches!(name, POLE | BEACON) && !name.ends_with("inserter") {
             continue;
         }
         let id = e["entity_number"].as_u64().ok_or("缺少实体编号")?;
@@ -120,7 +133,13 @@ pub fn measure(blueprint: &Value) -> Result<Value, String> {
             }
             Ok(raw as i32)
         };
-        layout.insert(id, name, P(coord("x")?, coord("y")?));
+        let p = P(coord("x")?, coord("y")?);
+        if name.ends_with("inserter") {
+            layout
+                .arms
+                .insert((p, (e["direction"].as_u64().unwrap_or(0) / 4) as u8));
+        }
+        layout.insert(id, name, p);
     }
     if let Some(wires) = blueprint.get("wires") {
         for w in wires.as_array().ok_or("导线记录格式错误")? {

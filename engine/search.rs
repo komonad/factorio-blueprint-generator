@@ -276,6 +276,7 @@ fn finish(
     }
     crate::inserters::fit(b, plan);
     if !cold {
+        crate::inserters::space(b);
         fabric::access::shorten(b, size, &job.build_prices);
     }
     let (capacity, machines) = crate::towers::capacity(b, plan, &cells, &draft.offsets)?;
@@ -666,6 +667,7 @@ fn ranking(job: &Job) -> Answer<Vec<(&str, f64)>> {
         ("arms", 0.),
         ("cost", 0.),
         ("underground", 0.),
+        ("unpaired_arms", 0.),
     ]);
     Ok(keys)
 }

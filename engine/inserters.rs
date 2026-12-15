@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 mod allowed;
 mod commission;
 mod long;
+mod spacing;
+pub(crate) use spacing::space;
 mod supply;
 pub(crate) use allowed::{allowed, Allowed};
 pub(crate) use commission::fit;

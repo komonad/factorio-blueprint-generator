@@ -181,6 +181,9 @@ pub(crate) fn body(b: &Board, prices: &Rates) -> Value {
         "regularity":crate::regularity::from_board(b),
         "diagonal_wires":diagonal,"input_belts":external,"direct":direct,"entities":counts.values().sum::<usize>(),
         "counts":counts,"bill":bill,"cost_index":cost_index,"cost_breakdown":breakdown});
+    for key in ["arm_pairs", "unpaired_arms"] {
+        m[key] = m["regularity"][key].clone();
+    }
     physical::extend(b, lo, hi, &mut m);
     m
 }
@@ -297,6 +300,7 @@ fn column(key: &str) -> &str {
 pub(crate) fn score(m: &Value, key: &str) -> Answer<f64> {
     let n = |k: &str| m[k].as_f64().unwrap_or_default();
     Ok(match key {
+        "unpaired_arms" => n("unpaired_arms"),
         "balanced" => {
             n("area") + 30. * n("arms") + 0.009 * n("cost_index") + 4. * n("underground_pairs")
         }

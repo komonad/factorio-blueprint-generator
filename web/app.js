@@ -1054,6 +1054,7 @@ function renderDetails({ layout, metrics: m, surface, search, heating }) {
     ["最大空矩形", m.largest_void, "格"],
     ["插件塔", m.beacons, "座"],
     ["机械臂", m.arms, "个"],
+    ["相邻同向机械臂", m.arm_pairs, "对"],
     ["直插机械臂", m.direct, "个"],
     ["走线总长", m.routing_tiles, "格"],
     ["传送带总长", m.belt_tiles, "格"],

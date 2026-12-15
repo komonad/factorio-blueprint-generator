@@ -141,6 +141,7 @@ const MINIMIZE: &[&str] = &[
     "depth",
     "interface_width",
     "arms",
+    "unpaired_arms",
     "beacons",
     "machines",
     "entities",
