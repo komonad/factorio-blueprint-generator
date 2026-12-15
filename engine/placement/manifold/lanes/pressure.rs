@@ -255,43 +255,88 @@ impl<'a> Path<'a> {
         }
     }
 
-    // Each lane first serves its own near pickups. The opposing lane
-    // covers their shortfall along with its own preferred terminals. A
-    // final sweep gives the remaining capacity back to the first lane.
-    fn mixed_deficit(&mut self, policy: &[Choice], sides: &[Option<bool>]) -> i64 {
+    // Reserve each lane's preferred pickups, then let the other lane cover
+    // their shortfall. A final sweep redistributes any capacity they released.
+    fn draw_deficit(&mut self, policy: &[Choice], sides: &[Option<bool>], undecided: f64) -> i64 {
         let mut worst = 0;
         for first in [false, true] {
+            let share = |i: usize| match sides[i] {
+                Some(side) if side == first => self.demand[i],
+                Some(_) => 0.,
+                None => self.demand[i] * undecided,
+            };
             for (i, v) in self.remaining.iter_mut().enumerate() {
-                *v = if sides[i] == Some(first) {
-                    self.demand[i]
-                } else {
-                    0.
-                };
+                *v = share(i);
             }
             self.lane(policy);
+            for (i, v) in self.remaining.iter_mut().enumerate() {
+                *v += self.demand[i] - share(i);
+            }
             self.covered.clone_from(&self.remaining);
-            for (i, v) in self.remaining.iter_mut().enumerate() {
-                if sides[i] != Some(first) {
-                    *v = self.demand[i];
-                }
-            }
             self.lane(policy);
             for (i, v) in self.remaining.iter_mut().enumerate() {
-                if sides[i] == Some(first) {
-                    self.covered[i] -= *v;
-                    *v = self.demand[i];
-                }
+                let paid = self.covered[i] - *v;
+                *v = self.demand[i] - paid;
             }
             self.lane(policy);
-            let missing = self
-                .remaining
-                .iter()
-                .zip(&self.covered)
-                .map(|(q, paid)| (q - paid).max(0.))
-                .sum();
-            worst = worst.max(key(missing));
+            worst = worst.max(key(self.remaining.iter().sum()));
         }
         worst
+    }
+
+    fn mixed_deficit(&mut self, policy: &[Choice], sides: &[Option<bool>]) -> i64 {
+        self.draw_deficit(policy, sides, 0.)
+    }
+
+    // A side-loaded stream has no unique near lane. Use an even draw as
+    // its central estimate, with a one-sided burst as a stress case.
+    fn mixed_pressure(&mut self, policy: &[Choice], sides: &[Option<bool>]) -> (i64, i64, i64) {
+        let nominal = self.score(policy).0;
+        let even = self.draw_deficit(policy, sides, 0.5);
+        let skew = self.mixed_deficit(policy, sides);
+        (nominal, even.max(skew), even)
+    }
+
+    fn balance_merges(&mut self, policy: &mut [Choice], sides: &[Option<bool>]) {
+        let initial = self.mixed_pressure(policy, sides);
+        if initial.0 != 0 || initial.2 == 0 {
+            return;
+        }
+        // Measure every confluence against the same operating point. Keep
+        // independent gains together only if the combined allocation holds.
+        let mut joint = policy.to_vec();
+        let mut best = initial;
+        let mut single = None;
+        for i in 0..policy.len() {
+            if !self.nodes[i].merge() {
+                continue;
+            }
+            let old = policy[i][0];
+            let mut local = initial;
+            for side in [None, Some(0), Some(1)] {
+                if side == old {
+                    continue;
+                }
+                policy[i][0] = side;
+                let cost = self.mixed_pressure(policy, sides);
+                if cost < local {
+                    local = cost;
+                    joint[i][0] = side;
+                }
+                if cost < best {
+                    best = cost;
+                    single = Some((i, side));
+                }
+            }
+            policy[i][0] = old;
+        }
+        if let Some((i, side)) = single {
+            if self.mixed_pressure(&joint, sides) <= best {
+                policy.copy_from_slice(&joint);
+            } else {
+                policy[i][0] = side;
+            }
+        }
     }
 
     // When two opposed lanes compete, keep the viable common-side
@@ -302,7 +347,13 @@ impl<'a> Path<'a> {
     }
 
     fn balance_sides(&mut self, policy: &mut [Choice], sides: &[Option<bool>]) {
-        if sides.contains(&None) || !sides.contains(&Some(false)) || !sides.contains(&Some(true)) {
+        if sides.contains(&None) {
+            if sides.iter().any(Option::is_some) {
+                self.balance_merges(policy, sides);
+            }
+            return;
+        }
+        if !sides.contains(&Some(false)) || !sides.contains(&Some(true)) {
             return;
         }
         let initial = self.mixed_deficit(policy, sides);
@@ -573,6 +624,43 @@ mod tests {
             assert_eq!(path.mixed_deficit(&policy, &preference), 0);
             assert_eq!(path.score(&policy).0, 0);
             assert_eq!(policy.iter().flatten().filter(|v| v.is_some()).count(), 1);
+        }
+    }
+
+    #[test]
+    fn mixed_takeoffs_keep_lane_capacity_at_both_confluences() {
+        use super::super::super::schedule;
+        for reverse in [false, true] {
+            let mut q = [0.60 * LANE; 12];
+            for i in [2, 7, 10, 11] {
+                q[i] = 1.28 * LANE;
+            }
+            let mut spread = vec![1, 5, 6, 7, 11];
+            if reverse {
+                q.reverse();
+                spread = spread.into_iter().rev().map(|i| q.len() - 1 - i).collect();
+            }
+            let rate = q.iter().sum::<f64>() / spread.len() as f64;
+            let (columns, flux) =
+                schedule(&q, |i| if spread.contains(&i) { rate } else { 0. }).unwrap();
+            let net = Network {
+                first: 4,
+                count: spread.len(),
+                columns: columns.into_iter().map(|x| x + 2).collect(),
+                flux,
+                spread,
+            };
+            let mut path = Path::new(&net, 0, net.columns.len(), &q);
+            let initial = choices(&super::super::fields(&net, &q, &[], &[]));
+            let sides = q.map(|rate| (rate > LANE).then_some(reverse));
+            let before = path.mixed_pressure(&initial, &sides);
+            assert_eq!(before.0, 0);
+            assert!(before.2 > 0);
+            let mut adjusted = choices(&super::super::fields(&net, &q, &[], &sides));
+            assert_eq!(path.mixed_pressure(&adjusted, &sides), (0, 0, 0));
+            let stable = adjusted.clone();
+            path.balance_sides(&mut adjusted, &sides);
+            assert_eq!(stable, adjusted);
         }
     }
 

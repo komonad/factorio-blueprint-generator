@@ -325,7 +325,7 @@ pub(super) fn reserve_frontage(
 
 // Bends, underground spans and forks preserve lane order. A terminal
 // with side loading, a forwarded stream or opposing pickups has no
-// single preferred lane and keeps its ordinary allocation.
+// single preferred lane. Its split depends on the arriving traffic.
 fn preferred_lane(g: &Graph, origin: Endpoint) -> Option<bool> {
     let item = &g.sink(origin).name;
     let mut pending = vec![origin];
