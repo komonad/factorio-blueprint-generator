@@ -26,7 +26,7 @@ fn elbow(b: &Board, p: P) -> bool {
     links == [1, 1]
 }
 
-fn transport(b: &Board, m: &mut Value) {
+pub(crate) fn transport(b: &Board, m: &mut Value) {
     let (mut belts, mut pipes) = (0, 0);
     let (mut turns, mut bends, mut short, mut shallow) = (0, 0, 0, 0);
     for e in &b.entities {
@@ -150,6 +150,7 @@ fn beacons(b: &Board, m: &mut Value) {
         .filter(|e| e.name == BEACON)
         .map(|e| e.pos)
         .collect::<BTreeSet<_>>();
+    let mut reflected = BTreeSet::new();
     let mut lines = BTreeMap::<P, [bool; 4]>::new();
     for e in b
         .entities
@@ -160,6 +161,9 @@ fn beacons(b: &Board, m: &mut Value) {
         let (x, y) = e.center();
         for p in rect(start - P(4, 4), start + e.size + P(4, 4)) {
             if sites.contains(&p) {
+                if crate::towers::reflections(e, p).any(|q| sites.contains(&q)) {
+                    reflected.insert(p);
+                }
                 let r = lines.entry(p).or_default();
                 let (dx, dy) = (x - p.0 as f64 - 0.5, y - p.1 as f64 - 0.5);
                 r[0] |= dy <= -3.;
@@ -186,6 +190,11 @@ fn beacons(b: &Board, m: &mut Value) {
             }
         }
     }
+    m["reflected_beacons"] = json!(reflected.len());
+    m["beacon_irregularity"] = json!(
+        2 * (sites.len() as i64 * 2 - i64::from(touching) + i64::from(stagger))
+            + (sites.len() - reflected.len()) as i64
+    );
     m["beacon_joins"] = json!(joins);
     m["beacon_touching"] = json!(touching);
     m["beacon_stagger"] = json!(stagger);

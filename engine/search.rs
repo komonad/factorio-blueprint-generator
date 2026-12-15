@@ -278,6 +278,9 @@ fn finish(
     crate::inserters::fit(b, plan);
     if !cold {
         crate::inserters::space(b);
+        if !data().lightning.contains_key(&plan.surface) {
+            crate::towers::balance(b, &cells, &draft.offsets, plan);
+        }
         fabric::access::shorten(b, size, &job.build_prices);
     }
     let (capacity, machines) = crate::towers::capacity(b, plan, &cells, &draft.offsets)?;
@@ -666,6 +669,7 @@ fn ranking(job: &Job) -> Answer<Vec<(&str, f64)>> {
         ("cost", 0.),
         ("underground", 0.),
         ("unpaired_arms", 0.),
+        ("beacon_irregularity", 0.),
     ]);
     Ok(keys)
 }
@@ -787,7 +791,7 @@ mod tests {
                     task_id: None,
                     fingerprint: trial as u64,
                     metrics: json!({"area": 24, "belt_tiles":belts, "pipe_tiles": pipes,
-                        "routing_tiles":belts + pipes, "belt_entities":3, "pipe_entities":2, "interface_width":4, "arms":1,"cost_index":42,"underground_pairs":1}),
+                        "routing_tiles":belts + pipes, "belt_entities":3, "pipe_entities":2, "interface_width":4, "arms":1,"cost_index":42,"underground_pairs":1,"unpaired_arms":1,"beacon_irregularity":0}),
                     replay: Value::Null,
                 });
             }

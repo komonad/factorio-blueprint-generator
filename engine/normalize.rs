@@ -22,10 +22,10 @@ pub(crate) fn board(doc: &Value) -> Answer<Board> {
 }
 
 #[derive(Default, PartialEq)]
-struct Effects {
-    machines: Vec<usize>,
-    grids: BTreeSet<usize>,
-    heat: Vec<usize>,
+pub(crate) struct Effects {
+    pub machines: Vec<usize>,
+    pub grids: BTreeSet<usize>,
+    pub heat: Vec<usize>,
 }
 
 // Entity indices in the blueprint wire table are one-based.
@@ -56,7 +56,7 @@ fn networks(b: &Board) -> Vec<usize> {
     ids
 }
 
-fn fields(b: &Board) -> BTreeMap<P, Effects> {
+pub(crate) fn fields(b: &Board) -> BTreeMap<P, Effects> {
     let grid = networks(b);
     let mut fields = BTreeMap::<P, Effects>::new();
     for (id, e) in b.entities.iter().enumerate() {
@@ -193,14 +193,14 @@ fn spans(b: &Board) -> Vec<BTreeSet<P>> {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Score {
-    joins: i32,
-    touching: i32,
-    stagger: i32,
+pub(crate) struct Score {
+    pub joins: i32,
+    pub touching: i32,
+    pub stagger: i32,
     distance: i32,
 }
 impl Score {
-    fn pair(&mut self, p: P, q: P, sign: i32) {
+    pub(crate) fn pair(&mut self, p: P, q: P, sign: i32) {
         let (x, y) = ((p.0 - q.0).abs(), (p.1 - q.1).abs());
         if (3..=5).contains(&x.max(y)) && x.min(y) <= 2 {
             if x.min(y) == 0 {

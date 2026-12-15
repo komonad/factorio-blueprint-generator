@@ -9,7 +9,9 @@ use crate::plan::{Answer, Plan, EPS};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod allocation;
+mod balance;
 mod compact;
+pub(crate) use balance::{balance, reflections};
 mod feeds;
 mod replay;
 mod routing;

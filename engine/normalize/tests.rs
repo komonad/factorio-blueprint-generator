@@ -137,7 +137,11 @@ fn keeps_original_surface_obstruction() {
 
 #[test]
 fn replay_applies_beacon_passes_before_scoring() {
-    let job = include_str!("../../examples/duo.json");
+    let job = r#"{
+        "per_min":{"automation-science-pack":14400},
+        "raw":["iron-gear-wheel","copper-plate"],
+        "design":{"shared":true},"attempts":1,"seed":0
+    }"#;
     let original: Value = serde_json::from_str(&crate::generate(job).unwrap()).unwrap();
     let regular = regularize(&original, 3).unwrap();
     assert!(regular["normalization"]["moved"].as_u64().unwrap() > 0);

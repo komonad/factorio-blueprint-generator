@@ -1053,6 +1053,8 @@ function renderDetails({ layout, metrics: m, surface, search, heating }) {
     ["本体实体数", m.entities],
     ["最大空矩形", m.largest_void, "格"],
     ["插件塔", m.beacons, "座"],
+    ["连续成排的插件塔", m.regularity?.in_run, "座"],
+    ["沿机器中线对称的插件塔", m.reflected_beacons, "座"],
     ["机械臂", m.arms, "个"],
     ["相邻同向机械臂", m.arm_pairs, "对"],
     ["直插机械臂", m.direct, "个"],

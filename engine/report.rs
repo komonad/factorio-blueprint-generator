@@ -300,7 +300,6 @@ fn column(key: &str) -> &str {
 pub(crate) fn score(m: &Value, key: &str) -> Answer<f64> {
     let n = |k: &str| m[k].as_f64().unwrap_or_default();
     Ok(match key {
-        "unpaired_arms" => n("unpaired_arms"),
         "balanced" => {
             n("area") + 30. * n("arms") + 0.009 * n("cost_index") + 4. * n("underground_pairs")
         }
