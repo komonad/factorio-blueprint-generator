@@ -21,9 +21,9 @@ const ASSETS: &[&str] = &[
 // A link-only preview remains addressable by its stable documentation URL.
 const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
     (
-        "science-compact",
+        "science-legendary",
         "六色科技包 · 传说设备",
-        Some("接口边限宽 59 格，固体原料使用最少的输入带。"),
+        Some("按 10 级增产科技计算各支路需求，在 59 格内安排三条煤带和九条石矿带。"),
     ),
     (
         "science-normal",
@@ -36,6 +36,11 @@ const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
         Some("集成电路同时供应处理器和出口，按两路总需求分配设备。"),
     ),
     (
+        "rocket-supplies",
+        "火箭零件原料联产 · 新地星",
+        Some("处理器、轻质框架和火箭燃料各 14,400 件/分。按炼油产物的收支分配两种固体燃料配方。"),
+    ),
+    (
         "planet-vulcanus",
         "冶金科技包",
         Some("在五条钨矿带和一条煤带的供给下，比较直插和传送带供料的占地。"),
@@ -45,6 +50,7 @@ const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
         "低温科技包",
         Some("回用氟酮，每座供热塔预装两组固体燃料，升温后由厂内补给。"),
     ),
+    ("science-compact", "六色科技包 · 59 格", None),
     ("science-narrow", "六色科技包 · 70 格", None),
     ("science-61", "六色科技包 · 61 格", None),
 ];
@@ -200,14 +206,15 @@ mod tests {
         assert_eq!(
             visible,
             [
-                "science-compact",
+                "science-legendary",
                 "science-normal",
                 "circuits-normal",
+                "rocket-supplies",
                 "planet-vulcanus",
                 "cryogenic"
             ]
         );
-        assert_eq!(linked, ["science-narrow", "science-61"]);
+        assert_eq!(linked, ["science-compact", "science-narrow", "science-61"]);
         for &(id, _, _) in EXAMPLES {
             let job = config(id).unwrap();
             assert!(job["seed"].is_u64());

@@ -7,8 +7,10 @@
 | 配置 | 适合检查的内容 |
 | --- | --- |
 | [duo.json](duo.json) | 以红绿瓶各 7,200 个/分为例，跟着[求解流程](../docs/architecture.md)从配方看到实测 |
+| [science-legendary.json](science-legendary.json) | 传说品质，六色科技包各 14,400 个/分，增产科技 10 级，接口限宽 59 格 |
 | [science-normal.json](science-normal.json) | 普通品质，六色科技包各 1,440 个/分，按 87% 的计划负载分配设备，限制同种物料的入口带数 |
 | [duo-normal.json](duo-normal.json) | 普通品质，红绿科技包各 3,600 个/分，按每排组装机的消耗分配原料 |
+| [rocket-supplies.json](rocket-supplies.json) | 新地星，处理器、轻质框架和火箭燃料各 14,400 个/分，轻油和石油气分别制取固体燃料 |
 | [circuits-normal.json](circuits-normal.json) | 普通品质，处理器 720 个/分，另供应集成电路 1,440 个/分，核算内用和外供的总需求 |
 | [circuit.json](circuit.json) | 把一条绿板出口填满，比较直插与传送带供料 |
 | [steel.json](steel.json) | 在每分钟 1,200 块钢的需求下，按设备成本选择配方与插件 |
