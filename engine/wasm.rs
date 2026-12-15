@@ -40,8 +40,6 @@ fn dispatch(op: u32) -> Result<String, String> {
                     return Err("并行任务尚未合入，无法执行串行步骤".into());
                 }
                 job.step();
-            }
-            if op == 4 && job.n < job.steps {
                 return Ok(job.progress()?.to_string());
             }
             job.finish()

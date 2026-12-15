@@ -3,17 +3,16 @@ import {
   button,
   displayRate,
   element,
-  elapsedTime,
   icon,
   number,
   plannedMachines,
   quantity,
   save,
-  searchStatus,
   showDialog,
   worlds,
 } from "./controls.js";
 import { configurePlanner, plannerTitle } from "./planner.js";
+import { searchPanel } from "./progress.js";
 import { equipmentLabel, pigment, science, shortName } from "./materials.js";
 import { makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
@@ -42,6 +41,7 @@ const searchNames = {
 const items = new Map();
 const editor = $("editor");
 const preview = makePreview($("drawing"), label);
+const progress = searchPanel();
 let engine, data, draft, original, result, request, planning;
 let session;
 let estimateTimer, estimateTask, estimateKey, clockTimer;
@@ -1232,33 +1232,6 @@ function setupResult() {
   };
 }
 
-function updateText(id, text) {
-  const node = $(id);
-  if (!node.firstChild) node.append(new Text(text));
-  else if (node.firstChild.nodeValue !== text) node.firstChild.nodeValue = text;
-}
-
-function showProgress(state, phase) {
-  const { title, winner, note } = searchStatus(state, phase);
-  if ($("search-state").hidden) $("search-state").hidden = false;
-  updateText("search-rounds", title);
-  updateText("search-best", winner);
-  if ($("search-reason").hidden !== !note) $("search-reason").hidden = !note;
-  updateText("search-reason", note);
-  const bar = $("progress");
-  if (bar.hidden !== !request) bar.hidden = !request;
-  if (state.limit) {
-    if (bar.ariaValueMax !== String(state.limit) || bar.ariaValueNow !== String(state.completed)) {
-      bar.ariaValueMax = String(state.limit);
-      bar.ariaValueNow = String(state.completed);
-      bar.style.setProperty("--fraction", state.completed / state.limit);
-    }
-  } else if (bar.hasAttribute("aria-valuenow")) {
-    bar.removeAttribute("aria-valuenow");
-    bar.removeAttribute("aria-valuemax");
-  }
-}
-
 function trackTime(running) {
   clearInterval(clockTimer);
   if (!session) return;
@@ -1266,10 +1239,10 @@ function trackTime(running) {
   session.started = running ? performance.now() : null;
   const update = () => {
     const active = session.started == null ? 0 : performance.now() - session.started;
-    updateText("search-time", elapsedTime(session.elapsed + active));
+    progress.clock(session.search.state, session.elapsed + active, running);
   };
   update();
-  if (running) clockTimer = setInterval(update, 1000);
+  if (running) clockTimer = setInterval(update, 400);
 }
 
 function endSearch(phase) {
@@ -1281,7 +1254,7 @@ function endSearch(phase) {
   if (data) busy(null);
   if (phase && state) {
     $("workload").hidden = true;
-    showProgress(state, phase);
+    progress.update(state, phase, false);
   }
 }
 
@@ -1306,7 +1279,7 @@ function busy(controller) {
   $("search-state").hidden = !session;
   showWorkload();
   if (session) trackTime(running);
-  if (session) showProgress(session.search.state, running ? "搜索中" : "已暂停");
+  if (session) progress.update(session.search.state, running ? "搜索中" : "已暂停", running);
   $("generate")
     .querySelector("i")
     .replaceChildren(icon(running ? "stop" : "generate"));
@@ -1322,9 +1295,9 @@ function updateSearch(state) {
     const stats = session.best.value.search;
     stats.attempts = state.step;
     stats.solved = state.solved;
-    updateText("search-count", stats.solved + " / " + stats.attempts);
+    $("search-count").textContent = stats.solved + " / " + stats.attempts;
   }
-  if (!$("pause").disabled) showProgress(state, "搜索中");
+  progress.update(state, $("pause").disabled ? "暂停中" : "搜索中", true);
 }
 
 async function solve(event) {
@@ -1341,6 +1314,7 @@ async function solve(event) {
   feedback();
   cancelEstimate();
   if (!machines) estimateKey = null;
+  if (!session) progress.reset(draft);
   session ??= {
     elapsed: 0,
     signature: signature(draft),
@@ -1395,7 +1369,7 @@ async function start() {
       }
       session.search.pause();
       $("pause").disabled = true;
-      $("search-rounds").textContent = "已分配的任务完成后暂停";
+      progress.update(session.search.state, "暂停中", true);
     };
     planning = configurePlanner({
       engine,

@@ -112,7 +112,7 @@ test("continuous search resumes the same run and retrieves only new winners", as
   await runUntil(4);
   assert.deepEqual(layouts, [0, 2]);
   assert.deepEqual(calls, [3, 4, 10, 9, 4, 4, 10, 4]);
-  assert.equal(searchStatus(search.state, "已暂停").winner, "最佳 · 第 3 轮");
+  assert.equal(searchStatus(search.state, "已暂停").winner, "第 3 轮改进");
 });
 
 test("an explicit budget finishes on the last response, including an infeasible first trial", async () => {

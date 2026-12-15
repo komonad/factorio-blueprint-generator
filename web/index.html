@@ -281,14 +281,61 @@
             <p id="workload-size"></p>
             <p>大型蓝图在本机求解，可能长时间占用 CPU 和内存。<button type="button" id="adjust-threads">调整线程数</button></p>
           </div>
-          <div id="search-state" hidden>
-            <div>
-              <span id="search-rounds"></span>
-              <span id="search-time" aria-label="求解用时" role="timer">00:00</span>
-              <span id="search-best" role="status" title="轮次按候选编号，完成顺序可能不同"></span>
+          <div id="search-state" role="region" aria-label="求解进度" hidden>
+            <div class="search-header">
+              <strong id="search-phase" role="status"></strong>
+              <span id="search-time" aria-label="求解用时，不含暂停" role="timer">00:00</span>
+              <span id="search-workers" title="正在求解的任务数 / 实际并发上限"></span>
+              <button type="button" id="search-toggle" aria-expanded="false" aria-controls="search-log">
+                详情<i data-icon="angle"></i>
+              </button>
             </div>
             <span id="progress" role="progressbar" aria-label="布局搜索进度" hidden></span>
-            <p id="search-reason" hidden></p>
+            <dl class="search-counts">
+              <div>
+                <dt>已完成</dt>
+                <dd id="search-rounds"></dd>
+              </div>
+              <div>
+                <dt>可行</dt>
+                <dd id="search-solved"></dd>
+              </div>
+              <div>
+                <dt>去重可行</dt>
+                <dd id="search-unique"></dd>
+              </div>
+            </dl>
+            <div id="search-best" role="status" hidden>
+              <span id="search-metric"></span>
+              <span id="search-last" title="按完成顺序计数，候选编号见详情"></span>
+            </div>
+            <p id="search-note" hidden></p>
+            <div id="search-log" hidden>
+              <div id="search-trend" hidden>
+                <div>
+                  <span id="search-initial"></span>
+                  <span id="search-improvements"></span>
+                </div>
+                <svg id="search-chart" viewBox="0 0 256 48" preserveAspectRatio="none" role="img">
+                  <path id="search-line"></path>
+                  <circle id="search-point" r="2.5"></circle>
+                </svg>
+                <div>
+                  <span id="search-from"></span>
+                  <span id="search-to"></span>
+                </div>
+              </div>
+              <div class="search-stages">
+                <span id="search-exploring"></span>
+                <span id="search-refining"></span>
+                <span id="search-rate" title="已完成轮数 / 实际求解用时"></span>
+              </div>
+              <p id="search-active" hidden></p>
+              <div id="search-failures" hidden>
+                <div><strong>未通过</strong><span id="search-rejected"></span></div>
+                <ul id="search-reasons"></ul>
+              </div>
+            </div>
           </div>
           <div class="search-actions">
             <button type="button" id="pause" class="secondary" hidden>暂停</button>

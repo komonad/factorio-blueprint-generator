@@ -25,17 +25,18 @@ export function elapsedTime(ms) {
 }
 
 export function searchStatus(state, phase) {
-  const { step, completed, limit, trial, label, reason, threads, fallback } = state;
-  const running = phase === "搜索中";
+  const { step, completed, limit, trial, label, reason, last_improvement, fallback } = state;
   const count = number.format(completed ?? step);
   const total = limit == null ? "" : " / " + number.format(limit);
-  const workers = threads ? " · " + threads + " 线程" : "";
   const notes = [];
   if (fallback) notes.push("部分线程不可用，已自动调低并发数");
-  if (trial == null && reason && running) notes.push("暂未找到布局 · " + reason);
+  if (trial == null && reason) notes.push(reason);
   return {
-    title: label || (running ? "已计算 " : phase + " · ") + count + total + " 轮" + workers,
-    winner: trial == null ? "" : "最佳 · 第 " + number.format(trial + 1) + " 轮",
+    title: phase === "搜索中" && label ? label : phase,
+    rounds: count + total,
+    winner: last_improvement
+      ? "第 " + number.format(last_improvement) + (state.improvements ? " 轮改进" : " 轮首解")
+      : "",
     note: notes.join("。"),
   };
 }

@@ -190,7 +190,7 @@ nav,
 .report-nav,
 dialog header,
 dialog footer,
-#search-state > div {
+.search-header {
   display: flex;
   align-items: center;
 }
@@ -987,30 +987,83 @@ h1 svg.icon {
 #adjust-threads:hover {
   text-decoration: underline;
 }
-#search-time {
-  margin-left: auto;
-}
 #search-state {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-#search-state > div {
-  justify-content: space-between;
-  gap: 3px 8px;
+.search-header {
   flex-wrap: wrap;
+  gap: 2px 9px;
+}
+#search-phase {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 600;
+}
+#search-workers {
+  margin-left: auto;
+}
+#search-toggle {
+  color: var(--accent);
+  height: 30px;
+  gap: 2px;
+  padding: 0 0 0 5px;
+}
+#search-toggle i {
+  display: flex;
+}
+#search-toggle svg.icon {
+  width: 15px;
+  height: 15px;
+}
+#search-toggle[aria-expanded="true"] i {
+  transform: rotate(180deg);
+}
+.search-counts,
+#search-best,
+.search-stages,
+#search-trend > div,
+#search-failures > div,
+#search-reasons li {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px 9px;
+}
+.search-counts {
+  flex-wrap: wrap;
+  margin-block: 7px;
+}
+.search-counts > :last-child {
+  text-align: right;
+}
+.search-counts dd {
+  color: var(--text);
+  font-weight: 550;
+  font-size: 15px;
+  line-height: 1.35;
 }
 #search-best {
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+#search-metric {
+  font-size: 13px;
+  font-weight: 550;
   color: var(--accent);
+}
+#search-note {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 #progress {
   position: relative;
   display: block;
   width: 100%;
-  height: 6px;
-  margin-top: 5px;
+  height: 4px;
+  margin-top: 3px;
   overflow: hidden;
   border-radius: 3px;
   background: var(--line);
@@ -1044,13 +1097,65 @@ h1 svg.icon {
     transform: translateX(312.5%);
   }
 }
-#search-reason {
-  margin: 5px 0 0;
-  max-height: 4.5em;
+#search-log {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  max-height: min(255px, 32dvh);
   overflow: auto;
   overflow-wrap: anywhere;
-  line-height: 1.5;
-  font-size: 12px;
+}
+#search-chart {
+  display: block;
+  width: 100%;
+  height: 48px;
+  color: var(--accent);
+  background: linear-gradient(
+    to bottom,
+    transparent calc(50% - 0.5px),
+    var(--line) 50%,
+    transparent calc(50% + 0.5px)
+  );
+}
+#search-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+#search-point {
+  fill: currentColor;
+}
+#search-trend {
+  margin-bottom: 8px;
+}
+#search-trend > div,
+.search-stages {
+  flex-wrap: wrap;
+}
+.search-stages {
+  color: var(--text);
+}
+#search-failures {
+  margin-top: 8px;
+}
+#search-failures strong {
+  font-weight: 550;
+}
+#search-reasons {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+#search-reasons li {
+  align-items: baseline;
+  margin-top: 4px;
+  color: var(--text);
+}
+#search-reasons li span:last-child {
+  color: var(--muted);
+  flex-shrink: 0;
 }
 #generate {
   position: relative;
@@ -1996,10 +2101,11 @@ noscript {
     row-gap: 9px;
   }
   #editor {
-    border-top: 1px solid var(--line);
-    border-right: none;
+    /* The sticky controls share a containing block with the preview, even on short screens. */
+    display: contents;
   }
   #settings {
+    border-top: 1px solid var(--line);
     overflow-y: visible;
     display: flex;
     flex-direction: column;
@@ -2038,7 +2144,17 @@ noscript {
   html {
     scroll-padding-bottom: 88px;
   }
+  html:has(#search-state:not([hidden])) {
+    scroll-padding-bottom: 205px;
+  }
+  #search-toggle {
+    height: 36px;
+  }
+  #search-log {
+    max-height: min(255px, 40dvh);
+  }
   .actions {
+    order: -1;
     position: sticky;
     bottom: 0;
     left: 0;
@@ -2245,12 +2361,39 @@ noscript {
   }
 }
 @media (max-height: 450px) and (orientation: landscape) {
+  #search-state {
+    max-height: 42dvh;
+    overflow: auto;
+  }
+  #search-log {
+    max-height: none;
+  }
   .drawing {
     --pad: 7px;
   }
   .drawing.fullscreen .zoom {
     right: 8px;
     transform: none;
+  }
+}
+@media (min-width: 620px) and (max-width: 860px) and (max-height: 450px) {
+  #search-state:has(#search-log:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1fr);
+    column-gap: 18px;
+    align-content: start;
+  }
+  #search-log {
+    grid-column: 2;
+    grid-row: 1 / span 5;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    margin: 0;
+    padding: 0 0 0 18px;
+    max-height: 40dvh;
+  }
+  #search-chart {
+    height: 34px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

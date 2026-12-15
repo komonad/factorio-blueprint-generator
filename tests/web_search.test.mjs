@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createSearch, threadOptions } from "../web/engine.js";
-import { plannedMachines, elapsedTime } from "../web/controls.js";
+import { plannedMachines, elapsedTime, searchStatus } from "../web/controls.js";
+import { bestCurve, bestMetric, recordBest } from "../web/progress.js";
 
 test("search effort uses the active plan and counts whole seconds", () => {
   const summary = { minimum_machines: 159 };
@@ -163,6 +164,13 @@ function pool({
         best_trial: best(),
         best_id: best() == null ? null : best() + 100,
         solved: noWinner ? 0 : committed,
+        unique: noWinner ? 0 : Math.min(2, committed),
+        improvements: !noWinner && answered.has(2) ? 1 : 0,
+        last_improvement: noWinner ? null : answered.has(2) ? 2 : 1,
+        best_metrics: best() == null ? null : { area: best() === 2 ? 60 : 72 },
+        exploring: Math.min(4, committed),
+        refining: Math.max(0, committed - 4),
+        failures: noWinner && committed ? [{ reason: "无可用通道", count: committed }] : [],
         done: committed === steps,
       };
     },
@@ -196,6 +204,15 @@ test("independent branches publish cached winners before a lower-numbered trial 
   );
   assert.equal(result.trial, 2);
   assert.equal(result.step, 11);
+  assert.equal(result.solved, 11);
+  assert.equal(result.unique, 2);
+  assert.equal(result.improvements, 1);
+  assert.equal(result.last_improvement, 2);
+  assert.equal(result.best_metrics.area, 60);
+  assert.equal(result.exploring, 4);
+  assert.equal(result.refining, 7);
+  assert.equal(result.active, 0);
+  assert.equal(searchStatus(result, "已完成").winner, "第 2 轮改进");
   assert.deepEqual(
     progress.filter((s) => s.layout).map((s) => s.layout.search.trial),
     [1, 2],
@@ -302,10 +319,14 @@ test("the coordinator completes the remaining tickets after all compute workers 
 });
 
 test("a failed finite search returns the coordinator diagnostic", async () => {
-  const { run, events } = pool({ attempts: 4, noWinner: true });
+  const { run, events, search } = pool({ attempts: 4, noWinner: true });
   await assert.rejects(run(), /未找到可行布局/);
   assert.deepEqual(events.reads, [10]);
   assert.equal(events.closed.length, 5);
+  assert.equal(search.state.completed, 4);
+  assert.deepEqual(search.state.failures, [{ reason: "无可用通道", count: 4 }]);
+  assert.equal(search.state.unique, 0);
+  assert.equal(search.state.active, 0);
 });
 
 test("aborting parallel evaluation closes every worker and suppresses stale winners", async () => {
@@ -313,4 +334,116 @@ test("aborting parallel evaluation closes every worker and suppresses stale winn
   await assert.rejects(run(), { name: "AbortError" });
   assert.equal(events.closed.length, 5);
   assert.equal(progress.filter((s) => s.layout).length, 0);
+});
+
+test("a slow serial trial exposes its live slot and retains the final diagnostic", async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const ops = [];
+  const search = createSearch(
+    { attempts: 1 },
+    {
+      async call(op) {
+        ops.push(op);
+        if (op === 3) return { steps: 1 };
+        if (op === 10) return { error: "无可行解" };
+        assert.equal(op, 4);
+        await gate;
+        return {
+          step: 1,
+          best_trial: null,
+          solved: 0,
+          unique: 0,
+          exploring: 1,
+          refining: 0,
+          failures: [{ reason: "尺寸超限", count: 1 }],
+        };
+      },
+    },
+  );
+  const pending = search.run(() => {}, new AbortController().signal);
+  await new Promise(setImmediate);
+  assert.equal(search.state.active, 1);
+  assert.equal(search.state.active_refining, null);
+  assert.equal(search.state.completed, 0);
+  release();
+  await assert.rejects(pending, /无可行解/);
+  assert.deepEqual(ops, [3, 4, 10]);
+  assert.equal(search.state.active, 0);
+  assert.equal(search.state.completed, 1);
+  assert.equal(search.state.failures[0].reason, "尺寸超限");
+});
+
+test("the last serial summary can finish without materializing an unchanged winner", async () => {
+  let n = 0;
+  const ops = [];
+  const search = createSearch(
+    { attempts: 2 },
+    {
+      async call(op) {
+        ops.push(op);
+        if (op === 3) return { steps: 2 };
+        if (op === 10)
+          return { search: { trial: 0, attempts: 1, solved: 1 }, metrics: { area: 40 } };
+        assert.equal(op, 4);
+        return {
+          step: ++n,
+          best_trial: 0,
+          solved: n,
+          unique: 1,
+          improvements: 0,
+          last_improvement: 1,
+          best_metrics: { area: 40 },
+          exploring: 1,
+          refining: n - 1,
+        };
+      },
+    },
+  );
+  const state = await search.run(() => {}, new AbortController().signal);
+  assert.deepEqual(ops, [3, 4, 10, 4]);
+  assert.equal(searchStatus(state, "已完成").winner, "第 1 轮首解");
+  assert.equal(state.unique, 1);
+  assert.equal(state.solved, 2);
+  assert.equal(state.completed, 2);
+  assert.equal(state.refining, 1);
+});
+
+test("the displayed metric uses the primary objective, including tolerance keys", () => {
+  const values = {
+    area: 3072,
+    cost_index: 503.75,
+    occupancy: 0.73452,
+    input_index: 2.25,
+    routing_tiles: 912,
+    underground_pairs: 82,
+  };
+  assert.equal(bestMetric({ objective: "balanced" }, values).value, 3072);
+  assert.equal(bestMetric({ objective: "cost" }, values).value, 503.75);
+  assert.equal(bestMetric({ objective: "inputs" }, values).value, 2.25);
+  assert.equal(bestMetric({ objective: "wiring" }, values).value, 912);
+  assert.equal(bestMetric({ objective: "underground" }, values).value, 82);
+  assert.equal(
+    bestMetric({ objective: "area", optimize: [{ occupancy: 0.02 }, "area"] }, values).text,
+    "73.45%",
+  );
+  assert.equal(bestMetric({ objective: "area" }, null), null);
+});
+
+test("a bounded step trace retains first and latest observations without linear interpolation", () => {
+  const points = [];
+  recordBest(points, 8, 24);
+  recordBest(points, 8, 24);
+  assert.equal(points.length, 1);
+  assert.equal(bestCurve(points, 8).path, "M4 24H4");
+  recordBest(points, 10, 12);
+  assert.equal(bestCurve(points, 12).path, "M4 4H128V44H252");
+  for (let i = 11; i <= 50000; i++) recordBest(points, i, i % 123);
+  assert.ok(points.length <= 192);
+  assert.equal(points[0].step, 8);
+  assert.equal(points.at(-1).step, 50000);
+  assert.ok(points.slice(1).every((p, i) => p.step > points[i].step));
+  assert.doesNotMatch(bestCurve(points, 50000).path, /NaN|Infinity/);
 });
