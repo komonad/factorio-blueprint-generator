@@ -224,8 +224,10 @@ local function commission(i,spec)
         if e.loader_type=="input" then
           if a or b then fail(c,"filtered output") end
           if e.position.x~=right or e.direction~=4 then fail(c,"output location "..detail(c,e)) end
-          local belt=placed(surface,"turbo-transport-belt",{e.position.x-1,e.position.y})
-          assert(belt and belt.direction==4,"missing final straight belt")
+          local tile={e.position.x-1,e.position.y}
+          local belt=placed(surface,"turbo-transport-belt",tile) or placed(surface,"turbo-underground-belt",tile)
+          assert(belt and belt.direction==4 and (belt.type=="transport-belt" or
+            belt.belt_to_ground_type=="output"),"missing final straight belt")
           c.sinks[#c.sinks+1]={e=e,belt=belt,lines={belt.get_transport_line(1),belt.get_transport_line(2)},
             last={},total=0,lanes={0,0},lane_short={0,0},lane_now={0,0},second=0,series={},misses=0,peak=0}
         else
@@ -271,7 +273,14 @@ local function commission(i,spec)
         end
       end
       if #t.producers==0 then fail(c,"missing fluid producer "..t.name) end
-    elseif t.lines[1].line_length~=1 then fail(c,"meter not straight") end
+    else
+      -- The exposed output of an underground belt spans half a tile. Both
+      -- lanes are sampled each tick, before the loader removes the stack.
+      local length=t.belt.type=="underground-belt" and 0.5 or 1
+      for _,line in ipairs(t.lines) do
+        if line.line_length~=length then fail(c,"meter not straight "..detail(c,t.belt)) end
+      end
+    end
   end
   c.regulators={}
   for _,m in ipairs(spec.regulators or {}) do

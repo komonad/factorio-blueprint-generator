@@ -41,10 +41,11 @@ fn check_edges(b: &Board) -> Result<()> {
                 return Err(format!("接口朝向错误 {p:?}"));
             }
             if is_output(e) {
-                if !b
-                    .get(p.step(W, 1))
-                    .is_some_and(|q| q.name == TURBO && q.d == E)
-                {
+                if !b.get(p.step(W, 1)).is_some_and(|q| {
+                    q.d == E
+                        && (q.name == TURBO
+                            || q.name == "turbo-underground-belt" && q.attrs["type"] == "output")
+                }) {
                     return Err(format!("出口缺少直行测量带 {p:?}"));
                 }
             } else {
@@ -564,6 +565,25 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_discharge_mouths_facing_the_sink_are_output_meters() -> Result<()> {
+        let mut b = Board::default();
+        let source = P(0, 2);
+        let sink = P(5, 2);
+        let mouth = sink.step(W, 1);
+        b.port(source, "iron-plate", false)?;
+        b.underground(source.step(E, 1), mouth, E, 1)?;
+        b.port(sink, "iron-plate", true)?;
+        check_edges(&b)?;
+        let id = b.occ[&mouth];
+        b.entities[id].d = N;
+        assert!(check_edges(&b).is_err());
+        b.entities[id].d = E;
+        b.entities[id].attrs["type"] = json!("input");
+        assert!(check_edges(&b).is_err());
+        Ok(())
+    }
 
     #[test]
     fn pipe_survey_pairs_only_the_nearest_aligned_mouth() -> Result<()> {
