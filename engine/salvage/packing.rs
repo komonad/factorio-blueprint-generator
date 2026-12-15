@@ -90,6 +90,7 @@ pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> An
         .ok_or_else(|| format!("缺少回收原料 {k}"))?;
     let sign = if d == N { -1 } else { 1 };
     let old = here.depth(d);
+    let body = here.depth(d ^ 2) + 1;
     let (_, upper) = here.board.bounds();
     let width = upper.0;
     let occupied = here.exits.values().map(|v| v.0).collect::<BTreeSet<_>>();
@@ -119,7 +120,7 @@ pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> An
                 }
                 let reach = old.max(depth + extra);
                 let wire = p.distance(start);
-                let area = side * (reach + 1);
+                let area = i64::from(side) * i64::from(reach + body);
                 candidates.push(((area, wire, side, reach, rotation), at, start))
             }
         }
