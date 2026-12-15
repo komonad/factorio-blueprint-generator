@@ -356,7 +356,7 @@ pub(super) fn inspect(
         serde_json::from_value(spec.get("quality").cloned().unwrap_or_else(|| json!({})))
             .map_err(|e| format!("设备品质无效 · {e}"))?;
     let modules = crate::quality::Modules::parse(spec.get("module_settings"), quality.modules)?;
-    counters::reconcile(c, levels, quality, modules, w.seconds)?;
+    counters::reconcile(c, levels, quality, modules, w.seconds, &spec["recovery"])?;
     if c["counter_residual"] != json!({}) {
         faults.push(json!(format!("生产统计残差 · {}", c["counter_residual"])));
     }

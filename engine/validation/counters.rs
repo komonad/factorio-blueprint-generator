@@ -7,9 +7,9 @@ use crate::quality::{Modules, Quality};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-fn progress(machine: &Value) -> Result<Map<u64>> {
+fn progress(machine: &Value, recovery: bool) -> Result<Map<u64>> {
     let finished = integer(&machine["crafts"])?;
-    if machine["set_recipe"] == true {
+    if machine["set_recipe"] == true || recovery {
         let mut tally = Map::new();
         for (k, v) in machine["completions"]
             .as_object()
@@ -79,6 +79,7 @@ pub(super) fn reconcile(
     quality: Quality,
     modules: Modules,
     seconds: u64,
+    recovery: &Value,
 ) -> Result<()> {
     let db = data();
     let liquids = rows(&case["outputs"])?
@@ -94,11 +95,19 @@ pub(super) fn reconcile(
     let mut physical = Rates::new();
     let mut adjustments = Map::<Rates>::new();
     let mut fuels = Rates::new();
+    let mut meter = super::recovery::Meter::new(recovery)?;
     for m in array(&mut case["machines"])? {
         if let Some(fuel) = m["fuel"].as_str() {
             *fuels.entry(fuel.into()).or_default() += num(&m["fuel_used"])? / seconds as f64;
         }
-        let tally = progress(m)?;
+        let measured = recovery.is_object() && m["name"] == "recycler";
+        if measured != m["recovery"].is_object() {
+            return Err("回收实测记录与设备类型不符".into());
+        }
+        let tally = progress(m, measured)?;
+        if measured {
+            meter.record(m, &tally, &mut reported, &mut adjustments)?;
+        }
         let mut used = 0.;
         for (name, &n) in &tally {
             let r = db
@@ -106,6 +115,9 @@ pub(super) fn reconcile(
                 .get(name)
                 .ok_or_else(|| format!("未知实测配方 {name}"))?;
             used += utilization(m, name, levels, quality, modules, seconds, n as f64)?;
+            if measured {
+                continue;
+            }
             let ordinary = || -> Result<f64> {
                 if !r.prod {
                     return Ok(n as f64);
@@ -155,6 +167,9 @@ pub(super) fn reconcile(
         } else {
             json!(used)
         };
+    }
+    if recovery.is_object() {
+        case["recovery"] = meter.summary(&case["flows"], levels, seconds)?;
     }
     let heating = &case["heating"];
     if let Some(k) = heating["fuel"].as_str() {

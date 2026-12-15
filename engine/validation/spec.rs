@@ -531,6 +531,9 @@ impl Spec {
             raw["pipes"] = json!(pipes);
         }
         super::observations::bind(&b, layout, &mut raw)?;
+        if layout["recovery"].is_object() && counts.contains_key("recycler") {
+            raw["recovery"] = super::recovery::bind(&b, &layout["recovery"])?;
+        }
         for key in ["native", "orbit", "clear_asteroids"] {
             if let Some(value) = layout.get(key) {
                 raw[key] = value.clone();

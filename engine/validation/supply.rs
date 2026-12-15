@@ -122,14 +122,17 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     static MODULES: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
-    static PLATFORM: [[OnceLock<String>; 3]; 3] = [const { [const { OnceLock::new() }; 3] }; 3];
+    static EXTENSIONS: [[[OnceLock<String>; 3]; 3]; 3] =
+        [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 3];
     let mut platform = false;
+    let mut recovery = false;
     let mut fuel = false;
     let mut liquids = false;
     let mut graded = false;
     let mut modules = false;
     for s in raw {
         platform |= s["power"]["external"].is_object();
+        recovery |= s["recovery"].is_object();
         liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
         modules |= s["module_items"].is_object();
@@ -155,15 +158,23 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     } else {
         (0, source)
     };
-    if !platform {
+    let mask = platform as usize | ((recovery as usize) << 1);
+    if mask == 0 {
         return script;
     }
-    PLATFORM[kind][grade].get_or_init(|| {
-        apply(script.to_owned(), [
-            (r#"  if c.counts["ee-infinity-accumulator-primary-output"]~=1 then fail(c,"power source count") end"#,
-                include_str!("lua/platform.lua").to_owned()),
-            ("  local network=nil\n  local installed=0", "  local network=c.external and c.external.electric_network_id\n  local installed=0".to_owned()),
-        ])
+    EXTENSIONS[mask - 1][kind][grade].get_or_init(|| {
+        let mut src = script.to_owned();
+        if platform {
+            src = apply(src, [
+                (r#"  if c.counts["ee-infinity-accumulator-primary-output"]~=1 then fail(c,"power source count") end"#,
+                    include_str!("lua/platform.lua").to_owned()),
+                ("  local network=nil\n  local installed=0", "  local network=c.external and c.external.electric_network_id\n  local installed=0".to_owned()),
+            ]);
+        }
+        if recovery {
+            src = super::recovery::control(src);
+        }
+        src
     })
 }
 
@@ -234,6 +245,35 @@ mod tests {
             assert!(control([&input]).contains("expected=grades.heating_towers"));
         }
         assert!(extended.contains("supply_bind(c,e,c.burners[#c.burners])"));
+    }
+    #[test]
+    fn recovery_probes_compose_with_platform_and_quality_hooks() {
+        for platform in [false, true] {
+            for liquids in [false, true] {
+                for graded in [false, true] {
+                    let mut spec = json!({});
+                    if platform {
+                        spec["power"] = json!({"external":{}});
+                    }
+                    if liquids {
+                        spec["liquid_controls"] = json!([]);
+                    }
+                    if graded {
+                        spec["module_items"] = json!({});
+                    }
+                    let original = control([&spec]);
+                    let script = control([&spec, &json!({"recovery":{}})]);
+                    assert!(script.contains("local function recovery_tick"));
+                    assert!(script.contains("not ref.recovery or ref.recovery.fixed"));
+                    assert_eq!(script.contains("c.environment.external_power"), platform);
+                    assert_eq!(script.contains("bind_liquids(c)"), liquids);
+                    assert_eq!(script.contains("module mismatch"), graded);
+                    assert!(!original.contains("recovery_tick"));
+                    assert_eq!(control([&spec]), original);
+                    let _ = crate::validation::delivery::control(script, &json!("auto"));
+                }
+            }
+        }
     }
     #[test]
     fn seed_is_consumed_before_steady_state() {
