@@ -367,7 +367,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
 pub(crate) fn distributed(job: &crate::plan::Job, trial: usize) -> bool {
     let economical =
         matches!(job.objective.as_str(), "cost" | "cost_index") || job.max_cost.is_some();
-    (trial / 4 % 2 == 0) != economical
+    (trial / 4).is_multiple_of(2) != economical
 }
 
 /// Opposing taps keep both thermal approaches open during material routing.
