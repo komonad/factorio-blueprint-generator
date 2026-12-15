@@ -78,6 +78,12 @@ struct Bank {
     stages: [Rates; 2],
 }
 
+// With independent arrivals, two adjacent stacks have the same ingredient
+// with probability sum(p_i²). Credit at most one extra stack per pickup.
+fn adjacent_stacks(rates: &Rates, total: f64) -> f64 {
+    1. + rates.values().map(|q| (q / total).powi(2)).sum::<f64>()
+}
+
 // A plan evaluates many blends under one job. Each unit input has the
 // same alternating return coefficients across all those blends.
 struct Returns<'a> {
@@ -120,6 +126,7 @@ impl Bank {
         Self::for_belt(rates, job, false)
     }
 
+    #[cfg(test)]
     fn for_belt(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
         Returns::new(job).bank(rates, stacked)
     }
@@ -159,26 +166,33 @@ impl Bank {
             (single, single)
         } else {
             let fill = (total / belt).max(1.) / hand_capacity(BULK) as f64;
-            let per_stack = if stacked {
+
+            let mean = if stacked {
                 total / occupied
             } else {
                 (total / belt).max(1.)
             };
-            let pickup = (direct * job.utilization.min(0.75) * per_stack
-                / hand_capacity(BULK) as f64)
-                .min(single);
+            let useful = mean * adjacent_stacks(rates, total) / hand_capacity(BULK) as f64;
+            let pickup = (direct * job.utilization.min(0.75) * useful.min(1.)).min(single);
             (pickup, pickup.min(single * fill))
         };
         let mut transport = total / (4. * pickup);
         let mut load = [0.; 2];
+        let mut returns = [0.; 2];
         let mut gain = [0.; 2];
         let mut slots = [machine.slots; 2];
         for (i, stage) in stages.iter().enumerate() {
-            let mut work = 0.;
+            if stage.is_empty() {
+                continue;
+            }
+            let amount = stage.values().sum::<f64>();
+            let burst = adjacent_stacks(stage, amount);
             let mut fixed = None;
+            let mut work = Vec::with_capacity(stage.len());
             for (k, &q) in stage {
                 let key = format!("{k}-recycling");
-                work += db.recipes[&key].time * q;
+                let changes = (1. - q / amount) / (db.stack(k).min(4) as f64 * burst);
+                work.push((q, db.recipes[&key].time * 60., changes));
                 if let Some(n) = job.speed_override(&key) {
                     if n > machine.slots || fixed.is_some_and(|other| other != n) {
                         return Err(format!("同一回收机的速度插件数量不兼容 · {key}"));
@@ -193,14 +207,31 @@ impl Bank {
                     * job.quality.machines.multiplier(db)
                     * job.modules.speed_factor(db, 0, slots[i], bonus)
             };
-            load[i] = work / speed(0) / job.utilization.min(0.75);
+            // A run of the same item can carry fractional crafting progress.
+            // Estimate the final partial tick lost on a recipe change.
+            let demand = |speed: f64| {
+                work.iter()
+                    .map(|&(q, time, changes)| {
+                        let ticks = time / speed;
+                        q * (ticks + (ticks.ceil() - ticks) * changes) / 60.
+                    })
+                    .sum::<f64>()
+                    / job.utilization.min(0.75)
+            };
+            load[i] = demand(speed(0));
             // Both beacons reach each belt-facing machine. The outer
             // machines receive only the beacon on their side of the belt.
-            gain[i] = speed(2 - i) / speed(0) - 1.;
-            let returns = stage.values().sum::<f64>() - if i == 0 { total } else { 0. };
-            // Product switches leave partial hands and interrupt the first
-            // machine while a surviving item takes priority over fresh feed.
-            transport = transport.max(returns / (direct / 3.));
+            gain[i] = load[i] / demand(speed(2 - i)) - 1.;
+            returns[i] = amount - if i == 0 { total } else { 0. };
+            transport = transport.max(returns[i] / (direct * job.utilization.min(0.75)));
+        }
+        // Returns interrupt fresh pickups on the first machine. Mixed runs
+        // saturate near 60% of a full hand's rate across both return paths
+        // and 95% across all transfers, including fresh feed.
+        let transferred = returns.iter().sum::<f64>();
+        transport = transport.max(transferred / (direct * job.utilization.min(0.6)));
+        if feeds > 1 {
+            transport = transport.max((total + transferred) / (direct * job.utilization.min(0.95)));
         }
         let pairs = transport.max(load[0]).max(load[1]);
         if !pairs.is_finite() || pairs > (i32::MAX / PITCH) as f64 {
@@ -211,6 +242,11 @@ impl Bank {
         // Each beacon sits between two columns on its side of the belt.
         // Four pairs share a gap. The last column may contain just one pair.
         if job.beacons && machine.beacons {
+            // Two opposing pairs can share a leading beacon column.
+            if pairs > 2 && transport <= 2. && (0..2).all(|i| load[i] <= 2. * (1. + gain[i])) {
+                pairs = 2;
+                gaps = 1;
+            }
             for count in 1..=(pairs + 1) / 4 {
                 if Self::width(4 * count - 1, count) > Self::width(pairs, gaps) {
                     break;
@@ -229,8 +265,12 @@ impl Bank {
                 }
             }
         }
-        // Reserve all available pickup positions when short hands or gaps
-        // on a running belt can leave a recycler idle.
+        // The belt face has four pickup positions and one return hand.
+        // Fill an empty half-column if returns exceed one of those shares.
+        if pairs % 2 == 1 && pairs > 1 && returns[0] * 5. > pairs as f64 * direct {
+            pairs += 1;
+        }
+        // Reserve additional pickup positions for gaps on a running belt.
         let arms = (total / pairs as f64 / sparse).ceil().min(4.) as i32;
         Ok(Self {
             pairs,
@@ -251,7 +291,11 @@ impl Bank {
 
     fn towers(&self, b: &mut Board, base: P) -> Answer<()> {
         for i in 0..self.gaps {
-            let x = PITCH + 1 + (2 * PITCH + 3) * i;
+            let x = if self.pairs == 2 {
+                1
+            } else {
+                PITCH + 1 + (2 * PITCH + 3) * i
+            };
             for y in [-2, 2] {
                 b.beacon(base + P(x, y))?;
             }
@@ -260,7 +304,12 @@ impl Bank {
     }
 
     fn column(&self, n: i32) -> i32 {
-        PITCH * n + 3 * ((n + 1) / 2).min(self.gaps)
+        let gaps = if self.pairs == 2 {
+            self.gaps
+        } else {
+            ((n + 1) / 2).min(self.gaps)
+        };
+        PITCH * n + 3 * gaps
     }
 
     fn pair(&self, b: &mut Board, base: P, upper: bool, feed: &Rates) -> Answer<()> {
@@ -316,11 +365,13 @@ impl Bank {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn size(rates: &Rates, job: &Job) -> Answer<P> {
     Ok(Layout::plan(rates, job, false)?.size())
 }
 
 /// Every stack at the input is full. Splitters preserve that property.
+#[cfg(test)]
 pub(crate) fn stacked_size(rates: &Rates, job: &Job) -> Answer<P> {
     Ok(Layout::plan(rates, job, true)?.size())
 }
@@ -399,6 +450,65 @@ mod tests {
             }
         }
         assert_eq!(cache.units.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn two_opposing_pairs_share_the_leading_beacons() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let rates = Rates::from([
+            ("copper-plate".into(), 80.),
+            ("plastic-bar".into(), 20.),
+            ("steel-plate".into(), 8.),
+        ]);
+        let bank = Bank::plan(&rates, &job)?;
+        assert_eq!((bank.pairs, bank.gaps), (2, 1));
+        let mut board = Board::default();
+        let start = P(6, -4);
+        let span = build(&mut board, start, &rates, &job)?;
+        assert_eq!(span, P(8, 11));
+        let mut coverage = Vec::new();
+        for e in &board.entities {
+            if e.name == RECYCLER {
+                let count = board
+                    .entities
+                    .iter()
+                    .filter(|tower| {
+                        tower.name == crate::board::BEACON
+                            && e.tiles().any(|p| {
+                                (p.0 - tower.pos.0).abs() <= 4 && (p.1 - tower.pos.1).abs() <= 4
+                            })
+                    })
+                    .count();
+                coverage.push(count);
+            }
+        }
+        coverage.sort_unstable();
+        assert_eq!(coverage, [1, 1, 2, 2]);
+        assert!(board.occ.keys().all(|&p| {
+            let d = p - start;
+            (0..span.0).contains(&d.0) && d.1.abs() <= span.1 / 2
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn return_load_accounts_for_both_hands() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let circuits = Rates::from([
+            ("electronic-circuit".into(), 120.),
+            ("advanced-circuit".into(), 12.),
+        ]);
+        let bank = Bank::plan(&circuits, &job)?;
+        assert_eq!((bank.pairs, bank.size()), (4, P(10, 11)));
+        let mixed = Rates::from([
+            ("processing-unit".into(), 22.),
+            ("ice".into(), 48.),
+            ("stone".into(), 20.),
+            ("battery".into(), 7.),
+            ("copper-cable".into(), 5.),
+        ]);
+        assert!(Bank::for_belt(&mixed, &job, true)?.pairs > bank.pairs);
         Ok(())
     }
 
