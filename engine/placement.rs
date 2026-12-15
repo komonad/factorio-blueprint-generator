@@ -359,7 +359,7 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
     }
     let mut t = Topology::new(g)?;
     t.shelves = order;
-    let (size, mut offsets) = strips::finish(&t, &f, size, offsets, minimum)?;
+    let (mut size, mut offsets) = strips::finish(&t, &f, size, offsets, minimum)?;
     let mut b = Board::default();
     for &id in &t.shelves {
         append(&mut b, &g.blocks[id].cell.board, offsets[id])?;
@@ -404,6 +404,10 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
         }
     }
     g.audit(plan)?;
+    let frontage = setting(job, "frontage", false)?;
+    if frontage {
+        banks::reserve_frontage(g, &mut b, &mut size, &mut offsets, inlet_policy)?;
+    }
     for id in 0..g.blocks.len() {
         if g.blocks[id].kind != "goal" {
             continue;
@@ -421,7 +425,32 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
             block.cell = cell;
         }
     }
+    let mut approaches = Vec::new();
+    if frontage {
+        // The routing pass reserves both ends of each connection. Resolve
+        // the inlet intervals against those same mandatory cells.
+        for &(a, z) in &g.edges {
+            let from = g.source(a).pin.shift(offsets[a.owner]);
+            let to = g.sink(z).pin.shift(offsets[z.owner]);
+            if from.next() != to.p {
+                for p in [from.next(), to.before()] {
+                    if b.reserved.insert(p) {
+                        approaches.push(p);
+                    }
+                }
+            }
+        }
+        for &z in &g.external {
+            let p = g.sink(z).pin.before() + offsets[z.owner];
+            if b.reserved.insert(p) {
+                approaches.push(p);
+            }
+        }
+    }
     let links = banks::connect(g, plan, &mut b, size, &offsets, inlet_policy)?;
+    for p in approaches {
+        b.reserved.remove(&p);
+    }
     Ok(Placement {
         b,
         size,

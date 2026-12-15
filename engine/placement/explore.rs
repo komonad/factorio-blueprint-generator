@@ -148,7 +148,7 @@ fn protect(job: &mut Job, plan: &Plan, graph: &Graph, trial: usize) -> bool {
     true
 }
 
-fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
+fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) -> bool {
     let narrow = prefers(job, "interface_width");
     let area = prefers(job, "area") || prefers(job, "occupancy");
     let gap = r.choose(if area { &[3, 3, 3, 4] } else { &[3, 4, 4, 5] });
@@ -168,8 +168,26 @@ fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
     } else {
         r.range(2., 3.35)
     };
-    let rows = shape::Shape::measure(g, gap, aisle).ranked(job, border, aspect, trial);
+    let shape = shape::Shape::measure(g, gap, aisle);
     let anneal = (g.blocks.len() * if area { 430 } else { 690 }).clamp(24000, 120000);
+    let broad = !sample::aligned(job)
+        && job
+            .constraints
+            .get("minimum_input_belts")
+            .is_some_and(|v| v == true)
+        && super::banks::crowded(g, border);
+    let (rows, gap, anneal) = if broad {
+        // Split the approach traffic between the two strip faces, leaving
+        // space for a shared beacon alongside those transport lanes.
+        let rows = shape.outline(job, border, aspect, true);
+        let gap = gap.max(3 + g.external.len().div_ceil(2 * rows) as i32);
+        // Each block can trade positions with any other block. Spend one
+        // block-pair sweep on the first placement, then price the real routes.
+        let sweep = g.blocks.len().saturating_pow(2).div_ceil(1000) * 1000;
+        (rows, gap, anneal.min(sweep.max(24000)))
+    } else {
+        (shape.ranked(job, border, aspect, trial), gap, anneal)
+    };
     let floor = json!({
         "rows":rows, "gap":gap, "aisle":aisle, "border":border,
         "aspect":aspect, "seed":r.word() >> 1,
@@ -188,6 +206,12 @@ fn fit(job: &mut Job, g: &Graph, trial: usize, r: &mut Stream) {
         "residual":if trial%4==1{"all"}else{"tight"},"collect":true
     });
     job.floor.extend(floor.as_object().unwrap().clone());
+    if broad {
+        job.floor.insert("frontage".into(), json!(true));
+        job.floor.insert("restarts".into(), json!(1));
+        job.floor.insert("residual".into(), json!("all"));
+    }
+    broad
 }
 
 type Draft = (Job, Graph, Placement);
@@ -269,13 +293,22 @@ pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
     for variant in 0..3 {
         let mut proposal = candidate.clone();
         let mut g = graph.clone();
-        fit(&mut proposal, &g, trial.wrapping_add(variant), &mut rng);
+        let broad = fit(&mut proposal, &g, trial.wrapping_add(variant), &mut rng);
         let attempt = layout(&proposal, demand, &mut g, trial).and_then(|p| {
+            if broad
+                && (!screen::feasible(&proposal, &p)
+                    || screen::headroom(&proposal, demand, &g, &p).1 + EPS < 1.)
+            {
+                return Err("分带后的生产单元没有足够的插件塔空间".into());
+            }
             let score = screen::score(&proposal, demand, &g, &p, trial)?;
             Ok((score, (proposal, g, p)))
         });
         match attempt {
             Ok((score, draft)) => {
+                if broad {
+                    return Ok(draft);
+                }
                 if winner.as_ref().is_none_or(|(old, _)| score < *old) {
                     winner = Some((score, draft));
                 }

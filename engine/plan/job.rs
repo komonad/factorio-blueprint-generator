@@ -88,6 +88,7 @@ const FLOOR: &[&str] = &[
     "through",
     "regional",
     "inlet_reserve",
+    "frontage",
     "balance_ports",
     "residual",
     "collect",

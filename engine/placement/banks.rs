@@ -247,6 +247,82 @@ impl Supply {
     }
 }
 
+pub(super) fn crowded(g: &Graph, border: i32) -> bool {
+    let mut banks = BTreeMap::<&str, (usize, f64)>::new();
+    for &p in &g.external {
+        let target = g.sink(p);
+        let item = target.name.as_str();
+        let (n, q) = banks.entry(item).or_default();
+        *n += 1;
+        *q += target.rate;
+    }
+    // Symmetric redistribution can grow from both ends of the bank.
+    // A long bank needs deeper turns than the existing strip border.
+    banks.into_iter().any(|(k, (n, q))| {
+        let loaders = (q / data().belt_rate(k) - 1e-12).ceil() as usize;
+        loaders < n && loaders > 2 * (border as usize + 2)
+    })
+}
+
+pub(super) fn reserve_frontage(
+    g: &Graph,
+    b: &mut Board,
+    size: &mut P,
+    offsets: &mut [P],
+    policy: InletPolicy<'_>,
+) -> Answer<()> {
+    let mut grouped = BTreeMap::<&str, Vec<(P, f64)>>::new();
+    for &p in &g.external {
+        let t = g.sink(p);
+        let k = t.name.as_str();
+        grouped.entry(k).or_default().push((
+            t.pin.p + offsets[p.owner],
+            t.rate * 240. / data().belt_rate(k),
+        ));
+    }
+    let mut depth = 0;
+    for (k, taps) in grouped {
+        let Some(&n) = policy.inlets.get(k) else {
+            continue;
+        };
+        if n >= taps.len() {
+            continue;
+        }
+        let network = Supply::prepare(&taps, n, policy.balanced.contains(k), policy)?;
+        if let Some(choice) = network.plans.first() {
+            depth = depth.max(
+                (0..taps.len())
+                    .map(|i| choice.terminal(i))
+                    .max()
+                    .unwrap_or(0),
+            );
+        }
+    }
+    if depth == 0 {
+        return Ok(());
+    }
+    // Keep a free tile for the splitter exit and another for its turn.
+    let edge = b
+        .occ
+        .keys()
+        .chain(&b.reserved)
+        .map(|p| p.0)
+        .min()
+        .unwrap_or(size.0);
+    let extra = (depth + 3 - edge).max(0);
+    if extra > 0 {
+        size.0 += extra;
+        crate::fabric::check_grid(*size)?;
+        let delta = P(extra, 0);
+        let previous = std::mem::take(b);
+        b.append(&previous, delta)?;
+        for p in offsets {
+            *p = *p + delta;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn connect(
     g: &Graph,
     plan: &Plan,
