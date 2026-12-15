@@ -11,14 +11,14 @@ pub(super) enum Observation {
     Failure { new_cause: bool },
 }
 
-// A failed trial gives less information about improvements among feasible
-// layouts. Express evidence in thirds so that even a blocked search advances.
+// Only feasible trials compare objective values. Repeated layouts provide
+// less information than new ones. The diagnostic horizon bounds failed trials.
 impl Observation {
     fn weight(&self) -> usize {
         match self {
             Self::New => 3,
             Self::Repeat => 2,
-            Self::Failure { .. } => 1,
+            Self::Failure { .. } => 0,
         }
     }
 }
@@ -113,6 +113,7 @@ impl Convergence {
             self.scores = scores;
             self.trial = Some(trial);
         }
+        let limit = 16 * policy.comparisons;
         if self.trial.is_none() {
             self.unsuccessful += 1;
             if matches!(outcome, Observation::Failure { new_cause: true }) {
@@ -121,7 +122,6 @@ impl Convergence {
             // Before a first solution there is no score to extrapolate. Allow
             // more trials for newly encountered constraints, up to twice the
             // initial diagnostic window. An unresolved search remains resumable.
-            let limit = 16 * policy.comparisons;
             if matches!(level, Some(Effort::First | Effort::Balanced | Effort::Deep))
                 && self.unsuccessful >= limit
                 && (self.unsuccessful - self.last_cause >= limit / 4
@@ -145,13 +145,13 @@ impl Convergence {
             gain,
         });
         let target = 3 * policy.comparisons;
-        while self.weight - self.recent[0].weight >= target {
+        while self.weight - self.recent[0].weight >= target || self.recent.len() > limit {
             let expired = self.recent.pop_front().unwrap();
             self.weight -= expired.weight;
             self.gain -= expired.gain;
         }
         if matches!(level, Some(Effort::Balanced | Effort::Deep))
-            && self.weight >= target
+            && (self.weight >= target || self.recent.len() >= limit)
             && self.stagnant > 0
             && self.gain + 1e-9 < policy.min_gain
         {
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn difficult_searches_have_a_longer_observation_window() {
         for (level, count) in [(Effort::Balanced, 8), (Effort::Deep, 32)] {
-            for (weight, span) in [(3, count), (2, count * 3 / 2), (1, count * 3)] {
+            for (weight, span) in [(3, count), (2, count * 3 / 2), (0, count * 16)] {
                 let mut c = Convergence::default();
                 c.observe(Some(level), Observation::New, change(0, -0.5, 0.), true);
                 for _ in 0..span {
@@ -264,6 +264,33 @@ mod tests {
                 assert_eq!(c.reason(), Some("plateau"));
             }
         }
+    }
+
+    #[test]
+    fn a_run_of_routing_failures_does_not_displace_feasible_comparisons() {
+        let mut c = Convergence::default();
+        let level = Some(Effort::Balanced);
+        c.observe(level, Observation::New, change(0, 100., 0.), true);
+        for _ in 0..7 {
+            c.observe(level, Observation::New, None, false);
+            for _ in 0..8 {
+                c.observe(
+                    level,
+                    Observation::Failure { new_cause: false },
+                    None,
+                    false,
+                );
+                assert_eq!(c.reason(), None);
+            }
+        }
+        c.observe(level, Observation::New, change(64, 92., 0.), true);
+        assert_eq!(c.reason(), None);
+        assert_eq!(c.primary_gain(), Some(0.08));
+        for _ in 0..8 {
+            c.observe(level, Observation::New, None, false);
+        }
+        assert_eq!(c.reason(), Some("plateau"));
+        assert_eq!(c.window(), 8);
     }
 
     #[test]
