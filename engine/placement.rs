@@ -89,7 +89,9 @@ impl Settings {
         let shared = machines >= 8;
         let crowded = trial % 5 >= 3;
         let [belts, pipes] = job.route_targets();
-        let gap = if many {
+        let gap = if job.platform() {
+            [0, 3, 1, 5, 6][trial % 5]
+        } else if many {
             [5, 4, 4, 5, 6][trial % 5]
         } else {
             [4, 3, 2, 5, 6][trial % 5]

@@ -84,6 +84,21 @@ fn two_rows() -> (Job, Plan, Graph) {
 }
 
 #[test]
+fn platform_strips_allow_contact_and_single_tile_lanes() {
+    let (mut job, mut plan, g) = two_rows();
+    job.surface = "space-platform".into();
+    plan.surface = job.surface.clone();
+    let gaps = |job: &Job| {
+        (0..5)
+            .map(|trial| Settings::new(job, &plan, &g, trial).unwrap().gap)
+            .collect::<BTreeSet<_>>()
+    };
+    assert!(gaps(&job).is_superset(&BTreeSet::from([0, 1])));
+    job.floor.insert("gap".into(), json!(2));
+    assert_eq!(gaps(&job), BTreeSet::from([2]));
+}
+
+#[test]
 fn adjacent_rows_share_a_beacon_and_retain_all_routable_terminals() {
     let (job, plan, g) = two_rows();
     let cells = g.blocks.iter().map(|b| b.cell.clone()).collect::<Vec<_>>();
