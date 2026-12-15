@@ -160,9 +160,9 @@ impl Refinement {
             Some((area, Self::Slide { distance }))
                 if candidate.metrics["area"].as_u64()? < area =>
             {
-                return Some(Self::Slide {
+                Some(Self::Slide {
                     distance: *distance,
-                });
+                })
             }
             None if gap > 1 => {
                 // Narrower channels increase the cost of routing around a reserved pad.
