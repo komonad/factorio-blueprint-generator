@@ -70,6 +70,22 @@ impl State {
 
     fn step(&self, other: &Self, size: i32) -> Edge {
         let mate = self.matches(other, E) && other.matches(self, W);
+        // Alternating fluids along a service face require a break in the pipe
+        // run even if the machines share their other fluid box directly.
+        let breaks = [N, S]
+            .into_iter()
+            .filter(|&side| {
+                let last = self
+                    .ports
+                    .iter()
+                    .rfind(|p| p.primary && p.direction == side);
+                let first = other
+                    .ports
+                    .iter()
+                    .find(|p| p.primary && p.direction == side);
+                last.zip(first).is_some_and(|(a, b)| a.fluid != b.fluid)
+            })
+            .count();
         // With three empty columns, opposite sockets have independent pipe
         // tiles separated by a dry tile. No larger gap is required locally.
         for gap in 0..=3 {
@@ -95,7 +111,11 @@ impl State {
                 }
             }
             if legal {
-                return Edge { pitch, joins };
+                return Edge {
+                    pitch,
+                    joins,
+                    breaks,
+                };
             }
         }
         unreachable!("separated machine sockets always admit a dry tile")
@@ -106,6 +126,7 @@ impl State {
 struct Edge {
     pitch: i32,
     joins: usize,
+    breaks: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,15 +139,17 @@ pub(crate) struct Front {
 struct Cost {
     width: i32,
     joins: usize,
+    breaks: usize,
     changes: usize,
 }
 
 impl Cost {
-    fn key(self, share: bool) -> (Reverse<usize>, i32, Reverse<usize>, usize) {
+    fn key(self, share: bool) -> (Reverse<usize>, i32, Reverse<usize>, usize, usize) {
         (
             Reverse(if share { self.joins } else { 0 }),
             self.width,
             Reverse(self.joins),
+            self.breaks,
             self.changes,
         )
     }
@@ -134,7 +157,7 @@ impl Cost {
 
 /// The last orientation determines all legal extensions. Keep a predecessor
 /// for every terminal orientation so a change of side survives backtracking.
-fn paths(states: &[State], size: i32, count: usize) -> Vec<Front> {
+fn paths(states: &[State], size: i32, count: usize) -> Vec<(Front, usize)> {
     let edges = states
         .iter()
         .map(|s| states.iter().map(|t| s.step(t, size)).collect::<Vec<_>>())
@@ -155,6 +178,7 @@ fn paths(states: &[State], size: i32, count: usize) -> Vec<Front> {
                                 Cost {
                                     width: c.width + e.pitch,
                                     joins: c.joins + e.joins,
+                                    breaks: c.breaks + e.breaks,
                                     changes: c.changes + usize::from(i != j),
                                 },
                                 i,
@@ -182,8 +206,9 @@ fn paths(states: &[State], size: i32, count: usize) -> Vec<Front> {
                 stations,
                 crossings: Vec::new(),
             };
-            if !result.contains(&front) {
-                result.push(front);
+            let candidate = (front, cost.joins);
+            if !result.contains(&candidate) {
+                result.push(candidate);
             }
         }
     }
@@ -195,8 +220,9 @@ fn paths(states: &[State], size: i32, count: usize) -> Vec<Front> {
             stations: (0..count as i32).map(|x| (x * pitch, state.pose)).collect(),
             crossings: Vec::new(),
         };
-        if !result.contains(&front) {
-            result.push(front);
+        let candidate = (front, edges[i][i].joins * (count - 1));
+        if !result.contains(&candidate) {
+            result.push(candidate);
         }
     }
     result
@@ -242,7 +268,7 @@ impl Front {
         }
         let states = poses(op)?;
         let mut choices = Vec::new();
-        for front in paths(&states, size, count) {
+        for (front, joins) in paths(&states, size, count) {
             let mut fluids = Vec::new();
             for s in &states {
                 if !front.stations.iter().any(|&(_, pose)| pose == s.pose) {
@@ -255,17 +281,17 @@ impl Front {
                 }
             }
             let first = choices.len();
-            choices.push(front);
+            choices.push((front, joins));
             for fluid in fluids {
                 for j in first..choices.len() {
-                    let mut next = choices[j].clone();
+                    let mut next = choices[j].0.clone();
                     next.crossings.push(fluid.clone());
-                    choices.push(next);
+                    choices.push((next, joins));
                 }
             }
         }
-        choices.retain(|a| *a != self);
-        choices.sort_by_key(|a| {
+        choices.retain(|(a, _)| *a != self);
+        choices.sort_by_cached_key(|(a, _)| {
             let wet = a
                 .stations
                 .iter()
@@ -287,6 +313,16 @@ impl Front {
                 a.stations.iter().filter(|(_, p)| p.mirror).count(),
             )
         });
+        // An opposed pair can share one pipe tile even when a quarter turn
+        // would give a narrower row with two independent supply branches.
+        if let Some((best, _)) = choices
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (_, n))| Reverse(*n))
+        {
+            choices[..=best].rotate_right(1);
+        }
+        let mut choices: Vec<_> = choices.into_iter().map(|(front, _)| front).collect();
         choices.insert(0, self);
         let i = trial % choices.len();
         choices.rotate_left(i);
@@ -334,7 +370,11 @@ impl Front {
                 .filter(|m| taps.contains_key(&m.tile))
                 .min_by_key(|m| {
                     let order = if g.inlet { m.tile.0 } else { -m.tile.0 };
+                    // Opposing multi-port boxes can have different primary
+                    // sockets on the same edge. One shared pipe feeds both.
+                    let connected = b.pipes.get(&g.fluid).is_some_and(|ps| ps.contains(&m.tile));
                     (
+                        !connected,
                         Reverse(taps[&m.tile]),
                         g.machines.len() == 1 && !m.primary,
                         order,
@@ -358,6 +398,27 @@ impl Front {
 mod tests {
     use super::*;
     use crate::plan::{self, Job};
+
+    #[test]
+    fn opposing_multi_port_boxes_reuse_the_same_pipe_tile() {
+        let job = Job::parse(
+            &json!({
+                "surface":"fulgora", "per_min":{"holmium-solution":1200},
+                "raw":["stone","water","holmium-ore"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let plan = plan::for_layout(&job).unwrap();
+        let op = &plan.processes[0];
+        let variants = Front::uniform(W, 6, 4).variants(op, 1).unwrap();
+        let row = &variants[0];
+        let mut board = Board::default();
+        row.install(&mut board, op, 0, false).unwrap();
+        assert_eq!(row.width(3), 15);
+        assert_eq!(board.faces.len(), 8);
+        assert_eq!(board.pipes.values().map(Vec::len).sum::<usize>(), 5);
+    }
 
     #[test]
     fn end_fed_row_joins_only_opposing_openings() {

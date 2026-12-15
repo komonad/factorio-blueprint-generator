@@ -305,7 +305,7 @@ impl Builder {
         Ok(())
     }
 
-    fn fluids(&mut self, plan: &Plan, policy: &Policy, ops: &[usize]) -> Answer<()> {
+    fn fluids(&mut self, job: &Job, plan: &Plan, policy: &Policy, ops: &[usize]) -> Answer<()> {
         for &step in ops {
             let op = &plan.processes[step];
             if op.solid_output().is_some() {
@@ -313,10 +313,12 @@ impl Builder {
             }
             if op.inputs.keys().any(|k| !data().is_fluid(k)) {
                 let (material, &yield_) = op.outputs.first_key_value().ok_or("流体工序没有产物")?;
+                let policy = policy.for_item(job, material)?;
                 let q = op.runs_s * yield_;
                 let mut chunks = 1;
                 let row = loop {
-                    if let Some(row) = rows::select(plan, policy, step, material, q / chunks as f64)
+                    if let Some(row) =
+                        rows::select(plan, &policy, step, material, q / chunks as f64)
                     {
                         break row;
                     }
@@ -704,7 +706,7 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
     let probe = plane::probe(plan, trial);
     let mut b = Builder::default();
     b.targets(job, plan, &policy, trial)?;
-    b.fluids(plan, &policy, &ops)?;
+    b.fluids(job, plan, &policy, &ops)?;
     for k in order {
         let policy = policy.for_item(job, &k)?;
         b.pair_bus(&k, plan, &policy);
@@ -739,11 +741,20 @@ pub(crate) fn row_moves(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Vec<
     let graph = lower(job, plan, trial)?;
     let mut groups = BTreeMap::new();
     for block in &graph.blocks {
-        if block.kind != "row" || block.cell.outputs.len() != 1 {
+        if block.kind != "row" {
             continue;
         }
-        let f = &block.cell.outputs[0];
         let op = &plan.processes[block.cell.step];
+        let (item, rate) = match block.cell.outputs.as_slice() {
+            [f] => (&f.name, f.rate),
+            [] if op.solid_output().is_none() => {
+                let Some((name, &yield_)) = op.outputs.first_key_value() else {
+                    continue;
+                };
+                (name, block.cell.required * yield_)
+            }
+            _ => continue,
+        };
         if !op.inputs.keys().any(|k| data().is_fluid(k))
             || !op.inputs.keys().any(|k| !data().is_fluid(k))
         {
@@ -764,9 +775,9 @@ pub(crate) fn row_moves(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Vec<
         let span = xs.clone().max().unwrap() - xs.min().unwrap() + size;
         let slack = span - count * size;
         if slack > 0 {
-            let group = groups.entry(&f.name).or_insert((0, 0., 0, 0));
+            let group = groups.entry(item).or_insert((0, 0., 0, 0));
             if slack > group.0 {
-                *group = (slack, f.rate, block.cell.step, span);
+                *group = (slack, rate, block.cell.step, span);
             }
         }
     }
@@ -831,6 +842,91 @@ pub(crate) fn row_moves(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_socket_pairs_share_a_feed_without_losing_the_close_packed_face() {
+        let item = "electromagnetic-science-pack";
+        let mut job = Job::parse(
+            &json!({
+                "surface":"fulgora", "per_min":{(item):7200},
+                "raw":["accumulator","supercapacitor","electrolyte","holmium-solution"],
+                "design":{"towers":5,"seed":0}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let geometry = |job: &Job| {
+            let g = lower(job, &plan, 0).unwrap();
+            let row = g.blocks.iter().find(|b| b.kind == "row").unwrap();
+            let centers = &row.cell.services[0].centers;
+            let taps = row
+                .cell
+                .board
+                .faces
+                .iter()
+                .map(|f| f.0)
+                .collect::<BTreeSet<_>>();
+            (
+                centers.len(),
+                centers.last().unwrap().0 - centers[0].0,
+                taps.len(),
+            )
+        };
+        let (n, span, taps) = geometry(&job);
+        assert!(n > 1);
+        assert_eq!((span, taps), (7 * (n as i32 - 1), 2 * n));
+        let alternatives = row_moves(&job, &plan, 0).unwrap();
+        job.design
+            .insert("choices".into(), json!([[item, "seed", 1]]));
+        let shared = geometry(&job);
+        assert_eq!(shared, (n, 5 * (n as i32 - 1), n + 1));
+        let faces = alternatives
+            .into_iter()
+            .map(|edits| {
+                job.design.insert("choices".into(), json!(edits));
+                geometry(&job)
+            })
+            .collect::<Vec<_>>();
+        assert!(faces.contains(&shared), "{faces:?}");
+        assert!(faces.contains(&(n, 4 * (n as i32 - 1), 2 * n)), "{faces:?}");
+    }
+
+    #[test]
+    fn fluid_output_rows_keep_each_inlet_on_one_side_of_a_shared_outlet() {
+        let mut job = Job::parse(
+            &json!({
+                "surface":"fulgora","per_min":{"electrolyte":120000},
+                "raw":["heavy-oil","holmium-solution","stone"],
+                "design":{"towers":5,"seed":0}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let alternatives = row_moves(&job, &plan, 0).unwrap();
+        assert!(!alternatives.is_empty());
+        job.design
+            .insert("choices".into(), json!([["electrolyte", "seed", 1]]));
+        let g = lower(&job, &plan, 0).unwrap();
+        let row = g.blocks.iter().find(|b| b.kind == "row").unwrap();
+        let centers = &row.cell.services[0].centers;
+        assert!(centers.len() > 1 && centers.windows(2).all(|p| p[1] - p[0] == P(4, 0)));
+        let b = &row.cell.board;
+        assert_eq!(b.pipes["electrolyte"].len(), 1);
+        for side in [N, S] {
+            let streams = b
+                .faces
+                .iter()
+                .filter(|f| f.1 == side)
+                .map(|f| &f.2)
+                .collect::<Vec<_>>();
+            assert_eq!(streams.len(), centers.len());
+            assert!(streams.windows(2).all(|w| w[0] == w[1]));
+        }
+        assert!(row_moves(&job, &plan, 0).unwrap().is_empty());
+    }
+
     #[test]
     fn mixed_rows_explore_shorter_faces_without_overwriting_local_choices() {
         for (item, ingredients) in [

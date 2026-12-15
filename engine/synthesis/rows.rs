@@ -574,10 +574,9 @@ pub(super) fn compact_fronts(
     let count = order.select()?.details["count"].as_i64()? as i32;
     let fronts = order.fronts(&tracks, count, order.pitch(size, &tracks))?;
     let mut seen = BTreeSet::new();
-    let mut best_width = span_limit - 1;
     let mut candidates = std::collections::BTreeMap::new();
     for (i, front) in fronts.iter().enumerate() {
-        if front.width(size) > best_width {
+        if front.width(size) >= span_limit {
             continue;
         }
         policy.variant = i;
@@ -595,7 +594,20 @@ pub(super) fn compact_fronts(
         }
         let centers = &row.cell.services[0].centers;
         let span = centers.last()?.0 - centers.first()?.0 + size;
-        if span > best_width {
+        if span >= span_limit {
+            continue;
+        }
+        // Two reciprocal mouths can use the same pipe tile. Retain the
+        // shortest row and wider rows that reduce the external tap count.
+        let taps = board
+            .faces
+            .iter()
+            .map(|f| f.0)
+            .collect::<BTreeSet<_>>()
+            .len();
+        if candidates.keys().any(|&(width, count, _)| {
+            width <= span && count <= taps && (width, count) != (span, taps)
+        }) {
             continue;
         }
         let routes = probe(job, &row, plan);
@@ -604,18 +616,17 @@ pub(super) fn compact_fronts(
         if routes.is_none() && contact::coverage(&row, plan).is_none() {
             continue;
         }
-        if span < best_width {
-            candidates.clear();
-            best_width = span;
-        }
+        candidates.retain(|&(width, count, _), _| {
+            width < span || count < taps || (width, count) == (span, taps)
+        });
         let (shape, breaks) = face_load(board);
-        let score = (routes.is_none(), breaks, routes, i);
-        let best = candidates.entry(shape).or_insert(score);
+        let score = (span, routes.is_none(), breaks, routes, i);
+        let best = candidates.entry((span, taps, shape)).or_insert(score);
         *best = (*best).min(score);
     }
     let mut ordered = candidates.into_values().collect::<Vec<_>>();
     ordered.sort_unstable();
-    Some(ordered.into_iter().map(|(_, _, _, seed)| seed).collect())
+    Some(ordered.into_iter().map(|(_, _, _, _, seed)| seed).collect())
 }
 
 pub(super) fn select(
