@@ -73,6 +73,7 @@ fn expand(
 struct Bank {
     pairs: i32,
     arms: i32,
+    gaps: i32,
     slots: [usize; 2],
     stages: [Rates; 2],
 }
@@ -115,7 +116,9 @@ impl Bank {
             let pickup = (direct * job.utilization.min(0.75) * fill).min(single);
             (pickup, pickup.min(single * fill))
         };
-        let mut pairs = total / (4. * pickup);
+        let mut transport = total / (4. * pickup);
+        let mut load = [0.; 2];
+        let mut gain = [0.; 2];
         let mut slots = [machine.slots; 2];
         for (i, stage) in stages.iter().enumerate() {
             let mut work = 0.;
@@ -131,33 +134,80 @@ impl Bank {
                 }
             }
             slots[i] = fixed.unwrap_or(machine.slots);
-            let speed = machine.speed
-                * job.quality.machines.multiplier(db)
-                * job.modules.speed_factor(db, 0, slots[i], 0.);
+            let speed = |count| {
+                let bonus = db.transmission(count, job.quality.beacons);
+                machine.speed
+                    * job.quality.machines.multiplier(db)
+                    * job.modules.speed_factor(db, 0, slots[i], bonus)
+            };
+            load[i] = work / speed(0) / job.utilization.min(0.75);
+            // Both beacons reach each belt-facing machine. The outer
+            // machines receive only the beacon on their side of the belt.
+            gain[i] = speed(2 - i) / speed(0) - 1.;
             let returns = stage.values().sum::<f64>() - if i == 0 { total } else { 0. };
             // Product switches leave partial hands and interrupt the first
             // machine while a surviving item takes priority over fresh feed.
-            pairs = pairs
-                .max(work / speed / job.utilization.min(0.75))
-                .max(returns / (direct / 3.));
+            transport = transport.max(returns / (direct / 3.));
         }
+        let pairs = transport.max(load[0]).max(load[1]);
         if !pairs.is_finite() || pairs > (i32::MAX / PITCH) as f64 {
             return Err("余料回收规模超出布局坐标范围".into());
         }
-        let pairs = (pairs.ceil() as i32).max(1);
+        let mut pairs = (pairs.ceil() as i32).max(1);
+        let mut gaps = 0;
+        // Each beacon sits between two columns on its side of the belt.
+        // Four pairs share a gap. The last column may contain just one pair.
+        if job.beacons && machine.beacons {
+            for count in 1..=(pairs + 1) / 4 {
+                if Self::width(4 * count - 1, count) > Self::width(pairs, gaps) {
+                    break;
+                }
+                let boosted = 4 * count;
+                let mut need = transport.max((boosted - 1) as f64);
+                for i in 0..2 {
+                    need = need
+                        .max(load[i] / (1. + gain[i]))
+                        .max(load[i] - boosted as f64 * gain[i]);
+                }
+                let proposed = need.ceil() as i32;
+                if (Self::width(proposed, count), proposed) < (Self::width(pairs, gaps), pairs) {
+                    pairs = proposed;
+                    gaps = count;
+                }
+            }
+        }
         // Reserve all available pickup positions when short hands or gaps
         // on a running belt can leave a recycler idle.
         let arms = (total / pairs as f64 / sparse).ceil().min(4.) as i32;
         Ok(Self {
             pairs,
             arms,
+            gaps,
             slots,
             stages,
         })
     }
 
+    fn width(pairs: i32, gaps: i32) -> i32 {
+        PITCH * ((pairs + 1) / 2) + 3 * gaps
+    }
+
     fn size(&self) -> P {
-        P(PITCH * ((self.pairs + 1) / 2), 11)
+        P(Self::width(self.pairs, self.gaps), 11)
+    }
+
+    fn towers(&self, b: &mut Board, base: P) -> Answer<()> {
+        for i in 0..self.gaps {
+            let x = PITCH + 1 + (2 * PITCH + 3) * i;
+            for y in [-2, 2] {
+                b.beacon(base + P(x, y))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn column(&self, n: i32) -> i32 {
+        PITCH * n + 3 * ((n + 1) / 2).min(self.gaps)
     }
 
     fn pair(&self, b: &mut Board, base: P, upper: bool, feed: &Rates) -> Answer<()> {
@@ -285,6 +335,51 @@ mod tests {
             }
             assert!(at_end);
         }
+    }
+
+    #[test]
+    fn facing_pairs_share_beacons_across_the_belt() -> Answer<()> {
+        let mut job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let recipe = &job.rules().recipes["scrap-recycling"];
+        let rates = recipe
+            .outputs
+            .iter()
+            .map(|(item, n)| {
+                (
+                    item.clone(),
+                    scalar(&recipe.output(item, *n, &decimal(370.))),
+                )
+            })
+            .collect::<Rates>();
+        let with = Bank::plan(&rates, &job)?;
+        assert_eq!((with.pairs, with.gaps), (6, 1));
+        let mut board = Board::default();
+        let span = build(&mut board, P(0, 0), &rates, &job)?;
+        assert_eq!(span, P(18, 11));
+        let towers = board
+            .entities
+            .iter()
+            .filter(|e| e.name == crate::board::BEACON)
+            .collect::<Vec<_>>();
+        assert_eq!(towers.len(), 2);
+        for tower in towers {
+            let recipients = board
+                .entities
+                .iter()
+                .filter(|m| {
+                    m.name == RECYCLER
+                        && m.tiles().any(|p| {
+                            (p.0 - tower.pos.0).abs() <= 4 && (p.1 - tower.pos.1).abs() <= 4
+                        })
+                })
+                .count();
+            assert_eq!(recipients, 6);
+        }
+        job.beacons = false;
+        let bare = Bank::plan(&rates, &job)?;
+        assert_eq!(bare.gaps, 0);
+        assert!(bare.size().0 > with.size().0);
+        Ok(())
     }
 
     #[test]

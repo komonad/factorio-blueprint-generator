@@ -1,7 +1,7 @@
 //! A single-ingredient assembler can feed a recycler through a short arm.
 //! A separate arm puts its only reclaim back into the same assembler.
 
-use super::{Answer, Bank, Board, Job, Rates, BIN, BULK, E, EPS, N, P, PITCH, RECYCLER, S, W};
+use super::{Answer, Bank, Board, Job, Rates, BIN, BULK, E, EPS, N, P, RECYCLER, S, W};
 use crate::board::{modules, Entity};
 use crate::inserters::{hand_capacity, throughput};
 use crate::linear::{decimal, scalar};
@@ -190,7 +190,7 @@ impl Layout {
     fn offset(&self) -> i32 {
         if self.stage.is_none() {
             0
-        } else if self.bank.pairs % 2 == 1 {
+        } else if self.bank.pairs % 2 == 1 && self.bank.gaps == 0 {
             4
         } else {
             6
@@ -277,9 +277,10 @@ impl Layout {
             unit.build(b, start)?;
         }
         // The unpaired bank occupies the top side above the return chest.
-        let odd = i32::from(stage && self.bank.pairs % 2 == 1);
+        self.bank.towers(b, start + P(self.offset(), 0))?;
+        let odd = i32::from(stage && self.bank.pairs % 2 == 1 && self.bank.gaps == 0);
         for i in 0..self.bank.pairs {
-            let x = self.offset() + PITCH * ((i + odd) / 2);
+            let x = self.offset() + self.bank.column((i + odd) / 2);
             self.bank.pair(b, start + P(x, 0), i % 2 == 0, rates)?;
         }
         Ok(())
@@ -293,7 +294,7 @@ mod tests {
 
     #[test]
     fn single_ingredient_loop_fits_inside_the_mixed_bank() -> Answer<()> {
-        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let job = Job::parse(r#"{"surface":"fulgora","beacons":false}"#)?;
         let r = &data().recipes["scrap-recycling"];
         let rates = r
             .outputs
