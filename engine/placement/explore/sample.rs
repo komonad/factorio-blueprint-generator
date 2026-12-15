@@ -69,7 +69,7 @@ fn base(job: &Job, plan: &Plan) -> Job {
         "recessed_feeds":false, "open_cores":false, "star":true, "star_pitch":9,
         "bridge":8, "rim":2, "islands":true, "pair":true, "share_targets":false,
         "supplement":false, "flexible":true, "side_ports":true, "bank":1,
-        "seed":0, "choices":[], "individual":true, "pool_capacity":false,
+        "choices":[], "individual":true, "pool_capacity":false,
         "pair_bus":false, "independent_feeds":false, "feed_mode":"forward"
     });
     cfg.design.extend(policy.as_object().unwrap().clone());
@@ -106,13 +106,13 @@ fn base(job: &Job, plan: &Plan) -> Job {
     cfg
 }
 
-pub(super) fn graph(cfg: &Job, plan: &Plan) -> Answer<Graph> {
-    let mut g = crate::synthesis::lower(cfg, plan, 0)?;
+pub(super) fn graph(cfg: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
+    let mut g = crate::synthesis::lower(cfg, plan, trial)?;
     crate::discharge::stage(&mut g, cfg, plan)?;
     Ok(g)
 }
 
-fn grid(mut cfg: Job, plan: &Plan, r: &mut Twister) -> Answer<(Job, Graph)> {
+fn grid(mut cfg: Job, plan: &Plan, trial: usize, r: &mut Twister) -> Answer<(Job, Graph)> {
     let station = pole(&cfg);
     let channel = 4 + station;
     // Service corridors have to share the beacon rows with station footprints.
@@ -124,7 +124,7 @@ fn grid(mut cfg: Job, plan: &Plan, r: &mut Twister) -> Answer<(Job, Graph)> {
         "star_pitch":r.pick(&[9,10,10,11]), "towers":cfg.towers.min(r.pick(&[center - 1, center, center + 1]))
     });
     cfg.design.extend(policy.as_object().unwrap().clone());
-    let g = graph(&cfg, plan)?;
+    let g = graph(&cfg, plan, trial)?;
     let gap = r.pick(&[3, 4, 5]);
     let aisle = r.pick(&[channel - 2, channel - 1, channel - 1, channel]);
     let nominal = shape::Shape::measure(&g, gap, aisle).outline(&cfg, channel, 3., false);
@@ -149,10 +149,17 @@ fn grid(mut cfg: Job, plan: &Plan, r: &mut Twister) -> Answer<(Job, Graph)> {
     Ok((cfg, g))
 }
 
-pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer<(Job, Graph)> {
+pub(super) fn fresh(
+    job: &Job,
+    plan: &Plan,
+    i: usize,
+    trial: usize,
+    r: &mut Twister,
+) -> Answer<(Job, Graph)> {
     let mut cfg = base(job, plan);
+    cfg.design.insert("seed".into(), json!(i));
     if aligned(job) {
-        return grid(cfg, plan, r);
+        return grid(cfg, plan, trial, r);
     }
     let lean = r.draw() < 0.85;
     let separate = lean || r.draw() < 0.6;
@@ -185,7 +192,7 @@ pub(super) fn fresh(job: &Job, plan: &Plan, i: usize, r: &mut Twister) -> Answer
         policy["paired_pickups"] = json!(!i.is_multiple_of(3));
     }
     cfg.design.extend(policy.as_object().unwrap().clone());
-    let g = graph(&cfg, plan)?;
+    let g = graph(&cfg, plan, trial)?;
     let mut aspect = if prefers(job, "interface_width") {
         r.uniform(2.65, 3.45)
     } else {

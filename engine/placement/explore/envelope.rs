@@ -100,7 +100,7 @@ pub(super) fn draft(job: &Job, plan: &Plan, trial: usize) -> Option<Draft> {
         return None;
     }
     let mut rng = Twister::new(job.seed.wrapping_add(trial as u32));
-    let (cfg, g) = sample::fresh(job, plan, trial, &mut rng).ok()?;
+    let (cfg, g) = sample::fresh(job, plan, trial, trial, &mut rng).ok()?;
     body(cfg, plan, &g, trial)
 }
 

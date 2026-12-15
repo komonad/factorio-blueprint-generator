@@ -143,6 +143,7 @@ impl Policy {
                     Some("independent_feeds") => local.independent_feeds = boolean()?,
                     Some("opposed") => local.opposed = amount(0, 2)?,
                     Some("pair_bus") => local.pair_bus = boolean()?,
+                    Some("seed") => local.variant = amount(0, u32::MAX as u64)?,
                     Some("individual") => local.individual = boolean()?,
                     Some("switches") => {
                         local.switches =
@@ -726,6 +727,19 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_geometry_selection_leaves_other_work_faces_unchanged() {
+        let mut job = Job::default();
+        job.design
+            .insert("choices".into(), json!([["copper-cable", "seed", 4]]));
+        let policy = Policy::new(&job, 11).unwrap();
+        assert_eq!(policy.for_item(&job, "copper-cable").unwrap().variant, 4);
+        assert_eq!(
+            policy.for_item(&job, "iron-gear-wheel").unwrap().variant,
+            11
+        );
+    }
+
     #[test]
     fn local_topology_choices_do_not_change_neighboring_products() {
         let mut job = Job::parse(include_str!("../../examples/science.json")).unwrap();

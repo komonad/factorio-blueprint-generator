@@ -13,7 +13,7 @@ fn randrange_draws_reproduce_seeded_rejections() {
 fn trial_policies_preserve_switch_and_tower_limits() {
     let job = Job::parse(r#"{"spm":14400,"constraints":{"switches":false},"towers":6}"#).unwrap();
     let plan = crate::plan::for_layout(&job).unwrap();
-    let (candidate, _) = sample::fresh(&job, &plan, 0, &mut Twister::new(job.seed)).unwrap();
+    let (candidate, _) = sample::fresh(&job, &plan, 0, 0, &mut Twister::new(job.seed)).unwrap();
     assert_eq!(candidate.design["towers"], 6);
     assert_eq!(candidate.design["switches"], false);
     assert!(!large(&candidate, &plan));
@@ -33,4 +33,21 @@ fn dimension_limits_select_adaptive_strip_counts() {
         assert!(!unrestricted(&Job::parse(source).unwrap()));
     }
     assert!(unrestricted(&Job::parse(r#"{"spm":600}"#).unwrap()));
+}
+
+#[test]
+fn replay_rebuilds_the_drawn_graph_with_its_geometry_variant() {
+    let job = Job::parse(include_str!("../../../examples/rocket-supplies.json")).unwrap();
+    let plan = crate::plan::for_layout(&job).unwrap();
+    let (cfg, generated) = sample::fresh(&job, &plan, 2, 7, &mut Twister::new(job.seed)).unwrap();
+    let replay = sample::graph(&cfg, &plan, 7).unwrap();
+    assert_eq!(cfg.design["seed"], 2);
+    let geometry = |graph: &Graph| {
+        graph
+            .blocks
+            .iter()
+            .map(|block| (block.kind, block.cell.size, block.details.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(geometry(&generated), geometry(&replay));
 }

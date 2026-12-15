@@ -229,10 +229,10 @@ fn opening(job: &Job, demand: &Plan) -> Option<Draft> {
         let attempt = if fresh {
             let i = draw;
             draw += 1;
-            sample::fresh(job, demand, i, &mut rng)
+            sample::fresh(job, demand, i, 0, &mut rng)
         } else {
             let cfg = revisions.remove(rng.index(revisions.len()));
-            sample::graph(&cfg, demand).map(|g| (cfg, g))
+            sample::graph(&cfg, demand, 0).map(|g| (cfg, g))
         };
         let Ok((cfg, mut g)) = attempt else { continue };
         if !seen.insert(serde_json::to_vec(&(&cfg.design, &cfg.floor)).ok()?) {
