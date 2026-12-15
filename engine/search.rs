@@ -51,6 +51,11 @@ fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
         return crate::circulation::synthesize(job, plan, trial);
     }
     let shared = job.design.get("shared").and_then(Value::as_bool);
+    if shared.is_none() && crate::synthesis::can_contact(job, plan, trial) {
+        let cells = independent(job, plan, trial);
+        let contact = compact(job, plan, trial);
+        return choose(job, plan, cells, contact);
+    }
     let modular = shared
         .unwrap_or_else(|| plan.processes.len() >= 3 && !data().heating.contains(&plan.surface));
     if modular {
@@ -62,6 +67,26 @@ fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
             return result;
         }
     }
+    independent(job, plan, trial)
+}
+
+fn choose(job: &Job, plan: &Plan, a: Answer<Candidate>, b: Answer<Candidate>) -> Answer<Candidate> {
+    match (a, b) {
+        (Ok(x), Ok(y)) => {
+            let eligible = (x.check(job, plan).is_ok(), y.check(job, plan).is_ok());
+            let take_y = if eligible.0 != eligible.1 {
+                eligible.1
+            } else {
+                select_metrics(job, &[&x.metrics, &y.metrics])? == Some(1)
+            };
+            Ok(if take_y { y } else { x })
+        }
+        (Err(_), Ok(y)) => Ok(y),
+        (original, _) => original,
+    }
+}
+
+fn independent(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let mut cells = cell::build(job, plan, trial)?;
     crate::switching::coalesce(job, plan, &mut cells, trial)?;
     let draft = floor::place(job, plan, &cells, trial)?;
@@ -565,80 +590,86 @@ impl Search {
     }
 
     fn best_index(&self) -> Answer<Option<usize>> {
-        if self.passes.is_empty() {
-            return Ok(None);
-        }
-        let mut eligible: Vec<usize> = (0..self.passes.len()).collect();
-        let mut keys = Vec::new();
-        for spec in &self.job.optimize {
-            let (k, tolerance) = if let Some(k) = spec.as_str() {
-                (k, 0.)
-            } else if let Some(x) = spec.as_object().filter(|v| v.len() == 1) {
-                let (k, v) = x.iter().next().unwrap();
-                (
-                    k.as_str(),
-                    v.as_f64()
-                        .filter(|t| *t >= 0.)
-                        .ok_or("优化容差应为非负数")?,
-                )
-            } else {
-                return Err("优化顺序需要指标名或带相对容差的指标".into());
-            };
-            keys.push((k, tolerance));
-        }
-        if keys.is_empty() {
-            keys.push((self.job.objective.as_str(), 0.));
-        }
-        keys.extend([
-            ("area", 0.),
-            ("wiring", 0.),
-            ("belt_entities", 0.),
-            ("pipe_entities", 0.),
-            ("interface_width", 0.),
-            ("arms", 0.),
-            ("cost", 0.),
-            ("underground", 0.),
-        ]);
-        for (name, tol) in keys {
-            if name == "occupancy" || name == "used_fraction" {
-                // Extra hardware alone can raise the occupied fraction on the same floor.
-                let resources = eligible
-                    .iter()
-                    .map(|&i| {
-                        let v = &self.passes[i];
-                        [
-                            "area",
-                            "arms",
-                            "machines",
-                            "beacons",
-                            "belt_entities",
-                            "pipe_entities",
-                            "cost_index",
-                        ]
-                        .map(|k| v.metrics[k].as_f64().unwrap())
-                    })
-                    .collect::<Vec<_>>();
-                let mut idx = 0;
-                eligible.retain(|_| {
-                    let current = resources[idx];
-                    idx += 1;
-                    !resources.iter().any(|other| {
-                        *other != current && other.iter().zip(current).all(|(u, v)| *u <= v)
-                    })
-                });
-            }
-            let best = eligible
+        select_metrics(
+            &self.job,
+            &self.passes.iter().map(|s| &s.metrics).collect::<Vec<_>>(),
+        )
+    }
+}
+
+// Apply the same tolerances and Pareto filter to alternatives within a trial.
+fn select_metrics(job: &Job, metrics: &[&Value]) -> Answer<Option<usize>> {
+    if metrics.is_empty() {
+        return Ok(None);
+    }
+    let mut eligible: Vec<usize> = (0..metrics.len()).collect();
+    let mut keys = Vec::new();
+    for spec in &job.optimize {
+        let (k, tolerance) = if let Some(k) = spec.as_str() {
+            (k, 0.)
+        } else if let Some(x) = spec.as_object().filter(|v| v.len() == 1) {
+            let (k, v) = x.iter().next().unwrap();
+            (
+                k.as_str(),
+                v.as_f64()
+                    .filter(|t| *t >= 0.)
+                    .ok_or("优化容差应为非负数")?,
+            )
+        } else {
+            return Err("优化顺序需要指标名或带相对容差的指标".into());
+        };
+        keys.push((k, tolerance));
+    }
+    if keys.is_empty() {
+        keys.push((job.objective.as_str(), 0.));
+    }
+    keys.extend([
+        ("area", 0.),
+        ("wiring", 0.),
+        ("belt_entities", 0.),
+        ("pipe_entities", 0.),
+        ("interface_width", 0.),
+        ("arms", 0.),
+        ("cost", 0.),
+        ("underground", 0.),
+    ]);
+    for (name, tol) in keys {
+        if name == "occupancy" || name == "used_fraction" {
+            // Extra hardware alone can raise the occupied fraction on the same floor.
+            let resources = eligible
                 .iter()
-                .map(|&i| report::score(&self.passes[i].metrics, name))
-                .try_fold(f64::INFINITY, |x, y| y.map(|y| x.min(y)))?;
-            let limit = best + best.abs() * tol + 1e-9;
-            eligible.retain(|&i| {
-                report::score(&self.passes[i].metrics, name).is_ok_and(|x| x <= limit)
+                .map(|&i| {
+                    let v = metrics[i];
+                    [
+                        "area",
+                        "arms",
+                        "machines",
+                        "beacons",
+                        "belt_entities",
+                        "pipe_entities",
+                        "cost_index",
+                    ]
+                    .map(|k| v[k].as_f64().unwrap())
+                })
+                .collect::<Vec<_>>();
+            let mut idx = 0;
+            eligible.retain(|_| {
+                let current = resources[idx];
+                idx += 1;
+                !resources.iter().any(|other| {
+                    *other != current && other.iter().zip(current).all(|(u, v)| *u <= v)
+                })
             });
         }
-        let &winner = eligible.first().ok_or("没有候选满足全部优化条件")?;
-        Ok(Some(winner))
+        let best = eligible
+            .iter()
+            .map(|&i| report::score(metrics[i], name))
+            .try_fold(f64::INFINITY, |x, y| y.map(|y| x.min(y)))?;
+        let limit = best + best.abs() * tol + 1e-9;
+        eligible.retain(|&i| report::score(metrics[i], name).is_ok_and(|x| x <= limit));
     }
+    let &winner = eligible.first().ok_or("没有候选满足全部优化条件")?;
+    Ok(Some(winner))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

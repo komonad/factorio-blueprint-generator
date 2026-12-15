@@ -70,7 +70,10 @@ fn check(block: &Block, plan: &Plan) {
         let op = &plan.processes[s.step];
         assert_eq!(s.centers.len(), 1);
         if s.step == c.step {
-            assert_eq!(inbound[&s.centers[0]].len(), 2)
+            assert_eq!(
+                inbound[&s.centers[0]].len(),
+                block.details["chain"].as_array().unwrap().len()
+            )
         }
         for (k, q) in &op.inputs {
             if data().is_fluid(k) {
@@ -96,6 +99,44 @@ fn check(block: &Block, plan: &Plan) {
     }
     assert!(net.values().all(|q| q.abs() < EPS), "{net:?}");
     assert!(coverage(block, plan).is_some());
+}
+
+#[test]
+fn even_sized_receivers_keep_the_external_ingredient_on_a_belt() {
+    let mut job = Job::parse(
+        &json!({
+            "per_min":{"electronic-circuit":14400},
+            "raw":["iron-plate","copper-plate"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let plan = for_layout(&job).unwrap();
+    assert!(!can_contact(&job, &plan, 0));
+    assert!(can_contact(&job, &plan, 1));
+    let graph = lower(&job, &plan, 1).unwrap();
+    let mut found = 0;
+    for block in &graph.blocks {
+        if block.details["chain"] != json!(["copper-cable"]) {
+            continue;
+        }
+        check(block, &plan);
+        let ports = &block.cell.inputs;
+        assert_eq!(ports.len(), 2);
+        assert_eq!(ports[0].pin.p, ports[1].pin.p);
+        assert_eq!((ports[0].pin.d + 2) % 4, ports[1].pin.d);
+        assert!(ports.iter().any(|f| f.name == "iron-plate"));
+        assert!(ports.iter().any(|f| f.name == "copper-plate"));
+        assert!(block
+            .cell
+            .services
+            .iter()
+            .all(|s| data().machines[&plan.processes[s.step].machine].size == 4));
+        found += 1;
+    }
+    assert!(found > 0);
+    job.design.insert("side_ports".into(), json!(false));
+    assert!(!can_contact(&job, &plan, 1));
 }
 
 #[test]

@@ -21,7 +21,7 @@ mod lower;
 mod rows;
 mod sharing;
 
-pub(crate) use lower::lower;
+pub(crate) use lower::{can_contact, lower};
 
 #[derive(Clone)]
 struct Policy {

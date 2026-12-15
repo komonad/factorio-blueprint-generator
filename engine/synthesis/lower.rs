@@ -582,6 +582,32 @@ impl Supply<'_> {
     }
 }
 
+/// Two-process jobs can use a shared production row when the output has one
+/// local solid supplier and a reachable feed face. Avoid constructing a graph
+/// for the remaining ordinary trials.
+pub(crate) fn can_contact(job: &Job, plan: &Plan, trial: usize) -> bool {
+    if plan.processes.len() != 2 || data().heating.contains(&plan.surface) {
+        return false;
+    }
+    let Ok(root) = Policy::new(job, trial) else {
+        return false;
+    };
+    plan.outputs_s.iter().any(|(item, rate)| {
+        let Some(step) = provider(plan, item) else {
+            return false;
+        };
+        root.for_item(job, item).is_ok_and(|policy| {
+            contact::possible(
+                plan,
+                &policy,
+                step,
+                item,
+                rate.min(data().belt_rate(item) * 0.5),
+            )
+        })
+    })
+}
+
 pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
     let policy = Policy::new(job, trial)?;
     let ops = order::processes(job, plan);

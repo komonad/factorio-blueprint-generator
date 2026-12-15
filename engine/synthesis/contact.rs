@@ -3,7 +3,6 @@
 use super::*;
 use crate::{catalog::Rates, geometry::fluid_sockets};
 
-#[derive(Clone)]
 struct Unit {
     step: usize,
     side: i32,
@@ -18,7 +17,6 @@ impl Unit {
         let side = data().machines[&op.machine].size;
         if op.outputs.len() != 1
             || side < 3
-            || side % 2 == 0
             || data().is_fluid(name)
             || op.inputs.contains_key(name)
         {
@@ -130,38 +128,49 @@ struct Pattern<'a> {
     plan: &'a Plan,
     policy: &'a Policy,
     qty: f64,
-    units: [Unit; 3],
+    units: Vec<Unit>,
+    receiver: usize,
     input: Rates,
 }
 
 impl<'a> Pattern<'a> {
-    fn pair(
+    fn new(
         plan: &'a Plan,
         policy: &'a Policy,
         step: usize,
         item: &str,
         qty: f64,
-        left: &str,
-        right: &str,
+        adjacent: [Option<&str>; 2],
     ) -> Option<Self> {
         let mut out = Unit::new(plan, step, item, qty)?;
-        let a = Unit::new(plan, provider(plan, left)?, left, out.feed.remove(left)?)?;
-        let z = Unit::new(plan, provider(plan, right)?, right, out.feed.remove(right)?)?;
-        if a.side > out.side
-            || z.side > out.side
-            || a.feed.contains_key(right)
-            || z.feed.contains_key(left)
-        {
-            return None;
-        }
-        let units = [a, out, z];
+        let mut source = |k: &str| Unit::new(plan, provider(plan, k)?, k, out.feed.remove(k)?);
+        let left = match adjacent[0] {
+            Some(k) => Some(source(k)?),
+            None => None,
+        };
+        let right = match adjacent[1] {
+            Some(k) => Some(source(k)?),
+            None => None,
+        };
+        let receiver = usize::from(left.is_some());
+        let units = left
+            .into_iter()
+            .chain(std::iter::once(out))
+            .chain(right)
+            .collect::<Vec<_>>();
         let mut input = Rates::new();
         for u in &units {
+            if u.side > units[receiver].side {
+                return None;
+            }
             for (k, &q) in &u.feed {
+                if units.iter().any(|other| other.item == *k) {
+                    return None;
+                }
                 *input.entry(k.clone()).or_default() += q;
             }
         }
-        if !(1..=2).contains(&input.len()) || input.contains_key(item) {
+        if !(1..=2).contains(&input.len()) {
             return None;
         }
         Some(Self {
@@ -170,6 +179,24 @@ impl<'a> Pattern<'a> {
             qty,
             units,
             input,
+            receiver,
+        })
+    }
+
+    fn receiver(&self) -> &Unit {
+        &self.units[self.receiver]
+    }
+
+    fn width(&self) -> i32 {
+        self.units.iter().map(|u| u.side + 1).sum::<i32>() - 1
+    }
+
+    fn can_share(&self, n: usize) -> bool {
+        self.units.get(self.receiver + 1).is_some_and(|u| {
+            n >= 2
+                && self.policy.grouped
+                && 2. * u.work * self.policy.margin / n as f64
+                    <= self.plan.processes[u.step].capacity(self.policy.towers) + EPS
         })
     }
 
@@ -252,10 +279,15 @@ impl<'a> Pattern<'a> {
         Some(())
     }
 
-    fn materialize(&self, n: usize, share: bool, faces: [&Face; 3]) -> Option<Block> {
-        let [left, receiver, right] = &self.units;
+    fn materialize(&self, n: usize, share: bool, faces: &[&Face]) -> Option<Block> {
+        let receiver = self.receiver();
+        let last = self.units.last()?;
+        let offset = self.units[..self.receiver]
+            .iter()
+            .map(|u| u.side + 1)
+            .sum::<i32>();
         let mut c = Block::new("row", receiver.step);
-        let width = left.side + receiver.side + right.side + 2;
+        let width = self.width();
         let mut centers = Vec::new();
         let mut drops = BTreeSet::new();
         let mut base = 0;
@@ -264,15 +296,11 @@ impl<'a> Pattern<'a> {
         while station < n {
             let paired = share && station + 1 < n;
             let copies = if paired { 2 } else { 1 };
-            let span = if paired {
-                2 * width - right.side
-            } else {
-                width
-            };
+            let span = if paired { 2 * width - last.side } else { width };
             let mut streams = vec![Lane::default(); copies];
+            let mut x0 = 0;
             for (i, u) in self.units.iter().enumerate() {
-                let x0 = [0, left.side + 1, width - right.side][i];
-                let shared = paired && i == 2;
+                let shared = paired && i > self.receiver;
                 for j in 0..if shared { 1 } else { copies } {
                     let x = base + if j == 0 { x0 } else { span - x0 - u.side };
                     let p = u.place(
@@ -282,7 +310,7 @@ impl<'a> Pattern<'a> {
                         if shared { 2. } else { 1. } / n as f64,
                         faces[i],
                     )?;
-                    if i == 1 {
+                    if i == self.receiver {
                         centers.push(p.0)
                     }
                     self.place_pickups(
@@ -298,6 +326,7 @@ impl<'a> Pattern<'a> {
                         },
                     )?;
                 }
+                x0 += u.side + 1;
             }
             for (i, stream) in streams.iter().enumerate() {
                 let drive = if i == 0 { E } else { W };
@@ -338,31 +367,26 @@ impl<'a> Pattern<'a> {
                 if !paired {
                     c.cell.board.reserved.insert(P(stop + 1, -2));
                 }
-                let middle = if i == 0 {
-                    base + left.side + 1
-                } else {
-                    base + span - 1 - left.side - receiver.side
-                };
-                for (u, x, d) in [
-                    (
-                        left,
-                        if i == 0 {
-                            middle - 1
-                        } else {
-                            middle + receiver.side
-                        },
-                        drive,
-                    ),
-                    (
-                        right,
-                        if i == 0 {
-                            middle + receiver.side
-                        } else {
-                            middle - 1
-                        },
-                        (drive + 2) % 4,
-                    ),
-                ] {
+                let middle = base
+                    + if i == 0 {
+                        offset
+                    } else {
+                        span - offset - receiver.side
+                    };
+                for (idx, u) in self.units.iter().enumerate() {
+                    if idx == self.receiver {
+                        continue;
+                    }
+                    let d = if idx < self.receiver {
+                        drive
+                    } else {
+                        (drive + 2) % 4
+                    };
+                    let x = if d == E {
+                        middle - 1
+                    } else {
+                        middle + receiver.side
+                    };
                     let mut pads = (0..u.side.min(receiver.side))
                         .map(|y| P(x, y))
                         .collect::<Vec<_>>();
@@ -421,7 +445,13 @@ impl<'a> Pattern<'a> {
             true,
         )?;
         c.outlet(&receiver.item, self.qty, Pin::new(P(stop, oy), E));
-        c.details = json!({"item":receiver.item,"recipe":self.plan.processes[receiver.step].recipe,"rate":self.qty,"centers":centers,"count":n,"chain":[left.item,right.item],"share":share});
+        let chain = self
+            .units
+            .iter()
+            .filter(|u| u.step != receiver.step)
+            .map(|u| u.item.as_str())
+            .collect::<Vec<_>>();
+        c.details = json!({"item":receiver.item,"recipe":self.plan.processes[receiver.step].recipe,"rate":self.qty,"centers":centers,"count":n,"chain":chain,"share":share});
         c.finish().ok()
     }
 }
@@ -537,6 +567,114 @@ fn coverage(b: &Block, plan: &Plan) -> Option<usize> {
     Some(board.entities.len() - c.board.entities.len())
 }
 
+type Score = ((usize, usize, usize), usize, usize, usize);
+
+impl Pattern<'_> {
+    fn rank(&self, b: &Block) -> Option<Score> {
+        let c = &b.cell;
+        let arms = c
+            .board
+            .entities
+            .iter()
+            .filter(|e| e.name.ends_with("inserter"))
+            .count();
+        let area = c.size.area() as usize;
+        let input = c.inputs.len();
+        let towers = coverage(b, self.plan)?;
+        let cost = match self.policy.objective.as_str() {
+            "arms" => (arms, input, area),
+            "inputs" => (input, area, arms),
+            "cost" => (c.count, towers, arms),
+            _ => (area, arms, input),
+        };
+        Some((cost, towers, c.board.entities.len(), c.board.tunnels.len()))
+    }
+
+    fn options(&self) -> Option<Vec<Vec<Face>>> {
+        self.units
+            .iter()
+            .enumerate()
+            .map(|(i, u)| u.faces(self.plan, i == self.receiver))
+            .collect()
+    }
+
+    fn counts(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        let low = self.minimum();
+        let receiver = self.receiver();
+        let count = (receiver.work * self.policy.margin
+            / self.plan.processes[receiver.step].capacity(self.policy.towers)
+            - EPS)
+            .ceil()
+            .max(1.) as usize;
+        // Sharing can remove at most one supplier from each pair of receivers.
+        let width = self.width() - self.units.last()?.side / 2;
+        let slot_area = (receiver.side + 4) * width;
+        let limit = (crate::fabric::GRID_TILES / slot_area as i64) as usize;
+        if low > limit || low > count.saturating_add(1) {
+            return None;
+        }
+        Some(low..=low.saturating_add(1).min(limit))
+    }
+
+    fn best(&self, sharing: bool) -> Option<(Score, Block)> {
+        let counts = self.counts()?;
+        let orientations = self.options()?;
+        let mut best = None;
+        for n in counts {
+            for share in [true, false] {
+                if share && (!sharing || !self.can_share(n)) {
+                    continue;
+                }
+                // A mixed-radix index enumerates only the legal orientations of
+                // each participating unit, including alternative fluid sockets.
+                for mut index in 0..orientations.iter().map(Vec::len).product::<usize>() {
+                    let mut faces = orientations
+                        .iter()
+                        .rev()
+                        .map(|v| {
+                            let face = &v[index % v.len()];
+                            index /= v.len();
+                            face
+                        })
+                        .collect::<Vec<_>>();
+                    faces.reverse();
+                    let Some(b) = self.materialize(n, share, &faces) else {
+                        continue;
+                    };
+                    let Some(score) = self.rank(&b) else { continue };
+                    if best.as_ref().is_none_or(|(old, _)| score < *old) {
+                        best = Some((score, b))
+                    }
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        best
+    }
+}
+
+fn enabled(policy: &Policy, item: &str, rate: f64) -> bool {
+    policy.direct
+        && policy.shared
+        && policy.side_ports
+        && !policy.variant.is_multiple_of(2)
+        && !data().is_fluid(item)
+        && rate <= data().belt_rate(item) * 0.5 + EPS
+}
+
+/// Screen a single upstream edge without placing machines or solving coverage.
+pub(super) fn possible(plan: &Plan, policy: &Policy, step: usize, item: &str, rate: f64) -> bool {
+    enabled(policy, item, rate)
+        && plan.processes[step].inputs.keys().any(|k| {
+            !data().is_fluid(k)
+                && provider(plan, k).is_some()
+                && Pattern::new(plan, policy, step, item, rate, [None, Some(k)])
+                    .is_some_and(|p| p.counts().is_some() && p.options().is_some())
+        })
+}
+
 pub(super) fn select(
     plan: &Plan,
     policy: &Policy,
@@ -544,104 +682,40 @@ pub(super) fn select(
     item: &str,
     rate: f64,
 ) -> Option<Block> {
-    // Interleave uncombined rows, dedicated sources and shared sources.
-    // A trial can still use dedicated sources when a paired face is too slow.
-    if !policy.direct
-        || !policy.shared
-        || !policy.side_ports
-        || policy.variant.is_multiple_of(2)
-        || rate > data().belt_rate(item) * 0.5 + EPS
-    {
+    // Interleave ordinary rows with direct production, alternating whether
+    // an inner supplier may feed two adjacent receiving machines.
+    if !enabled(policy, item, rate) {
         return None;
     }
     let slots = plan.processes[step]
         .inputs
         .keys()
         .filter(|k| !data().is_fluid(k) && provider(plan, k).is_some())
+        .map(String::as_str)
         .collect::<Vec<_>>();
-    let mut best = None;
-    let sharing = policy.grouped && (policy.variant / 2) % 2 == 1;
-    for left in &slots {
-        for right in &slots {
-            if left == right {
-                continue;
-            }
-            let Some(p) = Pattern::pair(plan, policy, step, item, rate, left, right) else {
-                continue;
-            };
-            let [a, receiver, z] = &p.units;
-            let Some(front) = a.faces(plan, false) else {
-                continue;
-            };
-            let Some(middle) = receiver.faces(plan, true) else {
-                continue;
-            };
-            let Some(back) = z.faces(plan, false) else {
-                continue;
-            };
-            let low = p.minimum();
-            // The shared block cannot outgrow a routing region. Avoid turning
-            // one slow ingredient into a long row of idle receiving machines.
-            let receiver_count = (receiver.work * policy.margin
-                / plan.processes[step].capacity(policy.towers)
-                - EPS)
-                .ceil()
-                .max(1.) as usize;
-            let slot_area = (receiver.side + 4) * (a.side + receiver.side + 2);
-            let limit = (crate::fabric::GRID_TILES / slot_area as i64) as usize;
-            if low > limit || low > receiver_count.saturating_add(1) {
-                continue;
-            }
-            for n in low..=low.saturating_add(1).min(limit) {
-                for share in [true, false] {
-                    if share
-                        && (!sharing
-                            || n < 2
-                            || 2. * z.work * policy.margin / n as f64
-                                > plan.processes[z.step].capacity(policy.towers) + EPS)
-                    {
-                        continue;
-                    }
-                    for x in &front {
-                        for y in &middle {
-                            for t in &back {
-                                let Some(b) = p.materialize(n, share, [x, y, t]) else {
-                                    continue;
-                                };
-                                let c = &b.cell;
-                                let arms = c
-                                    .board
-                                    .entities
-                                    .iter()
-                                    .filter(|e| e.name.ends_with("inserter"))
-                                    .count();
-                                let area = c.size.area() as usize;
-                                let input = c.inputs.len();
-                                let Some(towers) = coverage(&b, plan) else {
-                                    continue;
-                                };
-                                let score = match policy.objective.as_str() {
-                                    "arms" => (arms, input, area),
-                                    "inputs" => (input, area, arms),
-                                    "cost" => (c.count, towers, arms),
-                                    _ => (area, arms, input),
-                                };
-                                let key =
-                                    (score, towers, c.board.entities.len(), c.board.tunnels.len());
-                                if best.as_ref().is_none_or(|(k, _)| key < *k) {
-                                    best = Some((key, b))
-                                }
-                            }
-                        }
-                    }
-                }
-                if best.is_some() {
-                    break;
-                }
+    let sharing = (policy.variant / 2) % 2 == 1;
+    let mut pairs = Vec::new();
+    let mut singles = Vec::new();
+    for &left in &slots {
+        for &right in &slots {
+            if left != right {
+                pairs.push([Some(left), Some(right)])
             }
         }
+        singles.extend([[Some(left), None], [None, Some(left)]]);
     }
-    best.map(|(_, b)| b)
+    for choices in [pairs, singles] {
+        let best = choices
+            .into_iter()
+            .filter_map(|adjacent| {
+                Pattern::new(plan, policy, step, item, rate, adjacent)?.best(sharing)
+            })
+            .min_by_key(|(score, _)| *score);
+        if let Some((_, block)) = best {
+            return Some(block);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
