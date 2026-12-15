@@ -7,6 +7,11 @@ use crate::plan::Answer;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+mod access;
+mod row;
+pub(crate) use access::{collect, feed, pads};
+pub(crate) use row::Front;
+
 pub(crate) const DORMANT: i32 = -1;
 const ENDED: i32 = -2;
 const GAP: u8 = 0;
@@ -37,14 +42,6 @@ fn moves(age: i32, limit: i32) -> Vec<(u8, i32)> {
 type State = (i32, i32, usize, usize);
 type Cost = (usize, usize, Vec<u8>);
 
-fn schedule(width: i32, pitch: i32, size: i32, hands: [usize; 2], lead: i32) -> Option<Vec<u8>> {
-    let windows = (0..width)
-        .step_by(pitch as usize)
-        .map(|x| (x, x + size - 1, hands[0], hands[1]))
-        .collect::<Vec<_>>();
-    schedule_windows(0, width - 1, &windows, [0, lead], None)
-}
-
 /// The interval endpoints are inclusive. Each window requires at least the
 /// requested number of exposed tiles for each of the two independent belts.
 pub(crate) fn schedule_windows(
@@ -53,6 +50,19 @@ pub(crate) fn schedule_windows(
     windows: &[(i32, i32, usize, usize)],
     initial: [i32; 2],
     through: Option<usize>,
+) -> Option<Vec<u8>> {
+    schedule_access(left, right, windows, initial, through, |_| (true, true))
+}
+
+/// The belt surface and the adjacent inserter tile are independent resources.
+/// An underground mouth exposes a belt tile. A buried span exposes neither.
+pub(crate) fn schedule_access(
+    left: i32,
+    right: i32,
+    windows: &[(i32, i32, usize, usize)],
+    initial: [i32; 2],
+    through: Option<usize>,
+    mut access: impl FnMut(i32) -> (bool, bool),
 ) -> Option<Vec<u8>> {
     if left > right
         || through.is_some_and(|i| i >= 2)
@@ -70,6 +80,7 @@ pub(crate) fn schedule_windows(
     let db = data();
     let mut ranges = windows.iter().peekable();
     for x in left..=right {
+        let (surface_free, arm_free) = access(x);
         let current = ranges.peek().copied().copied();
         let start = current.filter(|w| w.0 == x);
         let end = current.is_some_and(|w| w.1 == x);
@@ -81,11 +92,11 @@ pub(crate) fn schedule_windows(
             let [n, m] = start.map_or([n, m], |w| [w.2, w.3]);
             for (i, u) in moves(a, db.belts["turbo"].reach) {
                 for (j, v) in moves(b, db.belts["express"].reach) {
-                    if i != GAP && j != GAP {
+                    if (i != GAP && j != GAP) || (!surface_free && (i != GAP || j != GAP)) {
                         continue;
                     }
-                    let left = n.saturating_sub(usize::from(i != GAP));
-                    let right = m.saturating_sub(usize::from(j != GAP));
+                    let left = n.saturating_sub(usize::from(arm_free && i != GAP));
+                    let right = m.saturating_sub(usize::from(arm_free && j != GAP));
                     if (left > 0 && u == ENDED) || (right > 0 && v == ENDED) {
                         continue;
                     }
@@ -122,14 +133,16 @@ pub(crate) fn schedule_windows(
 
 pub fn build(
     b: &mut Board,
-    width: i32,
-    pitch: i32,
+    front: &Front,
     size: i32,
     hands: [usize; 2],
     lead: i32,
 ) -> Answer<[Vec<i32>; 2]> {
-    let path =
-        schedule(width, pitch, size, hands, lead).ok_or("带子交织无法提供足够的机械臂接触面")?;
+    let windows = front.windows(size, hands);
+    let path = schedule_access(0, front.width(size) - 1, &windows, [0, lead], None, |x| {
+        (b.get(P(x, -2)).is_none(), b.get(P(x, -1)).is_none())
+    })
+    .ok_or("带子交织无法提供足够的机械臂接触面")?;
     materialize(b, 0, -2, &path, [0, lead], [E, E])
 }
 
@@ -179,10 +192,40 @@ pub(crate) fn materialize(
 mod tests {
     use super::*;
     #[test]
+    fn buried_belt_skips_obstacles_and_reserves_reachable_hands() {
+        let path = schedule_access(
+            0,
+            5,
+            &[(0, 2, 1, 0), (3, 5, 1, 0)],
+            [0, ENDED],
+            Some(0),
+            |x| (x != 2 && x != 3, x == 1 || x == 5),
+        )
+        .unwrap();
+        assert_ne!(path[1], GAP);
+        assert_eq!(&path[2..=3], &[GAP, GAP]);
+        assert_ne!(path[5], GAP);
+        assert!(
+            schedule_access(0, 3, &[(1, 2, 1, 0)], [0, ENDED], Some(0), |x| (
+                x != 1,
+                x == 1
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
     fn disjoint_mouths_cover_each_machine() {
-        assert_eq!(schedule(3, 3, 3, [2, 2], 3), None);
+        assert!(build(
+            &mut Board::default(),
+            &Front::uniform(0, 3, 1),
+            3,
+            [2, 2],
+            3
+        )
+        .is_err());
         let mut b = Board::default();
-        let tracks = build(&mut b, 15, 3, 3, [1, 1], 3).unwrap();
+        let tracks = build(&mut b, &Front::uniform(0, 3, 5), 3, [1, 1], 3).unwrap();
         for x in (0..15).step_by(3) {
             for t in &tracks {
                 assert!(t.iter().any(|i| (x..x + 3).contains(i)));

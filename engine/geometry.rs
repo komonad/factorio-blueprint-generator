@@ -2,6 +2,9 @@
 use crate::board::{dimensions, Entity, P};
 use crate::catalog::data;
 
+mod boxes;
+pub(crate) use boxes::circuits;
+
 pub fn footprint(name: &str, turns: u8) -> (i32, i32) {
     let P(w, h) = dimensions(name, turns);
     (w, h)

@@ -87,21 +87,16 @@ fn mix(c: &mut Block, track: &Track<'_>, rates: &Rates, p: P, d: u8) -> Option<(
 }
 
 struct Geometry {
+    front: weave::Front,
     size: i32,
     count: i32,
-    pitch: i32,
     top: i32,
     left: i32,
     phase: i32,
 }
 impl Geometry {
     fn edge(&self) -> i32 {
-        (self.count - 1) * self.pitch + self.size - 1
-    }
-    fn centers(&self) -> Vec<i32> {
-        (0..self.count)
-            .map(|i| i * self.pitch + self.size / 2)
-            .collect()
+        self.front.width(self.size) - 1
     }
 }
 
@@ -120,32 +115,40 @@ fn inputs(
     }
     let first = &tracks[0];
     if tracks.len() == 1 {
-        let x = g.left - i32::from(first.items.len() > 1);
+        let crossing = (g.left..=edge).any(|x| c.cell.board.get(P(x, y)).is_some());
+        let x = g.left - i32::from(first.items.len() > 1 || crossing);
         mix(c, first, rates, P(x, y), E)?;
-        for col in x + 1..=edge {
-            let p = P(col, y);
-            c.cell.board.belt(p, E).ok()?;
+        let b = &mut c.cell.board;
+        let run = if crossing {
+            let windows = g.front.windows(g.size, [hands[0].hands.len(), 0]);
+            weave::feed(b, y, x + 1, edge, &windows).ok()?
+        } else {
+            for col in x + 1..=edge {
+                b.belt(P(col, y), E).ok()?;
+            }
+            (g.left..=edge).collect()
+        };
+        for &col in &run {
             for k in &first.items {
-                c.cell.board.tag(p, k)
+                b.tag(P(col, y), k);
             }
         }
-        c.cell.board.reserved.insert(P(edge + 1, y));
-        return Some(vec![(g.left..=edge).collect()]);
+        let end = P(run.last()? + 1, y);
+        if b.get(end).is_none() {
+            b.reserved.insert(end);
+        }
+        return Some(vec![run]);
     }
     let second = &tracks[1];
     let x = g.left - g.phase;
-    let windows = (0..g.count)
-        .map(|i| {
-            (
-                i * g.pitch,
-                i * g.pitch + g.size - 1,
-                hands[0].hands.len(),
-                hands[1].hands.len(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let windows = g
+        .front
+        .windows(g.size, [hands[0].hands.len(), hands[1].hands.len()]);
     let initial = if counter { [0, weave::DORMANT] } else { [0, 3] };
-    let path = weave::schedule_windows(x, edge, &windows, initial, counter.then_some(1))?;
+    let path = weave::schedule_access(x, edge, &windows, initial, counter.then_some(1), |col| {
+        let b = &c.cell.board;
+        (b.get(P(col, y)).is_none(), b.get(P(col, y + 1)).is_none())
+    })?;
     if counter {
         for (t, col, dir) in [(first, x, E), (second, edge, W)] {
             if t.items.len() == 1 {
@@ -244,14 +247,7 @@ fn pads(points: impl Iterator<Item = i32>, center: i32, y: i32) -> Vec<P> {
 }
 
 impl Order<'_> {
-    fn build(
-        &self,
-        g: &Geometry,
-        feed: &Rates,
-        tracks: &[Track<'_>],
-        direct: &[&str],
-        counter: bool,
-    ) -> Option<Block> {
+    fn fronts(&self, tracks: &[Track<'_>], count: i32, pitch: i32) -> Option<Vec<weave::Front>> {
         let op = &self.plan.processes[self.step];
         let output_fluid = data().is_fluid(self.item);
         let sockets = fluid_sockets(&op.machine, &op.recipe, N).ok()?;
@@ -266,16 +262,30 @@ impl Order<'_> {
             port?.direction
         };
         let d = port.map_or(N, |s| (target + 4 - s.direction) % 4);
-        let centers = g.centers();
-        let y = g.top + g.size / 2;
-        let mut c = Block::new("row", self.step);
-        for &x in &centers {
-            fluid_machine(&mut c.cell.board, self.plan, self.step, P(x, y), d, false)?;
+
+        let default = weave::Front::uniform(d, pitch, count as usize);
+        if tracks.is_empty() || sockets.is_empty() {
+            return Some(vec![default]);
         }
+        default.variants(op, self.policy.variant).ok()
+    }
+    fn build(
+        &self,
+        g: &Geometry,
+        feed: &Rates,
+        tracks: &[Track<'_>],
+        direct: &[&str],
+        counter: bool,
+    ) -> Option<Block> {
+        let op = &self.plan.processes[self.step];
+        let output_fluid = data().is_fluid(self.item);
+        let mut c = Block::new("row", self.step);
+        let machines = g.front.install(&mut c.cell.board, op, g.top, false).ok()?;
+        let centers = machines.iter().map(|p| p.0).collect::<Vec<_>>();
         c.cell.services.push(Service {
             step: self.step,
             required: self.runs,
-            centers: centers.iter().map(|&x| P(x, y)).collect(),
+            centers: machines,
         });
         for (i, &k) in direct.iter().enumerate() {
             let step = provider(self.plan, k)?;
@@ -318,11 +328,12 @@ impl Order<'_> {
         let exposed = inputs(&mut c, g, tracks, feed, &picks, counter)?;
         let oy = g.top + g.size + 1;
         let mut drops = Vec::new();
-        for (j, &center) in centers.iter().enumerate() {
-            let start = j as i32 * g.pitch;
+        for &center in &centers {
+            let start = center - g.size / 2;
             let xs = start..start + g.size;
             for (t, group) in picks.iter().enumerate() {
-                let contacts = pads(
+                let contacts = weave::pads(
+                    &c.cell.board,
                     exposed[t].iter().copied().filter(|x| xs.contains(x)),
                     center,
                     g.top - 1,
@@ -336,7 +347,7 @@ impl Order<'_> {
                 }
             }
             if !output_fluid {
-                let positions = pads(xs, center, oy - 1);
+                let positions = weave::pads(&c.cell.board, xs, center, oy - 1);
                 let n = hands::transfer(
                     &mut c.cell.board,
                     &positions,
@@ -350,14 +361,8 @@ impl Order<'_> {
             }
         }
         if !output_fluid {
-            let lo = *drops.iter().min()?;
-            let hi = *drops.iter().max()?;
-            for x in lo..=hi {
-                let p = P(x, oy);
-                c.cell.board.belt(p, E).ok()?;
-                c.cell.board.tag(p, self.item);
-            }
-            c.outlet(self.item, self.rate, Pin::new(P(hi, oy), E));
+            let end = weave::collect(&mut c.cell.board, oy, self.item, drops).ok()?;
+            c.outlet(self.item, self.rate, Pin::new(end, E));
         }
         c.details = json!({"recipe":op.recipe,"item":self.item,"rate":self.rate,"centers":centers,
           "count":g.count,"chain":direct,"phase":g.phase,"counter":counter,
@@ -443,22 +448,23 @@ impl Order<'_> {
                 let top = i32::from(!chain.is_empty() && size == 3);
                 'machine: for count in nmin..=high {
                     for phase in 0..if tracks.len() > 1 { 4 } else { 1 } {
-                        let g = Geometry {
-                            size,
-                            count,
-                            pitch,
-                            top,
-                            left,
-                            phase,
-                        };
                         let counter = ctrl.counter && tracks.len() > 1;
-                        let Some(b) =
+                        let fronts = self.fronts(&tracks, count, pitch)?;
+                        let Some(b) = fronts.into_iter().find_map(|front| {
+                            let g = Geometry {
+                                size,
+                                count,
+                                top,
+                                left,
+                                phase,
+                                front,
+                            };
                             self.build(&g, &feed, &tracks, &chain, counter).or_else(|| {
                                 counter
                                     .then(|| self.build(&g, &feed, &tracks, &chain, false))
                                     .flatten()
                             })
-                        else {
+                        }) else {
                             continue;
                         };
                         let m = &b.cell;

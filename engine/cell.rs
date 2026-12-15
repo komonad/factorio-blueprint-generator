@@ -216,11 +216,20 @@ fn dedicated(stream: &[Stream], count: usize, margin: f64, hands: usize) -> Opti
     (assignments.len() == hands).then_some(assignments)
 }
 
-fn centered(mut points: Vec<i32>, center: i32, count: usize, spread: bool) -> Answer<Vec<i32>> {
+fn centered(
+    b: &Board,
+    xs: impl Iterator<Item = i32>,
+    center: P,
+    count: usize,
+    spread: bool,
+) -> Answer<Vec<i32>> {
+    let mut points = weave::pads(b, xs, center.0, center.1)
+        .into_iter()
+        .map(|p| p.0)
+        .collect::<Vec<_>>();
     if points.len() < count {
         return Err("机械臂接触面不足".into());
     }
-    points.sort_by_key(|&x| ((x - center).abs(), x));
     if spread && count >= 2 && points.len() >= 3 {
         points.sort_unstable();
         return Ok((0..count)
@@ -314,7 +323,41 @@ struct Row<'a> {
     perimeter: bool,
 }
 impl Row<'_> {
-    fn build(&self, count: usize, towers: usize) -> Answer<Cell> {
+    fn fronts(&self, count: usize) -> Answer<Vec<weave::Front>> {
+        let op = self.op;
+        let side = data().machines[&op.machine].size;
+        let solids = op.inputs.keys().any(|k| !data().is_fluid(k));
+        let rotation = orient(op, solids)?;
+        let ports = fluid_ports(op, rotation)?;
+        let has_fluid_sides = ports
+            .iter()
+            .any(|(_, p, _, _)| p.0 < -side / 2 || p.0 >= side - side / 2);
+        let edge_contact = ports.iter().any(|(k, a, _, _)| {
+            ports
+                .iter()
+                .any(|(other, z, _, _)| k != other && a.distance(*z + P(side, 0)) <= 1)
+        });
+        let gap = if has_fluid_sides {
+            if self.cold {
+                4
+            } else {
+                3
+            }
+        } else if self.cold {
+            2
+        } else {
+            i32::from(edge_contact)
+        };
+        let pitch = side + gap;
+
+        let default = weave::Front::uniform(rotation, pitch, count);
+        if self.cold || !solids || ports.is_empty() {
+            return Ok(vec![default]);
+        }
+        default.variants(op, self.phase)
+    }
+
+    fn build(&self, count: usize, towers: usize, front: weave::Front) -> Answer<Cell> {
         let op = self.op;
         let db = data();
         let m = &db.machines[&op.machine];
@@ -344,50 +387,10 @@ impl Row<'_> {
         if hands.iter().sum::<usize>() > side as usize {
             return Err("进料机械臂数量超过机器边长".into());
         }
-        let rotation = orient(op, !solid.is_empty())?;
-        let ports = fluid_ports(op, rotation)?;
-        let has_fluid_sides = ports
-            .iter()
-            .any(|(_, p, _, _)| p.0 < -side / 2 || p.0 >= side - side / 2);
-        let edge_contact = ports.iter().any(|(k, a, _, _)| {
-            ports
-                .iter()
-                .any(|(other, z, _, _)| k != other && a.distance(*z + P(side, 0)) <= 1)
-        });
-        let gap = if has_fluid_sides {
-            if self.cold {
-                4
-            } else {
-                3
-            }
-        } else if self.cold {
-            2
-        } else {
-            i32::from(edge_contact)
-        };
-        let pitch = side + gap;
-        let width = side + (count as i32 - 1) * pitch;
+        let width = front.width(side);
         let mut b = Board::default();
         let mut inputs = Vec::new();
-        let mut machines = Vec::new();
-        for n in 0..count as i32 {
-            let center = P(n * pitch + side / 2, side / 2);
-            machines.push(center);
-            b.machine(op, center, rotation)?;
-            for (k, p, active, d) in &ports {
-                let socket = center + *p;
-                if b.openings
-                    .insert(socket, k.clone())
-                    .is_some_and(|old| old != *k)
-                {
-                    return Err("相邻机器的流体端口冲突".into());
-                }
-                b.faces.push((socket, *d, k.clone()));
-                if *active {
-                    b.pipe(socket, k)?;
-                }
-            }
-        }
+        let machines = front.install(&mut b, op, 0, true)?;
         for (i, stream) in flank.iter().enumerate() {
             let d = if i == 0 { E } else { W };
             let hand = P(if i == 0 { -1 } else { side }, side / 2);
@@ -405,27 +408,33 @@ impl Row<'_> {
         match tracks.len() {
             0 => {}
             1 => {
+                let crossing = (0..width).any(|x| b.get(P(x, -2)).is_some());
                 let start = if self.cold {
                     -3
-                } else if tracks[0].len() == 1 {
+                } else if tracks[0].len() == 1 && !crossing {
                     0
                 } else {
                     -1
                 };
-                let last = machines.last().unwrap().0;
-                let end = if self.cold && hands[0] > 1 {
-                    width
-                } else {
-                    last + hands[0] as i32 / 2 + 1
-                };
                 inlet(&mut b, &mut inputs, &tracks[0], P(start, -2), TURBO)?;
-                for x in start + 1..end {
-                    b.belt(P(x, -2), E)?;
-                    for item in &tracks[0] {
-                        b.tag(P(x, -2), &item.name);
+                if crossing {
+                    let windows = front.windows(side, [hands[0], 0]);
+                    exposed[0] = weave::feed(&mut b, -2, start + 1, width - 1, &windows)?;
+                } else {
+                    let last = machines.last().unwrap().0;
+                    let end = if self.cold && hands[0] > 1 || b.faces.iter().any(|p| p.1 == N) {
+                        width
+                    } else {
+                        last + hands[0] as i32 / 2 + 1
+                    };
+                    for x in start + 1..end {
+                        b.belt(P(x, -2), E)?;
+                        for item in &tracks[0] {
+                            b.tag(P(x, -2), &item.name);
+                        }
                     }
+                    exposed[0] = (0..end).collect();
                 }
-                exposed[0] = (0..end).collect();
             }
             _ => {
                 let lead = if self.cold { 5 } else { 3 };
@@ -443,7 +452,7 @@ impl Row<'_> {
                         b.tag(P(x, -2), &item.name);
                     }
                 }
-                exposed = weave::build(&mut b, width, pitch, side, [hands[0], hands[1]], lead)?;
+                exposed = weave::build(&mut b, &front, side, [hands[0], hands[1]], lead)?;
                 for item in &tracks[1] {
                     b.tag(P(-lead, -2), &item.name);
                 }
@@ -463,12 +472,8 @@ impl Row<'_> {
                 let selected = dedicated(&tracks[i], count, self.margin, hands[i]);
                 for center in &machines {
                     let left = center.0 - side / 2;
-                    let slots = t
-                        .iter()
-                        .copied()
-                        .filter(|&k| k >= left && k < left + side)
-                        .collect();
-                    let mut points = centered(slots, center.0, hands[i], self.cold)?;
+                    let slots = t.iter().copied().filter(|&k| k >= left && k < left + side);
+                    let mut points = centered(&b, slots, P(center.0, -1), hands[i], self.cold)?;
                     if let Some(items) = &selected {
                         points.sort_unstable();
                         for (x, &item) in points.into_iter().zip(items) {
@@ -498,7 +503,7 @@ impl Row<'_> {
             let mut positions = Vec::new();
             for center in &machines {
                 let left = center.0 - side / 2;
-                for x in centered((left..left + side).collect(), center.0, amount, self.cold)? {
+                for x in centered(&b, left..left + side, P(center.0, side), amount, self.cold)? {
                     b.add(
                         crate::inserters::output(),
                         P(x, side),
@@ -509,13 +514,8 @@ impl Row<'_> {
                     positions.push(x);
                 }
             }
-            let a = *positions.iter().min().unwrap();
-            let z = *positions.iter().max().unwrap();
-            for x in a..=z {
-                b.belt(P(x, side + 1), E)?;
-                b.tag(P(x, side + 1), item);
-            }
-            output = Some(Flow::new(item, total, P(z, side + 1), E));
+            let end = weave::collect(&mut b, side + 1, item, positions)?;
+            output = Some(Flow::new(item, total, end, E));
         }
         for pin in &inputs {
             if b.occ.contains_key(&pin.pin.before()) || b.reserved.contains(&pin.pin.before()) {
@@ -576,7 +576,14 @@ impl Row<'_> {
         }
         candidates.sort();
         for (_, count, towers) in candidates {
-            match self.build(count, towers) {
+            let mut result = Err(error.clone());
+            for front in self.fronts(count)? {
+                result = self.build(count, towers, front);
+                if result.is_ok() {
+                    break;
+                }
+            }
+            match result {
                 Ok(cell) => {
                     if separate && cell.count > 1 {
                         continue;
