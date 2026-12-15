@@ -331,7 +331,7 @@ impl Catalog {
         }).collect();
         let mut sites = self.surfaces.keys().collect::<Vec<_>>();
         sites.sort_by_key(|s| (*s != "nauvis", *s == "space-platform", *s));
-        json!({"version":self.version,"surfaces":sites,"items":items,"labels":labels(),"base_raw":BASE, "settings":crate::plan::defaults(self)})
+        json!({"version":self.version,"surfaces":sites,"heating":self.heating,"items":items,"labels":labels(),"base_raw":BASE, "settings":crate::plan::defaults(self)})
     }
     pub fn materials(&self) -> BTreeSet<&str> {
         self.recipes

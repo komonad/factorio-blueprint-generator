@@ -225,7 +225,7 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     crate::power::construction(&mut b, size, job)?;
     crate::power::install(&mut b, size, job, &plan.surface)?;
     b.open_spans()?;
-    let heating = crate::heat::self_fueled::commission(&mut b, panel.combustible)?;
+    let heating = crate::heat::self_fueled::commission(&mut b, panel.combustible, job)?;
     let loads = loads(&b, plan)?;
     let metrics = report::estimate(&b, job, plan, &heating);
     let result = Candidate {

@@ -1,9 +1,9 @@
 //! Starting inventory belongs to real fuel slots. The blueprint has no
 //! continuing source of tower fuel other than the factory's own production.
-use super::{startup, Board, HEAT, LOAD, N, P, TOWER};
+use super::{network::Network, startup, Board, HEAT, LOAD, N, P, TOWER};
 use crate::{catalog::data, plan::Answer};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
 fn stack_size(fuel: &str) -> Answer<u32> {
     match fuel {
@@ -92,21 +92,8 @@ type BurnerSettings = Vec<(usize, i64)>;
 fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
     let db = data();
     let t = &db.thermal;
-    let mut pipes = BTreeSet::new();
-    let mut towers = BTreeMap::new();
-    let mut neighbors = BTreeMap::<P, BTreeSet<P>>::new();
-    let mut queue = VecDeque::new();
-    let mut distance = BTreeMap::new();
-    for (id, e) in b.entities.iter().enumerate() {
+    for e in &b.entities {
         match e.name.as_str() {
-            TOWER => {
-                towers.insert(e.pos, id);
-                queue.push_back(e.pos);
-                distance.insert(e.pos, 0usize);
-            }
-            HEAT => {
-                pipes.insert(e.pos);
-            }
             LOAD if e.attrs["type"] == "output"
                 && e.attrs["filters"]
                     .as_array()
@@ -120,64 +107,14 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
             _ => {}
         }
     }
-    if towers.is_empty() {
-        return Err("供热网络缺少供热塔".into());
-    }
-    for &p in towers.keys() {
-        for &(dx, dy, d) in &t.ports {
-            let socket = (p + P(dx, dy)).step((d / 4) as u8, 1);
-            let next = if pipes.contains(&socket) {
-                socket
-            } else if let Some(e) = b
-                .get(socket)
-                .filter(|e| e.name == TOWER && e.pos == socket + P(dx, dy))
-            {
-                e.pos
-            } else {
-                continue;
-            };
-            neighbors.entry(p).or_default().insert(next);
-            neighbors.entry(next).or_default().insert(p);
-        }
-    }
-    for &p in &pipes {
-        neighbors
-            .entry(p)
-            .or_default()
-            .extend(p.neighbors().into_iter().filter(|p| pipes.contains(p)));
-    }
-    while let Some(p) = queue.pop_front() {
-        let d = distance[&p];
-        for &next in neighbors.get(&p).into_iter().flatten() {
-            if let std::collections::btree_map::Entry::Vacant(slot) = distance.entry(next) {
-                slot.insert(d + 1);
-                queue.push_back(next);
-            }
-        }
-    }
-    if distance.len() != towers.len() + pipes.len() {
-        return Err("存在无法从任一供热塔抵达的热管".into());
-    }
-
-    let mut groups = BTreeMap::new();
-    let mut counts = Vec::new();
-    for &p in towers.keys() {
-        if groups.contains_key(&p) {
-            continue;
-        }
-        let i = counts.len();
-        counts.push(0usize);
-        queue.push_back(p);
-        groups.insert(p, i);
-        while let Some(q) = queue.pop_front() {
-            counts[i] += usize::from(towers.contains_key(&q));
-            for &n in neighbors.get(&q).into_iter().flatten() {
-                if groups.insert(n, i).is_none() {
-                    queue.push_back(n);
-                }
-            }
-        }
-    }
+    let Network {
+        towers,
+        pipes,
+        neighbors,
+        groups,
+        counts,
+        distance,
+    } = Network::trace(b)?;
     let mut watts = 0.;
     let mut consumers = 0;
     let mut mandatory = vec![0.; counts.len()];
@@ -352,7 +289,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
         startup(watts, n, paths)
     };
     Ok((
-        json!({"self_fueled":true,"ignition":ignition,"seed":seed,"networks":counts.len(),
+        json!({"self_fueled":true,"ignition":ignition,"seed":seed,"networks":counts.len(),"edge_columns":super::network::columns(b),
         "consumers":consumers,"watts":watts,"capacity_watts":n as f64*super::tower_watts(),"sources":n,
         "pipes":pipes.len(),"longest_path":longest,"setpoint_c":target,"fuel":fuel,"fuel_joules":joules,
         "heat_joules":heat,"tower_capacity":t.tower_capacity,"pipe_capacity":t.pipe_capacity,
@@ -429,10 +366,19 @@ pub(super) fn consolidate(b: &Board, base: &Board, size: P) -> Option<Board> {
 
 /// Prime the final set of burners after routing proves that the fuel line can
 /// thaw from its own producer. Storage on a relay only covers a short transient.
-pub(crate) fn commission(b: &mut Board, fuel: &str) -> Answer<Value> {
+pub(crate) fn commission(b: &mut Board, fuel: &str, job: &crate::plan::Job) -> Answer<Value> {
     let stock = requests(fuel, 2 * stack_size(fuel)?)?;
     for tower in b.entities.iter_mut().filter(|e| e.name == TOWER) {
         tower.attrs["items"] = stock.clone();
+    }
+    if job.constraints.contains_key("heat_network") {
+        super::connect(b, job)?;
+        return finish(b);
+    }
+    let mut shared = b.clone();
+    if let Ok(report) = super::connect(&mut shared, job).and_then(|()| finish(&mut shared)) {
+        *b = shared;
+        return Ok(report);
     }
     finish(b)
 }
@@ -492,7 +438,7 @@ mod tests {
         assert_eq!(result["networks"], 2);
         assert_eq!(result["seed"], 16);
         assert_eq!(result, inspect(&b)?);
-        let full = commission(&mut b, "solid-fuel")?;
+        let full = commission(&mut b, "solid-fuel", &crate::plan::Job::parse("{}")?)?;
         assert_eq!(full["seed"], 200);
         assert_eq!(full, inspect(&b)?);
         for (before, after) in result["ignition"]

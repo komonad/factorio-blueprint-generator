@@ -239,6 +239,9 @@ fn finish(
     let cold = data().heating.contains(&plan.surface);
     let (rounds, heating) = if cold {
         let rounds = heat::route(b, size, &draft.links, job, trial)?;
+        if job.constraints.contains_key("heat_network") {
+            heat::connect(b, job)?;
+        }
         (rounds, heat::finish(b)?)
     } else {
         let rounds = if joint {

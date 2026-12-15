@@ -213,6 +213,21 @@ impl Candidate {
             }
         }
         for (key, val) in &job.constraints {
+            if key == "heat_network" {
+                if !self.heating.is_null() {
+                    if self.heating["networks"] != 1 {
+                        return Err("供热塔没有全部接通".into());
+                    }
+                    if val == "stackable"
+                        && self.heating["edge_columns"]
+                            .as_array()
+                            .is_none_or(Vec::is_empty)
+                    {
+                        return Err("热网上下接口没有对齐".into());
+                    }
+                }
+                continue;
+            }
             if key == "construction" || key == "minimum_input_belts" || key == "switches" {
                 continue;
             }

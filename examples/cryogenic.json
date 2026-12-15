@@ -6,6 +6,6 @@
   "planner": "auto",
   "objective": "inputs",
   "attempts": 3,
-  "constraints": {"max_interface_width": 70, "construction": "connected"},
+  "constraints": {"max_interface_width": 70, "construction": "connected", "heat_network": "stackable"},
   "productivity_modules": {"solid-fuel-from-ammonia": 0}
 }

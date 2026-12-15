@@ -212,7 +212,9 @@ function optionError(cfg) {
     if (cfg[name] != null && (typeof cfg[name] !== "object" || Array.isArray(cfg[name])))
       return name + " 应为 JSON 对象。";
   }
-  const { construction, minimum_input_belts } = cfg.constraints ?? {};
+  const { construction, heat_network, minimum_input_belts } = cfg.constraints ?? {};
+  if (heat_network !== undefined && !["connected", "stackable"].includes(heat_network))
+    return "不支持的热网连接方式。";
   if (construction !== undefined && !["connected", "perimeter"].includes(construction))
     return "不支持的机器人平台模式。";
   if (minimum_input_belts !== undefined && typeof minimum_input_belts !== "boolean")
@@ -241,6 +243,7 @@ function summarizeOptions() {
   const n =
     bounds.filter((field) => readBound(draft, field) != null).length +
     Number(Boolean(draft.constraints?.construction)) +
+    Number(!$("heat-network-field").hidden && Boolean(draft.constraints?.heat_network)) +
     Number(Boolean(draft.constraints?.minimum_input_belts));
   $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
 }
@@ -255,6 +258,9 @@ function renderEffort() {
 function renderOptions() {
   renderEffort();
   $("construction").value = draft.constraints?.construction ?? "";
+  $("heat-network-field").hidden =
+    draft.surface !== "auto" && !data.heating.includes(draft.surface);
+  $("heat_network").value = draft.constraints?.heat_network ?? "";
   $("minimum_input_belts").value = draft.constraints?.minimum_input_belts ? "minimum" : "";
   for (const field of bounds) {
     const input = $(field.key);
@@ -275,7 +281,7 @@ function setupOptions() {
     renderEffort();
     changed();
   };
-  for (const key of ["construction", "minimum_input_belts"]) {
+  for (const key of ["construction", "heat_network", "minimum_input_belts"]) {
     const field = $(key);
     field.onchange = () => {
       const value = field.value === "minimum" ? true : field.value || undefined;
@@ -1037,7 +1043,7 @@ function renderEvidence({ products, copies, warmup_s, window_s, outputs_s, tick_
     " 毫秒 / 刻。此值包含整份存档的更新开销，受测试硬件影响。";
 }
 
-function renderDetails({ layout, metrics: m, surface, search }) {
+function renderDetails({ layout, metrics: m, surface, search, heating }) {
   const rows = [
     ["生产地点", worlds[surface] || surface],
     ["放置尺寸（含接口）", layout.width + " × " + layout.height + " 格"],
@@ -1061,6 +1067,8 @@ function renderDetails({ layout, metrics: m, surface, search }) {
     ["斜向电线", m.diagonal_wires, "条"],
     ["供热塔", m.heat_sources, "座"],
     ["热管", m.heat_pipes, "格"],
+    ["独立热网", heating?.networks, "个"],
+    ["上下对接", heating?.edge_columns?.length ? heating.edge_columns.map((x) => "第 " + (x + 1) + " 列").join("、") : null],
     ["搜索成功次数", search && search.solved + " / " + search.attempts, "", "search-count"],
   ];
   $("details").replaceChildren(

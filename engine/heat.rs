@@ -18,6 +18,9 @@ mod crossings;
 mod forest;
 #[path = "heat/ignition.rs"]
 pub(crate) mod ignition;
+#[path = "heat/network.rs"]
+mod network;
+
 #[path = "heat/prime.rs"]
 mod prime;
 #[path = "heat/regulator.rs"]
@@ -33,6 +36,13 @@ pub(crate) use compact::startup;
 pub(crate) use crossings::Crossings;
 pub(crate) use seams::{append_shared, can_overlap};
 use tree::Grid;
+
+pub(crate) fn connect(b: &mut Board, job: &Job) -> Answer<()> {
+    network::join(
+        b,
+        job.constraints.get("heat_network").and_then(Value::as_str),
+    )
+}
 
 /// Quality scales the burn rate and the heat output by the same factor.
 pub(crate) fn tower_watts() -> f64 {
@@ -441,7 +451,8 @@ pub fn finish(b: &mut Board) -> Answer<Value> {
     }
     let k = &b.ports[0].1;
     Ok(
-        json!({"watts":demand,"capacity_watts":tower_watts()*n as f64,"sources":n,"pipes":steps.len(),"setpoint_c":c,"longest_path":longest,
+        json!({"networks":network::Network::trace(b)?.counts.len(),"edge_columns":network::columns(b),
+            "watts":demand,"capacity_watts":tower_watts()*n as f64,"sources":n,"pipes":steps.len(),"setpoint_c":c,"longest_path":longest,
         "estimated_startup_s":estimate,"fuel":k,"fuel_per_s":demand/t.fuels[k]/t.effectivity}),
     )
 }
