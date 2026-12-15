@@ -172,14 +172,17 @@ fn heating_tower_quality_changes_supply_density_without_moving_the_products() ->
         strip::fold::product(&mut base, &c, &l.f, l.inner, sign)?;
         bank(&mut base, &c, &l, sign, 2)?;
     }
-    let count = |grade| -> Answer<usize> {
+    let count = |grade, trial| -> Answer<usize> {
         let mut b = base.clone();
         let mut q = job.quality;
         q.heating_towers = grade;
-        q.build(job.modules, || heaters(&mut b, &c, &l, 2))?;
+        q.build(job.modules, || heaters(&mut b, &c, &l, trial))?;
         Ok(b.entities.iter().filter(|e| e.name == TOWER).count())
     };
-    assert!(count(crate::quality::Grade::Normal)? > count(crate::quality::Grade::Legendary)?);
+    use crate::quality::Grade::{Legendary, Normal};
+    let minimum = count(Legendary, 6)?;
+    assert!(count(Normal, 6)? > minimum);
+    assert!(count(Legendary, 2)? > minimum);
     Ok(())
 }
 
@@ -191,16 +194,14 @@ fn narrow_recovery_keeps_both_heated_outputs_and_building_coverage() -> Answer<(
     let c = Cycle::match_graph(&plan, &job).unwrap();
     let b = &candidate.b;
     assert_eq!(candidate.heating["self_fueled"], true);
-    // The independent starter and the shared delivery network each retain
-    // a physical source. Removing a spare tap must preserve the fuel circuit.
     let heating = &candidate.heating;
-    assert_eq!(heating["networks"], 2);
+    assert_eq!(heating["networks"], 3);
+    let burners = heating["ignition"].as_array().unwrap();
+    assert_eq!(heating["seed"], 100 * burners.len());
+    assert!(burners.iter().all(|p| p["count"] == 100));
     assert!(heating["watts"].as_f64().unwrap() < heating["capacity_watts"].as_f64().unwrap());
     #[cfg(not(target_arch = "wasm32"))]
-    assert_eq!(
-        crate::heat::self_fueled::inspect(b)?["sources"],
-        heating["sources"]
-    );
+    assert_eq!(&crate::heat::self_fueled::inspect(b)?, heating);
     assert_eq!(candidate.metrics["construction_missing"], 0);
     assert!(candidate.metrics["roboports"].as_u64().unwrap() > 0);
     assert!(

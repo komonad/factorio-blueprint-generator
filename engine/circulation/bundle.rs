@@ -81,7 +81,13 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, l: &Layout, trial: usize) -> Answer<()>
     // Snap each tap to a gap in the shared return line.
     let first = l.makeup + 2 * pitch;
     let run = end - pitch - first;
-    let intervals = (downstream - 1).max(1);
+    let mut intervals = (downstream - 1).max(1);
+    if f.inlet_cooling && crate::heat::self_fueled::distributed(c.job, trial) {
+        // Return risers recur every other machine. Each exposed bay admits
+        // a fuel tap so heat can enter both banks along the full header.
+        let bay = 2 * pitch;
+        intervals = intervals.max((run + bay - 1) / bay);
+    }
     let port = contact(c.cooling) - 1;
     let base = f.first - pitch - port;
     for j in 0..=intervals {

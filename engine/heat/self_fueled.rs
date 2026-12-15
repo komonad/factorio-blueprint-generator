@@ -303,7 +303,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
         // Once the delivery line is warm, the main towers can back-feed
         // a relay. Its own target only needs to cover its local branch.
         let backup = gates.iter().any(|pin| {
-            amount > 0
+            made(&src.recipe)
                 || (counts[groups[&center]] > 1
                     && pickup.step(pin.d, pickup.distance(pin.p)) == pin.p)
         });
@@ -360,6 +360,14 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
         "heat_capacity":n as f64*t.tower_capacity+pipes.len() as f64*t.pipe_capacity}),
         arms,
     ))
+}
+
+/// Alternate coverage of the returning coolant bays with a design sized
+/// for steady-state heat demand as the search advances through sections.
+pub(crate) fn distributed(job: &crate::plan::Job, trial: usize) -> bool {
+    let economical =
+        matches!(job.objective.as_str(), "cost" | "cost_index") || job.max_cost.is_some();
+    (trial / 4 % 2 == 0) != economical
 }
 
 /// Opposing taps keep both thermal approaches open during material routing.
@@ -419,6 +427,16 @@ pub(super) fn consolidate(b: &Board, base: &Board, size: P) -> Option<Board> {
     Some(candidate)
 }
 
+/// Prime the final set of burners after routing proves that the fuel line can
+/// thaw from its own producer. Storage on a relay only covers a short transient.
+pub(crate) fn commission(b: &mut Board, fuel: &str) -> Answer<Value> {
+    let stock = requests(fuel, 2 * stack_size(fuel)?)?;
+    for tower in b.entities.iter_mut().filter(|e| e.name == TOWER) {
+        tower.attrs["items"] = stock.clone();
+    }
+    finish(b)
+}
+
 pub(crate) fn finish(b: &mut Board) -> Answer<Value> {
     let (h, arms) = report(b, false)?;
     for (arm, threshold) in arms {
@@ -474,6 +492,17 @@ mod tests {
         assert_eq!(result["networks"], 2);
         assert_eq!(result["seed"], 16);
         assert_eq!(result, inspect(&b)?);
+        let full = commission(&mut b, "solid-fuel")?;
+        assert_eq!(full["seed"], 200);
+        assert_eq!(full, inspect(&b)?);
+        for (before, after) in result["ignition"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(full["ignition"].as_array().unwrap())
+        {
+            assert_eq!(before["setpoint_c"], after["setpoint_c"]);
+        }
         let mut detached = b.clone();
         detached.add(HEAT, P(13, 0), N, json!({}))?;
         assert!(finish(&mut detached).is_err());

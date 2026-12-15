@@ -21,16 +21,29 @@ pub(in crate::circulation) fn product(
     } else {
         f.last + 5
     };
+    // A terminal cooler leaves no room to shift the merge. A free end
+    // admits one heat crossing on each lane and another after the join.
+    let merge = if f.inlet_cooling { f.last + 1 } else { x };
     for d in [-1, 1] {
         for i in f.last..x {
             b.belt(P(i, center + d * 2), E)?;
         }
-        for t in 1..=2 {
-            b.belt(P(x, center + d * t), forward(-d))?;
+        let line = center + d;
+        b.belt(P(x, center + d * 2), forward(-d))?;
+        if x < merge {
+            b.belt(P(x, line), E)?;
+            b.underground(P(x + 1, line), P(merge - 1, line), E, 1)?;
         }
+        b.belt(P(merge, line), forward(-d))?;
     }
-    for i in x..f.size().0 - 1 {
-        b.belt(P(i, center), E)?;
+    let last = f.size().0 - 2;
+    b.belt(P(merge, center), E)?;
+    if x < merge {
+        b.underground(P(merge + 1, center), P(last, center), E, 1)?;
+    } else {
+        for i in merge + 1..=last {
+            b.belt(P(i, center), E)?;
+        }
     }
     b.port(P(f.size().0 - 1, center), solid(c.product)?, true)?;
     Ok(())
