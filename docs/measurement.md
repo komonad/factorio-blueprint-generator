@@ -111,6 +111,20 @@ fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out outp
 
 日常生成用隔离测试场设置对应的气压、重力和磁场等属性。玄冥星的冻结和雷神星的避雷针建造条件无法单靠这些数值复现，这两地默认使用原生行星地表。报告会分别标明 `lab`、`planet` 或 `platform`。上述数字衡量已整平场地上的工厂产能，未计入地形改造、航行或平台补给。跨地表整批收发另做[联合验收](network.md#批量到货仿真)。
 
+### 废料回收整厂验收
+
+[雷神星整厂](../examples/fulgora-scrap.json)的外部输入只有废料和重油。废料的产物有随机性，测量时要同时观察电磁科技包的交付量和回收区的库存。出口按每秒 240 个的速率分别取货，`--period 1` 要求每个出口每秒都能供足。下面两次验收使用同一份蓝图，分别从空厂启动。
+
+```shell
+fbg generate examples/fulgora-scrap.json -o output/fulgora
+fbg validate output/fulgora --native --warmup 740 --seconds 480 --period 1 --job fulgora-start -o output/fulgora-start
+fbg validate output/fulgora --native --warmup 3600 --seconds 480 --period 1 --job fulgora-late -o output/fulgora-late
+```
+
+在《异星工厂》2.1.25 和 Editor Extensions 2.6.1 中，本体为 184 × 108 格，含 48 台废料回收机、16 台固定处理其他物品的回收机和 246 台随进料切换配方的回收机。两次采样中每个出口都交付了 115,200 个科技包，合计每分钟 28,800 个。每条出口带的两侧各送出 57,600 个。
+
+`measurement.json` 中的 `cases[0].outputs` 记录各出口的交付量，`cases[0].recovery` 记录废料消耗、固定配方与混合回收的加工次数以及窗口两端的库存。满带供料时实测废料消耗约为每秒 4,320 份。它高于[物料平衡](production.md#从废料到电磁科技包)给出的每秒 4,217.94 份，因为回收区还在处理超出生产需求的来料。
+
 ### 轨道选择
 
 太空平台蓝图由地板配电。测量不含电源的蓝图时，程序会建立原生平台，在蓝图左侧的地板上放置测试电源。报告中的 `environment.external_power` 记录电源型号和相对位置，图内设备计数不含该电源。默认轨道为新地星，可用 `verify --orbit` 指定其他行星。验收会核对报告中的 `environment.orbit`。直接复测[推进剂工厂](production.md#流体成品出口)时，先生成 `output/propellants`，再运行下列命令。
