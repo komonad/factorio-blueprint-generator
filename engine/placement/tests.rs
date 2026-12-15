@@ -1,5 +1,5 @@
 use super::*;
-use crate::board::{BEACON, BULK, E, N, S};
+use crate::board::{BEACON, E, N, S, STACK};
 use crate::synthesis::Block;
 use serde_json::json;
 
@@ -30,7 +30,7 @@ fn two_rows() -> (Job, Plan, Graph) {
         let at = origin.step(d, 3);
         row.cell
             .board
-            .add(BULK, origin.step(d, 2), N, json!({}))
+            .add(STACK, origin.step(d, 2), N, json!({}))
             .unwrap();
         row.cell.board.belt(at, E).unwrap();
         if d == N {

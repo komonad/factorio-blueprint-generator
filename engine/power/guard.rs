@@ -68,12 +68,18 @@ pub(super) fn impacts(
         block(line.from.next());
         block(line.to.before());
     }
-    for (p, d, _) in &b.faces {
-        block(p.step(*d, 1));
-    }
-    for (p, k, out) in &b.ports {
-        if data().is_fluid(k) {
-            block(p.step(if *out { W } else { E }, 1));
+    // A routed port is constrained by its actual pipe tiles. Inactive
+    // sockets and unused exits do not need an extra tile of clearance.
+    if !links.is_empty() {
+        for (p, d, _) in &b.faces {
+            if b.get(*p).is_some_and(|e| e.name == "pipe") {
+                block(p.step(*d, 1));
+            }
+        }
+        for (p, k, out) in &b.ports {
+            if data().is_fluid(k) {
+                block(p.step(if *out { W } else { E }, 1));
+            }
         }
     }
     let mut overlap = vec![None; blocked.len()];
@@ -187,8 +193,6 @@ pub(crate) fn protect(
         return Ok(Vec::new());
     }
     let mut cells = Spatial::new(b, size, job, anchors, links)?;
-    let mut clearance = None;
-    let mut near = BTreeMap::<P, Vec<usize>>::new();
     let mut loads = Vec::new();
     for (id, e) in b
         .entities
@@ -196,36 +200,90 @@ pub(crate) fn protect(
         .enumerate()
         .filter(|(_, e)| e.electrical())
     {
-        if let Some((n, mut choices)) = cells.scarce(e, threshold) {
-            // Evaluate a crossing even when an empty pad would break a beacon row.
-            if n == 0 && clearance.is_none() {
-                let cuts = Clearance::routing(b, links);
-                cells.costs = impacts(b, size, cells.grid.spec.size, links, anchors, Some(&cuts));
-                clearance = Some(cuts);
-                choices = cells.scarce(e, threshold).unwrap().1;
-            }
-            for &p in &choices {
-                near.entry(p).or_default().push(id);
-            }
-            loads.push((n, id, choices));
+        if let Some((n, _)) = cells.scarce(e, threshold) {
+            loads.push((n, id));
         }
     }
-    loads.sort_by_key(|&(n, id, _)| (n, id));
+    loads.sort_unstable();
+    let mut plan = reserve_sites(b, &cells, &loads, None);
+    // Compare complete covers. Cutting a belt for one load may force more
+    // stations when the surrounding loads can no longer share the same pad.
+    if loads.first().is_some_and(|v| v.0 == 0) || plan.is_err() {
+        let clearance = Clearance::routing(b, links);
+        cells.costs = impacts(
+            b,
+            size,
+            cells.grid.spec.size,
+            links,
+            anchors,
+            Some(&clearance),
+        );
+        if let Ok(other) = reserve_sites(b, &cells, &loads, Some(&clearance)) {
+            if plan
+                .as_ref()
+                .map_or(true, |old| other.score() < old.score())
+            {
+                clearance.apply(b, &other.cuts)?;
+                plan = Ok(other);
+            }
+        }
+    }
+    let mut installed = Vec::new();
+    let sites = plan?.sites;
+    for &p in &sites {
+        cells.grid.put(b, &mut installed, p)?;
+    }
+    Ok(sites)
+}
+
+#[derive(Default)]
+struct Reservation {
+    sites: Vec<P>,
+    cuts: BTreeSet<P>,
+    beacons: usize,
+    edges: usize,
+}
+impl Reservation {
+    fn score(&self) -> (usize, usize, usize, usize) {
+        (self.sites.len(), self.beacons, self.edges, self.cuts.len())
+    }
+}
+
+fn reserve_sites(
+    b: &Board,
+    cells: &Spatial,
+    loads: &[(usize, usize)],
+    clearance: Option<&Clearance>,
+) -> Answer<Reservation> {
+    let size = cells.size;
+    let mut near = BTreeMap::<P, Vec<usize>>::new();
+    let mut choices = Vec::new();
+    for &(_, id) in loads {
+        let (_, options) = cells
+            .scarce(&b.entities[id], usize::MAX)
+            .expect("a scarce load has no fixed supply");
+        for &p in &options {
+            near.entry(p).or_default().push(id);
+        }
+        choices.push((id, options));
+    }
+    let mut plan = Reservation::default();
+    let mut taken = BTreeSet::new();
     let mut served = vec![false; b.entities.len()];
-    let mut sites = Vec::new();
-    let mut cuts = BTreeSet::new();
-    for (_, id, mut options) in loads {
+    for (id, mut options) in choices {
         if served[id] {
             continue;
         }
         let base = b.entities[id].tiles().next().unwrap();
-        options.retain(|p| cells.costs[p.index(size.0)].is_some());
+        options.retain(|p| !taken.contains(p));
         options.sort_unstable_by_key(|&p| {
             let gain = near[&p].iter().filter(|&&k| !served[k]).count();
             (
-                cells.costs[p.index(size.0)].unwrap(),
+                cells.costs[p.index(size.0)].unwrap().beacons,
                 std::cmp::Reverse(gain),
+                cells.costs[p.index(size.0)].unwrap().cuts,
                 base.distance(p),
+                cells.costs[p.index(size.0)].unwrap().edges,
                 p,
             )
         });
@@ -233,36 +291,37 @@ pub(crate) fn protect(
             if cells.costs[p.index(size.0)].unwrap().cuts == 0 {
                 return true;
             }
-            let combined = cuts
+            let combined = plan
+                .cuts
                 .iter()
                 .copied()
                 .chain(square(p, cells.grid.spec.size))
                 .collect();
-            if clearance.as_ref().unwrap().conflict(&combined).is_some() {
+            if clearance
+                .expect("a movable pad has belt clearances")
+                .conflict(&combined)
+                .is_some()
+            {
                 return false;
             }
-            cuts = combined;
+            plan.cuts = combined;
             true
         });
         let Some(p) = next else {
             return Err(format!("无法为 {:?} 预留供电位置", base));
         };
-        sites.push(p);
+        plan.sites.push(p);
+        let impact = cells.costs[p.index(size.0)].unwrap();
+        plan.beacons += usize::from(impact.beacons);
+        plan.edges += usize::from(impact.edges);
         for &k in &near[&p] {
             served[k] = true;
         }
         for q in square(p, 2 * cells.grid.spec.size - 1).filter(|q| q.inside(size)) {
-            cells.costs[q.index(size.0)] = None;
+            taken.insert(q);
         }
     }
-    if let Some(crossings) = clearance {
-        crossings.apply(b, &cuts)?;
-    }
-    let mut installed = Vec::new();
-    for &p in &sites {
-        cells.grid.put(b, &mut installed, p)?;
-    }
-    Ok(sites)
+    Ok(plan)
 }
 
 /// Add only violated clauses. A fixed load needs at least one pole. A new

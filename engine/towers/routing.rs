@@ -254,7 +254,7 @@ impl Layout<'_> {
         costs: &BTreeMap<P, f64>,
         planned: &Solution,
     ) -> Answer<Solution> {
-        let m = self.model(b, &[]);
+        let mut m = self.model(b, &[]);
         let mut pads = Pads {
             side: 1,
             needs: Vec::new(),
@@ -275,8 +275,8 @@ impl Layout<'_> {
             }
             let mut draft = b.clone();
             pads.install(&mut draft, self.job, &result.stations)?;
-            let missing = guard::requirements(&draft, self.size, self.job, &result.anchors)?;
-            if missing.needs.is_empty() {
+            let needs = guard::requirements(&draft, self.size, self.job, &result.anchors);
+            if needs.as_ref().is_ok_and(|p| p.needs.is_empty()) {
                 for &p in &result.anchors {
                     draft.beacon(p)?;
                 }
@@ -292,6 +292,21 @@ impl Layout<'_> {
                     return Ok(result);
                 }
             }
+            // A fixed load with no free site cannot be served by swapping
+            // beacons alone. Recompute its candidates after clearing the belts.
+            let missing = match needs {
+                Err(error) if pass == 0 => {
+                    let mut cleared = b.clone();
+                    if !guard::relieve(&mut cleared, self.size, self.job)? {
+                        return Err(error);
+                    }
+                    *b = cleared;
+                    m = self.model(b, &[]);
+                    retained = result.anchors;
+                    continue;
+                }
+                other => other?,
+            };
             retained = result.anchors;
             pads.side = missing.side;
             pads.needs.extend(missing.needs);
