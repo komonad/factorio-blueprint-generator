@@ -38,6 +38,7 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
             result.replay["beacon_passes"] = json!(job.beacon_passes);
         }
     }
+    result.b.check_belt_spans()?;
     Ok(result)
 }
 

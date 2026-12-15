@@ -615,6 +615,48 @@ impl Board {
                 .is_none_or(|e| e.name != "long-handed-inserter" || e.d % 2 != d % 2)
         })
     }
+    /// Check each planned crossing against the first same-tier mouth in
+    /// travel order. Perpendicular lines and parallel tiers pair independently.
+    pub(crate) fn check_belt_spans(&self) -> Answer<()> {
+        let mut paired = vec![false; self.entities.len()];
+        for t in self.tunnels.iter().filter(|t| t.layer != 3) {
+            let belt = BeltTier::by_layer(t.layer).ok_or("未知地下带等级")?;
+            let span = t.a.distance(t.b);
+            if !(2..=belt.reach()).contains(&span) || t.a.step(t.d, span) != t.b {
+                return Err(format!("地下带方向或间距无效 {:?}", t.a));
+            }
+            for (p, kind) in [(t.a, "input"), (t.b, "output")] {
+                let Some(&i) = self.occ.get(&p) else {
+                    return Err(format!("地下带缺少端点 {p:?}"));
+                };
+                let e = &self.entities[i];
+                if e.d != t.d || e.name != belt.underground || e.attrs["type"] != kind || paired[i]
+                {
+                    return Err(format!("地下带配对冲突 {p:?}"));
+                }
+                paired[i] = true;
+            }
+            let mut blocked = false;
+            for p in t.inside() {
+                if let Some(e) = self.get(p) {
+                    if e.name == belt.underground && e.d == t.d {
+                        return Err(format!("地下带被同级端点截断 {p:?}"));
+                    }
+                    blocked = true;
+                }
+            }
+            if !blocked {
+                return Err(format!("地下带跨越空地 {:?}", t.a));
+            }
+        }
+        for (e, paired) in self.entities.iter().zip(paired) {
+            if !paired && e.name.ends_with("underground-belt") {
+                return Err(format!("未配对的地下带 {:?}", e.pos));
+            }
+        }
+        Ok(())
+    }
+
     pub fn open_spans(&mut self) -> Answer<()> {
         // Expand short crossings first. Each new surface belt can be a
         // physical obstruction for a longer crossing in the other direction.
@@ -695,6 +737,23 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_mouth_pairs_must_match_the_planned_path() -> Answer<()> {
+        let mut b = Board::default();
+        b.underground(P(0, 0), P(10, 0), E, 1)?;
+        assert!(b.check_belt_spans().is_err());
+        b.underground(P(2, 0), P(6, 0), E, 7)?;
+        b.add(HEAT, P(4, 0), N, json!({}))?;
+        b.check_belt_spans()?;
+        let end = b.occ[&P(10, 0)];
+        b.entities[end].d = W;
+        assert!(b.check_belt_spans().is_err());
+        b.entities[end].d = E;
+        b.underground(P(3, 0), P(5, 0), E, 1)?;
+        assert!(b.check_belt_spans().is_err());
+        Ok(())
+    }
 
     #[test]
     fn each_belt_layer_uses_its_own_mouth_and_reach() {
