@@ -57,7 +57,7 @@ pub(crate) fn throughput(arm: &str, mode: &str) -> f64 {
         .collect()
     });
     rates
-        .get(&(crate::quality::active().inserters.name(), arm))
+        .get(&(crate::quality::active().arm(arm).name(), arm))
         .and_then(|m| m.get(mode))
         .copied()
         .unwrap_or(0.)

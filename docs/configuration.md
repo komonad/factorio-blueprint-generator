@@ -38,6 +38,7 @@
 | `furnace_fuel` | 石炉与钢炉使用的燃料物品 | `coal` |
 | `quality` | 按 `machines`、`beacons`、`inserters`、`modules` 设置生产设备、插件塔、机械臂和插件的品质 | 太空时代为传说，纯本体为普通 |
 | `quality.heating_towers` | 供热塔品质，计入每座塔的额定供热功率 | 沿用 `quality.machines` |
+| `quality.burner_inserters` | 热能机械臂品质，独立控制供热塔的燃料投放臂 | 沿用 `quality.inserters` |
 | `modules` | 分别设置机内产能、机内速度、塔内速度插件的等级和品质 | 3 级，品质沿用 `quality.modules` |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
 | `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条工艺路线的合流) | 无上限 |
@@ -93,7 +94,7 @@
 
 ### 机械臂
 
-`inserters` 至少包含一种机械臂。常规单格取放可选电力机械臂 `inserter`、高速机械臂 `fast-inserter` 和集装机械臂 `bulk-inserter`。堆叠机械臂 `stack-inserter` 支持在传送带上堆叠出货。禁用堆叠机械臂时，厂内生产线按单层卸货计算带宽。加长机械臂 `long-handed-inserter` 用于跨格取料，热能机械臂 `burner-inserter` 可给供热塔冷启动供料。机械臂的品质由 `quality.inserters` 控制。
+`inserters` 至少包含一种机械臂。常规单格取放可选电力机械臂 `inserter`、高速机械臂 `fast-inserter` 和集装机械臂 `bulk-inserter`。堆叠机械臂 `stack-inserter` 支持在传送带上堆叠出货。禁用堆叠机械臂时，厂内生产线按单层卸货计算带宽。加长机械臂 `long-handed-inserter` 用于跨格取料，热能机械臂 `burner-inserter` 可给供热塔冷启动供料。机械臂的品质由 `quality.inserters` 控制。热能机械臂可单独设置 `quality.burner_inserters`。
 
 ### 燃料炉
 

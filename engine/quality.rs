@@ -47,6 +47,8 @@ pub(crate) struct Quality {
     pub beacons: Grade,
     pub heating_towers: Grade,
     pub inserters: Grade,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub burner_inserters: Option<Grade>,
 }
 
 impl Quality {
@@ -57,6 +59,15 @@ impl Quality {
             beacons: grade,
             heating_towers: grade,
             inserters: grade,
+            burner_inserters: None,
+        }
+    }
+
+    pub fn arm(self, name: &str) -> Grade {
+        if name == "burner-inserter" {
+            self.burner_inserters.unwrap_or(self.inserters)
+        } else {
+            self.inserters
         }
     }
 
@@ -66,7 +77,7 @@ impl Quality {
         } else if name == crate::board::TOWER {
             Some(self.heating_towers)
         } else if name.ends_with("inserter") {
-            Some(self.inserters)
+            Some(self.arm(name))
         } else if db.machines.contains_key(name) {
             Some(self.machines)
         } else {

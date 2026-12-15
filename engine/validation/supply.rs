@@ -91,6 +91,7 @@ fn with_quality(src: &str) -> String {
       if is_machine(e) then expected=grades.machines or "legendary"
       elseif e.type=="beacon" then expected=grades.beacons or "legendary"
       elseif e.name=="heating-tower" then expected=grades.heating_towers or "normal"
+      elseif e.name=="burner-inserter" and grades.burner_inserters then expected=grades.burner_inserters
       elseif e.type=="inserter" then expected=grades.inserters or "legendary" end"#.into()),
         (r#"      local prod_slots=modules and modules.get_item_count{name="productivity-module-3",quality="legendary"} or 0
       local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality="legendary"} or 0"#, r#"      local grade=c.spec.quality and c.spec.quality.modules or "legendary"

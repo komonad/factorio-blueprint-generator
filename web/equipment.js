@@ -1,6 +1,7 @@
 import { $, button, element, icon, showDialog, worlds } from "./controls.js";
 
-const production = ["machines", "beacons", "inserters", "heating_towers"];
+const inheritedGrades = { heating_towers: "machines", burner_inserters: "inserters" };
+const production = ["machines", "beacons", "inserters", ...Object.keys(inheritedGrades)];
 const moduleNames = { productivity: "机内产能", speed: "机内速度", beacon: "塔内速度" };
 const tiers = [1, 2, 3];
 const bindingKeys = ["buildings", "productivity_modules", "speed_modules", "equipment"];
@@ -66,9 +67,9 @@ export function equipmentSummary(config, settings, label) {
   const power = { ...settings.power, ...config.power };
   const grades = new Set(
     production
-      .filter((key) => key !== "heating_towers" || ["aquilo", "auto"].includes(config.surface))
+      .filter((key) => !Object.hasOwn(inheritedGrades, key) || ["aquilo", "auto"].includes(config.surface))
       .map((key) => {
-        const fallback = key === "heating_towers" ? "machines" : key;
+        const fallback = inheritedGrades[key] ?? key;
         return config.quality?.[key] ?? config.quality?.[fallback] ?? settings.quality[fallback];
       }),
   );
@@ -515,7 +516,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
         draft,
         "quality",
         key,
-        field.value === (key === "heating_towers" ? "" : settings.quality[key]) ? undefined : field.value,
+        field.value === (Object.hasOwn(inheritedGrades, key) ? "" : settings.quality[key]) ? undefined : field.value,
       );
       refresh();
     };
@@ -568,7 +569,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     hint();
     for (const key of production)
       $("grade-" + key).value =
-        draft.quality?.[key] ?? (key === "heating_towers" ? "" : settings.quality[key]);
+        draft.quality?.[key] ?? (Object.hasOwn(inheritedGrades, key) ? "" : settings.quality[key]);
     for (const role of Object.keys(moduleNames)) {
       const entry = readModule(draft, settings, role);
       $("module-" + role + "-tier").value = entry.tier;

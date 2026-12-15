@@ -42,6 +42,25 @@ fn heat_output_follows_the_installed_tower_grade() {
 }
 
 #[test]
+fn burner_grade_controls_its_entity_and_pickup_rate() {
+    let grade = Grade::Normal;
+    let q = Quality {
+        burner_inserters: Some(grade),
+        ..Quality::default()
+    };
+    let rate = || inserters::throughput("burner-inserter", "feed");
+    let nominal = Quality::uniform(grade).build(Modules::default(), rate);
+    let fast = rate();
+    q.build(Modules::default(), || {
+        assert_eq!(q.entity("burner-inserter", data()), Some(grade));
+        assert_eq!(q.entity("bulk-inserter", data()), Some(Grade::Legendary));
+        assert_eq!(rate(), nominal);
+        assert!(rate() < fast);
+    });
+    assert_eq!(rate(), fast);
+}
+
+#[test]
 fn quality_is_scoped_to_each_trial() {
     let standard = Quality::default();
     let normal = Quality::uniform(Grade::Normal);
@@ -96,6 +115,7 @@ fn alternating_searches_export_the_configured_grades_and_loadouts() {
         heating_towers: Grade::Rare,
         modules: Grade::Uncommon,
         inserters: Grade::Normal,
+        burner_inserters: None,
     };
     let mut first = Search::new(&gears(a)).unwrap();
     let mut other = Search::new(&gears(Quality::default())).unwrap();
