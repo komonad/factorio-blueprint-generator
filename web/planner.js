@@ -1,4 +1,4 @@
-import { $, button, displayRate, element, quantity, showDialog, worlds } from "./controls.js";
+import { $, button, displayRate, element, plannedMachines, quantity, showDialog, worlds } from "./controls.js";
 import { networkEditor } from "./network.js";
 
 const defaults = {
@@ -82,7 +82,7 @@ function singleConfig(current) {
 function renderSingle(block, plan, label) {
   const { summary: s, solver, lower_bound } = plan;
   const counts = solver.counts;
-  const total = counts ? Object.values(counts).reduce((n, t) => n + t, 0) : s.minimum_machines;
+  const total = plannedMachines(plan);
   block.append(
     element("h3", "", "工艺计算 · " + worlds[plan.surface]),
     element(

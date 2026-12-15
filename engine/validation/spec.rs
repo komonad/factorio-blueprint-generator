@@ -413,9 +413,13 @@ impl Spec {
             }
         }
         let power = power(&b)?;
-        let quality: crate::quality::Quality =
+        let mut quality: crate::quality::Quality =
             serde_json::from_value(layout.get("quality").cloned().unwrap_or_else(|| json!({})))
                 .map_err(|e| format!("设备品质无效 · {e}"))?;
+        // Layouts without a separate heater grade encode normal burners.
+        if layout["quality"].get("heating_towers").is_none() {
+            quality.heating_towers = crate::quality::Grade::Normal;
+        }
         let settings = crate::quality::Modules::parse(layout.get("modules"), quality.modules)?;
         let mut module_qualities = BTreeMap::<&str, u64>::new();
         let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
@@ -484,7 +488,7 @@ impl Spec {
             .map(|((k, p, s), n)| json!([k, p, s, n]))
             .collect::<Vec<_>>();
         let (heat, startup) = if db.heating.iter().any(|k| k == site) {
-            thermal::check(&b)?
+            quality.build(settings, || thermal::check(&b))?
         } else {
             (Value::Null, 0)
         };

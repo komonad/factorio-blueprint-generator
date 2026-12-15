@@ -24,7 +24,7 @@ pub(crate) fn spacing(trial: usize) -> Spacing {
 
 pub(super) fn count(load: f64, processes: usize) -> i32 {
     let estimated = load * 1.5 + processes as f64 * 800_000.;
-    (estimated / data().thermal.watts).ceil().max(1.) as i32
+    (estimated / super::tower_watts()).ceil().max(1.) as i32
 }
 
 pub(super) fn planned(load: f64, processes: usize, trial: usize) -> i32 {
@@ -35,7 +35,7 @@ pub(super) fn planned(load: f64, processes: usize, trial: usize) -> i32 {
     // Merging beacon strips shifts heat demand from the fixed cells to the
     // extra underground mouths between them. Reserve an equal routing load
     // and keep the edge ignition tower available for the trunk during startup.
-    ((2. * load + processes as f64 * 800_000.) / data().thermal.watts).ceil() as i32 + 1
+    ((2. * load + processes as f64 * 800_000.) / super::tower_watts()).ceil() as i32 + 1
 }
 
 pub(super) fn can_feed(count: i32, fuel: &str) -> bool {
@@ -43,7 +43,7 @@ pub(super) fn can_feed(count: i32, fuel: &str) -> bool {
     let t = &db.thermal;
     // The common line may receive only one unstacked lane around its first turn.
     let lane = db.belts["turbo"].speed * 240.;
-    count <= 2 || (count - 1) as f64 * t.watts <= lane * t.fuels[fuel] * t.effectivity
+    count <= 2 || (count - 1) as f64 * super::tower_watts() <= lane * t.fuels[fuel] * t.effectivity
 }
 
 fn bank(count: i32, dir: u8, fuel: &str) -> Answer<Board> {
@@ -305,7 +305,7 @@ pub(crate) fn profile(
 }
 
 pub(super) fn required(b: &Board) -> usize {
-    (heating(b) / data().thermal.watts).ceil() as usize
+    (heating(b) / super::tower_watts()).ceil() as usize
 }
 
 /// The unconnected board still contains only the independent heating
@@ -351,7 +351,7 @@ pub(super) fn rebuild(
 pub(super) fn augment(b: &mut Board, size: P) -> Answer<()> {
     let db = data();
     let demand = heating(b);
-    let need = (demand / db.thermal.watts).ceil() as usize;
+    let need = (demand / super::tower_watts()).ceil() as usize;
     let mut sources = b
         .entities
         .iter()
@@ -416,7 +416,9 @@ pub(super) fn augment(b: &mut Board, size: P) -> Answer<()> {
                 // tower and the thermal path, even if the consumers are far away.
                 let relief = loads
                     .iter()
-                    .map(|(p, w)| (*w - db.thermal.watts).max(0.) / (1. + (p.0 - x).abs() as f64))
+                    .map(|(p, w)| {
+                        (*w - super::tower_watts()).max(0.) / (1. + (p.0 - x).abs() as f64)
+                    })
                     .sum::<f64>();
                 (relief as i64, gain as i64, distance(x))
             })

@@ -45,6 +45,7 @@ pub(crate) struct Quality {
     pub machines: Grade,
     pub modules: Grade,
     pub beacons: Grade,
+    pub heating_towers: Grade,
     pub inserters: Grade,
 }
 
@@ -54,6 +55,7 @@ impl Quality {
             machines: grade,
             modules: grade,
             beacons: grade,
+            heating_towers: grade,
             inserters: grade,
         }
     }
@@ -61,6 +63,8 @@ impl Quality {
     pub fn entity(self, name: &str, db: &Catalog) -> Option<Grade> {
         if name == crate::board::BEACON {
             Some(self.beacons)
+        } else if name == crate::board::TOWER {
+            Some(self.heating_towers)
         } else if name.ends_with("inserter") {
             Some(self.inserters)
         } else if db.machines.contains_key(name) {

@@ -30,7 +30,7 @@ pub(super) fn startup_gradient(
     let gradient = gradient.max(2.);
     let tower = count as f64 * t.tower_capacity * (delta + gradient * longest as f64);
     let pipes = t.pipe_capacity * (n as f64 * delta + gradient * (n * longest - sum) as f64);
-    let net = count as f64 * t.watts - mean_draw;
+    let net = count as f64 * super::tower_watts() - mean_draw;
     if net <= 0. {
         return u64::MAX;
     }
@@ -311,7 +311,7 @@ pub(super) fn refine(b: &mut Board, size: P) -> Answer<()> {
     // A single source suffices if even halving the estimate cannot offset its cost.
     let startup = cost.saturating_sub(4 * tree.len() as u64);
     if cover.sources == 1
-        && (startup > 2 * EXTRA_SOURCE_SECONDS || cover.watts > data().thermal.watts)
+        && (startup > 2 * EXTRA_SOURCE_SECONDS || cover.watts > super::tower_watts())
     {
         let mut replacement = None;
         for direction in [-1, 1] {
@@ -333,7 +333,7 @@ pub(super) fn refine(b: &mut Board, size: P) -> Answer<()> {
                 continue;
             };
             let score = next.saturating_add(EXTRA_SOURCE_SECONDS);
-            if score < cost || (replacement.is_none() && cover.watts > data().thermal.watts) {
+            if score < cost || (replacement.is_none() && cover.watts > super::tower_watts()) {
                 replacement = Some(candidate);
                 cost = score;
                 tree = new;

@@ -3,8 +3,10 @@ import {
   button,
   displayRate,
   element,
+  elapsedTime,
   icon,
   number,
+  plannedMachines,
   quantity,
   save,
   searchStatus,
@@ -42,6 +44,8 @@ const editor = $("editor");
 const preview = makePreview($("drawing"), label);
 let engine, data, draft, original, result, request, planning;
 let session;
+let estimateTimer, estimateTask, estimateKey, clockTimer;
+let machines = 0;
 let perSecond = false;
 let toastTimer;
 
@@ -262,6 +266,7 @@ function setupOptions() {
       changed();
     };
   }
+  $("threads").onchange = showWorkload;
   const { auto, max } = engine.threadOptions();
   $("threads").add(new Option("自动（" + auto + "）", "0"));
   for (let i = 1; i <= max; i++) $("threads").add(new Option(String(i), String(i)));
@@ -339,9 +344,56 @@ function indicate() {
   badge.title = stale ? $("stale").textContent : "";
 }
 
+function showWorkload() {
+  const hint = $("workload");
+  hint.hidden = Boolean(session) || machines < 48;
+  if (hint.hidden) return;
+  const threads = Number($("threads").value) || engine.threadOptions().auto;
+  const cap = Math.min(threads, draft.attempts ?? Infinity);
+  $("workload-size").textContent =
+    "预计 " + number.format(machines) + " 台生产设备 · 最多 " + cap + " 线程";
+  $("adjust-threads").hidden = cap <= 1;
+}
+
+function cancelEstimate() {
+  clearTimeout(estimateTimer);
+  estimateTask?.abort();
+  estimateTask = null;
+}
+
+function estimateWorkload() {
+  if (session) return;
+  const key = signature(draft);
+  if (key === estimateKey) return showWorkload();
+  cancelEstimate();
+  machines = 0;
+  showWorkload();
+  if (invalid(draft)) {
+    estimateKey = null;
+    return;
+  }
+  estimateKey = key;
+  estimateTimer = setTimeout(async () => {
+    const task = new AbortController();
+    estimateTask = task;
+    try {
+      const plan = await engine.plan(structuredClone(draft), task.signal);
+      if (estimateTask !== task || session) return;
+      machines = plannedMachines(plan);
+      showWorkload();
+    } catch {
+      // The solver owns error reporting for incomplete and infeasible plans.
+      if (estimateTask === task) estimateKey = null;
+    } finally {
+      if (estimateTask === task) estimateTask = null;
+    }
+  }, 320);
+}
+
 function changed() {
   if (session && session.signature !== signature(draft)) endSearch();
   if (!session) $("search-state").hidden = true;
+  estimateWorkload();
   feedback();
   const wasStale = $("viewer").dataset.stale;
   indicate();
@@ -1207,13 +1259,30 @@ function showProgress(state, phase) {
   }
 }
 
+function trackTime(running) {
+  clearInterval(clockTimer);
+  if (!session) return;
+  if (session.started != null) session.elapsed += performance.now() - session.started;
+  session.started = running ? performance.now() : null;
+  const update = () => {
+    const active = session.started == null ? 0 : performance.now() - session.started;
+    updateText("search-time", elapsedTime(session.elapsed + active));
+  };
+  update();
+  if (running) clockTimer = setInterval(update, 1000);
+}
+
 function endSearch(phase) {
+  trackTime(false);
   const state = session?.search.state;
   request?.abort();
   session?.search.close();
   session = null;
   if (data) busy(null);
-  if (phase && state) showProgress(state, phase);
+  if (phase && state) {
+    $("workload").hidden = true;
+    showProgress(state, phase);
+  }
 }
 
 function busy(controller) {
@@ -1235,6 +1304,8 @@ function busy(controller) {
   $("pause").textContent = running ? "暂停" : "停止";
   $("pause").title = running ? "已分配的任务完成后暂停" : "结束搜索，保留已生成的蓝图";
   $("search-state").hidden = !session;
+  showWorkload();
+  if (session) trackTime(running);
   if (session) showProgress(session.search.state, running ? "搜索中" : "已暂停");
   $("generate")
     .querySelector("i")
@@ -1268,7 +1339,10 @@ async function solve(event) {
     return feedback(issue);
   }
   feedback();
+  cancelEstimate();
+  if (!machines) estimateKey = null;
   session ??= {
+    elapsed: 0,
     signature: signature(draft),
     search: engine.createSearch(structuredClone(draft), undefined, Number($("threads").value)),
   };
@@ -1310,6 +1384,10 @@ async function start() {
         drawForm();
       },
     });
+    $("adjust-threads").onclick = () => {
+      $("options").open = true;
+      $("threads").focus();
+    };
     $("pause").onclick = () => {
       if (!request) {
         endSearch("已停止");

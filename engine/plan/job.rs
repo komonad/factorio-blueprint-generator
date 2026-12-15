@@ -417,6 +417,11 @@ impl Job {
                 )),
             );
         }
+        if let Some(grades) = obj.get_mut("quality").and_then(Value::as_object_mut) {
+            if let Some(machines) = grades.get("machines").cloned() {
+                grades.entry("heating_towers").or_insert(machines);
+            }
+        }
         let equipment = obj.remove("equipment");
         let modules = obj.remove("modules");
         let mut exact = quantities(&mut data, "per_min")?;

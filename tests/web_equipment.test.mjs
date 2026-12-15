@@ -67,6 +67,8 @@ test("quality and pole options follow the active catalog", () => {
     /分项品质/,
   );
   assert.match(equipmentError({ quality: { beacons: "invalid" } }, settings), /品质/);
+  assert.match(equipmentError({ quality: { heating_towers: "invalid" } }, settings), /品质/);
+  assert.ok(!equipmentError({ quality: { heating_towers: "normal" } }, settings));
   assert.match(equipmentError({ power: { quality: "rare" } }, settings), /供电/);
   assert.match(equipmentError({ equipment: [] }, settings), /JSON/);
 });

@@ -90,6 +90,7 @@ fn with_quality(src: &str) -> String {
       local expected="normal"
       if is_machine(e) then expected=grades.machines or "legendary"
       elseif e.type=="beacon" then expected=grades.beacons or "legendary"
+      elseif e.name=="heating-tower" then expected=grades.heating_towers or "normal"
       elseif e.type=="inserter" then expected=grades.inserters or "legendary" end"#.into()),
         (r#"      local prod_slots=modules and modules.get_item_count{name="productivity-module-3",quality="legendary"} or 0
       local speed_slots=modules and modules.get_item_count{name="speed-module-3",quality="legendary"} or 0"#, r#"      local grade=c.spec.quality and c.spec.quality.modules or "legendary"
@@ -128,9 +129,10 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
         liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
         modules |= s["module_items"].is_object();
-        graded |= s["quality"]
-            .as_object()
-            .is_some_and(|q| q.values().any(|v| v != "legendary"));
+        graded |= s["heating"].is_object()
+            || s["quality"]
+                .as_object()
+                .is_some_and(|q| q.values().any(|v| v != "legendary"));
     }
     let (kind, source): (usize, &str) = if liquids {
         (2, LIQUIDS.get_or_init(|| with_liquids(instrument())))
@@ -212,6 +214,11 @@ mod tests {
         assert_eq!(control([&json!({})]), CONTROL);
         let extended = control([&json!({"heating":{"self_fueled":true}})]);
         assert!(extended.contains("local function supply_snapshot("));
+        for heated in [true, false] {
+            let input =
+                json!({"heating":{"self_fueled":heated},"quality":{"heating_towers":"legendary"}});
+            assert!(control([&input]).contains("expected=grades.heating_towers"));
+        }
         assert!(extended.contains("supply_bind(c,e,c.burners[#c.burners])"));
     }
     #[test]

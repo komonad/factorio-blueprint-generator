@@ -277,9 +277,14 @@
             <i data-icon="alert"></i><span></span>
             <button type="button" data-icon="close" aria-label="收起提示"></button>
           </div>
+          <div id="workload" hidden>
+            <p id="workload-size"></p>
+            <p>大型蓝图在本机求解，可能长时间占用 CPU 和内存。<button type="button" id="adjust-threads">调整线程数</button></p>
+          </div>
           <div id="search-state" hidden>
             <div>
               <span id="search-rounds"></span>
+              <span id="search-time" aria-label="求解用时" role="timer">00:00</span>
               <span id="search-best" role="status" title="轮次按候选编号，完成顺序可能不同"></span>
             </div>
             <span id="progress" role="progressbar" aria-label="布局搜索进度" hidden></span>
@@ -519,6 +524,7 @@
             <label>生产设备<select id="grade-machines"></select></label>
             <label>插件塔<select id="grade-beacons"></select></label>
             <label>机械臂<select id="grade-inserters"></select></label>
+            <label>供热塔<select id="grade-heating_towers"><option value="">随生产设备</option></select></label>
           </div>
         </section>
         <section>

@@ -8,6 +8,40 @@ use crate::{
 use serde_json::{json, Value};
 
 #[test]
+fn heat_output_follows_the_installed_tower_grade() {
+    let parse = |q| {
+        Job::parse(
+            &json!({"surface":"aquilo","per_min":{"iron-gear-wheel":60},
+        "raw":["iron-plate"], "quality":q})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    for (grade, mw) in [
+        ("normal", 40.),
+        ("uncommon", 52.),
+        ("rare", 64.),
+        ("epic", 76.),
+        ("legendary", 100.),
+    ] {
+        let job = parse(json!({"heating_towers":grade}));
+        job.quality.build(job.modules, || {
+            let heater =
+                crate::board::Entity::new(crate::board::TOWER, Default::default(), 0, json!({}));
+            assert_eq!(heater.attrs["quality"], grade);
+            assert_eq!(crate::heat::tower_watts(), mw * 1e6);
+            let pipe =
+                crate::board::Entity::new(crate::board::HEAT, Default::default(), 0, json!({}));
+            assert!(pipe.attrs["quality"].is_null());
+        });
+    }
+    let job = parse(json!({"machines":"normal","beacons":"legendary"}));
+    assert_eq!(job.quality.heating_towers, Grade::Normal);
+    let job = parse(json!({"machines":"normal","heating_towers":"legendary"}));
+    assert_eq!(job.quality.heating_towers, Grade::Legendary);
+}
+
+#[test]
 fn quality_is_scoped_to_each_trial() {
     let standard = Quality::default();
     let normal = Quality::uniform(Grade::Normal);
@@ -59,6 +93,7 @@ fn alternating_searches_export_the_configured_grades_and_loadouts() {
     let a = Quality {
         machines: Grade::Rare,
         beacons: Grade::Epic,
+        heating_towers: Grade::Rare,
         modules: Grade::Uncommon,
         inserters: Grade::Normal,
     };

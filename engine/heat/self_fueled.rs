@@ -201,11 +201,11 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
         watts += load;
     }
     let n = towers.len();
-    if watts > n as f64 * t.watts
+    if watts > n as f64 * super::tower_watts()
         || counts
             .iter()
             .zip(&mandatory)
-            .any(|(&count, &q)| q > count as f64 * t.watts)
+            .any(|(&count, &q)| q > count as f64 * super::tower_watts())
     {
         return Err("局部热网供热能力不足".into());
     }
@@ -353,7 +353,7 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
     };
     Ok((
         json!({"self_fueled":true,"ignition":ignition,"seed":seed,"networks":counts.len(),
-        "consumers":consumers,"watts":watts,"capacity_watts":n as f64*t.watts,"sources":n,
+        "consumers":consumers,"watts":watts,"capacity_watts":n as f64*super::tower_watts(),"sources":n,
         "pipes":pipes.len(),"longest_path":longest,"setpoint_c":target,"fuel":fuel,"fuel_joules":joules,
         "heat_joules":heat,"tower_capacity":t.tower_capacity,"pipe_capacity":t.pipe_capacity,
         "freezing_c":t.freezing,"fuel_per_s":watts/heat,"estimated_startup_s":estimated,

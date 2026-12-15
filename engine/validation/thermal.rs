@@ -201,7 +201,7 @@ pub(super) fn check(b: &Board) -> Result<(Value, u64)> {
         consumers += 1;
         watts += load;
     }
-    let capacity = towers.len() as f64 * t.watts;
+    let capacity = towers.len() as f64 * crate::heat::tower_watts();
     if watts > capacity {
         return Err("供热功率不足".into());
     }
@@ -311,17 +311,23 @@ mod tests {
 
     #[test]
     fn shared_fuel_requires_an_unbroken_path_and_a_real_bridge() {
-        let b = distributed();
-        let (record, _) = check(&b).unwrap();
-        assert!(record["sources"].as_u64().unwrap() > 2);
-        let mut bad = b.clone();
-        let line = bad.occ[&P(5, 0)];
-        bad.entities[line].d = W;
-        assert!(check(&bad).is_err());
-        let mut broken = b;
-        let bridge = broken.occ[&P(5, 1)];
-        broken.entities[bridge].name = "pipe".into();
-        assert!(check(&broken).is_err());
+        let quality = crate::quality::Quality {
+            heating_towers: crate::quality::Grade::Normal,
+            ..Default::default()
+        };
+        quality.build(Default::default(), || {
+            let b = distributed();
+            let (record, _) = check(&b).unwrap();
+            assert!(record["sources"].as_u64().unwrap() > 2);
+            let mut bad = b.clone();
+            let line = bad.occ[&P(5, 0)];
+            bad.entities[line].d = W;
+            assert!(check(&bad).is_err());
+            let mut broken = b;
+            let bridge = broken.occ[&P(5, 1)];
+            broken.entities[bridge].name = "pipe".into();
+            assert!(check(&broken).is_err());
+        });
     }
 
     #[test]

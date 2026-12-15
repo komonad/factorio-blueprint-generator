@@ -37,6 +37,7 @@
 | `inserters` | 允许使用的机械臂实体名列表 | 当前数据集可用的全部类型 |
 | `furnace_fuel` | 石炉与钢炉使用的燃料物品 | `coal` |
 | `quality` | 按 `machines`、`beacons`、`inserters`、`modules` 设置生产设备、插件塔、机械臂和插件的品质 | 太空时代为传说，纯本体为普通 |
+| `quality.heating_towers` | 供热塔品质，计入每座塔的额定供热功率 | 沿用 `quality.machines` |
 | `modules` | 分别设置机内产能、机内速度、塔内速度插件的等级和品质 | 3 级，品质沿用 `quality.modules` |
 | `oil` | 炼油方案优先节约 `crude` 或 `water` | `crude` |
 | `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条工艺路线的合流) | 无上限 |

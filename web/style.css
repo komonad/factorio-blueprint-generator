@@ -969,6 +969,27 @@ h1 svg.icon {
 #pause:not([hidden]) + #generate kbd {
   display: none;
 }
+#workload {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+#workload-size {
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#adjust-threads {
+  color: var(--accent);
+  white-space: nowrap;
+}
+#adjust-threads:hover {
+  text-decoration: underline;
+}
+#search-time {
+  margin-left: auto;
+}
 #search-state {
   margin-bottom: 10px;
   color: var(--muted);

@@ -11,6 +11,19 @@ export const worlds = {
 
 export const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 });
 
+export function plannedMachines(plan) {
+  const counts = plan?.solver?.counts;
+  if (counts) return Object.values(counts).reduce((n, count) => n + count, 0);
+  return plan?.summary?.minimum_machines ?? 0;
+}
+
+export function elapsedTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+  return parts.map((n) => String(n).padStart(2, "0")).join(":");
+}
+
 export function searchStatus(state, phase) {
   const { step, completed, limit, trial, label, reason, threads, fallback } = state;
   const running = phase === "搜索中";

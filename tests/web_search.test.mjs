@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createSearch, threadOptions } from "../web/engine.js";
+import { plannedMachines, elapsedTime } from "../web/controls.js";
+
+test("search effort uses the active plan and counts whole seconds", () => {
+  const summary = { minimum_machines: 159 };
+  assert.equal(plannedMachines({ summary }), 159);
+  assert.equal(plannedMachines({ summary, solver: { counts: { a: 32, b: 6 } } }), 38);
+  assert.equal(plannedMachines(null), 0);
+  assert.equal(elapsedTime(59899), "00:59");
+  assert.equal(elapsedTime(60200), "01:00");
+  assert.equal(elapsedTime(3662999), "01:01:02");
+});
 
 const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
 Object.defineProperty(globalThis, "navigator", {

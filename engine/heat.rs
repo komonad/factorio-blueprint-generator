@@ -34,6 +34,12 @@ pub(crate) use crossings::Crossings;
 pub(crate) use seams::{append_shared, can_overlap};
 use tree::Grid;
 
+/// Quality scales the burn rate and the heat output by the same factor.
+pub(crate) fn tower_watts() -> f64 {
+    let db = data();
+    db.thermal.watts * crate::quality::active().heating_towers.multiplier(db)
+}
+
 fn add_tower(b: &mut Board, p: P, row: i32, fuel: &str) -> Answer<()> {
     b.port(P(0, row), fuel, false)?;
     controlled(b, p, P(1, row), fuel)
@@ -298,7 +304,7 @@ fn route_contacts(
     let mut rounds = 0;
     let mut patches = 0;
     let mut last_fit = usize::MAX;
-    for pass in 0..if compact_tree && heating(b) < data().thermal.watts {
+    for pass in 0..if compact_tree && heating(b) < tower_watts() {
         6
     } else {
         14
@@ -413,7 +419,7 @@ pub fn finish(b: &mut Board) -> Answer<Value> {
     let demand = heating(b);
     let steps = distances(b, true)?;
     let n = b.entities.iter().filter(|e| e.name == TOWER).count();
-    if demand > t.watts * n as f64 {
+    if demand > tower_watts() * n as f64 {
         return Err("供热功率不足".into());
     }
     let longest = steps.values().max().copied().unwrap_or_default();
@@ -428,7 +434,7 @@ pub fn finish(b: &mut Board) -> Answer<Value> {
     }
     let k = &b.ports[0].1;
     Ok(
-        json!({"watts":demand,"sources":n,"pipes":steps.len(),"setpoint_c":c,"longest_path":longest,
+        json!({"watts":demand,"capacity_watts":tower_watts()*n as f64,"sources":n,"pipes":steps.len(),"setpoint_c":c,"longest_path":longest,
         "estimated_startup_s":estimate,"fuel":k,"fuel_per_s":demand/t.fuels[k]/t.effectivity}),
     )
 }

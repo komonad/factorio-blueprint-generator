@@ -122,7 +122,7 @@ fn startup_accounts_for_heat_capacity_distance_and_burners() {
 
 #[test]
 fn power_budget_can_exceed_two_towers() {
-    let w = data().thermal.watts;
+    let w = super::tower_watts();
     assert_eq!(battery::count(w * 0.2, 1), 1);
     assert_eq!(battery::count(w, 2), 2);
     assert!(battery::count(w * 2.1, 2) > 2);
@@ -208,26 +208,32 @@ fn replacing_a_short_feed_keeps_production_wires_and_inlet_sites() {
 
 #[test]
 fn new_underground_mouths_can_trigger_an_additional_tower() {
-    let size = P(98, 64);
-    let mut b = Board::default();
-    for y in 0..12 {
-        for x in 0..24 {
-            b.beacon(P(9 + 3 * x, 10 + 4 * y)).unwrap();
+    let quality = crate::quality::Quality {
+        heating_towers: crate::quality::Grade::Normal,
+        ..Default::default()
+    };
+    quality.build(Default::default(), || {
+        let size = P(98, 64);
+        let mut b = Board::default();
+        for y in 0..12 {
+            for x in 0..24 {
+                b.beacon(P(9 + 3 * x, 10 + 4 * y)).unwrap();
+            }
         }
-    }
-    battery::reserve(&mut b, size, 3, 0, "solid-fuel").unwrap();
-    assert_eq!(battery::required(&b), 3);
-    for y in 0..3 {
-        for x in 0..8 {
-            b.underground(P(2 + 9 * x, 58 + y), P(5 + 9 * x, 58 + y), E, 1)
-                .unwrap();
+        battery::reserve(&mut b, size, 3, 0, "solid-fuel").unwrap();
+        assert_eq!(battery::required(&b), 3);
+        for y in 0..3 {
+            for x in 0..8 {
+                b.underground(P(2 + 9 * x, 58 + y), P(5 + 9 * x, 58 + y), E, 1)
+                    .unwrap();
+            }
         }
-    }
-    assert_eq!(battery::required(&b), 4);
-    battery::augment(&mut b, size).unwrap();
-    assert_eq!(b.entities.iter().filter(|e| e.name == TOWER).count(), 4);
-    assert_eq!(b.wires.len(), 4);
-    assert_eq!(b.ports.len(), 2);
+        assert_eq!(battery::required(&b), 4);
+        battery::augment(&mut b, size).unwrap();
+        assert_eq!(b.entities.iter().filter(|e| e.name == TOWER).count(), 4);
+        assert_eq!(b.wires.len(), 4);
+        assert_eq!(b.ports.len(), 2);
+    });
 }
 
 #[test]
@@ -269,25 +275,31 @@ fn shared_beacons_preserve_modules_circuits_and_reserved_contacts() {
 
 #[test]
 fn neighboring_cold_rows_share_their_common_beacon_strip() {
-    let job =
-        Job::parse(r#"{"surface":"aquilo","per_min":{"cryogenic-science-pack":28800}}"#).unwrap();
-    let plan = crate::plan::for_layout(&job).unwrap();
-    let trial = (0..16).find(|&i| spacing(i) == Spacing::Shared).unwrap();
-    let cells = crate::cell::build(&job, &plan, trial).unwrap();
-    let nominal = cells
-        .iter()
-        .flat_map(|c| &c.board.entities)
-        .filter(|e| e.name == BEACON)
-        .count();
-    let draft = crate::floor::place(&job, &plan, &cells, trial).unwrap();
-    let real = draft.b.entities.iter().filter(|e| e.name == BEACON).count();
-    assert!(real < nominal);
-    for (c, &offset) in cells.iter().zip(&draft.offsets) {
-        for e in c.board.entities.iter().filter(|e| e.name == BEACON) {
-            let installed = draft.b.get(e.pos + offset).unwrap();
-            assert_eq!(installed.name, BEACON);
-            assert_eq!(installed.attrs, e.attrs);
-            assert_eq!(installed.pos, e.pos + offset);
+    let quality = crate::quality::Quality {
+        heating_towers: crate::quality::Grade::Normal,
+        ..Default::default()
+    };
+    quality.build(Default::default(), || {
+        let job = Job::parse(r#"{"surface":"aquilo","per_min":{"cryogenic-science-pack":28800}}"#)
+            .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let trial = (0..16).find(|&i| spacing(i) == Spacing::Shared).unwrap();
+        let cells = crate::cell::build(&job, &plan, trial).unwrap();
+        let nominal = cells
+            .iter()
+            .flat_map(|c| &c.board.entities)
+            .filter(|e| e.name == BEACON)
+            .count();
+        let draft = crate::floor::place(&job, &plan, &cells, trial).unwrap();
+        let real = draft.b.entities.iter().filter(|e| e.name == BEACON).count();
+        assert!(real < nominal);
+        for (c, &offset) in cells.iter().zip(&draft.offsets) {
+            for e in c.board.entities.iter().filter(|e| e.name == BEACON) {
+                let installed = draft.b.get(e.pos + offset).unwrap();
+                assert_eq!(installed.name, BEACON);
+                assert_eq!(installed.attrs, e.attrs);
+                assert_eq!(installed.pos, e.pos + offset);
+            }
         }
-    }
+    });
 }

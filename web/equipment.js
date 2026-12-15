@@ -1,6 +1,6 @@
 import { $, button, element, icon, showDialog, worlds } from "./controls.js";
 
-const production = ["machines", "beacons", "inserters"];
+const production = ["machines", "beacons", "inserters", "heating_towers"];
 const moduleNames = { productivity: "机内产能", speed: "机内速度", beacon: "塔内速度" };
 const tiers = [1, 2, 3];
 const bindingKeys = ["buildings", "productivity_modules", "speed_modules", "equipment"];
@@ -64,7 +64,14 @@ export function equipmentError(config, settings) {
 
 export function equipmentSummary(config, settings, label) {
   const power = { ...settings.power, ...config.power };
-  const grades = new Set(production.map((key) => config.quality?.[key] ?? settings.quality[key]));
+  const grades = new Set(
+    production
+      .filter((key) => key !== "heating_towers" || ["aquilo", "auto"].includes(config.surface))
+      .map((key) => {
+        const fallback = key === "heating_towers" ? "machines" : key;
+        return config.quality?.[key] ?? config.quality?.[fallback] ?? settings.quality[fallback];
+      }),
+  );
   for (const role of Object.keys(moduleNames))
     grades.add(readModule(config, settings, role).quality);
   const grade = grades.size === 1 ? label([...grades][0]) + "设备" : "分项品质";
@@ -508,7 +515,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
         draft,
         "quality",
         key,
-        field.value === settings.quality[key] ? undefined : field.value,
+        field.value === (key === "heating_towers" ? "" : settings.quality[key]) ? undefined : field.value,
       );
       refresh();
     };
@@ -560,7 +567,8 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     }
     hint();
     for (const key of production)
-      $("grade-" + key).value = draft.quality?.[key] ?? settings.quality[key];
+      $("grade-" + key).value =
+        draft.quality?.[key] ?? (key === "heating_towers" ? "" : settings.quality[key]);
     for (const role of Object.keys(moduleNames)) {
       const entry = readModule(draft, settings, role);
       $("module-" + role + "-tier").value = entry.tier;
