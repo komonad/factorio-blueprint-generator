@@ -160,18 +160,19 @@ fn join(b: &mut Board, plant: &Plant<'_>, job: &Job, info: &Backend) -> Answer<P
         return Err("当前回收区支持一条外部流体主干".into());
     }
     let n = solids.len() as i32;
-    let first_y = header::TOP + 6 * n + plant.head();
+    let lanes = header::Channels::new(&solids, &plant.net)?;
+    let first_y = header::TOP + lanes.height + plant.head();
     let start = P(intake(b, plant, first_y)?, first_y);
     let supply = plant.build(b, job, start)?;
-    let end = header::manifold(b, start.0 + plant.total_width(), &solids, supply)?;
+    let end = header::manifold(b, start.0 + plant.total_width(), &solids, &lanes, supply)?;
     let origin = P(
         end + info.pins.len() as i32 + 4,
-        header::TOP + (6 * n - info.dim.1).max(0) / 2,
+        header::TOP + (header::PITCH * n - info.dim.1).max(0) / 2,
     );
     let mut lines = Vec::new();
     let mut idx = 0;
     for (dest, k) in &info.pins {
-        let row = header::TOP + 6 * idx + 2;
+        let row = header::TOP + header::PITCH * idx + 2;
         let y = if data().is_fluid(k) {
             let y = row - 3;
             trunk(
