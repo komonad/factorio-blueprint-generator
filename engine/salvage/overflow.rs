@@ -80,6 +80,10 @@ struct Bank {
 
 impl Bank {
     fn plan(rates: &Rates, job: &Job) -> Answer<Self> {
+        Self::for_belt(rates, job, false)
+    }
+
+    fn for_belt(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
         let db = job.rules();
         let machine = db.machines.get(RECYCLER).ok_or("当前规则没有回收机")?;
         if !job.inserters.contains(BULK) {
@@ -113,7 +117,14 @@ impl Bank {
             (single, single)
         } else {
             let fill = (total / belt).max(1.) / hand_capacity(BULK) as f64;
-            let pickup = (direct * job.utilization.min(0.75) * fill).min(single);
+            let per_stack = if stacked {
+                total / occupied
+            } else {
+                (total / belt).max(1.)
+            };
+            let pickup = (direct * job.utilization.min(0.75) * per_stack
+                / hand_capacity(BULK) as f64)
+                .min(single);
             (pickup, pickup.min(single * fill))
         };
         let mut transport = total / (4. * pickup);
