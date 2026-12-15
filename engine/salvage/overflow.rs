@@ -1,0 +1,317 @@
+//! Two staggered recyclers pass material through chests. A mixed return can
+//! wait in a chest while the other furnace finishes a different ingredient.
+
+use crate::board::{modules, Board, BULK, E, N, P, S, W};
+use crate::catalog::Rates;
+use crate::inserters::{hand_capacity, throughput};
+use crate::linear::{decimal, scalar};
+use crate::plan::{Answer, Job, EPS};
+use serde_json::json;
+
+const RECYCLER: &str = "recycler";
+const BIN: &str = "steel-chest";
+const PITCH: i32 = 5;
+
+/// Input rates at each machine, including every return across the two chests.
+fn expand(
+    job: &Job,
+    item: &str,
+    incoming: [f64; 2],
+    path: &mut Vec<String>,
+    stages: &mut [Rates; 2],
+) -> Answer<()> {
+    let db = job.rules();
+    let name = format!("{item}-recycling");
+    let recipe = db
+        .recipes
+        .get(&name)
+        .ok_or_else(|| format!("余料缺少回收配方 · {item}"))?;
+    if !matches!(&recipe.inputs[..], [(feed, n)] if feed == item && *n == 1.)
+        || !db.options(recipe, Some(&job.surface)).contains(&RECYCLER)
+        || db.is_fluid(item)
+        || db.spoil_ticks.contains_key(item)
+        || recipe.time <= 0.
+    {
+        return Err(format!("余料无法进入双机回收环路 · {item}"));
+    }
+    if path.iter().any(|k| k == item) {
+        return Err(format!("余料回收出现跨物料循环 · {item}"));
+    }
+    let research = db.bonus.get(&name).map_or(0., |(key, bonus)| {
+        *bonus * job.levels.get(key).copied().unwrap_or(0) as f64
+    });
+    let factor = decimal(1. + (db.machines[RECYCLER].prod + research).min(recipe.limit));
+    let mut products = Rates::new();
+    for (k, n) in &recipe.outputs {
+        let amount = scalar(&recipe.output(k, *n, &factor));
+        if amount > 0. {
+            products.insert(k.clone(), amount);
+        }
+    }
+    let p = products.remove(item).unwrap_or(0.);
+    if p >= 1. {
+        return Err(format!("余料回收没有净消耗 · {item}"));
+    }
+    // A surviving item alternates sides. Two passes return it to its source.
+    let gross = [0, 1].map(|i| (incoming[i] + p * incoming[1 - i]) / (1. - p * p));
+    for (stage, rate) in stages.iter_mut().zip(gross) {
+        if rate > 0. {
+            *stage.entry(item.to_owned()).or_default() += rate;
+        }
+    }
+    path.push(item.to_owned());
+    for (k, q) in products {
+        expand(job, &k, [q * gross[1], q * gross[0]], path, stages)?;
+    }
+    path.pop();
+    Ok(())
+}
+
+struct Bank {
+    pairs: i32,
+    arms: i32,
+    slots: [usize; 2],
+    stages: [Rates; 2],
+}
+
+impl Bank {
+    fn plan(rates: &Rates, job: &Job) -> Answer<Self> {
+        let db = job.rules();
+        let machine = db.machines.get(RECYCLER).ok_or("当前规则没有回收机")?;
+        if !job.inserters.contains(BULK) {
+            return Err("混合余料回收需要集装机械臂".into());
+        }
+        let total: f64 = rates.values().sum();
+        if !(total > 0. && total.is_finite()) || rates.values().any(|&q| q < 0.) {
+            return Err("余料回收需要有效流量".into());
+        }
+        let mut stages = [Rates::new(), Rates::new()];
+        let mut occupied = 0.;
+        let mut feeds = 0;
+        for (item, &q) in rates.iter().filter(|(_, q)| **q > 0.) {
+            expand(job, item, [q, 0.], &mut Vec::new(), &mut stages)?;
+            occupied += q / db.stack(item).min(4) as f64;
+            feeds += 1;
+        }
+        let belt = db.belts["turbo"].speed * 480.;
+        if occupied > belt + EPS {
+            return Err("混合余料超过一条极速输送带的运力".into());
+        }
+        let (direct, single) = job.quality.build(job.modules, || {
+            (
+                throughput(BULK, "direct"),
+                throughput(BULK, "feed-running-single"),
+            )
+        });
+        // Mixed pickups often leave with just one belt stack. Both lanes
+        // together have at most 60 stack positions per second on a turbo belt.
+        let pickup = if feeds == 1 {
+            single
+        } else {
+            single / hand_capacity(BULK) as f64 * (total / belt).max(1.)
+        };
+        let mut pairs = total / (4. * pickup);
+        let mut slots = [machine.slots; 2];
+        for (i, stage) in stages.iter().enumerate() {
+            let mut work = 0.;
+            let mut fixed = None;
+            for (k, &q) in stage {
+                let key = format!("{k}-recycling");
+                work += db.recipes[&key].time * q;
+                if let Some(n) = job.speed_override(&key) {
+                    if n > machine.slots || fixed.is_some_and(|other| other != n) {
+                        return Err(format!("同一回收机的速度插件数量不兼容 · {key}"));
+                    }
+                    fixed = Some(n);
+                }
+            }
+            slots[i] = fixed.unwrap_or(machine.slots);
+            let speed = machine.speed
+                * job.quality.machines.multiplier(db)
+                * job.modules.speed_factor(db, 0, slots[i], 0.);
+            let returns = stage.values().sum::<f64>() - if i == 0 { total } else { 0. };
+            // Product switches leave partial hands and interrupt the first
+            // machine while a surviving item takes priority over fresh feed.
+            pairs = pairs
+                .max(work / speed / job.utilization.min(0.75))
+                .max(returns / (direct / 3.));
+        }
+        if !pairs.is_finite() || pairs > (i32::MAX / PITCH) as f64 {
+            return Err("余料回收规模超出布局坐标范围".into());
+        }
+        let pairs = (pairs.ceil() as i32).max(1);
+        let arms = (total / pairs as f64 / pickup).ceil() as i32;
+        Ok(Self {
+            pairs,
+            arms,
+            slots,
+            stages,
+        })
+    }
+
+    fn size(&self) -> P {
+        P(PITCH * ((self.pairs + 1) / 2), 11)
+    }
+
+    fn pair(&self, b: &mut Board, base: P, upper: bool, feed: &Rates) -> Answer<()> {
+        // A half turn preserves the left-side ejection point. An even-sized
+        // machine has an integer center, a single tile a half-integer center.
+        let tile = |x: i32, y: i32| base + if upper { P(4 - x, -y) } else { P(x, y) };
+        let turn = |d| if upper { d ^ 2 } else { d };
+        let mut bins = [0; 2];
+        for (i, (x, y, d, bin, arm, pick)) in [
+            (2, 3, E, tile(4, 2), tile(4, 3), N),
+            (3, 5, W, tile(0, 5), tile(0, 4), S),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p = base + if upper { P(5 - x, 1 - y) } else { P(x, y) };
+            let attrs = if self.slots[i] == 0 {
+                json!({})
+            } else {
+                json!({"items":modules(0, self.slots[i], 4)})
+            };
+            b.add(RECYCLER, p, turn(d), attrs)?;
+            bins[i] = b.add(BIN, bin, N, json!({}))?;
+            b.add(BULK, arm, turn(pick), json!({}))?;
+            for (k, &q) in &self.stages[1 - i] {
+                if i == 1 && q <= feed.get(k).copied().unwrap_or(0.) {
+                    continue;
+                }
+                b.tag(bin, k);
+                b.tag(arm, k);
+            }
+        }
+        // Stop only the belt pickups when either chest accumulates material.
+        // The two return arms must remain live while the circuit drains.
+        let gate = json!({"control_behavior":{"circuit_enabled":true,"circuit_condition":{
+            "first_signal":{"type":"virtual","name":"signal-everything"},
+            "comparator":"<","constant":80
+        }}});
+        let mut prev = bins[1];
+        for x in 0..self.arms {
+            let arm = tile(x, 1);
+            let id = b.add(BULK, arm, turn(N), gate.clone())?;
+            b.wire(prev, id, 1);
+            prev = id;
+            for (k, &q) in feed {
+                if q > 0. {
+                    b.tag(arm, k);
+                }
+            }
+        }
+        b.wire(prev, bins[0], 1);
+        Ok(())
+    }
+}
+
+pub(crate) fn size(rates: &Rates, job: &Job) -> Answer<P> {
+    Ok(Bank::plan(rates, job)?.size())
+}
+
+/// The first free tile of the eastbound belt lies on the center row.
+/// An odd last pair sits above the belt so its arm reaches the end tile.
+pub(crate) fn build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
+    let bank = Bank::plan(rates, job)?;
+    let size = bank.size();
+    let mut local = Board::default();
+    for x in 0..size.0 {
+        let p = start + P(x, 0);
+        local.belt(p, E)?;
+        for (k, &q) in rates {
+            if q > 0. {
+                local.tag(p, k);
+            }
+        }
+    }
+    job.quality.build(job.modules, || -> Answer<()> {
+        for i in 0..bank.pairs {
+            bank.pair(&mut local, start + P(PITCH * (i / 2), 0), i % 2 == 0, rates)?;
+        }
+        Ok(())
+    })?;
+    if let Some(p) = local
+        .occ
+        .keys()
+        .find(|p| b.occ.contains_key(p) || b.reserved.contains(p))
+    {
+        return Err(format!("余料回收单元位置已占用 · {p:?}"));
+    }
+    b.append(&local, P(0, 0))?;
+    Ok(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alternating_returns_include_fractional_products() {
+        let job = Job::parse("{}").unwrap();
+        let rates = Rates::from([
+            ("iron-gear-wheel".into(), 15.),
+            ("processing-unit".into(), 2.),
+        ]);
+        let bank = Bank::plan(&rates, &job).unwrap();
+        let [a, b] = &bank.stages;
+        assert_eq!(a["iron-gear-wheel"], 15.);
+        assert_eq!(b["advanced-circuit"], 1.);
+        assert_eq!(a["electronic-circuit"], 0.5);
+        assert_eq!(b["electronic-circuit"], 10.);
+        assert_eq!(a["copper-cable"], 8.5);
+        assert_eq!(b["copper-cable"], 0.375);
+        assert!((a["iron-plate"] - (2.5 + 0.25 * b["iron-plate"])).abs() < EPS);
+        assert!((b["iron-plate"] - (7.625 + 0.25 * a["iron-plate"])).abs() < EPS);
+    }
+
+    #[test]
+    fn every_pair_ejects_into_bins_and_the_last_pickup_reaches_the_tail() {
+        let job = Job::parse("{}").unwrap();
+        let start = P(-9, 26);
+        for q in [1., 9., 13., 24.] {
+            let rates = Rates::from([("steel-plate".into(), q)]);
+            let mut board = Board::default();
+            let span = build(&mut board, start, &rates, &job).unwrap();
+            assert_eq!(span, size(&rates, &job).unwrap());
+            let tail = start + P(span.0 - 1, 0);
+            let mut at_end = false;
+            for e in &board.entities {
+                if e.name == RECYCLER {
+                    let bin = e.pos + if e.d == E { P(2, -1) } else { P(-3, 0) };
+                    assert_eq!(board.get(bin).unwrap().name, BIN);
+                } else if e.name == BULK {
+                    let from = e.pos.step(e.d, 1);
+                    let pickup = board.get(from).unwrap();
+                    let drop = board.get(e.pos.step(e.d, -1)).unwrap();
+                    assert_eq!(drop.name, RECYCLER);
+                    assert_eq!(e.attrs["control_behavior"].is_object(), pickup.name != BIN);
+                    at_end |= from == tail;
+                }
+            }
+            assert!(at_end);
+        }
+    }
+
+    #[test]
+    fn shared_furnaces_respect_loadouts_and_fail_atomically() {
+        let mut job = Job::parse("{}").unwrap();
+        let rates = Rates::from([("iron-gear-wheel".into(), 20.)]);
+        let fast = Bank::plan(&rates, &job).unwrap();
+        job.machine_modules = false;
+        let slow = Bank::plan(&rates, &job).unwrap();
+        assert_eq!(slow.slots, [0; 2]);
+        assert!(slow.pairs > fast.pairs);
+        job.machine_modules = true;
+        job.speed_modules.insert("iron-plate-recycling".into(), 2);
+        assert_eq!(Bank::plan(&rates, &job).unwrap().slots, [2; 2]);
+        job.speed_modules
+            .insert("iron-gear-wheel-recycling".into(), 1);
+        assert!(size(&rates, &job).is_err());
+        job.speed_modules.clear();
+        let mut board = Board::default();
+        board.reserved.insert(P(4, -5));
+        assert!(build(&mut board, P(0, 0), &rates, &job).is_err());
+        assert!(board.entities.is_empty() && board.wires.is_empty());
+    }
+}
