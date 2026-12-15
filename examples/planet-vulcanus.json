@@ -11,7 +11,9 @@
     "molten-copper"
   ],
   "seed": 0,
-  "attempts": 4,
+  "objective": "area",
+  "constraints": {"minimum_input_belts": true, "construction": "connected"},
+  "effort": "deep",
   "period": 1,
   "warmup": 600,
   "seconds": 180
