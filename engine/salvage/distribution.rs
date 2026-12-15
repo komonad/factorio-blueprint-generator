@@ -7,44 +7,45 @@ use crate::{
     plan::{Answer, Job},
 };
 
-type Feed = (bool, Vec<(String, u64)>);
+type Feed = Vec<(String, u64)>;
 
-/// Reuse complete circuits only within a single job and loadout.
+/// Size alternatives within a single job and build only selected return circuits.
 #[derive(Default)]
-pub(super) struct Sinks(std::collections::BTreeMap<Feed, (Board, P)>);
+pub(super) struct Sinks {
+    sizes: std::collections::BTreeMap<Feed, Answer<P>>,
+    modules: std::collections::BTreeMap<Feed, (Board, P)>,
+}
 
 impl Sinks {
     pub fn height(&self) -> i32 {
-        self.0.values().map(|(_, v)| v.1).max().unwrap_or(0)
+        self.modules.values().map(|(_, v)| v.1).max().unwrap_or(0)
     }
-    fn key(rates: &Rates, stacked: bool) -> Feed {
-        (
-            stacked,
-            rates
-                .iter()
-                .map(|(k, v)| (k.clone(), v.to_bits()))
-                .collect(),
-        )
+    fn key(rates: &Rates) -> Feed {
+        rates
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_bits()))
+            .collect()
     }
-    pub fn size(&mut self, rates: &Rates, job: &Job, stacked: bool) -> Answer<P> {
-        let key = Self::key(rates, stacked);
-        if let Some((_, size)) = self.0.get(&key) {
-            return Ok(*size);
+    fn size(&mut self, rates: &Rates, job: &Job) -> Answer<P> {
+        self.sizes
+            .entry(Self::key(rates))
+            .or_insert_with(|| overflow::stacked_size(rates, job))
+            .clone()
+    }
+    pub fn prepare(&mut self, rates: &Rates, job: &Job) -> Answer<()> {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            self.modules.entry(Self::key(rates))
+        {
+            let mut unit = Board::default();
+            let size = overflow::stacked_build(&mut unit, P(0, 0), rates, job)?;
+            entry.insert((unit, size));
         }
-        let mut unit = Board::default();
-        let add = if stacked {
-            overflow::stacked_build
-        } else {
-            overflow::build
-        };
-        let size = add(&mut unit, P(0, 0), rates, job)?;
-        self.0.insert(key, (unit, size));
-        Ok(size)
+        Ok(())
     }
-    pub fn place(&self, b: &mut Board, start: P, rates: &Rates, stacked: bool) -> Answer<()> {
+    pub fn place(&self, b: &mut Board, start: P, rates: &Rates) -> Answer<()> {
         let (module, _) = self
-            .0
-            .get(&Self::key(rates, stacked))
+            .modules
+            .get(&Self::key(rates))
             .ok_or("缺少余料处理单元")?;
         b.append(module, start)
     }
@@ -191,10 +192,7 @@ impl Split {
                 waste.remove(k);
                 residue.insert(k.clone(), *q);
             }
-            if let (Ok(w), Ok(r)) = (
-                sinks.size(&waste, job, true),
-                sinks.size(&residue, job, true),
-            ) {
+            if let (Ok(w), Ok(r)) = (sinks.size(&waste, job), sinks.size(&residue, job)) {
                 let width = (14 + w.0).max(projected + r.0);
                 let terms = rows * w.0 + r.0;
                 let key = (width, terms, items.len());

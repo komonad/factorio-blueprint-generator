@@ -386,6 +386,7 @@ pub(crate) fn stacked_build(b: &mut Board, start: P, rates: &Rates, job: &Job) -
 
 /// The first free tile of the eastbound belt lies on the center row.
 /// An odd last pair sits above the belt so its arm reaches the end tile.
+#[cfg(test)]
 pub(crate) fn build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
     install(b, start, rates, job, false)
 }

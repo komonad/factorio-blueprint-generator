@@ -144,14 +144,14 @@ impl<'a> Plant<'a> {
                 let taps = c.direct.iter().filter(|k| c.protect.contains(*k)).count();
                 let projected = 11 + (c.direct.len() + group.len() - 1 + 3 * taps) as i32;
                 c.balance(&mut sinks, job, rows, &first, projected);
-                sinks.size(&c.waste, job, true)?;
-                sinks.size(&c.residue, job, true)?;
+                sinks.prepare(&c.waste, job)?;
+                sinks.prepare(&c.residue, job)?;
             } else {
-                sinks.size(&first, job, true)?;
+                sinks.prepare(&first, job)?;
             }
             for &i in group {
                 if net.branches[i].1.outputs.len() > 1 {
-                    sinks.size(&returns[i], job, true)?;
+                    sinks.prepare(&returns[i], job)?;
                 }
             }
         }
@@ -252,7 +252,7 @@ impl<'a> Plant<'a> {
                     Some(&c.owners),
                 )?;
                 crossings.extend(discharge.crossings);
-                self.sinks.place(b, discharge.end, &c.waste, true)?;
+                self.sinks.place(b, discharge.end, &c.waste)?;
                 let turn = base + P(9, 0);
                 b.belt(turn, d)?;
                 b.underground(turn.step(d, 1), turn.step(d, 6), d, 1)?;
@@ -319,7 +319,7 @@ impl<'a> Plant<'a> {
                     x += 1;
                 }
             }
-            self.sinks.place(&mut header, P(x, 0), &c.residue, true)?;
+            self.sinks.place(&mut header, P(x, 0), &c.residue)?;
             let by = packing::stack(b, &header, join, d)?;
             output.extend(ports.into_iter().map(|(k, p)| (k, p + by)));
         } else {
@@ -342,7 +342,7 @@ impl<'a> Plant<'a> {
                     }
                     pos.0 += 2;
                 }
-                self.sinks.place(b, pos, &self.first, true)?;
+                self.sinks.place(b, pos, &self.first)?;
             }
         }
         super::stacks::support(b, net.root, self.beacons)?;
@@ -423,7 +423,7 @@ impl<'a> Plant<'a> {
             to.0 += 4;
         }
         if op.outputs.len() > 1 {
-            self.sinks.place(b, to, &self.returns[i], true)?;
+            self.sinks.place(b, to, &self.returns[i])?;
         }
         unit.seal();
         Ok(unit)
