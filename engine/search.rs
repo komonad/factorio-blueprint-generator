@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 mod parallel;
+mod telemetry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use parallel::Queue;
 
@@ -321,6 +322,7 @@ struct Score {
     task_id: Option<u64>,
     trial: usize,
     metrics: Value,
+    fingerprint: u64,
     replay: Value,
 }
 
@@ -410,6 +412,7 @@ pub struct Search {
     solved: usize,
     errors: Vec<(usize, String)>,
     last_error: Option<String>,
+    telemetry: telemetry::Telemetry,
 }
 
 impl Search {
@@ -447,6 +450,7 @@ impl Search {
             solved: 0,
             errors: Vec::new(),
             last_error: None,
+            telemetry: telemetry::Telemetry::default(),
         })
     }
     #[cfg(any(target_arch = "wasm32", test))]
@@ -504,9 +508,11 @@ impl Search {
     }
 
     fn accept(&mut self, trial: usize, outcome: parallel::Outcome, candidate: Option<Candidate>) {
-        if let Some(parent) = self.predecessor(trial) {
-            self.pending.remove(&parent);
-        }
+        let refined = self
+            .predecessor(trial)
+            .and_then(|p| self.pending.remove(&p))
+            .is_some();
+        self.telemetry.record(refined, &outcome.result);
         if let Some(parent) = outcome.next {
             self.pending.insert(trial, parent);
         }
@@ -517,15 +523,10 @@ impl Search {
                 self.solved += 1;
                 let i = self.passes.partition_point(|v| v.trial < trial);
                 self.passes.insert(i, score);
-                if let Some(v) = candidate {
-                    if self.cached.is_none()
-                        || self
-                            .best_index()
-                            .ok()
-                            .flatten()
-                            .is_some_and(|i| self.passes[i].trial == v.trial)
-                    {
-                        self.cached = Some(v);
+                if let Ok(Some(winner)) = self.best_index() {
+                    self.update_winner(winner);
+                    if self.passes[winner].trial == trial && candidate.is_some() {
+                        self.cached = candidate;
                     }
                 }
             }
@@ -545,7 +546,6 @@ impl Search {
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn progress(&mut self) -> Answer<Value> {
         let winner = self.best_index()?;
-        let best_trial = winner.map(|ix| self.passes[ix].trial);
         // A strict, lexicographic ranking has a stable winner over every prefix.
         // Tolerances and Pareto filtering can make earlier alternatives relevant.
         if let Some(ix) = winner {
@@ -563,10 +563,7 @@ impl Search {
                 self.passes.push(best);
             }
         }
-        Ok(
-            json!({"step":self.n,"steps":self.steps,"best_trial":best_trial,
-          "solved":self.solved,"reason":self.last_error}),
-        )
+        Ok(self.summary())
     }
 
     pub fn finish(&mut self) -> Answer<String> {
@@ -772,6 +769,7 @@ mod tests {
                 run.passes.push(Score {
                     trial,
                     task_id: None,
+                    fingerprint: trial as u64,
                     metrics: json!({"area": 24, "belt_tiles":belts, "pipe_tiles": pipes,
                         "routing_tiles":belts + pipes, "belt_entities":3, "pipe_entities":2, "interface_width":4, "arms":1,"cost_index":42,"underground_pairs":1}),
                     replay: Value::Null,

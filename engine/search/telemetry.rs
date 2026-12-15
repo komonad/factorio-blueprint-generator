@@ -1,0 +1,160 @@
+//! Aggregate completed trials at the coordinator. A worker only returns a
+//! compact geometry signature and numeric scores, even for very large layouts.
+
+use super::{select_metrics, Score, Search};
+use crate::board::Board;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// Entity serial numbers depend on insertion order. Name wire endpoints by
+/// position and connector so reordering either list preserves the signature.
+pub(super) fn fingerprint(b: &Board) -> u64 {
+    let mut h = DefaultHasher::new();
+    let mut entities = b.entities.iter().collect::<Vec<_>>();
+    entities.sort_unstable_by_key(|e| e.pos);
+    entities.len().hash(&mut h);
+    for e in entities {
+        (e.pos, &e.name, e.d, &e.recipe, &e.attrs).hash(&mut h);
+    }
+    let mut wires = b
+        .wires
+        .iter()
+        .map(|&[a, x, b_id, y]| {
+            let u = (b.entities[a - 1].pos, x);
+            let v = (b.entities[b_id - 1].pos, y);
+            (u.min(v), u.max(v))
+        })
+        .collect::<Vec<_>>();
+    wires.sort_unstable();
+    wires.hash(&mut h);
+    h.finish()
+}
+
+#[derive(Default)]
+pub(super) struct Telemetry {
+    layouts: HashSet<u64>,
+    refining: usize,
+    improvements: usize,
+    last_improvement: Option<usize>,
+    winner: Option<usize>,
+    failures: BTreeMap<String, usize>,
+}
+
+impl Telemetry {
+    pub(super) fn record(&mut self, refined: bool, result: &Result<Score, String>) {
+        self.refining += usize::from(refined);
+        match result {
+            Ok(score) => {
+                self.layouts.insert(score.fingerprint);
+            }
+            Err(e) => {
+                let reason = group(e);
+                *self.failures.entry(reason).or_default() += 1;
+            }
+        }
+    }
+
+    fn common_failures(&self) -> Vec<Value> {
+        let mut groups = self.failures.iter().collect::<Vec<_>>();
+        groups.sort_unstable_by_key(|(msg, n)| (std::cmp::Reverse(**n), *msg));
+        groups
+            .into_iter()
+            .take(3)
+            .map(|(reason, count)| json!({ "reason": reason, "count": count }))
+            .collect()
+    }
+}
+
+fn group(s: &str) -> String {
+    // Coordinates, percentages and measured dimensions vary on every attempt.
+    // Keep the material and constraint in the group, and the exact error in reason.
+    let head = s.split(['，', '。', '；', '\n']).next().unwrap_or(s);
+    let mut out = String::new();
+    let mut number = false;
+    for c in head.chars().take(120) {
+        if c.is_ascii_digit() || (number && c == '.') {
+            if !number {
+                out.push('…');
+            }
+            number = true;
+        } else {
+            number = false;
+            out.push(c);
+        }
+    }
+    out
+}
+
+impl Search {
+    pub(super) fn update_winner(&mut self, ix: usize) {
+        let winner = &self.passes[ix];
+        let prior = self.telemetry.winner;
+        if prior == Some(winner.trial) {
+            return;
+        }
+        self.telemetry.winner = Some(winner.trial);
+        if let Some(old) = prior.and_then(|n| self.score(n)) {
+            // A late result with an earlier trial number can win a tie.
+            if select_metrics(&self.job, &[&old.metrics, &winner.metrics]) != Ok(Some(1)) {
+                return;
+            }
+            self.telemetry.improvements += 1;
+        }
+        self.telemetry.last_improvement = Some(self.n + 1);
+    }
+
+    pub(super) fn summary(&self) -> Value {
+        let t = &self.telemetry;
+        let best = t.winner.and_then(|trial| self.score(trial));
+        json!({
+            "step":self.n,"steps":self.steps,"solved":self.solved,
+            "best_trial":best.map(|s|s.trial),
+            "best_metrics":best.map(|s|&s.metrics),
+            "unique":t.layouts.len(),"improvements":t.improvements,
+            "last_improvement":t.last_improvement,
+            "exploring":self.n - t.refining,"refining":t.refining,
+            "reason":self.last_error,"failures":t.common_failures()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{E, N, P};
+
+    #[test]
+    fn signatures_ignore_entity_and_wire_order_but_distinguish_connections_and_orientations() {
+        let mut a = Board::default();
+        let mut b = Board::default();
+        for i in 0..3 {
+            a.belt(P(i, 0), E).unwrap();
+            b.belt(P(2 - i, 0), E).unwrap();
+        }
+        a.wires = vec![[1, 1, 2, 1], [2, 2, 3, 2]];
+        b.wires = vec![[1, 2, 2, 2], [2, 1, 3, 1]];
+        assert_eq!(fingerprint(&a), fingerprint(&b));
+        b.entities[0].d = N;
+        assert_ne!(fingerprint(&a), fingerprint(&b));
+        b.entities[0].d = E;
+        b.wires[0][1] = 1;
+        assert_ne!(fingerprint(&a), fingerprint(&b));
+    }
+
+    #[test]
+    fn repeated_failures_keep_a_diagnostic_and_share_a_counter() {
+        let mut t = Telemetry::default();
+        for msg in [
+            "布线剩余 3 处冲突，位置 A",
+            "布线剩余 1 处冲突，位置 B",
+            "接口边长超出限制",
+        ] {
+            t.record(false, &Err(msg.to_owned()));
+        }
+        let f = t.common_failures();
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[0]["count"], 2);
+        assert_eq!(f[1]["count"], 1);
+    }
+}

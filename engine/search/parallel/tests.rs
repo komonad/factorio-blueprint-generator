@@ -25,6 +25,10 @@ fn completed_trials_update_the_winner_before_the_first_worker_finishes() {
     assert_eq!(first["completed"], 1);
     assert_eq!(first["step"], 1);
     assert_eq!(first["solved"], 1);
+    assert_eq!(first["unique"], 1);
+    assert_eq!(first["last_improvement"], 1);
+    assert_eq!(first["improvements"], 0);
+    assert!(first["best_metrics"]["area"].is_number());
     assert_eq!(first["best_trial"], 2);
     assert!(first["tasks"].as_array().unwrap().is_empty());
     let answers = tasks[..2]
@@ -50,6 +54,28 @@ fn completed_trials_update_the_winner_before_the_first_worker_finishes() {
     assert_eq!(done["done"], true);
     assert!(q.idle());
     assert_eq!(search.finish(), crate::generate(BASIC));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn progress_observes_every_trial_without_changing_selection() {
+    let mut events = Vec::new();
+    let output = crate::generate_with_progress(BASIC, 3, Some(&mut |e| events.push(e))).unwrap();
+    assert_eq!(output, crate::generate_parallel(BASIC, 3).unwrap());
+    assert_eq!(events.len(), 5);
+    for (i, event) in events.iter().enumerate() {
+        assert_eq!(event["step"], i + 1);
+        assert_eq!(
+            event["exploring"].as_u64().unwrap() + event["refining"].as_u64().unwrap(),
+            (i + 1) as u64
+        );
+        assert!(event["unique"].as_u64() <= event["solved"].as_u64());
+        assert_eq!(event["failures"], json!([]));
+    }
+    let layout: Value = serde_json::from_str(&output).unwrap();
+    let last = events.last().unwrap();
+    assert_eq!(last["best_trial"], layout["search"]["trial"]);
+    assert_eq!(last["best_metrics"]["area"], layout["metrics"]["area"]);
 }
 
 #[test]
@@ -435,8 +461,8 @@ fn native_threads_preserve_all_verified_candidate_choices_and_quality() {
     for config in [formulas(6), low.to_string(), BASIC.to_string()] {
         let mut one = Search::new(&config).unwrap();
         let mut many = Search::new(&config).unwrap();
-        one.run(1).unwrap();
-        many.run(4).unwrap();
+        one.run(1, None).unwrap();
+        many.run(4, None).unwrap();
         assert_eq!(one.n, many.n);
         assert_eq!(one.errors, many.errors);
         assert_eq!(one.solved, many.solved);
@@ -462,9 +488,9 @@ fn parallel_search_replays_real_contractions() {
     let mut serial = Search::new(config).unwrap();
     serial.step();
     assert!(!serial.pending.is_empty());
-    serial.run(1).unwrap();
+    serial.run(1, None).unwrap();
     let mut parallel = Search::new(config).unwrap();
-    parallel.run(3).unwrap();
+    parallel.run(3, None).unwrap();
     assert_eq!(serial.errors, parallel.errors);
     assert_eq!(serial.solved, parallel.solved);
     assert_eq!(serial.finish().unwrap(), parallel.finish().unwrap());

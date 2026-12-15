@@ -50,6 +50,7 @@ pub(super) fn evaluate(
             task_id: None,
             trial,
             metrics,
+            fingerprint: super::telemetry::fingerprint(&v.b),
             replay: v.replay.clone(),
         };
         cached = Some(v);
@@ -208,7 +209,11 @@ impl Search {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Search {
-    pub(crate) fn run(&mut self, threads: usize) -> Answer<()> {
+    pub(crate) fn run(
+        &mut self,
+        threads: usize,
+        mut progress: Option<&mut dyn FnMut(serde_json::Value)>,
+    ) -> Answer<()> {
         use std::sync::{mpsc, Mutex};
         use std::thread;
         if !(1..=MAX_THREADS).contains(&threads) {
@@ -218,6 +223,9 @@ impl Search {
         if count <= 1 {
             while self.n < self.steps {
                 self.step();
+                if let Some(report) = &mut progress {
+                    report(self.summary());
+                }
             }
             return Ok(());
         }
@@ -259,6 +267,9 @@ impl Search {
                 let (id, trial, result) = receive.recv().map_err(|_| "工作线程未返回搜索结果")?;
                 let (outcome, candidate) = result?;
                 queue.receive(self, id, trial, outcome, candidate)?;
+                if let Some(report) = &mut progress {
+                    report(self.summary());
+                }
             }
             Ok(())
         })

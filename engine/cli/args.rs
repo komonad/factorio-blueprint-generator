@@ -84,7 +84,7 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg prototypes -o DIR [--fresh]
   fbg recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]
   fbg plan [FILE] [--target ITEM=RATE ...] [--planner fixed|auto|milp] [--objective NAME]
-  fbg generate [FILE] [--attempts N] [--threads N] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
+  fbg generate [FILE] [--attempts N] [--threads N] [--progress] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
   fbg network FILE [--generate] [--verify] [-o DIR]
   fbg inspect BLUEPRINT                 Substation and beacon geometry
   fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR]
@@ -105,7 +105,8 @@ Use - for standard input. Unless -o is given, output goes to standard output.
 Use fbg help COMMAND for examples. A generated directory includes replay.json
 when the selected search trial supplies reproducible stage settings.
 Generate uses one search thread by default. --threads N keeps the same total
-trial budget and ranking order. Game verification runs one candidate at a time.
+trial budget and ranking order. --progress writes a JSON record per completed
+trial to standard error. Game verification runs one candidate at a time.
 An ARCHIVE contains layout.json, measurement.json and options.json, or one verified JSON result.
 Regularize (alias normalize) preserves beacon recipients. A changed blueprint needs fresh
 verification. A standalone exchange string has no production targets for --verify.
@@ -196,6 +197,7 @@ pub struct Args {
     pub verify: bool,
     pub generate: bool,
     pub threads: Option<usize>,
+    pub progress: bool,
 }
 
 fn number(s: &str, flag: &str) -> Result<u64> {
@@ -273,6 +275,7 @@ impl Args {
             verify: false,
             generate: false,
             threads: None,
+            progress: false,
         };
         let mut only = false;
         while let Some(arg) = iter.next() {
@@ -307,6 +310,10 @@ impl Args {
                 }
                 "--options" if accepts(&out.op, "job") => {
                     single(&mut out.options, PathBuf::from(next()?), flag)?;
+                    continue;
+                }
+                "--progress" if out.op == "generate" && !arg.contains('=') => {
+                    out.progress = true;
                     continue;
                 }
                 "--threads" if out.op == "generate" => {

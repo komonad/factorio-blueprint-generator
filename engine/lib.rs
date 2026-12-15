@@ -74,8 +74,19 @@ pub fn generate(config: &str) -> Answer<String> {
 /// order leave the final trial ranking unchanged.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn generate_parallel(config: &str, threads: usize) -> Answer<String> {
+    generate_with_progress(config, threads, None)
+}
+
+/// Invoke the observer on the coordinator after each trial, including failures.
+/// The step counts completed trials. Parallel workers may finish out of order.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn generate_with_progress(
+    config: &str,
+    threads: usize,
+    progress: Option<&mut dyn FnMut(serde_json::Value)>,
+) -> Answer<String> {
     let mut task = search::Search::new(config)?;
-    task.run(threads)?;
+    task.run(threads, progress)?;
     task.finish()
 }
 

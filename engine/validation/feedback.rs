@@ -84,10 +84,20 @@ pub fn generate_verified_parallel(
     options: &Value,
     threads: usize,
 ) -> Result<Value> {
+    generate_verified_with_progress(config, options, threads, None)
+}
+
+/// Report the layout search before entering the serial simulation phase.
+pub fn generate_verified_with_progress(
+    config: &Value,
+    options: &Value,
+    threads: usize,
+    progress: Option<&mut dyn FnMut(Value)>,
+) -> Result<Value> {
     let policy = Policy::parse(config, options)?;
     let source = config.to_string();
     let mut search = search::Search::new(&source)?;
-    search.run(threads)?;
+    search.run(threads, progress)?;
     select(
         policy,
         || search.take_best(),

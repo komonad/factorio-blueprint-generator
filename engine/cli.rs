@@ -49,8 +49,17 @@ fn design(args: &Args) -> Result<u8> {
     runtime.as_object_mut().unwrap().remove("id");
     files::runtime_merge(&mut config, &runtime)?;
     let threads = args.threads.unwrap_or(1);
+    let start = std::time::Instant::now();
+    let mut report = |mut event: Value| {
+        event["elapsed_ms"] = json!(start.elapsed().as_millis());
+        eprintln!("{event}");
+    };
+    let progress = args
+        .progress
+        .then_some(&mut report as &mut dyn FnMut(Value));
     let (layout, validation) = if args.verify {
-        let mut result = validation::generate_verified_parallel(&config, &options, threads)?;
+        let mut result =
+            validation::generate_verified_with_progress(&config, &options, threads, progress)?;
         let fields = result.as_object_mut().ok_or("缺少候选验收记录")?;
         let mut layout = fields.remove("layout").ok_or("缺少候选布局")?;
         let report = fields.remove("measurement").ok_or("缺少候选实测")?;
@@ -59,7 +68,11 @@ fn design(args: &Args) -> Result<u8> {
         (layout, Some((report, settings)))
     } else {
         (
-            files::parse(&fbg_core::generate_parallel(&config.to_string(), threads)?)?,
+            files::parse(&fbg_core::generate_with_progress(
+                &config.to_string(),
+                threads,
+                progress,
+            )?)?,
             None,
         )
     };

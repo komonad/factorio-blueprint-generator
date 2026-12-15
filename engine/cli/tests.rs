@@ -47,13 +47,18 @@ fn explicit_targets_replace_the_previous_set_without_rounding() {
 
 #[test]
 fn placement_threads_stay_out_of_layout_and_game_settings() {
-    let a = parse("generate --threads=3 --attempts 7 --verify --seconds 20").unwrap();
+    let a = parse("generate --threads=3 --attempts 7 --verify --seconds 20 --progress").unwrap();
+    assert!(a.progress);
+    assert!(a.config.get("progress").is_none());
+    assert!(!parse("generate").unwrap().progress);
     assert_eq!(a.threads, Some(3));
     assert_eq!(a.config, json!({"attempts":7}));
     assert_eq!(a.runtime, json!({"seconds":20}));
     assert_eq!(parse("generate --threads 1").unwrap().threads, Some(1));
     assert_eq!(parse("generate").unwrap().threads, None);
     for bad in [
+        "generate --progress=1",
+        "plan --progress",
         "generate --threads",
         "generate --threads 0",
         "generate --threads 2.3",
