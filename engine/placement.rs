@@ -62,6 +62,7 @@ struct Settings {
     intake: f64,
     exchange: f64,
     spines: f64,
+    belt_weight: f64,
     inventory: bool,
     free_outputs: bool,
     rematch: bool,
@@ -86,6 +87,7 @@ impl Settings {
         let many = machines >= 48;
         let shared = machines >= 8;
         let crowded = trial % 5 >= 3;
+        let [belts, pipes] = job.route_targets();
         let gap = if many {
             [5, 4, 4, 5, 6][trial % 5]
         } else {
@@ -133,7 +135,8 @@ impl Settings {
                 "exchange",
                 if trial.is_multiple_of(3) { 0. } else { 0.45 },
             )?,
-            spines: setting(job, "spines", 0.)?,
+            spines: setting::<f64>(job, "spines", 0.)? + if pipes { 1. } else { 0. },
+            belt_weight: if belts { 2. } else { 1. },
             inventory: setting(job, "inventory", true)?,
             free_outputs: setting(job, "free_outputs", true)?,
             rematch: setting(job, "rematch", true)?,

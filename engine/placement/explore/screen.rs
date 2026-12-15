@@ -281,12 +281,18 @@ pub(super) fn score(job: &Job, plan: &Plan, g: &Graph, p: &Placement, trial: usi
         } else {
             0.10
         };
-    rank += (wire + span * 0.5 + 13. * shells)
-        * if prefers(job, "belt_entities") || prefers(job, "wiring") {
-            1.3
-        } else {
-            0.75
-        };
+    let [belts, pipes] = job.route_targets();
+    let belt_cost = if belts || prefers(job, "belt_entities") {
+        1.3
+    } else {
+        0.75
+    };
+    let pipe_cost = if pipes || prefers(job, "pipe_entities") {
+        1.3
+    } else {
+        0.75
+    };
+    rank += (wire + 13. * shells) * belt_cost + span * 0.5 * pipe_cost;
     if prefers(job, "interface_width") {
         rank += height * 24.;
     }

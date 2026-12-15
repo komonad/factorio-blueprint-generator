@@ -34,7 +34,9 @@ struct Weights {
 }
 
 impl Weights {
-    fn new(plan: &Plan, cells: &[Cell]) -> Self {
+    fn new(job: &Job, plan: &Plan, cells: &[Cell]) -> Self {
+        let targets = job.route_targets();
+        let weight = |k: &str| 1 + i64::from(targets[usize::from(data().is_fluid(k))]);
         let mut ports = Map::<Vec<(usize, P)>>::new();
         let mut out = Self {
             costs: Vec::new(),
@@ -61,7 +63,7 @@ impl Weights {
                 .chain(op.outputs.keys().filter(|k| data().is_fluid(k)))
             {
                 if plan.outputs_s.contains_key(k) {
-                    out.goal.push((j, 14));
+                    out.goal.push((j, 14 * weight(k)));
                 }
             }
             for k in c
@@ -74,6 +76,7 @@ impl Weights {
                 let (z, w) = input.map_or((c.origin, 2), |a| {
                     (a.pin.p, 4 + (a.rate / 20.).round() as i64)
                 });
+                let w = w * weight(k);
                 if plan.inputs_s.contains_key(k) {
                     out.raw.push((j, w));
                 }
@@ -172,7 +175,7 @@ impl Shelves<'_> {
         );
         let too_tall = (size.1 - 2 - self.job.max_interface.unwrap_or(size.1)).max(0);
         let too_long = (size.0 - 2 - self.job.max_depth.unwrap_or(size.0)).max(0);
-        let weight = if self.job.objective == "wiring" {
+        let weight = if self.job.route_targets().contains(&true) {
             2
         } else if self.job.objective == "area" {
             10
@@ -320,7 +323,7 @@ pub fn arrange(
     let planner = Shelves {
         cells,
         job,
-        weights: Weights::new(plan, cells),
+        weights: Weights::new(job, plan, cells),
         gap,
         between,
         start,

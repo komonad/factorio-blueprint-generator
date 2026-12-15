@@ -47,7 +47,7 @@ fn base(job: &Job, plan: &Plan) -> Job {
     let mut cfg = job.clone();
     let objective = match job.objective.as_str() {
         "occupancy" | "machines" => "area",
-        "underground" | "wiring" => "balanced",
+        "underground" | "wiring" | "belts" | "pipes" => "balanced",
         "balanced" | "entities" => "arms",
         other => other,
     };

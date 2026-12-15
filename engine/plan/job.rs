@@ -454,9 +454,31 @@ impl Job {
             |v| v.iter().cloned().collect(),
         )
     }
+    /// Transport components priced by placement before exact paths exist.
+    pub(crate) fn route_targets(&self) -> [bool; 2] {
+        let mut targets = [false; 2];
+        let mut add = |key: &str| match key {
+            "wiring" | "routing_tiles" => targets = [true; 2],
+            "belts" | "belt_tiles" => targets[0] = true,
+            "pipes" | "pipe_tiles" => targets[1] = true,
+            _ => {}
+        };
+        if self.optimize.is_empty() {
+            add(&self.objective);
+        }
+        for spec in &self.optimize {
+            if let Some(key) = spec
+                .as_str()
+                .or_else(|| spec.as_object()?.keys().next().map(String::as_str))
+            {
+                add(key);
+            }
+        }
+        targets
+    }
     pub(super) fn goal(&self) -> &str {
         match self.objective.as_str() {
-            "underground" | "wiring" | "entities" | "occupancy" => "area",
+            "underground" | "wiring" | "belts" | "pipes" | "entities" | "occupancy" => "area",
             other => other,
         }
     }
@@ -529,6 +551,8 @@ impl Job {
                 | "entities"
                 | "underground"
                 | "wiring"
+                | "belts"
+                | "pipes"
         ) {
             return Err(format!("未知优化目标 {}", self.objective));
         }

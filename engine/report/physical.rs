@@ -41,8 +41,8 @@ fn transport(b: &Board, m: &mut Value) {
             }
         } else if name.ends_with("splitter") {
             belts += 2;
-        } else if matches!(name, "pipe" | "pipe-to-ground" | "overflow-valve") {
-            pipes += 1;
+        } else if matches!(name, "pipe" | "pipe-to-ground" | "overflow-valve" | "pump") {
+            pipes += e.size.area();
             bends += i32::from(name == "pipe" && elbow(b, e.pos));
         }
     }
@@ -248,9 +248,24 @@ mod tests {
         b.underground(P(1, 4), P(6, 4), E, 1).unwrap();
         b.underground(P(3, 3), P(3, 6), S, 3).unwrap();
         let m = metrics(&b);
+        assert_eq!(m["belt_tiles"], 6);
+        assert_eq!(m["pipe_tiles"], 4);
         assert_eq!(m["routing_tiles"], 10);
         assert_eq!(m["short_belts"], 1);
         assert_eq!(m["short_pipes"], 1);
+    }
+    #[test]
+    fn transport_length_excludes_interfaces_and_counts_inline_equipment() {
+        let mut b = Board::default();
+        b.add(LOAD, P(0, 1), E, json!({})).unwrap();
+        b.add(FLUID, P(0, 5), E, json!({})).unwrap();
+        b.add("splitter", P(1, 1), E, json!({})).unwrap();
+        b.add("pump", P(2, 5), E, json!({})).unwrap();
+        b.add("heat-pipe", P(1, 6), E, json!({})).unwrap();
+        let m = metrics(&b);
+        assert_eq!(m["belt_tiles"], 2);
+        assert_eq!(m["pipe_tiles"], 2);
+        assert_eq!(m["routing_tiles"], 4);
     }
     #[test]
     fn a_side_feed_is_distinct_from_a_bend() {

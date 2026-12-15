@@ -173,12 +173,15 @@
 | --- | --- | --- |
 | 外框 | `area`、`interface_width`、`depth`、`aspect_ratio` | 越小越好 |
 | 空间 | `largest_void`、`open_area`、`inlet_open_area` | 越小越好 |
-| 物流 | `belt_entities`、`pipe_entities`、`splitters`、`turns`、`wiring` | 越小越好 |
+| 走线长度（格） | `wiring`、`belts`、`pipes` | 越短越好 |
+| 物流设备与转弯 | `belt_entities`、`pipe_entities`、`splitters`、`turns` | 越少越好 |
 | 设备 | `machines`、`beacons`、`arms`、`entities` | 越少越好 |
 | 费用 | `cost`、`inputs`、`input_belts` | 越小越好 |
 | 排列 | `parallel_columns`、`beacon_stagger`、`diagonal_wires` | 越少越好 |
 | 共享 | `direct`、`shared_rows`、`beacon_joins` | 越多越好 |
 | 仿真 | `tick_us` | 通过 `benchmark` 计时，交给 `rank` 比较，离线布局阶段没有此项观测值 |
+
+传送带总长 `belts`（`belt_tiles`）与管道总长 `pipes`（`pipe_tiles`）相加得到 `wiring`（`routing_tiles`）。两类线路都按实际经过的格数计量，包含地下段和两端，跨层交叉分别计数。共用段只计一次。分流器和泵各计两格，阀门计一格。永续接口和热管单独统计。
 
 [指标表](../engine/plan/job.rs) 同时定义可以加 `max_` 或 `min_` 前缀的硬约束。计时缺少匹配的重复试验时，不利用单轮耗时淘汰候选。性能测量见[验收与计时](measurement.md)。
 

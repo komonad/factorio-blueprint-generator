@@ -156,7 +156,7 @@ pub(super) fn improve(
             to: z.owner,
             dx: delta.0,
             dy: delta.1,
-            weight: hundredths(weight * path.weight),
+            weight: hundredths(weight * path.weight * settings.belt_weight),
         });
         model.pins.push(anneal::Pin {
             x: pin.p.0,

@@ -582,6 +582,7 @@ impl Search {
         }
         keys.extend([
             ("area", 0.),
+            ("wiring", 0.),
             ("belt_entities", 0.),
             ("pipe_entities", 0.),
             ("interface_width", 0.),
@@ -684,6 +685,33 @@ pub(crate) fn repair(config: &str, layout: &Value, feedback: &Value) -> Answer<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn length_objectives_rank_complete_paths_including_buried_segments() {
+        for (objective, focus, winner) in [
+            ("belts", [true, false], 0),
+            ("pipes", [false, true], 1),
+            ("wiring", [true, true], 2),
+            ("area", [false, false], 2),
+        ] {
+            let job = json!({"per_min":{"iron-gear-wheel":120},"raw":["iron-plate"],"objective":objective});
+            let mut run = Search::new(&job.to_string()).unwrap();
+            assert_eq!(run.job.route_targets(), focus);
+            for (trial, (belts, pipes)) in [(3, 12), (18, 2), (5, 4)].into_iter().enumerate() {
+                run.passes.push(Score {
+                    trial,
+                    task_id: None,
+                    metrics: json!({"area": 24, "belt_tiles":belts, "pipe_tiles": pipes,
+                        "routing_tiles":belts + pipes, "belt_entities":3, "pipe_entities":2, "interface_width":4, "arms":1,"cost_index":42,"underground_pairs":1}),
+                    replay: Value::Null,
+                });
+            }
+            assert_eq!(run.best_index().unwrap(), Some(winner));
+            run.job.optimize = vec![json!({"pipe_tiles":0.02}), json!("area")];
+            assert_eq!(run.job.route_targets(), [false, true]);
+            assert_eq!(run.best_index().unwrap(), Some(1));
+        }
+    }
 
     #[test]
     fn resolved_proposals_replay_without_the_search_prefix() {
