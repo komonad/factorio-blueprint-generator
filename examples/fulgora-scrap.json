@@ -10,7 +10,7 @@
   "recycle_overflow": true,
   "design": {"towers": 5, "shared": true},
   "constraints": {"construction": "connected"},
-  "floor": {"aisle": 3, "gap": 3, "border": 2},
+  "floor": {"aisle": 3, "gap": 2, "border": 1},
   "allocation": {"margin": 0.035},
   "effort": "first",
   "keep": 1,
