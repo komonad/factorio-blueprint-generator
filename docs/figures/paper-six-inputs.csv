@@ -1,0 +1,9 @@
+design,blueprint_sha256,warmup_s,window_s,material,recipe,machine,machines,legendary_prod3,material_per_craft,items_per_craft,required_items_s,planned_material_s,produced_items,consumed_items,material_to_recipe,material_to_factory,material_inlet
+compact,fcf4918b3e5a6c6d562f29536b670c4380869add8e10268f97a08aea3ddb15d6,665,120,coal,grenade,assembling-machine-3,8,0,10,1.0,60.0,600.0,7336,7189,73360,86433,86400
+compact,fcf4918b3e5a6c6d562f29536b670c4380869add8e10268f97a08aea3ddb15d6,665,120,coal,plastic-bar,cryogenic-plant,2,8,1,6.0,644.9319101950681,107.48865169917802,78440,78392,13073,86433,86400
+compact,fcf4918b3e5a6c6d562f29536b670c4380869add8e10268f97a08aea3ddb15d6,665,120,stone,rail,assembling-machine-3,8,0,1,2.0,1200.0,600.0,143960,143910,71980,233594,233556
+compact,fcf4918b3e5a6c6d562f29536b670c4380869add8e10268f97a08aea3ddb15d6,665,120,stone,stone-brick,electric-furnace,28,2,2,1.5,1000.0,1333.3333333333333,121211,121275,161614,233594,233556
+undertow,0d454b9d4784d66e268d08d012945eecd13229e40eead685c828085204f9a685,665,120,coal,grenade,assembling-machine-3,8,0,10,1.0,60.0,600.0,,,,94901,
+undertow,0d454b9d4784d66e268d08d012945eecd13229e40eead685c828085204f9a685,665,120,coal,plastic-bar,chemical-plant,11,3,1,3.5,644.9319101950681,184.26626005573374,,,,94901,
+undertow,0d454b9d4784d66e268d08d012945eecd13229e40eead685c828085204f9a685,665,120,stone,rail,assembling-machine-3,8,0,1,2.0,1200.0,600.0,,,,232273,
+undertow,0d454b9d4784d66e268d08d012945eecd13229e40eead685c828085204f9a685,665,120,stone,stone-brick,electric-furnace,26,2,2,1.5,1000.0,1333.3333333333333,,,,232273,

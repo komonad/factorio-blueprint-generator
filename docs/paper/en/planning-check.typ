@@ -1,6 +1,6 @@
 #import "template.typ": tabular
 
-== Planning optima on seven published instances <sec:paired-model>
+=== Planning optima on seven published instances <sec:paired-model>
 
 #let original = csv("../../figures/paper-generator-patterson.csv", row-type: dictionary)
 #assert(original.len() == 7)

@@ -102,7 +102,7 @@ fn box_color(e: &Value) -> (&'static str, &'static str, &'static str) {
                 "copper-cable" => "铜缆",
                 "superconductor" => "A",
                 "quantum-processor" => "D",
-                _ => "绿板",
+                _ => "电路板",
             },
         ),
         "biochamber" if rec == "carbon-fiber" => ("#e2efcd", "#4e7528", "B"),
@@ -112,7 +112,7 @@ fn box_color(e: &Value) -> (&'static str, &'static str, &'static str) {
             TEAL,
             match rec {
                 "iron-chest" => "铁箱",
-                "chemical-science-pack" => "蓝瓶",
+                "chemical-science-pack" => "化工科技包",
                 "automation-science-pack" => "红瓶",
                 "engine-unit" => "内燃机",
                 _ => "",
@@ -710,6 +710,16 @@ fn compact(data: &Value) -> String {
         rect(&mut f.svg, frame, "none", WHITE, 6., 1.5);
         line(&mut f.svg, &leader, col, 2.);
         rect(&mut f.svg, frame, "none", col, 3., 1.5);
+        let badge = [frame[0] - 24., top - 1.5, 24., 24.];
+        rect(&mut f.svg, badge, col, WHITE, 1.6, 2.);
+        label(
+            &mut f.svg,
+            [badge[0] + 12., top + 10.5],
+            tag,
+            17.,
+            WHITE,
+            "middle",
+        );
     }
 
     let s = &mut f.svg;
@@ -793,9 +803,9 @@ fn english(mut svg: String) -> String {
         ("铸铜缆", "Cable"),
         ("铸铁板", "Iron plate"),
         ("铜缆", "Cable"),
-        ("绿板", "Circuit"),
+        ("电路板", "Circuit"),
         ("铁箱", "Chest"),
-        ("蓝瓶", "Blue"),
+        ("化工科技包", "Chemical"),
         ("红瓶", "Red packs"),
         ("内燃机", "Engine"),
         ("氟酮冷却", "Cooling"),

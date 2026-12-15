@@ -17,7 +17,7 @@ We carry consumer demand through planning, placement and verification. We first 
   note: [Every task imports iron plates, copper plates and plastic bars. Column three lists the remaining imports. The last column counts distinct recipes.],
 ) <tab:generator-sealed>
 
-At larger scale we use a six-product factory designed by Undertow as a human reference. Each science pack must fill one turbo belt stacked four items high, delivering 14,400 items per minute. We decompose the bounding area into occupied and vacant tiles to examine how the arrangement of production cells and the length of the interface edge affect both components.
+At larger scale, #ref(<fig:overview>) shows the generated six-product factory with the shortest interface in #ref(<tab:narrow>). We use a factory designed by Undertow as the human reference. Each science pack must fill one turbo belt stacked four items high, delivering 14,400 items per minute. We decompose the bounding area into occupied and vacant tiles to examine how the arrangement of production cells and the length of the interface edge affect both components.
 
 = Related work <sec:related>
 

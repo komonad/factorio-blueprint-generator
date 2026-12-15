@@ -59,6 +59,10 @@
   ("paper-switch-outputs.csv", "One-second delivery counts by outlet and copy"),
   ("paper-switch-guards.csv", "Minimum buffer stocks and ingredient checks"),
   ("paper-coverage-rust.csv", "Single-step replication by recipe and surface"),
+  ("paper-generator-discharge.csv", "Processing unit discharge settings and per-outlet observations"),
+  ("paper-holdout.csv", "New orders, selected layouts and outlet withdrawals under both warm-ups"),
+  ("paper-controlled.csv", "Crossed interventions on branch loads and inserter hand size"),
+  ("paper-generation-time.csv", "Single-threaded wall times and selected layouts"),
   ("paper-generator-demand.csv", "Output layouts, withdrawal checks and single-block search"),
   ("paper-generator-variants.csv", "Supply strategy comparison"),
   ("paper-generator-periods.csv", "Outlet arrivals, withdrawals and stocks by second"),
@@ -74,6 +78,9 @@
   ("paper-generator-development-plans.csv", "Development configurations and planned material flows"),
   ("paper-generator-development.csv", "Development layouts, costs, failures and supplementary settings"),
   ("paper-generator-development-flows.csv", "Product deliveries and outlet shortfalls in development"),
+  ("paper-six-inputs.csv", "Coal and stone consumption by process in single-factory runs"),
+  ("paper-narrow-routes.csv", "Cell choices and coal transport under interface limits"),
+  ("paper-coverage-audit.csv", "Machine states and delivery records in both single-step experiments"),
   ("paper-coverage.csv", "Per-outlet records for single-step production on six surfaces"),
 ) {
   let extension = file.split(".").last()

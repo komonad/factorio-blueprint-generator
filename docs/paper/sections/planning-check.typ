@@ -1,6 +1,6 @@
 #import "../template.typ": tabular
 
-== 七个公开算例的生产计划最优值 <sec:paired-model>
+=== 七个公开算例的生产计划最优值 <sec:paired-model>
 
 #let original = csv("../../figures/paper-generator-patterson.csv", row-type: dictionary)
 #assert(original.len() == 7)

@@ -1,3 +1,4 @@
+#import "../overview.typ": byline, overview
 #import "../vendor/preview/charged-ieee/0.1.4/lib.typ": ieee
 
 #let serif = sys.inputs.at("latin", default: "Palatino Linotype")
@@ -21,6 +22,7 @@
     [#text(style: "italic")[Keywords]#h(0.8em)#keywords.join[, ]]
   })
   ieee(
+    metadata-authors: "komonad",
     title: {
       set block(spacing: 0pt)
       set par(spacing: 0pt)
@@ -28,10 +30,10 @@
       set text(font: serif, weight: 700, size: 18.2pt)
       set par(leading: 0.45em)
       block(if display-title == none { title } else { display-title })
-      v(18pt)
-      image("../../figures/paper-narrow-59.svg", width: 100%, alt: "Six-product factory with a 59-tile interface")
-      v(8pt)
-      block(text(size: 8pt, weight: 400, fill: luma(48))[Inputs enter from the left. Six outlets on the right each deliver 14,400 packs per minute. The factory spans 275 × 59 tiles.])
+      v(10pt)
+      byline()
+      v(14pt)
+      overview()
     },
     paper-size: "a4",
     serif: serif,

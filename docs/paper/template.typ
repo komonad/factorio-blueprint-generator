@@ -1,3 +1,4 @@
+#import "overview.typ": byline, overview
 #import "vendor/preview/charged-ieee/0.1.4/lib.typ": ieee
 
 #let song = sys.inputs.at("serif", default: "Noto Serif SC")
@@ -19,6 +20,7 @@
     [*关键词*#h(0.87em)#keywords.join[，]]
   })
   ieee(
+    metadata-authors: "komonad",
     title: {
       set block(spacing: 0pt)
       set par(spacing: 0pt)
@@ -26,11 +28,11 @@
       block(text(size: 21.5pt, weight: 700, title))
       v(12pt)
       block(text(size: 12.5pt, lang: "en", weight: 400, fill: luma(65), english))
-      v(22pt)
-      image("../figures/paper-narrow-59.svg", width: 100%, alt: "275 × 59 格的六色科技包工厂，左右两侧各一列测试接口")
-      v(7pt)
-      block(text(size: 7.8pt, weight: 400, fill: luma(55))[六色科技包工厂　原料从左侧输入，右侧六个出口每分钟各交付 14,400 件。主体占地 275 × 59 格。])
-      v(20pt)
+      v(11pt)
+      byline(zh: true)
+      v(15pt)
+      overview(zh: true)
+      v(15pt)
       summary
     },
     paper-size: "a4",

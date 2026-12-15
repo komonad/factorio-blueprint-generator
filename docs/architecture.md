@@ -2,7 +2,7 @@
 
 [阅读论文 PDF](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf) · [Typst 主文件](paper/main.typ) · [参考文献](paper/references.bib) · [编译与复现](../tools/paper/README.md)
 
-给定产品、需求速率和外部原料，生成器要决定用哪些配方、每种机器放几台、物料从哪里进入每一排机器，以及如何在有限空间内接通这些路线。论文从红、绿两种科技包的共同需求出发，解释物料平衡、生产单元、布局布线和游戏内测量如何共同决定一张蓝图能否持续供货。
+给定产品、需求速率和外部原料，生成器要决定用哪些配方、每种机器放几台、物料从哪里进入每一排机器，以及如何在有限空间内接通这些路线。论文从处理器与电炉产线的交付差异出发，解释物料平衡、生产单元、布局布线和游戏内测量如何共同决定一张蓝图能否持续供货。
 
 首次使用可从[生成一座双产品工厂](getting-started.md)开始。要在游戏里查看六产品实验，打开 [Compact 蓝图交换串](figures/compact.txt)，复制文件全文，用《异星工厂》的“导入字符串”功能载入。该实例的六种科技包各需每分钟 14,400 件，边界供料使用 Editor Extensions。实验环境、初始科技和测量窗口见论文第 3.1 节、第 8 节及[测量说明](measurement.md)。
 
@@ -46,11 +46,11 @@
 
 ## 工艺路线选择
 
-同样是每秒生产 20 块钢，直接铸钢与先铸铁板再炼钢的熔融铁用量和装机成本不同。论文第 4.3 节给出目标函数，第 9.1 节表 4 在相同科技等级下比较五种规划设置。[钢材示例](../examples/steel.json)和[生产规划说明](production.md)可用于重新计算。
+同样是每秒生产 20 块钢，直接铸钢与先铸铁板再炼钢的熔融铁用量和装机成本不同。论文第 4.3 节给出目标函数，第 9.3 节 在相同科技等级下比较五种规划设置。[钢材示例](../examples/steel.json)和[生产规划说明](production.md)可用于重新计算。
 
 ## 多工艺联合供料
 
-当一种原料的供应量有上限时，多个工艺可能需要共用一个出口。论文第 5.2 节用[铜缆工厂](../examples/mixed-supply.json)说明如何把各来源的流量分给两条车道。第 9.5 节把这个问题扩展到[跨地表供应](network.md)，并给出[各站点逐秒记录](figures/paper-sites.csv)。
+当一种原料的供应量有上限时，多个工艺可能需要共用一个出口。论文第 5.2 节用[铜缆工厂](../examples/mixed-supply.json)说明如何把各来源的流量分给两条车道。第 9.2 节用[分支实测](figures/paper-cable-balance.csv)检验每个供应点的流量。
 
 ## 带道合流与比例控制
 
@@ -62,4 +62,4 @@
 
 ## 六产品布局、性能和地表覆盖
 
-论文第 9.3–9.4 节分别报告[尺寸与设备清单](figures/paper-six.csv)、[各机器负载](figures/paper-loads.csv)、[逐出口交付统计](figures/paper-output.csv)与[重复计时](figures/paper-timing.csv)。第 9.6–9.7 节给出[玄冥星冷启动记录](figures/aquilo-validation.json)和[六种地表的单步生产测量](figures/paper-coverage.csv)。窗口均值与每秒最低值分别衡量长时间供需平衡和持续交付能力。
+第 9.1 节比较六产品布局的[尺寸与设备清单](figures/paper-six.csv)、[逐出口交付统计](figures/paper-output.csv)与[配对计时](figures/interface-timing.csv)。同一节的[交叉试验](figures/paper-controlled.csv)分别改变负荷分配与末端卸料方式，另列出[整厂生成用时](figures/paper-generation-time.csv)。第 9.2 节结合[窄版布线](figures/paper-narrow-routes.csv)和[玄冥星冷启动](figures/aquilo-validation.json)分析交付瓶颈。第 9.3 节给出[单步生产测量](figures/paper-coverage.csv)及[留出任务的交付记录](figures/paper-holdout.csv)。

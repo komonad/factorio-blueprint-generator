@@ -8,6 +8,7 @@
   // department, organization, location, and email. Everything but
   // but the name is optional.
   authors: (),
+  metadata-authors: none,
 
   // The paper's abstract. Can be omitted if you don't have one.
   abstract: none,
@@ -34,7 +35,7 @@
   body
 ) = {
   // Set document metadata.
-  set document(author: authors.map(author => author.name))
+  set document(author: if metadata-authors == none { authors.map(author => author.name) } else { metadata-authors })
 
   // Set the body font.
   // As of 2024-08, the IEEE LaTeX template uses wider interword spacing

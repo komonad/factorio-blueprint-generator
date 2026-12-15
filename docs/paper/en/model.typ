@@ -10,7 +10,7 @@ The input rates are in units per minute. We use units per simulated second throu
 
 Editor Extensions supplies unlimited inputs, output interfaces and external power. Outlets either drain continuously or feed consumers at prescribed rates. For the six-product case the inputs are stone, coal, molten iron, molten copper, water and crude oil. The comparison excludes mining, production of the two molten metals and power generation.
 
-We use two rule sets extracted from Factorio 2.1.25. The #resource("resources/base.json")[base game] contains 217 recipe prototypes and #resource("resources/rules.json")[Space Age] contains 662. These counts include hidden, conditional and placeholder records. Machine categories, surface conditions and the treatment of random products determine which records can enter a plan. The physical designs use Space Age equipment and belt stacking. Production machines, beacons, modules and production inserters are of legendary quality. Belts, pipes, chests, combinators and substations are of normal quality. The grid equipment can be selected separately. Productivity research levels for processing units, low density structures, plastic bars and steel plates are $(1,1,0,6)$, respectively.
+We use two rule sets extracted from Factorio 2.1.25. The #resource("resources/base.json")[base game] contains 217 recipe prototypes and #resource("resources/rules.json")[Space Age] contains 662. These counts include hidden, conditional and placeholder records. Machine categories, surface conditions and the treatment of random products determine which records can enter a plan. The experiments use Space Age equipment and belt stacking. Unless specified otherwise, production machines, beacons, modules and production inserters are of legendary quality. Belts, pipes, chests, combinators and substations are of normal quality. The grid equipment can be selected separately. Productivity research levels for processing units, low density structures, plastic bars and steel plates are $(1,1,0,6)$, respectively.
 
 == Variables and feasibility <sec:decisions>
 
@@ -61,59 +61,55 @@ The operating input index $J$ weights the external flows. Each unit of coal or s
 
 A candidate must first satisfy all hard constraints. The remaining designs can be ranked by a single objective or a sequence of priorities. One composite score, with $H$ inserters and $U$ underground belt pairs, is
 
-$ L = A + 30 H + 0.009 K + 4 U . $ <eq:score>
+$ Psi = A + 30 H + 0.009 K + 4 U . $ <eq:score>
 
-The coefficients express preferences over land and equipment. The comparison in #section(<sec:geometry>) ranks designs by $A$. To favor narrow interfaces at similar area, we can fix $A_(min)$ at the smallest area found and minimize $W$ among designs satisfying $A <= (1+epsilon) A_(min)$.
+The weights express trade-offs in tile equivalents. One more inserter contributes 30 points and one underground pair contributes four. The #resource("docs/figures/paper-six.csv")[Compact inventory] gives contributions of approximately 16,692, 19,980, 12,307 and 2,388 points in the order shown. The comparison in #section(<sec:geometry>) ranks designs by $A$. To favor narrow interfaces at similar area, we can fix $A_(min)$ at the smallest area found and minimize $W$ among designs satisfying $A <= (1+epsilon) A_(min)$.
 
 == Interfaces between stages <sec:stages>
 
-Each stage preserves decisions needed by the next one (#ref(<tab:stages>)). If an intermediate comes from two sources, for example, the routing problem must retain their individual rates. Passing only the total demand could force one source to carry the entire load.
+#import "../pipeline.typ": pipeline
+
+#ref(<fig:pipeline>) follows the decisions from a material plan to a tested layout. When several sources supply one intermediate, each cell port carries its share of the total demand. Once placement fixes port locations, the router uses these shares to size both the common belt and its branches.
+
+A failed static check identifies the cells involved in a conflict. A feasible layout can then undergo an in-game withdrawal test. For a missed withdrawal, inventory and inserter traces along the supply path help locate a transfer to revise. The revised route is checked again. Area, cost and available timing records distinguish the surviving candidates.
 
 #figure(
-  table(
-    columns: (18%, 41%, 41%),
-    inset: (x: 3.5pt, y: 3pt), align: left,
-    table.header([Stage], [Decisions or observations], [Checks]),
-    [Planning], [Configurations, rates, imports and surplus], [Balance, supply limits, startup dependencies],
-    [Cell design], [Machine groups, transfers, buffers and port rates], [Capacity, access to machine faces, matching port flows],
-    [Placement], [Order, position, reflection and shared beacons], [Overlap, coverage, channels and boundaries],
-    [Routing], [Belts, pipes, electricity and environmental protection], [Adjacency, pairing, capacity and service coverage],
-    [Simulation], [Deliveries, inventories, blocking and machine states], [Single-factory and replicated delivery criteria],
-    [Comparison], [Dimensions, equipment, cost and wall-clock time], [Boundary, blueprint identity and timing protocol],
-  ),
-  caption: [Search stages and feasibility checks],
-) <tab:stages>
+  pipeline(),
+  caption: [Placement and routing feedback during blueprint generation],
+) <fig:pipeline>
 
 = Production planning <sec:planning>
 
 == Yield and processing rate <sec:yield>
 
-A productivity module increases the yield of a craft while slowing the machine. To keep these effects separate, let $alpha_m$ be the built-in productivity of machine type $m$, $beta_r l_r$ the research bonus and $eta$ the bonus of one normal tier-three productivity module. At quality level $q$ the multiplier is $Q=1+0.3q$. The recipe sets a productivity cap $L_r$ and can exempt part of a product from the bonus #cite(<recipe>) #cite(<item-product>) #cite(<fluid-product>). The resulting multiplier and effective gross output are
+A productivity module raises yield per craft while slowing the machine. For configuration $v=(r,m,p)$, let $alpha_m$ denote inherent productivity, $beta_r$ the research bonus per level, $l_r$ the research level and $eta$ the gain per normal-quality productivity module. In Space Age the five qualities from normal to legendary have prototype levels $q=0,1,2,3,5$, with multiplier $Q(q)=1+0.3q$ for positive module effects. Write $Q_p$ for the multiplier of the productivity modules. The recipe sets a productivity cap $L_r$ and may exempt part of each output #cite(<recipe>) #cite(<item-product>) #cite(<fluid-product>). The productivity multiplier and effective gross output are
 
 $
-  G_v &= 1 + min {L_r, alpha_m + beta_r l_r + p Q eta}, \
+  G_v &= 1 + min {L_r, alpha_m + beta_r l_r + p Q_p eta}, \
   y_(i v) &= op("Pr")(i thin bar.v thin r) thin [e_(i r) + (g_(i r) - e_(i r)) G_v] .
 $ <eq:productivity>
 
-Here $g_(i r)$ is the quantity conditional on a successful output event, or its conditional mean for a random quantity. The exempt amount $e_(i r)$ is recorded as `ignored_by_productivity`. The event probability is one for deterministic products. In the expected-value model, outcomes that share a random draw use the widths of their respective intervals. The marginal means do not capture correlations that affect short-term stocks.
+Here $g_(i r)$ is the quantity conditional on a successful output event, or its conditional mean including any extra fractional output. The exempt amount $e_(i r)$ is recorded as `ignored_by_productivity`. The event probability is one for deterministic products. In the expected-value model, outcomes that share a random draw use the widths of their respective intervals. The marginal means do not capture correlations that affect short-term stocks.
 
 For example, a coal liquefaction cycle consumes 25 units of heavy oil and returns 90, of which 25 are exempt. With $G_v=1.75$ the gross yield is $25+65 times 1.75=138.75$ and the net increase is 113.75. Applying the bonus to all 90 units would overstate the net increase by 18.75. Recording only the net increase would hide the 25 units required for the first cycle. The planner retains both gross quantities as well as their difference.
 
-Let $t_r$ be the base recipe time, $s_m$ the base machine speed, $h$ the number of installed speed modules and $delta_p,delta_s$ the speed penalty of a productivity module and the bonus of a normal speed module. A beacon with $h_b$ module slots has base transmission efficiency $gamma_0$ and quality increment $gamma_1$. The prototype specifies a profile $phi_k$ for simultaneous coverage by $k$ beacons #cite(<beacon>). The equivalent number of transmitted speed modules and the resulting capacity are
+Let $t_r$ be the base craft time in seconds, $s_m$ the base machine speed and $Q_m$ its quality multiplier. The machine holds $p$ productivity modules and $h_v$ speed modules. Each productivity module imposes a negative speed penalty $delta_p$ independent of quality. Let $delta_s$ and $delta_b$ denote the respective speed bonuses per module in a machine and a beacon, including their own quality multipliers. A beacon has $n_"slot"$ slots, quality level $q_b$, base transmission efficiency $gamma_0$ and increment $gamma_1$ per level. The prototype supplies the profile $phi_k$ for coverage by $k$ beacons #cite(<beacon>). The equivalent number of transmitted modules $B(k)$, speed factor $g_v (k)$ and craft capacity are
 
 $
-  B(0) &= 0, quad B(k) = k h_b (gamma_0 + q gamma_1) phi_k quad (k>0), \
-  c_v (k) &= frac(Q s_m, t_r) max {0.2, 1 + p delta_p + (h+B(k)) Q delta_s} .
+  B(0) &= 0, quad B(k) = k n_"slot" (gamma_0 + q_b gamma_1) phi_k quad (k>0), \
+  g_v (k) &= max {0.2, 1 + p delta_p + h_v delta_s + B(k) delta_b}, \
+  c_v (k) &= frac(Q_m s_m, t_r) g_v (k) .
 $ <eq:speed>
 
-The planner fills all slots remaining after the $p$ productivity modules with speed modules. We set $B(k)=0$ for a machine that cannot receive beacon effects. The equations use the same quality for machines, modules and beacons. At legendary quality we use $Q=2.5$, $eta=0.1$, $delta_p=-0.15$ and $delta_s=0.5$. Evaluating the discrete profile gives the smallest beacon count that serves a proposed load. For a fuel-driven machine the planner also converts its nominal power demand to fuel per craft using the heating value, efficiency and nominal craft rate.
+By default speed modules fill the remaining machine slots. Disabling internal modules sets $p=h_v=0$. Machines that cannot receive beacon effects have $B(k)=0$. For the tier-three modules used here, $eta=0.1$, $delta_p=-0.15$ and the normal-quality speed bonus is 0.5. At uniform legendary quality $Q_p=Q_m=2.5$ and $delta_s=delta_b=1.25$. Evaluating #formula(<eq:speed>) across coverage counts gives the fewest beacons needed for a load. For fuel-driven machines the planner converts nominal power into fuel per craft using the heating value, efficiency and craft rate at nominal coverage.
 
 == Joint products, recirculation and startup <sec:balance>
 
 The net production matrix $M_(i v)=y_(i v)-a_(i v)$ has one row per material and one column per configuration. A single coal liquefaction column supplies heavy oil, light oil and petroleum gas. The heavy oil row also accounts for downstream refining. Conservation requires
 
 $
-  sum_(v in V) M_(i v) x_v + b_i = d_i + u_i quad (i in I), quad x_v,u_i >= 0, quad 0 <= b_i <= overline(b)_i .
+  sum_(v in V) M_(i v) x_v + b_i = d_i + u_i quad (i in I), \
+  x_v >= 0 quad (v in V), quad u_i >= 0, quad 0 <= b_i <= overline(b)_i quad (i in I) .
 $ <eq:balance>
 
 Set $overline(b)_i=0$ for any material that cannot be purchased. Without surplus outlets $u_i=0$. When the model permits external disposal of joint products, each positive $u_i$ creates a physical outlet requirement. Recirculating flows such as the return of heavy oil are valid solutions to #formula(<eq:balance>). A closed cycle may still lack the material needed to start.
@@ -133,21 +129,21 @@ We construct compatible columns for the chosen surface, remove unreachable input
 
 *Fixed process selection.* The `fixed` mode starts with specified or preferred routes, favoring casting and recipes named after their products. It treats oil processing as a joint production problem. A uniquely determined balance can be solved by rational elimination. If the preferred routes cannot close the balance, the candidate set may expand. Remaining degrees of freedom or surplus outlets lead to a linear program.
 
-*Equipment selection.* The `auto` mode enumerates machine types and productivity module counts. Among configurations with identical material columns, it removes alternatives dominated in both speed and cost. A process with rate $x_v$ uses a continuous load of $x_v slash c_v (k_0)$ machines at nominal beacon count $k_0$. At most one equipment configuration may be active per recipe.
+*Equipment selection.* The `auto` mode enumerates machine types and productivity module counts. Among configurations with identical material columns, it removes alternatives dominated in both speed and cost. A process with rate $x_v$ uses a continuous load of $x_v slash (lambda c_v (k_0))$ machines at nominal beacon count $k_0$. At most one equipment configuration may be active per recipe.
 
 *Integer capacity.* The `milp` mode fixes a specified or default equipment configuration for each recipe and chooses among process routes. For allowed utilization $lambda$, the machine count must satisfy
 
 $ 0 <= x_v <= n_v lambda c_v (k_0), quad n_v in ZZ_(>=0) . $ <eq:machine-limit>
 
-We set $k_0=8$ and $lambda=1$. Actual coverage is recomputed for each machine during placement. A fractional load, an integer count at nominal speed and the number of machines ultimately placed may all differ. The equipment and integer modes can also operate on different sets of columns.
+The defaults are $k_0=8$ and $lambda=1$. Actual coverage is recomputed for each machine during placement. A fractional load, an integer count at nominal speed and the number of machines ultimately placed may all differ. The equipment and integer modes can also operate on different sets of columns.
 
-The objective may be $J$ in #formula(<eq:geometry>) or a charge $p_v$ per machine, giving
+The planner can minimize the input index $J$ in #formula(<eq:geometry>) or an equipment charge $sum_v pi_v nu_v$ with coefficient $pi_v$ per machine and machine count
 
 $
-  min sum_v p_v nu_v, quad nu_v = cases(x_v slash (lambda c_v (k_0)) & "continuous", n_v & "integer") .
+  nu_v = cases(x_v slash (lambda c_v (k_0)) & quad "continuous load", n_v & quad "integer count") .
 $ <eq:machine-cost>
 
-For a machine count we set $p_v=1$. For an equipment cost we include the machine and its installed modules. Before placement, we estimate the area of a square machine of side $s$ with an access strip as $s(s+7)$, and count one inserter per input type plus one for discharge. To break ties, the planner fixes the recovered primary objective value and minimizes a secondary cost.
+For a machine count we set $pi_v=1$. For an equipment cost we include the machine and its installed modules. Before placement, we estimate the area of a square machine of side $s$ with an access strip as $s(s+7)$, and count one inserter per input type plus one for discharge. To break ties, the planner fixes the recovered primary objective value and minimizes a secondary cost.
 
 The production planning experiments used HiGHS through SciPy #cite(<highs>) for linear and mixed-integer subproblems. If the continuous relaxation activates two mutually exclusive configurations $v_1$ and $v_2$, we branch on $x_(v_1)=0$ and $x_(v_2)=0$. Every admissible solution belongs to at least one child. We cache excluded column sets and prune by the relaxation bound. Each solve had a 15-second limit and a requested relative mixed-integer gap of zero.
 
