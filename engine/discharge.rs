@@ -32,7 +32,7 @@ impl Tail {
     // When a pipe or a second pickup occupies the machine face, take the
     // through lane under the last drop. The spur approaches the same lane
     // from its outside edge and can wait for a gap independently of the hand.
-    fn outside(b: &Board, pin: Pin) -> Option<Self> {
+    fn outside(b: &Board, pin: Pin) -> Option<(Self, i32)> {
         let forward = pin.d;
         let toward = [(forward + 1) % 4, (forward + 3) % 4]
             .into_iter()
@@ -47,36 +47,48 @@ impl Tail {
         };
         let tier = BeltTier::by_layer(1)?;
         let end = b.get(t.drop)?;
-        if end.name == tier.underground {
-            if !b.tunnels.iter().any(|u| {
-                u.b == t.drop
-                    && u.d == t.forward
-                    && u.layer == 1
-                    && u.a.distance(u.b) < tier.reach()
+        let entrance = if end.name == tier.underground {
+            b.tunnels
+                .iter()
+                .find(|u| u.b == t.drop && u.d == t.forward && u.layer == 1)?
+                .a
+        } else {
+            if !(-1..=0).all(|x| {
+                b.get(t.point(x, 0)).is_some_and(|e| {
+                    e.name == TURBO && e.d == t.forward && e.attrs.get("control_behavior").is_none()
+                })
             }) {
                 return None;
             }
-        } else if !(-2..=0).all(|x| {
-            b.get(t.point(x, 0)).is_some_and(|e| {
-                e.name == TURBO && e.d == t.forward && e.attrs.get("control_behavior").is_none()
-            })
-        }) {
-            return None;
-        }
+            t.point(-1, 0)
+        };
         let free = |p| b.get(p).is_none() && !b.reserved.contains(&p);
-        if !(0..=2).all(|x| free(t.point(x, -1)))
-            || !(1..=3).all(|x| free(t.point(x, 0)))
-            || b.tunnels.iter().any(|u| {
-                u.layer == 1 && u.d % 2 == t.forward % 2 && u.inside().any(|p| p == t.drop)
-            })
-        {
-            return None;
+        // The first open pair beyond the next fluid socket can carry the
+        // underground exit and the side load. Its distance consumes reach.
+        for span in 1..=tier.reach() - entrance.distance(t.drop) {
+            if !(0..=span + 1).all(|x| free(t.point(x, -1))) {
+                break;
+            }
+            if !(span..=span + 2).all(|x| free(t.point(x, 0))) {
+                continue;
+            }
+            if b.tunnels.iter().any(|u| {
+                u.layer == 1
+                    && u.d % 2 == forward % 2
+                    && (0..=span).any(|x| {
+                        let p = t.point(x, 0);
+                        p != t.drop && (p == u.a || p == u.b) || u.inside().any(|v| v == p)
+                    })
+            }) {
+                continue;
+            }
+            return Some((t, span));
         }
-        Some(t)
+        None
     }
 
-    fn spill(self, b: &mut Board, k: &str) -> Answer<Pin> {
-        let exit = self.point(1, 0);
+    fn spill(self, b: &mut Board, k: &str, span: i32) -> Answer<Pin> {
+        let exit = self.point(span, 0);
         if let Some(u) = b
             .tunnels
             .iter_mut()
@@ -97,12 +109,19 @@ impl Tail {
             let j = b.occ[&self.drop];
             b.entities[j].d = self.toward ^ 2;
         }
-        let end = self.point(2, 0);
+        let end = self.point(span + 1, 0);
         b.belt(end, self.forward)?;
         b.tag(end, k);
-        for x in 0..=2 {
+        for x in 0..=span + 1 {
             let p = self.point(x, -1);
-            b.belt(p, if x == 2 { self.toward } else { self.forward })?;
+            b.belt(
+                p,
+                if x == span + 1 {
+                    self.toward
+                } else {
+                    self.forward
+                },
+            )?;
             b.tag(p, k);
         }
         Ok(Pin::new(end, self.forward))
@@ -208,8 +227,8 @@ pub(crate) fn stage(g: &mut crate::synthesis::Graph, job: &Job, plan: &Plan) -> 
         {
             flow.pin = t.inside(b, &flow.name)?;
             t
-        } else if let Some(t) = Tail::outside(b, flow.pin) {
-            flow.pin = t.spill(b, &flow.name)?;
+        } else if let Some((t, span)) = Tail::outside(b, flow.pin) {
+            flow.pin = t.spill(b, &flow.name, span)?;
             t
         } else {
             continue;

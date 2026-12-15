@@ -134,8 +134,8 @@ fn occupied_machine_face_keeps_a_buffer_on_the_discharge_lane() -> Answer<()> {
             b.pipe(socket, "water")?;
             let pin = Pin::new(drop, d);
             assert!(Tail::find(&b, pin).is_none());
-            let t = Tail::outside(&b, pin).unwrap();
-            let end = t.spill(&mut b, "iron-plate")?;
+            let (t, span) = Tail::outside(&b, pin).unwrap();
+            let end = t.spill(&mut b, "iron-plate", span)?;
             assert_eq!(b.tunnels.len(), 1);
             let path = &b.tunnels[0];
             assert_eq!(path.a, if tunnel { first } else { drop.step(d, -1) });
@@ -164,5 +164,20 @@ fn discharge_respects_tunnel_reach_and_reserved_contacts() -> Answer<()> {
     b.underground(drop.step(W, reach - 1), drop, E, 1)?;
     b.reserved.insert(drop.step(S, 1));
     assert!(Tail::outside(&b, pin).is_none());
+    Ok(())
+}
+
+#[test]
+fn side_load_lands_after_the_last_fluid_socket() -> Answer<()> {
+    let mut b = Board::default();
+    let drop = P(3, 0);
+    b.underground(P(0, 0), drop, E, 1)?;
+    b.add(STACK, P(3, -1), N, json!({}))?;
+    b.pipe(P(5, 0), "water")?;
+    let (tail, span) = Tail::outside(&b, Pin::new(drop, E)).unwrap();
+    let pin = tail.spill(&mut b, "iron-plate", span)?;
+    assert_eq!(b.tunnels[0].b, P(6, 0));
+    assert_eq!(pin.p, P(7, 0));
+    assert_eq!(b.get(P(7, 1)).unwrap().d, N);
     Ok(())
 }
