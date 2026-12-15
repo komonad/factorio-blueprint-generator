@@ -29,10 +29,13 @@ impl Twister {
 pub(super) use crate::power::strict as aligned;
 
 fn adaptive(job: &Job) -> bool {
-    job.power.get("alignment").is_some_and(|v| v == "adaptive")
+    !job.platform() && job.power.get("alignment").is_some_and(|v| v == "adaptive")
 }
 
 pub(super) fn pole(job: &Job) -> i32 {
+    if job.platform() {
+        return 0;
+    }
     dimensions(
         job.power
             .get("pole")

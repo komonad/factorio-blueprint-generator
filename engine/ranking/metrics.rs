@@ -162,7 +162,7 @@ pub(super) fn observed(
     Ok(groups)
 }
 
-fn hardware(b: &Board, m: &mut Value) {
+fn hardware(b: &Board, m: &mut Value, platform: bool) {
     let (lo, hi) = b.bounds();
     let P(width, height) = hi - lo;
     let mut counts = BTreeMap::new();
@@ -204,7 +204,11 @@ fn hardware(b: &Board, m: &mut Value) {
     m["straight_wires"] = json!(straight);
     m["straight_fraction"] = json!(straight as f64 / wires.max(1) as f64);
 
-    m["perimeter_missing"] = json!((width - 106).max(0) * (height - 106).max(0));
+    m["perimeter_missing"] = json!(if platform {
+        0
+    } else {
+        (width - 106).max(0) * (height - 106).max(0)
+    });
     let mut ports = b
         .entities
         .iter()
@@ -309,16 +313,17 @@ fn factory_body(full: &Board, encoded: &str) -> Answer<Board> {
 }
 
 fn physical_metrics(layout: &Value, b: &Board, job: &Job) -> Answer<Value> {
+    let platform = layout["surface"] == "space-platform";
     let Some(encoded) = layout.get("body_blueprint") else {
-        let mut m = report::body(b, &job.build_prices);
-        hardware(b, &mut m);
+        let mut m = report::body(b, &job.build_prices, platform);
+        hardware(b, &mut m, platform);
         return Ok(m);
     };
     let body = factory_body(b, name(encoded)?)?;
-    let mut m = report::body(&body, &job.build_prices);
-    hardware(&body, &mut m);
-    let mut fixture = report::body(b, &job.build_prices);
-    hardware(b, &mut fixture);
+    let mut m = report::body(&body, &job.build_prices, platform);
+    hardware(&body, &mut m, platform);
+    let mut fixture = report::body(b, &job.build_prices, platform);
+    hardware(b, &mut fixture, platform);
     for key in [
         "frame",
         "ports",
@@ -502,8 +507,9 @@ pub(super) fn compare_reference(
         .or_else(|| reference["blueprint"].as_str())
     {
         let board = normalize::board(&exchange::decode(blueprint)?)?;
-        let mut metrics = report::body(&board, &inputs(&env["build_prices"])?);
-        hardware(&board, &mut metrics);
+        let platform = env["surface"] == "space-platform";
+        let mut metrics = report::body(&board, &inputs(&env["build_prices"])?, platform);
+        hardware(&board, &mut metrics, platform);
         coverage(&board, &mut metrics)?;
         *reference = json!({"metrics":metrics,"sha256":validation::digest(blueprint.as_bytes())});
     }

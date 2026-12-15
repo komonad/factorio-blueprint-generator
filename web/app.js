@@ -242,7 +242,7 @@ function modifyOption(group, key, value) {
 function summarizeOptions() {
   const n =
     bounds.filter((field) => readBound(draft, field) != null).length +
-    Number(Boolean(draft.constraints?.construction)) +
+    Number(!$("construction-field").hidden && Boolean(draft.constraints?.construction)) +
     Number(!$("heat-network-field").hidden && Boolean(draft.constraints?.heat_network)) +
     Number(Boolean(draft.constraints?.minimum_input_belts));
   $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
@@ -253,6 +253,12 @@ function renderEffort() {
   $("effort").value = draft.effort ?? "fixed";
   $("effort-text").textContent = $("effort").selectedOptions[0].label;
   $("effort-hint").textContent = effortHint(draft);
+}
+
+function renderInfrastructure(surface) {
+  $("construction-field").hidden = surface === "space-platform";
+  $("equipment-summary").textContent = equipmentSummary({ ...draft, surface }, data.settings, label);
+  summarizeOptions();
 }
 
 function renderOptions() {
@@ -269,7 +275,7 @@ function renderOptions() {
       field.percent && value != null ? Number((value * 100).toPrecision(15)) : (value ?? "");
     input.setAttribute("aria-invalid", "false");
   }
-  summarizeOptions();
+  renderInfrastructure(draft.surface);
 }
 
 function setupOptions() {
@@ -406,6 +412,7 @@ function estimateWorkload() {
     try {
       const plan = await engine.plan(structuredClone(draft), task.signal);
       if (estimateTask !== task || session) return;
+      if (draft.surface === "auto") renderInfrastructure(plan.surface);
       machines = plannedMachines(plan);
       showWorkload();
     } catch {
@@ -692,7 +699,6 @@ function renderObjective() {
 
 function drawForm() {
   $("plan-method").textContent = plannerTitle(draft);
-  $("equipment-summary").textContent = equipmentSummary(draft, data.settings, label);
   $("surface").value = draft.surface;
   $("surface-text").textContent = worlds[draft.surface] || draft.surface;
   $("surface-code").textContent =
@@ -1066,8 +1072,15 @@ function renderDetails({ layout, metrics: m, surface, search, heating }) {
     ["分流器", m.splitters, "个"],
     ["管道总长", m.pipe_tiles, "格"],
     ["管道与地下管口", m.pipe_entities, "个"],
-    ["机器人平台", m.roboports, "座"],
-    ["斜向电线", m.diagonal_wires, "条"],
+    ...(surface === "space-platform"
+      ? [
+          ["供电", "地板配电，需另备电源"],
+          ["建造", "平台自动建造"],
+        ]
+      : [
+          ["机器人平台", m.roboports, "座"],
+          ["斜向电线", m.diagonal_wires, "条"],
+        ]),
     ["供热塔", m.heat_sources, "座"],
     ["热管", m.heat_pipes, "格"],
     ["独立热网", heating?.networks, "个"],
@@ -1186,8 +1199,10 @@ function display(value, title, sample, refresh = false) {
           : "fbg-" + draft.surface + "-" + products()[0],
   };
   $("name").textContent = title || productNames(products());
-  if (draft.surface === "auto" && worlds[value.surface])
+  if (draft.surface === "auto" && worlds[value.surface]) {
     $("name").textContent += " · " + worlds[value.surface];
+    renderInfrastructure(value.surface);
+  }
   $("name").title = title || products().map(label).join(" · ");
   $("verification").dataset.checked = String(Boolean(value.verified));
   $("verification").textContent = value.verified ? "游戏实测" : "未经游戏实测";

@@ -71,11 +71,11 @@ fn void(b: &Board, start: P, end: P) -> i32 {
 }
 
 pub fn metrics(b: &Board) -> Value {
-    body(b, &Rates::new())
+    body(b, &Rates::new(), false)
 }
 
 pub(crate) fn estimate(b: &Board, job: &Job, plan: &Plan, heating: &Value) -> Value {
-    let mut m = body(b, &job.build_prices);
+    let mut m = body(b, &job.build_prices, plan.surface == "space-platform");
     let mut inputs = plan.inputs_s.clone();
     if let Some(fuel) = heating["fuel"]
         .as_str()
@@ -92,7 +92,7 @@ pub(crate) fn estimate(b: &Board, job: &Job, plan: &Plan, heating: &Value) -> Va
     m
 }
 
-pub(crate) fn body(b: &Board, prices: &Rates) -> Value {
+pub(crate) fn body(b: &Board, prices: &Rates, platform: bool) -> Value {
     let machine = |e: &Entity| !e.recipe.is_empty() || data().machines.contains_key(&e.name);
     let (mut lo, mut hi) = (P(i32::MAX, i32::MAX), P(i32::MIN, i32::MIN));
     let mut used = 0;
@@ -184,7 +184,7 @@ pub(crate) fn body(b: &Board, prices: &Rates) -> Value {
     for key in ["arm_pairs", "unpaired_arms"] {
         m[key] = m["regularity"][key].clone();
     }
-    physical::extend(b, lo, hi, &mut m);
+    physical::extend(b, lo, hi, &mut m, platform);
     m
 }
 

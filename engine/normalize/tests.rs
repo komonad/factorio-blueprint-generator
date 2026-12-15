@@ -50,6 +50,10 @@ fn wired_and_unpowered_sites_are_fixed() {
         .unwrap()
         .remove(2);
     assert_eq!(regularize(&doc, 3).unwrap()["normalization"]["moved"], 0);
+    let platform = json!({"surface":"space-platform","blueprint":exchange::encode(&doc)});
+    let moved = regularize(&platform, 3).unwrap();
+    assert_eq!(moved["metrics"]["beacon_touching"], 1);
+    assert_eq!(moved["metrics"]["construction_missing"], 0);
     assert!(regularize(&json!({"blueprint_book":{}}), 3).is_err());
 }
 
@@ -111,7 +115,7 @@ fn copper_connectivity_and_heat_contacts_limit_site_exchanges() {
     assert_eq!(f[&P(5, 5)].grids.len(), 2);
     assert_eq!(f[&P(5, 5)].heat.len(), 1);
     assert_eq!(f[&P(3, 5)].heat.len(), 1);
-    assert!(choices(&b, 3)[0]
+    assert!(choices(&b, 3, false)[0]
         .options
         .iter()
         .all(|p| f[p] == f[&P(5, 5)]));

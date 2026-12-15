@@ -197,7 +197,7 @@ impl Layout<'_> {
         costs: &BTreeMap<P, f64>,
         planned: &Solution,
     ) -> Answer<Solution> {
-        if !crate::power::ports::required(b, self.job) {
+        if !self.job.platform() && !crate::power::ports::required(b, self.job) {
             return self.electrify(b, rows, costs, planned);
         }
         let m = self.model(b, &[]);
@@ -215,6 +215,12 @@ impl Layout<'_> {
             &planned.anchors,
         );
         if !candidate.valid() {
+            return Ok(candidate);
+        }
+        if self.job.platform() {
+            for &p in &candidate.anchors {
+                b.beacon(p)?;
+            }
             return Ok(candidate);
         }
         let mut avoid = BTreeSet::new();

@@ -21,6 +21,7 @@ fn attempt(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
 }
 
 fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
+    let job = &*job.for_surface(&plan.surface);
     check_grid_bound(std::slice::from_ref(plan))?;
     let mut result = crate::inserters::supply(plan, || {
         if crate::placement::regions::use_regions(job, plan, trial) {
@@ -31,7 +32,7 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     })?;
     if !job.beacon_passes.is_empty() {
         for &radius in &job.beacon_passes {
-            crate::normalize::align(&mut result.b, radius);
+            crate::normalize::align(&mut result.b, radius, job.platform());
         }
         result.metrics = report::estimate(&result.b, job, plan, &result.heating);
         if result.replay.is_object() {
@@ -277,7 +278,7 @@ fn finish(
     }
     crate::inserters::fit(b, plan);
     if !cold {
-        crate::inserters::space(b);
+        crate::inserters::space(b, job.platform());
         if !data().lightning.contains_key(&plan.surface) {
             crate::towers::balance(b, &cells, &draft.offsets, plan, job);
         }

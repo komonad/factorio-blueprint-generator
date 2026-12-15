@@ -339,7 +339,12 @@ impl Ledger {
             }
         }
         let low = sources.max(sinks).max(1);
-        let core = rounded_up(&production) + job.grid_size()?.pow(2) + solids;
+        let grid = if job.platform() {
+            0
+        } else {
+            job.grid_size()?.pow(2)
+        };
+        let core = rounded_up(&production) + grid + solids;
         let best = if job.connected() {
             connected_bound(low, core)
         } else {

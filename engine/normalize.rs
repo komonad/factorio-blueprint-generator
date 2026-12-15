@@ -95,7 +95,7 @@ fn intersects(p: P, q: P) -> bool {
     (p.0 - q.0).abs() <= 2 && (p.1 - q.1).abs() <= 2
 }
 
-fn choices(b: &Board, radius: i32) -> Vec<Beacon> {
+fn choices(b: &Board, radius: i32, platform: bool) -> Vec<Beacon> {
     let effects = fields(b);
     let (left, right) = b.bounds();
     let wired = b
@@ -130,7 +130,7 @@ fn choices(b: &Board, radius: i32) -> Vec<Beacon> {
         if !wired.contains(&id)
             && e.attrs.get("connections").is_none()
             && !e.tiles().any(|t| arms.contains(&t))
-            && effects.get(&old).is_some_and(|f| !f.grids.is_empty())
+            && (platform || effects.get(&old).is_some_and(|f| !f.grids.is_empty()))
         {
             for p in square(old, 2 * radius + 1) {
                 if p == old
@@ -450,8 +450,8 @@ pub(crate) fn validate_radius(radius: usize) -> Answer<()> {
     Ok(())
 }
 
-pub(crate) fn align(b: &mut Board, radius: usize) -> Vec<(usize, P)> {
-    let beacons = choices(b, radius as i32);
+pub(crate) fn align(b: &mut Board, radius: usize, platform: bool) -> Vec<(usize, P)> {
+    let beacons = choices(b, radius as i32, platform);
     let sites = optimize(b, &beacons);
     let moves = beacons
         .iter()
@@ -493,8 +493,10 @@ pub fn regularize(input: &Value, radius: usize) -> Answer<Value> {
     let mut b = board(&doc)?;
     restore_cargo(&mut b, &layout);
     restore_outlets(&mut b, &layout);
-    let before = report::metrics(&b);
-    let moves = align(&mut b, radius);
+    let platform = layout["surface"] == "space-platform";
+    let metrics = |b: &Board| report::body(b, &Default::default(), platform);
+    let before = metrics(&b);
+    let moves = align(&mut b, radius, platform);
     let moved = moves.len();
     for (id, q) in moves {
         doc["blueprint"]["entities"][id]["position"] =
@@ -536,7 +538,7 @@ pub fn regularize(input: &Value, radius: usize) -> Answer<Value> {
             meta.remove(key);
         }
         layout["verified"] = json!(false);
-        report::metrics(&b)
+        metrics(&b)
     } else {
         before.clone()
     };

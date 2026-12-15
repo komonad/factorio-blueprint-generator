@@ -90,6 +90,7 @@ export function equipmentSummary(config, settings, label) {
   for (const role of Object.keys(moduleNames))
     grades.add(readModule(config, settings, role).quality);
   const grade = grades.size === 1 ? label([...grades][0]) + "设备" : "分项品质";
+  if (config.surface === "space-platform") return grade + " · 需另备电源";
   return grade + " · " + label(power.quality) + label(power.pole);
 }
 
@@ -416,7 +417,12 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   for (const field of fields) {
     for (const grade of settings.grades) field.add(new Option(label(grade), grade));
   }
-  function gridStats() {
+  function gridStats(surface = draft.surface) {
+    $("power-fields").hidden = surface === "space-platform";
+    if ($("power-fields").hidden) {
+      $("grid-stats").textContent = "平台自动建造，地板配电。发电设备需另备。";
+      return;
+    }
     const power = { ...settings.power, ...draft.power };
     const pole = settings.poles[power.pole][power.quality];
     const width = pole.supply * 2;
@@ -456,6 +462,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     try {
       const plan = await engine.equipment(config, controller.signal);
       if (calculation !== controller || !dialog.open) return;
+      if (draft.surface === "auto") gridStats(plan.surface);
       const actual = JSON.stringify(config) === initial && layout();
       const choices = new Map((actual || []).map((op) => [op.recipe, op]));
       const open = new Set(

@@ -160,6 +160,8 @@
 | `max_largest_void`、`max_open_area` | 最大空矩形面积、可容纳 4×4 建筑的空地并集面积上限 |
 | `min_direct`、`min_shared_rows` | 直插机械臂数、跨排共享塔数下限 |
 
+太空平台通过地板配电并自动建造。选定 `space-platform` 后，`power` 和 `constraints.construction` 不参与布局。蓝图不含电线杆、机器人平台或电源，平台需另备发电设备。
+
 `power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。传送带、管道、箱子、运算器和机器人平台采用普通品质。供电半径和线长从[设备数据](../resources/poles.json)读取。
 
 - `free` 允许电杆独立选址。

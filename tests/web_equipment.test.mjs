@@ -78,6 +78,16 @@ test("quality and pole options follow the active catalog", () => {
   assert.match(equipmentError({ equipment: [] }, settings), /JSON/);
 });
 
+test("platform equipment keeps the planet grid settings for a later surface change", () => {
+  const config = { surface: "space-platform", power: { pole: "substation", alignment: "strict" } };
+  const summary = equipmentSummary(config, settings, String);
+  assert.match(summary, /需另备电源/);
+  assert.doesNotMatch(summary, /substation/);
+  config.surface = "nauvis";
+  assert.match(equipmentSummary(config, settings, String), /substation/);
+  assert.equal(config.power.alignment, "strict");
+});
+
 test("production grades select research values without overwriting explicit levels", () => {
   const levels = { "steel-plate": 10, "plastic-bar": 10 };
   const standard_levels = { "steel-plate": 6, "plastic-bar": 0 };

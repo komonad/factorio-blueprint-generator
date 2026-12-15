@@ -122,11 +122,14 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     static MODULES: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
+    static PLATFORM: [[OnceLock<String>; 3]; 3] = [const { [const { OnceLock::new() }; 3] }; 3];
+    let mut platform = false;
     let mut fuel = false;
     let mut liquids = false;
     let mut graded = false;
     let mut modules = false;
     for s in raw {
+        platform |= s["power"]["external"].is_object();
         liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
         modules |= s["module_items"].is_object();
@@ -142,16 +145,26 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     } else {
         (0, CONTROL)
     };
-    if graded || modules {
+    let (grade, script): (usize, &str) = if graded || modules {
         let script = GRADED[kind].get_or_init(|| with_quality(source));
         if modules {
-            MODULES[kind].get_or_init(|| with_module_items(script))
+            (2, MODULES[kind].get_or_init(|| with_module_items(script)))
         } else {
-            script
+            (1, script)
         }
     } else {
-        source
+        (0, source)
+    };
+    if !platform {
+        return script;
     }
+    PLATFORM[kind][grade].get_or_init(|| {
+        apply(script.to_owned(), [
+            (r#"  if c.counts["ee-infinity-accumulator-primary-output"]~=1 then fail(c,"power source count") end"#,
+                include_str!("lua/platform.lua").to_owned()),
+            ("  local network=nil\n  local installed=0", "  local network=c.external and c.external.electric_network_id\n  local installed=0".to_owned()),
+        ])
+    })
 }
 
 pub(super) fn verify(h: &Value) -> Result<()> {

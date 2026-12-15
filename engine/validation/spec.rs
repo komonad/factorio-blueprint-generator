@@ -413,7 +413,14 @@ impl Spec {
                 limits.insert(k.into(), r.limit);
             }
         }
-        let power = power(&b)?;
+        let mut power = power(&b)?;
+        let external = site == "space-platform" && !b.entities.iter().any(|e| e.name == POWER);
+        if external {
+            if !b.entities.iter().any(|e| power["pole"] == e.name) {
+                power = json!({});
+            }
+            power["external"] = json!({"name":POWER, "position":{"x":lo.0-2,"y":lo.1+1}});
+        }
         let mut quality: crate::quality::Quality =
             serde_json::from_value(layout.get("quality").cloned().unwrap_or_else(|| json!({})))
                 .map_err(|e| format!("设备品质无效 · {e}"))?;
@@ -528,6 +535,9 @@ impl Spec {
             if let Some(value) = layout.get(key) {
                 raw[key] = value.clone();
             }
+        }
+        if external {
+            raw["native"] = json!(true);
         }
         let checksum = digest(encoded.as_bytes());
         if layout

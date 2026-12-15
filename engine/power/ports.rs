@@ -223,10 +223,7 @@ impl Pads {
 }
 
 pub(crate) fn required(b: &Board, job: &Job) -> bool {
-    job.constraints
-        .get("construction")
-        .is_some_and(|mode| mode == "connected")
-        && !b.entities.iter().any(|e| e.name == "roboport")
+    job.connected() && !b.entities.iter().any(|e| e.name == "roboport")
 }
 
 pub(crate) fn place(

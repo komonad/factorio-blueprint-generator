@@ -37,9 +37,11 @@ pub(crate) fn supply_radius(name: &str, quality: &str) -> Option<f64> {
 }
 
 pub(crate) fn strict(job: &Job) -> bool {
-    job.power
-        .get("alignment")
-        .is_some_and(|mode| mode == "strict")
+    !job.platform()
+        && job
+            .power
+            .get("alignment")
+            .is_some_and(|mode| mode == "strict")
 }
 
 struct Grid<'a> {
@@ -176,6 +178,9 @@ fn free(b: &Board, size: P, p: P, s: i32) -> bool {
 // Construction coverage and wire reach are independent. Reserve buildable
 // squares before routing can break the last power connection to a row.
 pub(crate) fn reserve(b: &mut Board, size: P, job: &Job, links: &[Link]) -> Answer<()> {
+    if job.platform() {
+        return Ok(());
+    }
     let grid = Grid::parse(job)?;
     let mut unavailable = vec![false; size.area() as usize];
     let mut block = |p: P| {
@@ -202,11 +207,7 @@ pub(crate) fn reserve(b: &mut Board, size: P, job: &Job, links: &[Link]) -> Answ
         square(p, side)
             .all(|q| q.inside(size) && q.0 > 0 && q.0 < size.0 - 1 && !blocked[q.index(size.0)])
     };
-    if job
-        .constraints
-        .get("construction")
-        .is_some_and(|mode| mode == "connected")
-    {
+    if job.connected() {
         let sites = rect(P(2, 2), size)
             .filter(|&p| fits(p, 4, &unavailable))
             .collect();
@@ -485,6 +486,9 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
     for p in b.power_reserve.drain(..) {
         b.reserved.remove(&p);
     }
+    if surface == "space-platform" {
+        return Ok(());
+    }
     let grid = Grid::parse(job)?;
     let bounds = b.bounds();
     let poles = if grid.align == "strict" {
@@ -551,6 +555,9 @@ fn within(p: P, q: P, reach: i32) -> bool {
 }
 
 pub fn construction(b: &mut Board, size: P, job: &Job) -> Answer<()> {
+    if job.platform() {
+        return Ok(());
+    }
     let Some(mode) = job.constraints.get("construction") else {
         return Ok(());
     };

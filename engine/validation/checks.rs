@@ -21,6 +21,9 @@ pub(super) fn environment(spec: &Value, case: &Value) -> Result<()> {
         if env["kind"] != "platform" || env["orbit"] != orbit {
             return Err("未在指定轨道测量".into());
         }
+        if !equivalent(&spec["power"]["external"], &env["external_power"]) {
+            return Err("平台外部测试电源与测量配置不符".into());
+        }
         if spec["clear_asteroids"] == true {
             integer(&env["clearance"]["removed"])?;
         } else if !env["clearance"].is_null() {

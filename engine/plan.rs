@@ -94,6 +94,7 @@ pub struct Plan {
 }
 
 fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
+    let job = &*job.for_surface(site);
     let mut scope = Scope::at(job, site, layout)?;
     let result = match scope.solve() {
         Err(_) if layout && job.raw.is_none() => {

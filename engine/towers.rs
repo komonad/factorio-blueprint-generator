@@ -454,10 +454,14 @@ pub(crate) fn reserve(
         return Ok(());
     };
     let mut m = Model::new(b, size, &[], plan, cells, offsets);
-    let supplied = crate::power::supplied_tiles(b, job)?;
+    let supplied = (!job.platform())
+        .then(|| crate::power::supplied_tiles(b, job))
+        .transpose()?;
     let (lo, hi) = b.bounds();
     m.sites.retain(|s| {
-        square(s.pos, 3).any(|p| supplied.contains(&p))
+        supplied
+            .as_ref()
+            .is_none_or(|tiles| square(s.pos, 3).any(|p| tiles.contains(&p)))
             && square(s.pos, 3).all(|p| (p - lo).inside(hi - lo))
     });
     let mut remaining: Vec<_> = m.demand.iter().map(|q| q * (1. + margin)).collect();

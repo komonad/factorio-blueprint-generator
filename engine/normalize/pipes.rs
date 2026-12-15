@@ -305,7 +305,7 @@ pub(crate) fn compact(b: &mut Board, job: &Job) {
     // number of pipe pieces, tunnel pairs, occupied length, or bends.
     loop {
         let budget = floor.map_or(usize::MAX, |min| {
-            let metrics = crate::report::body(b, &job.build_prices);
+            let metrics = crate::report::body(b, &job.build_prices, job.platform());
             let used = metrics["used"].as_u64().unwrap() as usize;
             let area = metrics["area"].as_f64().unwrap();
             used.saturating_sub((min * area).ceil() as usize)

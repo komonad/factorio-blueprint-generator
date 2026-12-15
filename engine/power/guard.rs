@@ -186,6 +186,9 @@ pub(crate) fn protect(
     anchors: &BTreeSet<P>,
     threshold: usize,
 ) -> Answer<Vec<P>> {
+    if job.platform() {
+        return Ok(Vec::new());
+    }
     if super::strict(job) {
         return super::lattice::reserve(b, size, &Grid::parse(job)?, links, anchors);
     }

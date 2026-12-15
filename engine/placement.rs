@@ -253,13 +253,7 @@ pub(crate) fn place(job: &Job, plan: &Plan, g: &Graph, trial: usize) -> Answer<P
         }
     }
     crate::towers::assign_compact(&mut b, size, &links, plan, &cells, &offsets, trial)?;
-    if !cold
-        && (links.len() >= 256
-            || job
-                .constraints
-                .get("construction")
-                .is_some_and(|v| v == "connected"))
-    {
+    if !cold && (links.len() >= 256 || job.connected()) {
         crate::power::reserve(&mut b, size, job, &links)?;
     }
     Ok(Placement {

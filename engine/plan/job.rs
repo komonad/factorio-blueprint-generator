@@ -535,10 +535,25 @@ impl Job {
             other => other,
         }
     }
-    pub(super) fn connected(&self) -> bool {
-        self.constraints
-            .get("construction")
-            .is_some_and(|v| v == "connected")
+    pub(crate) fn for_surface(&self, surface: &str) -> std::borrow::Cow<'_, Self> {
+        if self.surface == surface {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut job = self.clone();
+        job.surface = surface.to_owned();
+        std::borrow::Cow::Owned(job)
+    }
+
+    pub(crate) fn platform(&self) -> bool {
+        self.surface == "space-platform"
+    }
+
+    pub(crate) fn connected(&self) -> bool {
+        !self.platform()
+            && self
+                .constraints
+                .get("construction")
+                .is_some_and(|v| v == "connected")
     }
     pub(super) fn grid_size(&self) -> Answer<u64> {
         let option = |name: &str| self.power.get(name).and_then(Value::as_str);

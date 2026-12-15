@@ -72,6 +72,62 @@ fn each_native_planet_has_private_production_counters() {
 }
 
 #[test]
+fn platform_power_is_outside_the_measured_blueprint() -> Result<()> {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/platform.json")).unwrap();
+    let direct: Value = serde_json::from_str(&crate::generate(&config.to_string())?).unwrap();
+    config["surface"] = json!("auto");
+    config["power"] = json!({"pole":"small-electric-pole","alignment":"strict"});
+    config["constraints"] = json!({"construction":"connected","max_construction_missing":0,
+        "max_poles":0,"max_roboports":0});
+    let plan: Value = serde_json::from_str(&crate::plan(&config.to_string())?).unwrap();
+    let bound = &plan["lower_bound"];
+    assert_eq!(plan["surface"], "space-platform");
+    assert_eq!(
+        bound["area"],
+        num(&bound["fractional_production"])?.ceil() as u64 + 1
+    );
+    let mut layout: Value = serde_json::from_str(&crate::generate(&config.to_string())?).unwrap();
+    assert!(direct["blueprint"] == layout["blueprint"]);
+    layout["native"] = json!(false);
+    let spec = Spec::build(&layout, "orbit")?;
+    assert!(native(&spec.raw));
+    assert!(spec.counts.get(crate::board::POWER).is_none());
+    assert!(spec.raw["power"].get("pole").is_none());
+    let external = &spec.raw["power"]["external"];
+    assert_eq!(external["name"], crate::board::POWER);
+    assert!(num(&external["position"]["x"])? + 1. <= num(&spec.raw["left"])?);
+    let mut case = json!({"properties":spec.raw["properties"],"environment":{
+        "kind":"platform","orbit":"nauvis","external_power":external}});
+    checks::environment(&spec.raw, &case)?;
+    case["environment"]["external_power"]["position"]["x"] = spec.raw["left"].clone();
+    assert!(checks::environment(&spec.raw, &case).is_err());
+    case["environment"]["external_power"] = Value::Null;
+    assert!(checks::environment(&spec.raw, &case).is_err());
+    Ok(())
+}
+
+#[test]
+fn platform_routing_ignores_station_reservations() -> Result<()> {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/propellants.json")).unwrap();
+    config["power"] = json!({"alignment":"strict"});
+    config["allocation"] = json!({"reserve_power":64, "reserve_margin":0.2});
+    config["constraints"] = json!({"construction":"connected","max_poles":0,"max_roboports":0});
+    let layout: Value = serde_json::from_str(&crate::generate(&config.to_string())?).unwrap();
+    let spec = Spec::build(&layout, "fluids")?;
+    assert!(spec.counts.get(crate::board::POWER).is_none());
+    assert_eq!(spec.raw["sinks"].as_array().unwrap().len(), 2);
+    assert!(supply::control([&spec.raw]).contains("c.environment.external_power"));
+    let ground = Spec::build(&gear_factory(), "ground")?;
+    assert_eq!(ground.counts[crate::board::POWER], 1);
+    assert!(ground.raw["power"]["external"].is_null());
+    assert!(!native(&ground.raw));
+    assert!(supply::control([&ground.raw, &spec.raw]).contains("power source count"));
+    Ok(())
+}
+
+#[test]
 fn replica_evidence_is_per_position_and_cannot_pool_outputs() {
     let s = sample("a", "nauvis");
     let w = Window {

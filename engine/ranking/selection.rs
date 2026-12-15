@@ -191,7 +191,10 @@ pub(super) fn meets(row: &Value, job: &Job, p: &Plan) -> Answer<bool> {
     {
         return Ok(false);
     }
-    if let Some(mode) = req.get("construction") {
+    if let Some(mode) = req
+        .get("construction")
+        .filter(|_| p.surface != "space-platform")
+    {
         if (mode == "connected" && (m["construction_missing"] != 0 || m["robot_networks"] != 1))
             || (mode == "perimeter" && m["perimeter_missing"] != 0)
         {

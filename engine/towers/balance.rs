@@ -336,7 +336,7 @@ pub(crate) fn balance(
     }
     let key = |p: &P| {
         let f = effects.get(p)?;
-        if f.grids.is_empty() || !f.heat.is_empty() || f.machines.is_empty() {
+        if (!job.platform() && f.grids.is_empty()) || !f.heat.is_empty() || f.machines.is_empty() {
             return None;
         }
         let covered = f
@@ -393,7 +393,9 @@ pub(crate) fn balance(
             }
         }
     }
-    exchange::improve(b, job, plan, &loads);
+    if !job.platform() {
+        exchange::improve(b, job, plan, &loads);
+    }
 }
 
 #[cfg(test)]

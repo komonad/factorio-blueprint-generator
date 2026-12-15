@@ -203,7 +203,7 @@ fn beacons(b: &Board, m: &mut Value) {
     m["across_columns"] = json!(lines.values().filter(|r| r[2] && r[3]).count());
 }
 
-fn power(b: &Board, m: &mut Value) {
+fn power(b: &Board, m: &mut Value, platform: bool) {
     let mut xs = BTreeSet::new();
     let mut ys = BTreeSet::new();
     let mut poles = 0;
@@ -235,17 +235,17 @@ fn power(b: &Board, m: &mut Value) {
             })
             .count()
     };
-    m["construction_missing"] = json!(uncovered(55));
+    m["construction_missing"] = json!(if platform { 0 } else { uncovered(55) });
     m["logistics_missing"] = json!(uncovered(25));
 }
 
-pub(super) fn extend(b: &Board, lo: P, hi: P, m: &mut Value) {
+pub(super) fn extend(b: &Board, lo: P, hi: P, m: &mut Value, platform: bool) {
     transport(b, m);
     let (clear, inlet) = pads(b, lo, hi, 4);
     m["open_area"] = json!(clear);
     m["inlet_open_area"] = json!(inlet);
     beacons(b, m);
-    power(b, m);
+    power(b, m, platform);
 }
 
 #[cfg(test)]

@@ -45,7 +45,7 @@ fn occupancy_limits_the_number_of_removed_tiles() -> Answer<()> {
     let mut b = line()?;
     let job = Job::parse(r#"{"spm":60,"constraints":{"min_occupancy":0.6}}"#)?;
     compact(&mut b, &job);
-    let m = crate::report::body(&b, &job.build_prices);
+    let m = crate::report::body(&b, &job.build_prices, job.platform());
     assert_eq!(m["used"], 6);
     assert_eq!(m["occupancy"], 0.6);
     Ok(())

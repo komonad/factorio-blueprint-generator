@@ -113,7 +113,7 @@ fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out outp
 
 ### 轨道选择
 
-`space-platform` 决定配方可用性。平台绕哪颗星球运行，由 `verify --orbit` 指定。这个选项会启用原生地表，并检查报告中实际的 `environment.orbit`。直接复测[推进剂工厂](production.md#流体成品出口)时，先生成 `output/propellants`，再运行下列命令。
+太空平台蓝图由地板配电。测量不含电源的蓝图时，程序会建立原生平台，在蓝图左侧的地板上放置测试电源。报告中的 `environment.external_power` 记录电源型号和相对位置，图内设备计数不含该电源。默认轨道为新地星，可用 `verify --orbit` 指定其他行星。验收会核对报告中的 `environment.orbit`。直接复测[推进剂工厂](production.md#流体成品出口)时，先生成 `output/propellants`，再运行下列命令。
 
 ```shell
 fbg verify output/propellants --orbit vulcanus --copies 1 --out output/vulcanus-orbit.json

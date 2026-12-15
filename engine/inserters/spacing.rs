@@ -118,11 +118,12 @@ struct Limits {
     protected: BTreeSet<P>,
     contacts: BTreeMap<P, usize>,
     power: BTreeSet<P>,
+    platform: bool,
     observed: BTreeSet<String>,
 }
 
 impl Limits {
-    fn new(b: &Board) -> Self {
+    fn new(b: &Board, platform: bool) -> Self {
         let mut protected = BTreeSet::new();
         let mut contacts = BTreeMap::new();
         let mut power = BTreeSet::new();
@@ -162,6 +163,7 @@ impl Limits {
             protected,
             contacts,
             power,
+            platform,
             observed,
         }
     }
@@ -252,7 +254,7 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
             if b.occ.contains_key(&at)
                 || b.reserved.contains(&at)
                 || limits.contacts.contains_key(&at)
-                || !limits.power.contains(&at)
+                || (!limits.platform && !limits.power.contains(&at))
             {
                 continue;
             }
@@ -266,7 +268,7 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
 
 /// Keep reach, machine, belt tier, insertion side and contact order invariant.
 /// A private belt endpoint can move with its only consumer or producer.
-pub(crate) fn space(b: &mut Board) {
+pub(crate) fn space(b: &mut Board, platform: bool) {
     let mut rows = BTreeMap::<(u8, i32), Vec<usize>>::new();
     for (id, e) in b.entities.iter().enumerate() {
         if e.name.ends_with("inserter") {
@@ -274,7 +276,7 @@ pub(crate) fn space(b: &mut Board) {
             rows.entry((e.d, line)).or_default().push(id);
         }
     }
-    let mut limits = Limits::new(b);
+    let mut limits = Limits::new(b, platform);
     let mut removed = BTreeSet::new();
     for ids in rows.values_mut() {
         ids.sort_by_key(|&id| b.entities[id].pos);
@@ -336,10 +338,21 @@ mod tests {
     }
 
     #[test]
+    fn platform_inserters_can_move_without_poles() {
+        let mut b = line();
+        b.remove_unwired(&BTreeSet::from([P(6, 0)]));
+        let original = b.occ.clone();
+        space(&mut b, false);
+        assert_eq!(b.occ, original);
+        space(&mut b, true);
+        assert!(b.get(P(3, -3)).is_none() && b.get(P(0, 3)).is_none());
+    }
+
+    #[test]
     fn a_common_edge_pairs_both_faces_and_shortens_the_private_ends() {
         let mut b = line();
         let initial = b.entities.len();
-        space(&mut b);
+        space(&mut b, false);
         assert_eq!(b.entities.len(), initial - 2);
         for y in [-2, 2] {
             for x in [1, 2] {
@@ -352,7 +365,7 @@ mod tests {
         }
         assert!(b.get(P(3, -3)).is_none() && b.get(P(0, 3)).is_none());
         let saved = b.occ.clone();
-        space(&mut b);
+        space(&mut b, false);
         assert_eq!(b.occ, saved);
     }
 
@@ -363,7 +376,7 @@ mod tests {
         b.entities[id].attrs["control_behavior"] = json!({});
         b.belt(P(0, 4), N).unwrap();
         b.tag(P(0, 4), "iron-gear-wheel");
-        space(&mut b);
+        space(&mut b, false);
         assert_eq!(b.get(P(0, 2)).unwrap().name, STACK);
         assert_eq!(b.get(P(3, -2)).unwrap().name, BULK);
         assert_eq!(b.get(P(0, 3)).unwrap().d, E);
