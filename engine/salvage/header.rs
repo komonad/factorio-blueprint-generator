@@ -135,7 +135,7 @@ pub(super) fn manifold(
             channels[i % n].push(p);
         }
         bundles.insert(k.into(), channels);
-        depth = depth.max(2 * count as i32 + 1);
+        depth = depth.max(2 * count as i32 - 1);
         for i in 0..(2 * count) as i32 {
             fan.push((y + i, TOP + PITCH * (first as i32 + i / 2) + 4 * (i % 2), k));
         }
@@ -157,7 +157,11 @@ pub(super) fn manifold(
     let base = x + span(&gather);
     spread(b, x, base, &gather)?;
     for &(k, _, count, top) in &lanes.groups {
-        mix(b, base, top, 2 * count as i32, depth, k)?;
+        let rows = 2 * count as i32;
+        mix(b, base, top, rows, rows - 1, k)?;
+        for row in top..top + rows {
+            east(b, row, base + rows - 1, base + depth, k)?;
+        }
     }
     let edge = base + depth;
     let entry = edge + span(&fan);

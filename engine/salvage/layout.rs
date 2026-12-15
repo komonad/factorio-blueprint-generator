@@ -149,7 +149,7 @@ fn trunk(b: &mut Board, k: &str, q: f64, x: i32, y: i32, tail: i32) -> Answer<()
     Ok(())
 }
 
-fn join(b: &mut Board, plant: &Plant<'_>, job: &Job, info: &Backend) -> Answer<P> {
+fn join(b: &mut Board, plant: &Plant<'_>, info: &Backend) -> Answer<P> {
     let solids = info
         .pins
         .iter()
@@ -163,7 +163,7 @@ fn join(b: &mut Board, plant: &Plant<'_>, job: &Job, info: &Backend) -> Answer<P
     let lanes = header::Channels::new(&solids, &plant.net)?;
     let first_y = header::TOP + lanes.height + plant.head();
     let start = P(intake(b, plant, first_y)?, first_y);
-    let supply = plant.build(b, job, start)?;
+    let supply = plant.build(b, start)?;
     let end = header::manifold(b, start.0 + plant.total_width(), &solids, &lanes, supply)?;
     let origin = P(
         end + info.pins.len() as i32 + 4,
@@ -218,7 +218,7 @@ pub(crate) fn synthesize(
     let info = unplug(&mut result.b)?;
     let plant = Plant::new(job, net, trial)?;
     let mut b = Board::default();
-    let origin = join(&mut b, &plant, job, &info)?;
+    let origin = join(&mut b, &plant, &info)?;
     b.append(&result.b, origin - info.origin)?;
     let (_, size) = b.bounds();
     crate::pipeline::check(&b, crate::pipeline::LIMIT)?;

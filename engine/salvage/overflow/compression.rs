@@ -229,6 +229,19 @@ impl Loop {
                 });
             }
         }
+        // Different assemblers can induce the same material balance and footprint.
+        // Keep the cheapest equipment with that throughput before combining loops.
+        loops.sort_by(|a, b| {
+            a.recipe
+                .cmp(&b.recipe)
+                .then_with(|| a.exported.total_cmp(&b.exported))
+                .then_with(|| a.fresh.values().partial_cmp(b.fresh.values()).unwrap())
+                .then_with(|| (a.assembly + a.recovery).cmp(&(b.assembly + b.recovery)))
+                .then_with(|| b.capacity.total_cmp(&a.capacity))
+        });
+        loops.dedup_by(|a, b| {
+            a.recipe == b.recipe && a.fresh == b.fresh && a.exported == b.exported
+        });
         loops
     }
 
@@ -358,8 +371,9 @@ impl Layout {
     }
 
     pub(super) fn plan(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
+        let mut profiles = super::Returns::new(job);
         let mut best = Self {
-            bank: Bank::for_belt(rates, job, stacked)?,
+            bank: profiles.bank(rates, stacked)?,
             stages: Vec::new(),
         };
         if best.bank.pairs < 2 {
@@ -369,7 +383,14 @@ impl Layout {
         let mut choices = Loop::candidates(rates, job, stacked);
         // An enclosed loop can share two columns with a final unpaired recycler.
         choices.sort_by_key(|s| (!s.returns_to_belt(), s.pickups));
-        best.explore(job, rates, &choices, &mut Vec::new(), width, stacked);
+        best.explore(
+            &mut profiles,
+            rates,
+            &choices,
+            &mut Vec::new(),
+            width,
+            stacked,
+        );
         Ok(best)
     }
 
@@ -377,7 +398,7 @@ impl Layout {
     // Subtract net uptake and carry any exported product into the next stage.
     fn explore(
         &mut self,
-        job: &Job,
+        profiles: &mut super::Returns<'_>,
         rates: &Rates,
         choices: &[Loop],
         path: &mut Vec<Loop>,
@@ -408,7 +429,7 @@ impl Layout {
             }
             rest.retain(|_, q| *q > EPS);
             let packed = stacked && !unit.returns_to_belt();
-            let Ok(bank) = Bank::for_belt(&rest, job, packed) else {
+            let Ok(bank) = profiles.bank(&rest, packed) else {
                 continue;
             };
             path.push(unit.clone());
@@ -423,7 +444,7 @@ impl Layout {
                 *self = candidate;
             }
             if cost + 2 * super::PITCH - 2 <= width {
-                self.explore(job, &rest, &choices[i + 1..], path, width, packed);
+                self.explore(profiles, &rest, &choices[i + 1..], path, width, packed);
             }
             path.pop();
         }
@@ -508,6 +529,9 @@ mod tests {
         assert!(Loop::candidates(&rates, &job, false)
             .iter()
             .all(|u| u.fresh.len() == 1));
+        let mut board = Board::default();
+        let size = super::super::stacked_build(&mut board, P(0, 0), &rates, &job)?;
+        assert_eq!(size, super::super::stacked_size(&rates, &job)?);
         let variants = Loop::candidates(&rates, &job, true);
         for name in ["recycler", "roboport", "centrifuge"] {
             assert!(variants.iter().any(|u| u.recipe == name), "{name}");
@@ -593,7 +617,7 @@ mod tests {
         let rates = r
             .outputs
             .iter()
-            .map(|(k, n)| (k.clone(), scalar(&r.output(k, *n, &decimal(192.)))))
+            .map(|(k, n)| (k.clone(), scalar(&r.output(k, *n, &decimal(180.)))))
             .collect::<Rates>();
         let direct = Bank::plan(&rates, &job)?;
         let layout = Layout::plan(&rates, &job, false)?;
@@ -623,6 +647,7 @@ mod tests {
     fn loop_adapts_to_recipe_machine_and_ingredient_limits() -> Answer<()> {
         let mut job = Job::parse("{}")?;
         job.machine_modules = false;
+        job.beacons = false;
         let mut rates = Rates::from([("iron-plate".into(), 10.), ("solid-fuel".into(), 3.)]);
         let layout = Layout::plan(&rates, &job, false)?;
         let stage = layout.stages.first().unwrap();
