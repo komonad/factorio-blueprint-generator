@@ -8,6 +8,9 @@ use crate::linear::{decimal, scalar};
 use crate::plan::{Answer, Job, EPS};
 use serde_json::json;
 
+mod compression;
+use compression::Layout;
+
 const RECYCLER: &str = "recycler";
 const BIN: &str = "steel-chest";
 const PITCH: i32 = 5;
@@ -105,10 +108,12 @@ impl Bank {
         });
         // Mixed pickups often leave with just one belt stack. Both lanes
         // together have at most 60 stack positions per second on a turbo belt.
-        let pickup = if feeds == 1 {
-            single
+        let (pickup, sparse) = if feeds == 1 {
+            (single, single)
         } else {
-            single / hand_capacity(BULK) as f64 * (total / belt).max(1.)
+            let fill = (total / belt).max(1.) / hand_capacity(BULK) as f64;
+            let pickup = (direct * job.utilization.min(0.75) * fill).min(single);
+            (pickup, pickup.min(single * fill))
         };
         let mut pairs = total / (4. * pickup);
         let mut slots = [machine.slots; 2];
@@ -140,7 +145,9 @@ impl Bank {
             return Err("余料回收规模超出布局坐标范围".into());
         }
         let pairs = (pairs.ceil() as i32).max(1);
-        let arms = (total / pairs as f64 / pickup).ceil() as i32;
+        // Reserve all available pickup positions when short hands or gaps
+        // on a running belt can leave a recycler idle.
+        let arms = (total / pairs as f64 / sparse).ceil().min(4.) as i32;
         Ok(Self {
             pairs,
             arms,
@@ -207,30 +214,17 @@ impl Bank {
 }
 
 pub(crate) fn size(rates: &Rates, job: &Job) -> Answer<P> {
-    Ok(Bank::plan(rates, job)?.size())
+    Ok(Layout::plan(rates, job)?.size())
 }
 
 /// The first free tile of the eastbound belt lies on the center row.
 /// An odd last pair sits above the belt so its arm reaches the end tile.
 pub(crate) fn build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
-    let bank = Bank::plan(rates, job)?;
-    let size = bank.size();
+    let layout = Layout::plan(rates, job)?;
+    let size = layout.size();
     let mut local = Board::default();
-    for x in 0..size.0 {
-        let p = start + P(x, 0);
-        local.belt(p, E)?;
-        for (k, &q) in rates {
-            if q > 0. {
-                local.tag(p, k);
-            }
-        }
-    }
-    job.quality.build(job.modules, || -> Answer<()> {
-        for i in 0..bank.pairs {
-            bank.pair(&mut local, start + P(PITCH * (i / 2), 0), i % 2 == 0, rates)?;
-        }
-        Ok(())
-    })?;
+    job.quality
+        .build(job.modules, || layout.build(&mut local, start, rates))?;
     if let Some(p) = local
         .occ
         .keys()
