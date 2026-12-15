@@ -323,6 +323,75 @@ pub(super) fn reserve_frontage(
     Ok(())
 }
 
+// Bends, underground spans and forks preserve lane order. A terminal
+// with side loading, a forwarded stream or opposing pickups has no
+// single preferred lane and keeps its ordinary allocation.
+fn preferred_lane(g: &Graph, origin: Endpoint) -> Option<bool> {
+    let item = &g.sink(origin).name;
+    let mut pending = vec![origin];
+    let mut seen = BTreeSet::new();
+    let mut side = None;
+    while let Some(end) = pending.pop() {
+        if !seen.insert(end) {
+            return None;
+        }
+        let block = &g.blocks[end.owner];
+        if block.kind == "fork" {
+            pending.extend(
+                g.edges
+                    .iter()
+                    .filter_map(|(a, z)| (a.owner == end.owner).then_some(*z)),
+            );
+            continue;
+        }
+        if super::topology::junction(block.kind)
+            || block.cell.outputs.iter().any(|f| f.name == *item)
+        {
+            return None;
+        }
+        let b = &block.cell.board;
+        let mut tile = g.sink(end).pin.p;
+        let mut path = BTreeSet::new();
+        let mut found = false;
+        while let Some(belt) = b.get(tile).filter(|e| e.name.ends_with("belt")) {
+            if !path.insert(tile) || belt.cargo.iter().any(|k| k != item) {
+                return None;
+            }
+            for d in 0..4 {
+                for r in 1..=2 {
+                    let Some(arm) = b.get(tile.step(d, r)) else {
+                        continue;
+                    };
+                    if !arm.name.ends_with("inserter")
+                        || (arm.d + 2) % 4 != d
+                        || (r == 2) != (arm.name == "long-handed-inserter")
+                    {
+                        continue;
+                    }
+                    let right = match (d + 4 - belt.d) % 4 {
+                        1 => true,
+                        3 => false,
+                        _ => return None,
+                    };
+                    if side.replace(right).is_some_and(|prev| prev != right) {
+                        return None;
+                    }
+                    found = true;
+                }
+            }
+            tile = if belt.attrs["type"] == "input" {
+                b.tunnels.iter().find(|t| t.a == tile)?.b
+            } else {
+                tile.step(belt.d, 1)
+            };
+        }
+        if !found {
+            return None;
+        }
+    }
+    side
+}
+
 pub(super) fn connect(
     g: &Graph,
     plan: &Plan,
@@ -460,7 +529,12 @@ pub(super) fn connect(
                         && block.cell.outputs.iter().any(|port| &port.name == k)
                 }));
             }
-            plan.place(b, k, y, &bank.rates, &shared)?
+            let sides = if plan.splitter_count() >= 3 {
+                bank.targets.iter().map(|&e| preferred_lane(g, e)).collect()
+            } else {
+                Vec::new()
+            };
+            plan.place(b, k, y, &bank.rates, &shared, &sides)?
         };
         for (&p, from) in bank.targets.iter().zip(origins) {
             links.push(Link {

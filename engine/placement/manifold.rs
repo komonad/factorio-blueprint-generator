@@ -150,6 +150,7 @@ impl Network {
         start: i32,
         demand: &[f64],
         shared: &[bool],
+        sides: &[Option<bool>],
     ) -> Answer<Vec<Pin>> {
         for (j, i) in (self.first..self.first + self.count).enumerate() {
             let p = P(0, start + i as i32);
@@ -159,7 +160,7 @@ impl Network {
             b.feeder_load.insert(p, incoming);
         }
         self.route_feeds(b, item, start)?;
-        let fields = lanes::fields(self, demand, shared);
+        let fields = lanes::fields(self, demand, shared, sides);
         for ((i, &x), attrs) in self.columns.iter().enumerate().zip(fields) {
             if x == 0 {
                 continue;
@@ -535,7 +536,9 @@ mod tests {
         assert_eq!(best.columns, vec![1, 0, 1]);
         assert_eq!(best.peak(&demand, true), 240.);
         let mut b = Board::default();
-        let ports = best.place(&mut b, "iron-plate", 3, &demand, &[]).unwrap();
+        let ports = best
+            .place(&mut b, "iron-plate", 3, &demand, &[], &[])
+            .unwrap();
         assert_eq!(b.ports.len(), 2);
         assert_eq!(ports.len(), 4);
     }
@@ -565,7 +568,7 @@ mod tests {
                 .find(|n| n.first == first && n.columns == columns)
                 .unwrap();
             let mut board = Board::default();
-            net.place(&mut board, "iron-plate", 0, &demand, &shared)
+            net.place(&mut board, "iron-plate", 0, &demand, &shared, &[])
                 .unwrap();
             let splitter = board.get(P(columns[edge], edge as i32 + 1)).unwrap();
             assert_eq!(splitter.name, "turbo-splitter");

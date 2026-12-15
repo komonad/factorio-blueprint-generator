@@ -34,7 +34,12 @@ impl Supply {
     }
 }
 
-pub(super) fn fields(net: &Network, demand: &[f64], shared: &[bool]) -> Vec<Value> {
+pub(super) fn fields(
+    net: &Network,
+    demand: &[f64],
+    shared: &[bool],
+    sides: &[Option<bool>],
+) -> Vec<Value> {
     let mut settings: Vec<_> = net
         .columns
         .iter()
@@ -50,7 +55,7 @@ pub(super) fn fields(net: &Network, demand: &[f64], shared: &[bool]) -> Vec<Valu
     let mut start = 0;
     for chain in net.columns.split(|&x| x == 0) {
         improve(net, start, chain, demand, &mut settings);
-        pressure::improve(net, start, chain, demand, &mut settings);
+        pressure::improve(net, start, chain, demand, sides, &mut settings);
         start += chain.len() + 1;
     }
     settings
@@ -133,7 +138,7 @@ mod tests {
                 q.reverse();
             }
             let plan = chain(&q, backwards);
-            let opts = fields(&plan, &q, &[]);
+            let opts = fields(&plan, &q, &[], &[]);
             assert_eq!(
                 opts[1]["output_priority"],
                 if backwards { "right" } else { "left" }
@@ -142,7 +147,7 @@ mod tests {
                 opts[1]["input_priority"],
                 if backwards { "left" } else { "right" }
             );
-            assert_eq!(opts, fields(&plan, &q, &[false; 4]));
+            assert_eq!(opts, fields(&plan, &q, &[false; 4], &[]));
         }
     }
 
@@ -152,7 +157,8 @@ mod tests {
         let q = [188., 193., 193., 135., 149.];
         let plan = chain(&q, false);
         let mut board = Board::default();
-        plan.place(&mut board, "iron-plate", 0, &q, &[]).unwrap();
+        plan.place(&mut board, "iron-plate", 0, &q, &[], &[])
+            .unwrap();
         for (i, &x) in plan.columns.iter().enumerate() {
             let attrs = &board.get(P(x, i as i32 + 1)).unwrap().attrs;
             if i + 1 == plan.columns.len() {
@@ -170,7 +176,7 @@ mod tests {
             .into_iter()
             .find(|p| p.first == 1 && p.columns == [1, 2, 3, 0, 3, 2, 1])
             .unwrap();
-        let opts = fields(&plan, &q, &[]);
+        let opts = fields(&plan, &q, &[], &[]);
         assert_eq!(opts[1]["output_priority"], "left");
         assert!(opts[3].is_null());
         assert_eq!(opts[5]["output_priority"], "right");
@@ -180,7 +186,7 @@ mod tests {
     fn sufficient_fair_share_or_a_second_constrained_tap_keeps_the_original_split() {
         for q in [[190., 180., 150., 150.], [190., 195., 209., 115.]] {
             let plan = chain(&q, false);
-            let opts = fields(&plan, &q, &[]);
+            let opts = fields(&plan, &q, &[], &[]);
             assert!(opts[1]["output_priority"].is_null());
         }
     }

@@ -106,3 +106,48 @@ fn header_depth_is_measured_after_terminal_grouping() {
     reserve_frontage(&graph, &mut b, &mut size, &mut offsets, policy).unwrap();
     assert_eq!(size, P(14, 6));
 }
+
+#[test]
+fn pickup_orientation_follows_bends_and_underground_spans() {
+    use crate::board::{BULK, N, S, W};
+    let mut graph = feed_group(&[120.]);
+    let input = graph.external[0];
+    let b = &mut graph.blocks[0].cell.board;
+    b.underground(P(0, 0), P(4, 0), E, 1).unwrap();
+    b.belt(P(5, 0), S).unwrap();
+    b.belt(P(5, 1), S).unwrap();
+    b.add(BULK, P(4, 1), E, serde_json::json!({})).unwrap();
+    b.add("long-handed-inserter", P(0, 2), N, serde_json::json!({}))
+        .unwrap();
+    assert_eq!(preferred_lane(&graph, input), Some(true));
+    graph.blocks[0]
+        .cell
+        .board
+        .add(BULK, P(6, 1), W, serde_json::json!({}))
+        .unwrap();
+    assert_eq!(preferred_lane(&graph, input), None);
+}
+
+#[test]
+fn a_fork_has_one_preferred_lane_only_when_its_consumers_agree() {
+    use crate::board::{BULK, S};
+    let mut graph = feed_group(&[120., 60., 60.]);
+    let root = graph.external[0];
+    graph.blocks[0].kind = "fork";
+    for owner in 1..=2 {
+        graph.blocks[0].outlet("iron-plate", 60., Pin::new(P(0, owner as i32), E));
+        let b = &mut graph.blocks[owner].cell.board;
+        b.belt(P(0, 0), E).unwrap();
+        b.add(BULK, P(0, -1), S, serde_json::json!({})).unwrap();
+        graph.edges.push((
+            Endpoint {
+                owner: 0,
+                port: owner - 1,
+            },
+            graph.external[owner],
+        ));
+    }
+    assert_eq!(preferred_lane(&graph, root), Some(false));
+    graph.blocks[1].cell.board.tag(P(0, 0), "copper-plate");
+    assert_eq!(preferred_lane(&graph, root), None);
+}

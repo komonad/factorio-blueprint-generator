@@ -46,7 +46,7 @@ impl Network {
 
 // After i rows with j fresh feeds the transfer across the cut is j*rate
 // minus demand in that prefix. Earlier turns no longer affect feasibility.
-fn rows(demand: &[f64], count: usize, first: usize, rate: f64) -> Option<Vec<usize>> {
+fn rows(demand: &[f64], count: usize, first: usize, rate: f64, limit: f64) -> Option<Vec<usize>> {
     let mut prefix = 0.;
     let mut states = BTreeMap::from([(0usize, ((0usize, 0i64), Vec::new()))]);
     for (i, &need) in demand.iter().enumerate() {
@@ -60,7 +60,7 @@ fn rows(demand: &[f64], count: usize, first: usize, rate: f64) -> Option<Vec<usi
                 }
                 let supply = if fresh { rate } else { 0. };
                 let outgoing = incoming + supply - need;
-                if outgoing.abs() > CAPACITY + EPS {
+                if outgoing.abs() > limit + EPS {
                     continue;
                 }
                 // At least one order of the two adjacent splitters must leave
@@ -110,45 +110,56 @@ pub(super) fn plans(demand: &[f64], count: usize) -> Vec<Network> {
     }
     let mut result = Vec::new();
     for first in 0..=demand.len() - count {
-        let Some(spread) = rows(demand, count, first, rate) else {
-            continue;
-        };
-        let shift = spread
-            .iter()
-            .enumerate()
-            .map(|(j, &row)| column(first, j, count, row))
-            .max()
-            .unwrap_or(0);
-        if shift == 0 {
-            continue;
-        }
-        let supply = |i| {
-            if spread.binary_search(&i).is_ok() {
-                rate
-            } else {
-                0.
+        // A transfer of at most one lane can fit on either side when
+        // pickups alternate. Keep the full-capacity path for tighter sites.
+        for limit in [CAPACITY * 0.5, CAPACITY] {
+            let Some(spread) = rows(demand, count, first, rate, limit) else {
+                continue;
+            };
+            if result
+                .last()
+                .is_some_and(|p: &Network| p.first == first && p.spread == spread)
+            {
+                continue;
             }
-        };
-        let Some((mut columns, flux)) = schedule(demand, supply) else {
-            continue;
-        };
-        for x in &mut columns {
-            if *x > 0 {
-                *x += shift;
+            let shift = spread
+                .iter()
+                .enumerate()
+                .map(|(j, &row)| column(first, j, count, row))
+                .max()
+                .unwrap_or(0);
+            if shift == 0 {
+                continue;
             }
+            let supply = |i| {
+                if spread.binary_search(&i).is_ok() {
+                    rate
+                } else {
+                    0.
+                }
+            };
+            let Some((mut columns, flux)) = schedule(demand, supply) else {
+                continue;
+            };
+            for x in &mut columns {
+                if *x > 0 {
+                    *x += shift;
+                }
+            }
+            result.push(Network {
+                first,
+                count,
+                columns,
+                flux,
+                spread,
+            });
         }
-        result.push(Network {
-            first,
-            count,
-            columns,
-            flux,
-            spread,
-        });
     }
     result.sort_by_key(|p| {
         (
             p.splitter_count(),
             p.depth(),
+            p.flux.iter().any(|q| q.abs() > CAPACITY * 0.5 + EPS),
             p.length(),
             key(p.peak(demand, true)),
         )
@@ -160,6 +171,22 @@ pub(super) fn plans(demand: &[f64], count: usize) -> Vec<Network> {
 mod tests {
     use super::*;
     use crate::board::LOAD;
+
+    #[test]
+    fn equal_depth_prefers_transfers_that_fit_on_one_lane() {
+        let demand = [150.; 8];
+        let candidates = plans(&demand, 5);
+        let first = &candidates[0];
+        let within_lane = |p: &Network| p.flux.iter().all(|v| v.abs() <= CAPACITY * 0.5 + EPS);
+        assert!(within_lane(first));
+        assert!(candidates.iter().any(|p| {
+            p.depth() == first.depth()
+                && p.splitter_count() == first.splitter_count()
+                && p.length() < first.length()
+                && !within_lane(p)
+        }));
+        check(first, &demand);
+    }
 
     #[test]
     fn independent_equal_supply_groups_minimize_transfers() {
@@ -179,7 +206,9 @@ mod tests {
         let mut b = Board::default();
         let y = 2;
         assert!(net.fits(&b, y));
-        let pins = net.place(&mut b, "iron-plate", y, demand, &[]).unwrap();
+        let pins = net
+            .place(&mut b, "iron-plate", y, demand, &[], &[])
+            .unwrap();
         assert_eq!(pins.len(), demand.len());
         assert_eq!(b.ports.len(), net.count);
         assert!(net.peak(demand, true) <= CAPACITY + EPS);

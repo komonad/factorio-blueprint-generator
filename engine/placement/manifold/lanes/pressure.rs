@@ -123,6 +123,7 @@ struct Path<'a> {
     demand: &'a [f64],
     left: Vec<f64>,
     remaining: Vec<f64>,
+    covered: Vec<f64>,
 }
 
 impl<'a> Path<'a> {
@@ -134,6 +135,7 @@ impl<'a> Path<'a> {
             demand: &demand[start..=start + len],
             left: vec![0.; len],
             remaining: vec![0.; len + 1],
+            covered: Vec::new(),
         }
     }
 
@@ -253,6 +255,116 @@ impl<'a> Path<'a> {
         }
     }
 
+    // Each lane first serves its own near pickups. The opposing lane
+    // covers their shortfall along with its own preferred terminals. A
+    // final sweep gives the remaining capacity back to the first lane.
+    fn mixed_deficit(&mut self, policy: &[Choice], sides: &[Option<bool>]) -> i64 {
+        let mut worst = 0;
+        for first in [false, true] {
+            for (i, v) in self.remaining.iter_mut().enumerate() {
+                *v = if sides[i] == Some(first) {
+                    self.demand[i]
+                } else {
+                    0.
+                };
+            }
+            self.lane(policy);
+            self.covered.clone_from(&self.remaining);
+            for (i, v) in self.remaining.iter_mut().enumerate() {
+                if sides[i] != Some(first) {
+                    *v = self.demand[i];
+                }
+            }
+            self.lane(policy);
+            for (i, v) in self.remaining.iter_mut().enumerate() {
+                if sides[i] == Some(first) {
+                    self.covered[i] -= *v;
+                    *v = self.demand[i];
+                }
+            }
+            self.lane(policy);
+            let missing = self
+                .remaining
+                .iter()
+                .zip(&self.covered)
+                .map(|(q, paid)| (q - paid).max(0.))
+                .sum();
+            worst = worst.max(key(missing));
+        }
+        worst
+    }
+
+    // When two opposed lanes compete, keep the viable common-side
+    // allocation as a second estimate of demand during transient bursts.
+    // A priority change has to lower the worse of the two shortfalls.
+    fn pressure(&mut self, policy: &[Choice], sides: &[Option<bool>]) -> i64 {
+        self.mixed_deficit(policy, sides).max(self.score(policy).0)
+    }
+
+    fn balance_sides(&mut self, policy: &mut [Choice], sides: &[Option<bool>]) {
+        if sides.contains(&None) || !sides.contains(&Some(false)) || !sides.contains(&Some(true)) {
+            return;
+        }
+        let initial = self.mixed_deficit(policy, sides);
+        if initial == 0 || self.score(policy).0 != 0 {
+            return;
+        }
+        let mut work = policy.to_vec();
+        let mut deficit = initial;
+        // A pair drawing more than one lane on the same side can leave
+        // the heavier outlet waiting even though total throughput fits.
+        for i in 0..work.len() {
+            let (a, b) = (self.demand[i], self.demand[i + 1]);
+            if work[i][1].is_some()
+                || self.nodes[i].links != [Link::Input; 2]
+                || sides[i] != sides[i + 1]
+                || a + b <= LANE + EPS
+                || (a - b).abs() <= EPS
+            {
+                continue;
+            }
+            work[i][1] = Some(usize::from(b > a));
+            let cost = self.pressure(&work, sides);
+            if cost > deficit {
+                work[i][1] = None;
+            } else {
+                deficit = cost;
+            }
+        }
+        // First reinforce one shared outlet. Then consider releasing an
+        // upstream fork that still starves consumers of the opposite lane.
+        // Each pass evaluates at most two alternatives per junction.
+        for release in [false, true] {
+            let mut best = None;
+            for i in 0..work.len() {
+                let prev = work[i][1];
+                if prev.is_some() != release || release && self.nodes[i].links != [Link::Output; 2]
+                {
+                    continue;
+                }
+                for side in 0..if release { 1 } else { 2 } {
+                    if self.nodes[i].links[side] != Link::Output {
+                        continue;
+                    }
+                    let next = (!release).then_some(side);
+                    work[i][1] = next;
+                    let cost = self.pressure(&work, sides);
+                    if cost < deficit {
+                        deficit = cost;
+                        best = Some((i, next));
+                    }
+                    work[i][1] = prev;
+                }
+            }
+            if let Some((i, output)) = best {
+                work[i][1] = output;
+            }
+        }
+        if deficit < initial {
+            policy.copy_from_slice(&work);
+        }
+    }
+
     fn solve(&mut self, initial: &[Choice]) -> Option<Vec<Choice>> {
         let original = self.score(initial);
         if original.0 == 0 {
@@ -302,6 +414,7 @@ pub(super) fn improve(
     start: usize,
     chain: &[i32],
     demand: &[f64],
+    sides: &[Option<bool>],
     settings: &mut [Value],
 ) {
     // A convergence from two other splitters falls outside a chain of taps
@@ -314,6 +427,9 @@ pub(super) fn improve(
     let mut path = Path::new(net, start, chain.len(), demand);
     let mut solution = path.solve(&initial).unwrap_or_else(|| initial.clone());
     path.protect(net, start, &mut solution);
+    if let Some(preferences) = sides.get(start..=start + chain.len()) {
+        path.balance_sides(&mut solution, preferences);
+    }
     if solution != initial {
         for (v, pair) in opts.iter_mut().zip(solution) {
             for (field, choice) in FIELDS.into_iter().zip(pair) {
@@ -360,7 +476,7 @@ mod tests {
         net.flux.extend([0., -90., 45., -45., 90.]);
         net.count = 4;
         net.spread.extend([6, 8]);
-        let opts = super::super::fields(&net, &[90.; 10], &[]);
+        let opts = super::super::fields(&net, &[90.; 10], &[], &[]);
         assert!(opts[4].is_null());
         assert_eq!(opts[2], json!({"output_priority":"right"}));
         assert_eq!(opts[6], json!({"output_priority":"left"}));
@@ -410,7 +526,7 @@ mod tests {
                     demand.reverse();
                 }
                 let net = tapped_merge(&demand, reverse);
-                let opts = super::super::fields(&net, &demand, &[]);
+                let opts = super::super::fields(&net, &demand, &[], &[]);
                 let (i, side) = if reverse { (2, 1) } else { (1, 0) };
                 let policy = choices(&opts);
                 assert_eq!(policy[i][1], contested.then_some(side));
@@ -437,6 +553,30 @@ mod tests {
     }
 
     #[test]
+    fn opposing_pickups_can_open_a_shortfall_hidden_by_total_lane_supply() {
+        let demand = [70., 140., 185., 185., 40.];
+        let net = tapped_merge(&demand, false);
+        let mut path = Path::new(&net, 0, 4, &demand);
+        let fair = [[None; 2]; 4];
+        assert_eq!(path.score(&fair).0, 0);
+        for side in [false, true] {
+            let mut preference = [Some(side); 5];
+            let mut policy = fair;
+            path.balance_sides(&mut policy, &preference);
+            assert_eq!(policy, fair);
+            preference[0] = None;
+            path.balance_sides(&mut policy, &preference);
+            assert_eq!(policy, fair);
+            preference[0] = Some(!side);
+            assert_eq!(path.mixed_deficit(&policy, &preference), key(2.5));
+            path.balance_sides(&mut policy, &preference);
+            assert_eq!(path.mixed_deficit(&policy, &preference), 0);
+            assert_eq!(path.score(&policy).0, 0);
+            assert_eq!(policy.iter().flatten().filter(|v| v.is_some()).count(), 1);
+        }
+    }
+
+    #[test]
     fn converging_paths_can_share_five_nearly_saturated_inputs() {
         use super::super::super::schedule;
         let mut mixed = [72.; 12];
@@ -460,11 +600,11 @@ mod tests {
             let raw = (0..net.columns.len())
                 .map(|i| net.priority(i, &demand, &[]))
                 .collect::<Vec<_>>();
-            let opts = super::super::fields(&net, &demand, &[]);
+            let opts = super::super::fields(&net, &demand, &[], &[]);
             let mut path = Path::new(&net, 0, net.columns.len(), &demand);
             assert!(path.score(&choices(&raw)).0 > 0);
             assert_eq!(path.score(&choices(&opts)).0, 0);
-            assert_eq!(super::super::fields(&net, &demand, &[]), opts);
+            assert_eq!(super::super::fields(&net, &demand, &[], &[]), opts);
         }
     }
 }
