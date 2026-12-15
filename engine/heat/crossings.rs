@@ -2,7 +2,6 @@
 //! inserter can touch either mouth, but the belt at its target must stay exposed.
 
 use crate::board::*;
-use crate::catalog::data;
 use crate::plan::Answer;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +15,7 @@ enum Site {
 
 struct Line {
     first: P,
-    layer: usize,
+    belt: BeltTier,
     d: u8,
     sites: Vec<Site>,
 }
@@ -28,8 +27,7 @@ impl Line {
 
     /// Minimize pair count, then the number of existing surface tiles removed.
     fn plan(&self, cuts: &BTreeSet<P>) -> Option<Vec<(usize, usize)>> {
-        let tier = if self.layer == 7 { "express" } else { "turbo" };
-        let reach = data().belts[tier].reach as usize;
+        let reach = self.belt.reach() as usize;
         let n = self.sites.len();
         let free = |i: usize| self.sites[i] != Site::Hidden && !cuts.contains(&self.at(i));
         let mut best = vec![None; n + 1];
@@ -111,7 +109,7 @@ impl Crossings {
         let mut underground = BTreeSet::new();
         let mut parts = BTreeMap::new();
         for t in &b.tunnels {
-            if t.layer != 1 && t.layer != 7 {
+            if BeltTier::by_layer(t.layer).is_none() {
                 continue;
             }
             if [t.a, t.b]
@@ -123,11 +121,10 @@ impl Crossings {
             underground.extend(t.inside().map(|p| (p, t.d % 2, t.layer)));
         }
         for e in &b.entities {
-            let layer = match e.name.as_str() {
-                TURBO => 1,
-                EXPRESS => 7,
-                _ => continue,
+            let Some(belt) = BeltTier::by_name(&e.name).filter(|t| t.ground == e.name) else {
+                continue;
             };
+            let layer = belt.layer;
             let p = e.pos;
             if fixed.contains(&p)
                 || sidefeed(b, p, e.d)
@@ -176,7 +173,7 @@ impl Crossings {
             let surface = !sites.contains(&Site::Hidden);
             let line = Line {
                 first,
-                layer,
+                belt: BeltTier::by_layer(layer).expect("indexed lines have a belt tier"),
                 d,
                 sites,
             };
@@ -249,12 +246,7 @@ impl Crossings {
         for (i, cuts) in self.selected(tree) {
             let line = &self.lines[i];
             let path = line.plan(&cuts).ok_or("热管跨越导致地下带配对失败")?;
-            let layer = line.layer;
-            let tier = if layer == 7 {
-                "express-underground-belt"
-            } else {
-                "turbo-underground-belt"
-            };
+            let belt = line.belt;
             for (i, site) in line.sites.iter().enumerate() {
                 if *site == Site::Hidden {
                     continue;
@@ -267,7 +259,7 @@ impl Crossings {
                 let z = line.at(j);
                 if i == j {
                     let e = &mut b.entities[b.occ[&a]];
-                    e.name = if layer == 7 { EXPRESS } else { TURBO }.into();
+                    e.name = belt.ground.into();
                     e.attrs = json!({});
                     removed.remove(&a);
                 } else {
@@ -275,11 +267,11 @@ impl Crossings {
                         a,
                         b: z,
                         d: line.d,
-                        layer,
+                        layer: belt.layer,
                     });
                     for (p, kind) in [(a, "input"), (z, "output")] {
                         let e = &mut b.entities[b.occ[&p]];
-                        e.name = tier.into();
+                        e.name = belt.underground.into();
                         e.attrs = json!({"type":kind});
                         removed.remove(&p);
                     }

@@ -44,7 +44,12 @@ fn heat_cut_preserves_inserter_targets_and_one_based_wires() {
 
 #[test]
 fn cuts_respect_each_tier_and_parallel_tunnels() {
-    for (name, layer, key) in [(TURBO, 1, "turbo"), (EXPRESS, 7, "express")] {
+    for (name, layer, key) in [
+        (TURBO, 1, "turbo"),
+        (EXPRESS, 7, "express"),
+        ("fast-transport-belt", 5, "fast"),
+        ("transport-belt", 4, "basic"),
+    ] {
         let mut b = Board::default();
         let width = data().belts[key].reach;
         for x in 0..=width + 1 {

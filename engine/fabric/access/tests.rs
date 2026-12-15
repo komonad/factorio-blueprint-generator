@@ -18,16 +18,9 @@ fn loopback(b: &mut Board, row: i32, kind: &str, bore: bool) {
         b.add(kind, p, d, json!({})).unwrap();
     }
     if bore {
-        let (name, layer, _) = level(kind);
-        let (a, z) = (P(4, row + 2), P(8, row + 2));
-        b.add(name, a, E, json!({"type":"input"})).unwrap();
-        b.add(name, z, E, json!({"type":"output"})).unwrap();
-        b.tunnels.push(Tunnel {
-            a,
-            b: z,
-            d: E,
-            layer,
-        });
+        let (_, layer, _) = level(kind);
+        b.underground(P(4, row + 2), P(8, row + 2), E, layer)
+            .unwrap();
         for y in row..=row + 2 {
             b.add("steel-chest", P(6, y), N, json!({})).unwrap();
         }

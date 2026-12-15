@@ -14,13 +14,7 @@ use transaction::commit;
 const DIRS: [u8; 4] = [N, E, S, W];
 
 fn tier(name: &str) -> Option<&'static str> {
-    match name {
-        TURBO | "turbo-underground-belt" => Some(TURBO),
-        EXPRESS | "express-underground-belt" => Some(EXPRESS),
-        "fast-transport-belt" | "fast-underground-belt" => Some("fast-transport-belt"),
-        "transport-belt" | "underground-belt" => Some("transport-belt"),
-        _ => None,
-    }
+    BeltTier::by_name(name).map(|t| t.ground)
 }
 
 fn feeds(b: &Board, p: P, d: u8) -> bool {
@@ -215,13 +209,8 @@ impl Segment {
 }
 
 fn level(tier: &str) -> (&'static str, usize, i32) {
-    let (name, layer, key) = match tier {
-        TURBO => ("turbo-underground-belt", 1, "turbo"),
-        EXPRESS => ("express-underground-belt", 7, "express"),
-        "fast-transport-belt" => ("fast-underground-belt", 5, "fast"),
-        _ => ("underground-belt", 4, "basic"),
-    };
-    (name, layer, data().belts[key].reach)
+    let belt = BeltTier::by_name(tier).expect("a traced segment has a belt tier");
+    (belt.underground, belt.layer, belt.reach())
 }
 
 struct Edit {

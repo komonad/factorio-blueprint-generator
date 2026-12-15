@@ -97,13 +97,13 @@ pub(crate) fn annotate(b: &mut Board) {
     }
     for e in &b.entities {
         let pipe = e.name == "pipe-to-ground";
-        let (layer, range) = match e.name.as_str() {
-            "turbo-underground-belt" => (1, 11),
-            "express-underground-belt" => (7, 9),
-            "fast-underground-belt" => (5, 7),
-            "underground-belt" => (4, 5),
-            "pipe-to-ground" => (3, 10),
-            _ => continue,
+        let (layer, range) = if pipe {
+            (3, 10)
+        } else {
+            let Some(tier) = BeltTier::by_name(&e.name).filter(|t| e.name == t.underground) else {
+                continue;
+            };
+            (tier.layer, tier.reach())
         };
         if !pipe && e.attrs["type"] != "input" {
             continue;

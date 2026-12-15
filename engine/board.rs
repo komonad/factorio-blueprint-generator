@@ -24,6 +24,58 @@ pub const TOWER: &str = "heating-tower";
 pub const HEAT: &str = "heat-pipe";
 pub const BEACON: &str = "beacon";
 
+/// Layer IDs also identify underground intervals in the routing grid.
+#[derive(Clone, Copy)]
+pub(crate) struct BeltTier {
+    pub ground: &'static str,
+    pub underground: &'static str,
+    pub layer: usize,
+    key: &'static str,
+}
+
+impl BeltTier {
+    const ALL: [Self; 4] = [
+        Self {
+            ground: TURBO,
+            underground: "turbo-underground-belt",
+            layer: 1,
+            key: "turbo",
+        },
+        Self {
+            ground: EXPRESS,
+            underground: "express-underground-belt",
+            layer: 7,
+            key: "express",
+        },
+        Self {
+            ground: "fast-transport-belt",
+            underground: "fast-underground-belt",
+            layer: 5,
+            key: "fast",
+        },
+        Self {
+            ground: "transport-belt",
+            underground: "underground-belt",
+            layer: 4,
+            key: "basic",
+        },
+    ];
+
+    pub fn by_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|b| name == b.ground || name == b.underground)
+    }
+
+    pub fn by_layer(layer: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.layer == layer)
+    }
+
+    pub fn reach(self) -> i32 {
+        data().belts[self.key].reach
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub struct P(pub i32, pub i32);
 impl Add for P {
@@ -399,14 +451,15 @@ impl Board {
         self.add(TURBO, p, d, json!({}))
     }
     pub fn underground(&mut self, a: P, b: P, d: u8, layer: usize) -> Answer<()> {
-        let reach = match layer {
-            3 => 10,
-            7 => data().belts["express"].reach,
-            1 => data().belts["turbo"].reach,
-            _ => return Err(format!("未知的地下线路层 {layer}")),
+        let (reach, belt) = if layer == 3 {
+            (10, None)
+        } else {
+            let tier =
+                BeltTier::by_layer(layer).ok_or_else(|| format!("未知的地下线路层 {layer}"))?;
+            (tier.reach(), Some(tier.underground))
         };
         let span = a.distance(b);
-        if !(1..=reach).contains(&span) || a.step(d, span) != b {
+        if d > W || !(1..=reach).contains(&span) || a.step(d, span) != b {
             return Err(format!(
                 "地下线路 {a:?} 到 {b:?} 必须同向且端点间距不超过 {reach} 格"
             ));
@@ -414,17 +467,12 @@ impl Board {
         if self.get(a).is_some() || self.get(b).is_some() {
             return Err(format!("地下线路端点已占用 {a:?} 到 {b:?}"));
         }
-        if layer == 3 {
-            self.add("pipe-to-ground", a, (d + 2) % 4, json!({}))?;
-            self.add("pipe-to-ground", b, d, json!({}))?;
-        } else {
-            let name = if layer == 7 {
-                "express-underground-belt"
-            } else {
-                "turbo-underground-belt"
-            };
+        if let Some(name) = belt {
             self.add(name, a, d, json!({"type":"input"}))?;
             self.add(name, b, d, json!({"type":"output"}))?;
+        } else {
+            self.add("pipe-to-ground", a, (d + 2) % 4, json!({}))?;
+            self.add("pipe-to-ground", b, d, json!({}))?;
         }
         self.tunnels.push(Tunnel { a, b, d, layer });
         Ok(())
@@ -641,5 +689,28 @@ impl Board {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_belt_layer_uses_its_own_mouth_and_reach() {
+        for tier in BeltTier::ALL {
+            let mut b = Board::default();
+            let a = P(2, 2);
+            let z = a.step(E, tier.reach());
+            assert!(b.underground(a, z.step(E, 1), E, tier.layer).is_err());
+            assert!(b.underground(a, z, E + 4, tier.layer).is_err());
+            assert!(b.entities.is_empty());
+            b.underground(a, z, E, tier.layer).unwrap();
+            assert_eq!(b.get(a).unwrap().name, tier.underground);
+            assert_eq!(b.get(z).unwrap().name, tier.underground);
+            b.open_spans().unwrap();
+            assert_eq!(b.entities.len() as i32, tier.reach() + 1);
+            assert!(b.entities.iter().all(|e| e.name == tier.ground));
+        }
     }
 }
