@@ -1,6 +1,8 @@
 //! Lane envelopes for splitter chains with a fresh input at each junction.
 use super::{json, Network, Value, CAPACITY, EPS};
 
+mod pressure;
+
 const LANE: f64 = CAPACITY / 2.;
 
 /// Weak and strong lane supply entering a splitter. One fresh belt makes both
@@ -48,6 +50,7 @@ pub(super) fn fields(net: &Network, demand: &[f64], shared: &[bool]) -> Vec<Valu
     let mut start = 0;
     for chain in net.columns.split(|&x| x == 0) {
         improve(net, start, chain, demand, &mut settings);
+        pressure::improve(net, start, chain, demand, &mut settings);
         start += chain.len() + 1;
     }
     settings
