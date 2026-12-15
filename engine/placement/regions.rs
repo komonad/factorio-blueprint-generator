@@ -1,0 +1,373 @@
+//! Route a production graph at a fractional rate, then synthesize the two
+//! external trunks for independent copies. Process choices stay fixed.
+use super::{banks, Answer, Job, Plan};
+use crate::{
+    board::*,
+    catalog::data,
+    fabric, pipeline, power,
+    report::{self, Candidate},
+    synthesis::{Block, Endpoint, Graph},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+mod collect;
+mod feed;
+#[cfg(test)]
+mod tests;
+
+// Dense routing grids exist only for one panel and the input bank. The
+// assembled board still needs occupancy, power coverage and preview storage.
+const BOARD_TILES: i64 = 4 * fabric::GRID_TILES;
+const BOARD_ENTITIES: usize = fabric::GRID_TILES as usize;
+const MAX_REGIONS: i32 = 256;
+const TARGET_ASPECT: f64 = 2.5;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    count: i32,
+    span: i32,
+    aisle: i32,
+    trial: usize,
+    utilization: f64,
+    guide: Option<i32>,
+}
+
+fn envelope(job: &Job, plan: &Plan) -> f64 {
+    let db = data();
+    plan.processes
+        .iter()
+        .map(|op| {
+            let n =
+                (op.runs_s / op.capacity(job.towers) / job.utilization - crate::plan::EPS).ceil();
+            let s = f64::from(db.machines[&op.machine].size);
+            n * (s + 1.) * (s + 7.)
+        })
+        .sum::<f64>()
+        * 1.5
+}
+
+pub(crate) fn large(job: &Job, plan: &Plan) -> bool {
+    job.floor.contains_key("regions")
+        || (job.floor.is_empty()
+            && job.design.is_empty()
+            && job.allocation.is_empty()
+            && supported(plan)
+            && envelope(job, plan) >= fabric::GRID_TILES as f64 / 2.)
+}
+
+fn supported(plan: &Plan) -> bool {
+    let db = data();
+    !plan.inputs_s.is_empty()
+        && !plan.outputs_s.is_empty()
+        && plan.recycle_s.is_empty()
+        && !db.heating.contains(&plan.surface)
+        && !db.lightning.contains_key(&plan.surface)
+        && !plan.outputs_s.keys().any(|k| db.is_fluid(k))
+        && !plan
+            .processes
+            .iter()
+            .flat_map(|p| p.inputs.keys().chain(p.outputs.keys()))
+            .any(|k| db.spoil_ticks.contains_key(k))
+}
+
+pub(crate) fn use_regions(job: &Job, plan: &Plan, trial: usize) -> bool {
+    if job.floor.contains_key("regions") {
+        return true;
+    }
+    if !job.design.is_empty()
+        || !job.floor.is_empty()
+        || !job.allocation.is_empty()
+        || !supported(plan)
+    {
+        return false;
+    }
+    let area = envelope(job, plan);
+    if area < fabric::GRID_TILES as f64 && (trial % 5 != 4 || area < fabric::GRID_TILES as f64 / 2.)
+    {
+        return false;
+    }
+    let suggested = propose(job, plan, trial);
+    job.max_interface
+        .is_none_or(|cap| suggested.count.saturating_mul(proximity(plan)) <= cap)
+}
+
+fn proximity(plan: &Plan) -> i32 {
+    plan.processes
+        .iter()
+        .map(|p| data().machines[&p.machine].size + 2)
+        .max()
+        .unwrap_or(3)
+        .max(plan.outputs_s.len() as i32)
+}
+
+fn propose(job: &Job, plan: &Plan, trial: usize) -> Proposal {
+    let area = envelope(job, plan);
+    let db = data();
+    let target = 0.9 * f64::from(pipeline::LIMIT);
+    let cell_area = target * target / TARGET_ASPECT;
+    let min = plan
+        .outputs_s
+        .iter()
+        .map(|(k, q)| (2. * q / db.belt_rate(k) - crate::plan::EPS).ceil() as i32)
+        .max()
+        .unwrap_or(2)
+        .max(2);
+    // Long serial pick-up rows hold work in progress in every belt tile.
+    // Their unrolled length complements the area estimate for deep panels.
+    let row = plan
+        .processes
+        .iter()
+        .map(|p| {
+            let pitch = f64::from(db.machines[&p.machine].size);
+            let copies = p.runs_s / (p.capacity(job.towers) * job.utilization);
+            pitch * (copies - crate::plan::EPS).ceil()
+        })
+        .fold(0., f64::max);
+    let center = (area / cell_area).max(row / target).ceil() as i32;
+    let center = center.max(min).saturating_add(1) / 2 * 2;
+    let shift = [0, 2, -2, 4, -4, 6, 8][trial % 7];
+    let count = center.saturating_add(shift).max(min).max(2);
+    let count = count.saturating_add(1) / 2 * 2;
+    let span = panel_span(area, count);
+    let span = job
+        .max_interface
+        .map_or(span, |h| span.min(h.saturating_add(1) / count - 1));
+    Proposal {
+        count,
+        span,
+        aisle: 1,
+        trial: trial / 7,
+        utilization: job.utilization,
+        guide: None,
+    }
+}
+
+fn panel_span(area: f64, count: i32) -> i32 {
+    ((area / f64::from(count) / TARGET_ASPECT).sqrt().ceil() as i32).saturating_add(12)
+}
+
+fn failure(job: &Job, plan: &Plan, cfg: &Proposal, reason: &str) -> String {
+    if let Some(limit) = job.max_interface {
+        let natural = panel_span(envelope(job, plan), cfg.count);
+        if cfg.span < natural {
+            return format!("最大宽度 {limit} 格，本轮分 {} 区，每区最多 {} 格。可清空或调大“最大宽度”。{reason}",cfg.count,cfg.span.max(0));
+        }
+    }
+    format!("本轮 {} 区，局部求解失败。{reason}", cfg.count)
+}
+
+pub(super) struct Tile {
+    body: Board,
+    size: P,
+    pins: Vec<(P, String, bool)>,
+    feeder_load: BTreeMap<P, f64>,
+}
+
+fn tile(mut b: Board) -> Answer<Tile> {
+    let (lo, hi) = b.bounds();
+    let pins = b
+        .ports
+        .iter()
+        .map(|(p, k, out)| (*p - lo, k.clone(), *out))
+        .collect::<Vec<_>>();
+    let strip = b
+        .entities
+        .iter()
+        .filter(|e| e.external() || matches!(e.name.as_str(), POWER | "roboport"))
+        .map(|e| e.pos)
+        .collect::<BTreeSet<_>>();
+    if b.wires.iter().any(|&[i, k, j, _]| {
+        k != 5 && (strip.contains(&b.entities[i - 1].pos) || strip.contains(&b.entities[j - 1].pos))
+    }) {
+        return Err("分区入口参与电路，无法独立合并".into());
+    }
+    b.wires.retain(|[_, k, _, _]| *k != 5);
+    b.remove_unwired(&strip);
+    if b.occ.is_empty() {
+        return Err("分区中缺少生产设备".into());
+    }
+    b.ports.clear();
+    let feeder_load = std::mem::take(&mut b.feeder_load)
+        .into_iter()
+        .map(|(p, q)| (p - lo, q))
+        .collect();
+    b.reserved.clear();
+    b.terminals.clear();
+    for pts in b.pipes.values_mut() {
+        pts.retain(|p| !strip.contains(p));
+    }
+    let mut body = Board::default();
+    body.append(&b, P(0, 0) - lo)?;
+    Ok(Tile {
+        body,
+        size: hi - lo,
+        pins,
+        feeder_load,
+    })
+}
+
+fn divide(plan: &Plan, count: i32) -> Plan {
+    let mut panel = plan.clone();
+    let n = f64::from(count);
+    for value in panel
+        .inputs_s
+        .values_mut()
+        .chain(panel.outputs_s.values_mut())
+    {
+        *value /= n;
+    }
+    for op in &mut panel.processes {
+        op.runs_s /= n;
+    }
+    panel
+}
+
+pub(crate) fn build(
+    job: &Job,
+    plan: &Plan,
+    trial: usize,
+    solve: impl Fn(&Job, &Plan, usize) -> Answer<Candidate>,
+) -> Answer<Candidate> {
+    if !supported(plan) {
+        return Err("分区需要固体成品和可独立运行的常温生产线".into());
+    }
+    let mut local = job.clone();
+    let mut cfg = if let Some(v) = local.floor.remove("regions") {
+        serde_json::from_value(v).map_err(|e| format!("分区参数无效 {e}"))?
+    } else {
+        propose(job, plan, trial)
+    };
+    if !(2..=MAX_REGIONS).contains(&cfg.count)
+        || cfg.count % 2 != 0
+        || cfg.trial > u32::MAX as usize
+        || !(3..=pipeline::GAME_LIMIT).contains(&cfg.span)
+        || !(1..=10).contains(&cfg.aisle)
+        || cfg.utilization <= 0.
+        || cfg.utilization > 1.
+        || cfg
+            .guide
+            .is_some_and(|w| !(7..=pipeline::GAME_LIMIT).contains(&w))
+    {
+        return Err("分区数或边界尺寸超出可用范围".into());
+    }
+    let n = f64::from(cfg.count);
+    let panel = divide(plan, cfg.count);
+    local.max_interface = Some(cfg.span);
+    local.utilization = cfg.utilization;
+    local
+        .constraints
+        .insert("max_interface_width".into(), json!(cfg.span));
+    local.constraints.remove("max_area");
+    for q in local.per_min.values_mut() {
+        *q /= n;
+    }
+    if let Some(q) = local.spm.as_mut() {
+        *q /= n;
+    }
+    let Candidate {
+        b,
+        rounds,
+        mut loads,
+        mut replay,
+        ..
+    } = solve(&local, &panel, cfg.trial).map_err(|e| failure(job, plan, &cfg, &e))?;
+    let part = tile(b)?;
+    let pitch = part.size.1 + cfg.aisle;
+    let h = cfg.count * pitch - cfg.aisle;
+    let copied = part.body.entities.len().saturating_mul(cfg.count as usize);
+    if copied > BOARD_ENTITIES {
+        return Err(format!(
+            "{} 个分区至少有 {copied} 个实体，超过合并预算 {BOARD_ENTITIES}",
+            cfg.count
+        ));
+    }
+    let (inner_lo, inner_hi) = part.body.bounds();
+    let occupied = (inner_hi.1 - inner_lo.1) + pitch * (cfg.count - 1);
+    if job.max_interface.is_some_and(|cap| occupied > cap) {
+        return Err(format!(
+            "本轮 {} 区的设备至少占用 {occupied} 格接口边长",
+            cfg.count
+        ));
+    }
+    let collection = collect::Runs::new(&part, plan, cfg.count)?;
+    let mut last = String::new();
+    let width = feed::estimate(plan, &part, cfg.count);
+    let start = cfg.guide.unwrap_or(width);
+    let end = cfg.guide.unwrap_or((start + 8).min(pipeline::GAME_LIMIT));
+    if start > end {
+        return Err("本轮分区入口需要的走线宽度超出预算".into());
+    }
+    for prefix in (start..=end).step_by(2) {
+        let size = P(prefix + part.size.0 + collection.room(), h);
+        if job.max_depth.is_some_and(|cap| size.0 - 2 > cap) {
+            return Err(format!("{} 区需要主体进深 {} 格", cfg.count, size.0 - 2));
+        }
+        let bound = i64::from(size.0 - 2) * i64::from(occupied);
+        if let Some(cap) = job.constraints.get("max_area").and_then(Value::as_f64) {
+            if bound as f64 > cap {
+                return Err(format!(
+                    "本轮分区主体至少占用 {bound} 格，超过面积上限 {cap} 格"
+                ));
+            }
+        }
+        if i64::from(size.0) * i64::from(size.1) > BOARD_TILES {
+            return Err(format!(
+                "本轮合并尺寸 {}×{} 超出分区内存预算 {BOARD_TILES} 格",
+                size.0, size.1
+            ));
+        }
+        fabric::check_grid(P(prefix + 1, h))?;
+        let (mut b, moves) = match feed::build(job, plan, &part, size, cfg.count, pitch, prefix) {
+            Ok(v) => v,
+            Err(e) => {
+                last = e;
+                continue;
+            }
+        };
+        if copied + b.entities.len() > BOARD_ENTITIES {
+            return Err(format!(
+                "分区和入口超过本轮合并预算 {BOARD_ENTITIES} 个实体"
+            ));
+        }
+        for i in 0..cfg.count {
+            b.append(&part.body, P(prefix, i * pitch))?;
+        }
+        collection.build(&mut b, &part, size, pitch, prefix)?;
+        if b.entities.len() > BOARD_ENTITIES {
+            return Err(format!(
+                "分区和集流带超过本轮合并预算 {BOARD_ENTITIES} 个实体"
+            ));
+        }
+        b.open_spans()?;
+        pipeline::check(&b, pipeline::LIMIT)?;
+        power::construction(&mut b, size, job)?;
+        power::install(&mut b, size, job, &plan.surface)?;
+        for record in loads.as_array_mut().ok_or("缺少分区生产信息")? {
+            record["machines"] =
+                json!(record["machines"].as_u64().ok_or("缺少设备数")? * cfg.count as u64);
+            for k in ["capacity_s", "runs_s"] {
+                record[k] = json!(record[k].as_f64().ok_or("缺少设备产能")? * n);
+            }
+        }
+        let metrics = report::estimate(&b, job, plan, &Value::Null);
+        cfg.guide = Some(prefix);
+        if replay.is_object() {
+            cfg.trial = 0;
+        } else {
+            replay = json!({"design":{},"floor":{},"allocation":{},"attempts":1,"keep":1});
+        }
+        replay["floor"]["regions"] = json!(cfg);
+        return Ok(Candidate {
+            b,
+            metrics,
+            trial,
+            rounds: rounds + moves,
+            heating: Value::Null,
+            loads,
+            replay,
+        });
+    }
+    Err(format!("{} 区，联合入口未连通。{last}", cfg.count))
+}

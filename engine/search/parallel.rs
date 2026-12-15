@@ -174,6 +174,16 @@ impl Search {
     /// Maximum useful pool size. Open-ended browser sessions keep the pool
     /// through extensions, including newly enumerated equipment plans.
     pub(crate) fn parallelism(&self) -> usize {
+        // Each worker owns a full grid and a serialized preview. Bound the
+        // combined memory before a browser starts additional WASM instances.
+        if cfg!(target_arch = "wasm32")
+            && self
+                .plans
+                .iter()
+                .any(|p| crate::placement::regions::large(&self.job, p))
+        {
+            return 1;
+        }
         let plans = self.plans.len();
         let may_expand = !self.job.equipment.is_empty() && plans == self.steps;
         if self.job.attempts.is_none() && (may_expand || self.dependent.contains(&false)) {

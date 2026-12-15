@@ -151,8 +151,12 @@ impl Network {
         demand: &[f64],
         shared: &[bool],
     ) -> Answer<Vec<Pin>> {
-        for i in self.first..self.first + self.count {
-            b.port(P(0, start + i as i32), item, false)?;
+        for (j, i) in (self.first..self.first + self.count).enumerate() {
+            let p = P(0, start + i as i32);
+            b.port(p, item, false)?;
+            let row = self.spread.get(j).copied().unwrap_or(i);
+            let incoming = demand[row] + self.transfer(row + 1) - self.transfer(row);
+            b.feeder_load.insert(p, incoming);
         }
         self.route_feeds(b, item, start)?;
         let fields = lanes::fields(self, demand, shared);
@@ -456,6 +460,26 @@ pub(super) fn ordered(
         return Ok(((0..n).collect(), plans));
     }
     let missing = n - count;
+    // Extra outlets outside the consecutive bank cross one belt on each
+    // side. Distributing the incoming feeds is the only option past that cut.
+    let mut light = rates.to_vec();
+    light.sort_by(f64::total_cmp);
+    // The number of ordered choices of labels (top, bottom, direct)
+    // is bounded by choose(n,missing) * 2^missing. Avoid materializing an
+    // exponential set of permutations for a long row of repeated terminals.
+    let mut choices = 1u64;
+    for i in 0..missing {
+        choices = choices.saturating_mul((n - i) as u64) / (i + 1) as u64;
+        choices = choices.saturating_mul(2);
+    }
+    let bytes = choices.saturating_mul(8).saturating_mul((n + 4) as u64);
+    if light.iter().take(missing).sum::<f64>() > 2. * CAPACITY + EPS || bytes > 8 << 20 {
+        let spread = spread::plans(rates, count);
+        if spread.is_empty() {
+            return Err("连续入口无法展开至各分支".into());
+        }
+        return Ok(((0..n).collect(), spread));
+    }
     let mut candidates = Vec::new();
     for head in 0..=missing {
         let lower = possible(rates, missing - head);

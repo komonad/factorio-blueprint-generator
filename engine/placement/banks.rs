@@ -442,6 +442,7 @@ pub(super) fn connect(
             for i in 0..bank.width {
                 let p = P(0, y + i as i32);
                 b.port(p, k, false)?;
+                b.feeder_load.insert(p, bank.rates[i]);
                 origins.push(Pin::new(p, E));
             }
             origins

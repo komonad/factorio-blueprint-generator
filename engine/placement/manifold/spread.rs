@@ -48,10 +48,10 @@ impl Network {
 // minus demand in that prefix. Earlier turns no longer affect feasibility.
 fn rows(demand: &[f64], count: usize, first: usize, rate: f64) -> Option<Vec<usize>> {
     let mut prefix = 0.;
-    let mut states = BTreeMap::from([(0usize, (0i64, Vec::new()))]);
+    let mut states = BTreeMap::from([(0usize, ((0usize, 0i64), Vec::new()))]);
     for (i, &need) in demand.iter().enumerate() {
         let mut next = BTreeMap::new();
-        for (&j, (cost, path)) in &states {
+        for (&j, ((crossings, cost), path)) in &states {
             let incoming = j as f64 * rate - prefix;
             for fresh in [false, true] {
                 let used = j + usize::from(fresh);
@@ -76,8 +76,13 @@ fn rows(demand: &[f64], count: usize, first: usize, rate: f64) -> Option<Vec<usi
                 } else {
                     0
                 };
+                // A zero-flow cut needs no splitter. Independent subtrees
+                // cannot consume each other's supply while buffers fill.
                 let candidate = (
-                    *cost + key(f64::from(bend) + outgoing.abs() / CAPACITY),
+                    (
+                        *crossings + usize::from(outgoing.abs() > EPS),
+                        *cost + key(f64::from(bend) + outgoing.abs() / CAPACITY),
+                    ),
                     choices,
                 );
                 if next.get(&used).is_none_or(|prev| candidate < *prev) {
@@ -140,7 +145,14 @@ pub(super) fn plans(demand: &[f64], count: usize) -> Vec<Network> {
             spread,
         });
     }
-    result.sort_by_key(|p| (p.depth(), p.length(), key(p.peak(demand, true))));
+    result.sort_by_key(|p| {
+        (
+            p.splitter_count(),
+            p.depth(),
+            p.length(),
+            key(p.peak(demand, true)),
+        )
+    });
     result
 }
 
@@ -148,6 +160,20 @@ pub(super) fn plans(demand: &[f64], count: usize) -> Vec<Network> {
 mod tests {
     use super::*;
     use crate::board::LOAD;
+
+    #[test]
+    fn independent_equal_supply_groups_minimize_transfers() {
+        for (count, fanout) in [(5, 2), (7, 2), (3, 3), (4, 4)] {
+            let demand = vec![225. / fanout as f64; count * fanout];
+            let plans = plans(&demand, count);
+            let net = &plans[0];
+            assert_eq!(net.splitter_count(), demand.len() - count);
+            for i in 1..count {
+                assert!(net.transfer(i * fanout).abs() < EPS);
+            }
+            check(net, &demand);
+        }
+    }
 
     fn check(net: &Network, demand: &[f64]) {
         let mut b = Board::default();

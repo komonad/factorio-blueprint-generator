@@ -312,6 +312,8 @@ pub struct Board {
     pub tunnels: Vec<Tunnel>,
     pub tails: Vec<crate::discharge::Tail>,
     pub ports: Vec<(P, String, bool)>,
+    /// Input demand on each solid loader, normalized to a 240/s supply.
+    pub feeder_load: BTreeMap<P, f64>,
 }
 
 impl Board {
@@ -504,6 +506,8 @@ impl Board {
             b: t.b + offset,
             ..*t
         }));
+        self.feeder_load
+            .extend(other.feeder_load.iter().map(|(&p, &q)| (p + offset, q)));
         self.ports.extend(
             other
                 .ports

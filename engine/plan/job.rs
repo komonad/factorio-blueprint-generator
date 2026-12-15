@@ -50,6 +50,7 @@ const DESIGN: &[&str] = &[
     "feed_mode",
 ];
 const FLOOR: &[&str] = &[
+    "regions",
     "variant",
     "rows",
     "gap",

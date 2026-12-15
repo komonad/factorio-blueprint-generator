@@ -320,9 +320,14 @@ impl Candidate {
             .map(|(i, e)| e.serialized(i))
             .collect::<Vec<_>>();
         let version = (2u64 << 48) | (1u64 << 32) | (25u64 << 16) | 10u64;
-        let blueprint =
-            exchange::encode(&json!({"blueprint":{"item":"blueprint","version":version,
-            "label":title,"entities":entities,"wires":b.wires,"icons":icons}}));
+        let blueprint = {
+            // Move the full entity array into the exchange document and
+            // release it before allocating another array for the preview.
+            let mut doc = json!({"blueprint":{"item":"blueprint","version":version,
+                "label":title,"entities":null,"wires":b.wires,"icons":icons}});
+            doc["blueprint"]["entities"] = Value::Array(entities);
+            exchange::encode(&doc)
+        };
         let fluids = b
             .pipes
             .iter()
@@ -341,10 +346,12 @@ impl Candidate {
         if !self.replay.is_null() {
             search["replay"] = self.replay.clone();
         }
-        json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":preview(b),
+        let mut result = json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":null,
           "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
           "surface":p.surface,"quality":p.quality,"modules":p.modules,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
-          "pipes":fluids,"search":search})
+          "pipes":fluids,"search":search});
+        result["layout"] = preview(b);
+        result
     }
 }
 
@@ -453,7 +460,13 @@ pub(crate) fn preview(b: &Board) -> Value {
         })
         .collect::<Vec<_>>();
 
-    json!({"width":hi.0-lo.0,"height":hi.1-lo.1,"entities":preview,"links":links,"wires":wires,"fluid_ports":faces,"heat_ports":heat_ports})
+    let mut layout = json!({"width":hi.0-lo.0,"height":hi.1-lo.1});
+    layout["entities"] = Value::Array(preview);
+    layout["links"] = Value::Array(links);
+    layout["wires"] = Value::Array(wires);
+    layout["fluid_ports"] = Value::Array(faces);
+    layout["heat_ports"] = Value::Array(heat_ports);
+    layout
 }
 
 pub(crate) fn ports(b: &Board) -> Vec<Value> {

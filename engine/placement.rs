@@ -24,6 +24,7 @@ mod manifold;
 mod orientation;
 mod ports;
 mod redistribute;
+pub(crate) mod regions;
 mod strips;
 #[cfg(test)]
 mod tests;
