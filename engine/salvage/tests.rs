@@ -76,15 +76,37 @@ fn recovery_research_scales_scrap_draws_and_leaves_other_inputs_unchanged() {
 
 #[test]
 fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
-    use crate::board::{Board, BULK, P, STACK};
-    use crate::inserters::hand_capacity;
-    let job=Job::parse(r#"{"surface":"fulgora","raw":["scrap"],"per_min":{"holmium-ore":240},"recycle_overflow":true,"planner":"auto"}"#).unwrap();
+    use crate::board::{Board, P};
+    let job = Job::parse(
+        r#"{"surface":"fulgora","raw":["scrap"],"per_min":{"holmium-ore":240},
+            "recycle_overflow":true,"planner":"auto"}"#,
+    )
+    .unwrap();
     let plan = solve(&job).unwrap();
     assert!(plan.outputs_s.keys().eq(["holmium-ore"]));
     assert!(plan.recycle_s.contains_key("stone"));
     let op = &plan.processes[0];
     let mut board = Board::default();
     stacks::discharge(&mut board, P(0, 0), op, "scrap", 2, None).unwrap();
+    assert_bin_circuits(&board, op, 2, 2, 3);
+    assert!(board
+        .entities
+        .iter()
+        .filter(|e| e.name == "recycler")
+        .all(|e| e.serialized(0).get("recipe").is_none()));
+}
+
+fn assert_bin_circuits(
+    board: &crate::board::Board,
+    op: &crate::plan::Process,
+    sides: usize,
+    contacts: i32,
+    outlets_per_bin: usize,
+) {
+    use crate::board::{BULK, P, STACK};
+    use crate::inserters::hand_capacity;
+    let mut bins = 0;
+    let mut outlets = 0;
     let id = |p: P| board.occ[&p] + 1;
     let mut seen = BTreeSet::new();
     let cap = hand_capacity(STACK) as i64;
@@ -94,6 +116,7 @@ fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
         .enumerate()
         .filter(|(_, e)| e.name == "steel-chest")
     {
+        bins += 1;
         let mut group = BTreeSet::from([bin + 1]);
         loop {
             let n = group.len();
@@ -115,6 +138,7 @@ fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
             let c = &e.attrs["control_behavior"];
             match e.name.as_str() {
                 BULK => {
+                    assert_eq!(entity.pos.1.signum(), e.pos.1.signum());
                     assert_eq!(c["circuit_enabled"], true);
                     let condition = &c["circuit_condition"];
                     assert_eq!(condition["first_signal"]["name"], "signal-everything");
@@ -146,15 +170,43 @@ fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
                 _ => assert_eq!(i, bin + 1),
             }
         }
-        assert_eq!(inlets, 2);
-        assert_eq!(owned, op.outputs.keys().cloned().collect());
+        assert_eq!(inlets, contacts);
+        if op.outputs.len() > 1 {
+            assert_eq!(owned, op.outputs.keys().cloned().collect());
+        }
     }
-    assert_eq!(seen.len(), 12);
-    assert!(board
-        .entities
-        .iter()
-        .filter(|e| e.name == "recycler")
-        .all(|e| e.serialized(0).get("recipe").is_none()));
+    assert_eq!(bins, sides);
+    for (idx, arm) in board.entities.iter().enumerate() {
+        if arm.name == STACK {
+            outlets += 1;
+            assert_ne!(arm.attrs["control_behavior"]["circuit_enabled"], true);
+            assert_eq!(seen.contains(&(idx + 1)), op.outputs.len() > 1);
+        }
+        if arm.name == BULK {
+            assert!(seen.contains(&(idx + 1)));
+        }
+    }
+    assert_eq!(outlets, sides * outlets_per_bin);
+}
+
+#[test]
+fn secondary_recovery_gates_each_face_independently() {
+    use crate::board::{Board, P};
+    let job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    let plan = solve(&job).unwrap();
+    let net = production::Network::new(&plan).unwrap();
+    job.quality.build(job.modules, || {
+        for &(k, op) in &net.branches {
+            for load in [1., production::branch_rate(op)] {
+                let branch = production::Branch::size(op, load);
+                for sign in branch.orientations() {
+                    let mut b = Board::default();
+                    array::process(&mut b, P(0, 0), op, k, branch, sign).unwrap();
+                    assert_bin_circuits(&b, op, branch.sides, branch.contacts, 1);
+                }
+            }
+        }
+    });
 }
 
 #[test]

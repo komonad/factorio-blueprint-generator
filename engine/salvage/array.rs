@@ -484,20 +484,22 @@ impl<'a> Plant<'a> {
     }
 }
 
-fn process(b: &mut Board, base: P, op: &Process, k: &str, branch: Branch, first: i32) -> Answer<P> {
+pub(super) fn process(
+    b: &mut Board,
+    base: P,
+    op: &Process,
+    k: &str,
+    branch: Branch,
+    first: i32,
+) -> Answer<P> {
     let contacts = branch.contacts;
     east(b, base.1, base.0, base.0 + 1 + contacts, k)?;
     for side in [first, -first].into_iter().take(branch.sides) {
         let d = if side < 0 { S } else { N };
         let at = base + P(3, if side < 0 { -2 } else { 3 });
         b.machine(op, at, E)?;
-        for x in 1..=contacts {
-            let p = base + P(x, side);
-            b.add(BULK, p, d, json!({}))?;
-            b.tag(p, k);
-        }
         let chute = at + P(2, -1);
-        let bin = b.add("steel-chest", chute, N, json!({}))?;
+        let bin = super::stacks::buffered_intake(b, op, k, chute, base + P(1, side), d, contacts)?;
         let tip = chute + P(1, 0);
         if op.outputs.len() == 1 {
             b.add(STACK, tip, W, json!({}))?;
@@ -518,7 +520,6 @@ fn process(b: &mut Board, base: P, op: &Process, k: &str, branch: Branch, first:
             b.wire(bias, arm, 2);
         }
         for product in op.outputs.keys() {
-            b.tag(chute, product);
             b.tag(tip, product);
         }
         if branch.sides == 1 {

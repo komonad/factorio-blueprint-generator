@@ -88,6 +88,49 @@ pub(super) fn support(b: &mut Board, op: &Process, count: usize) -> Answer<()> {
     Ok(())
 }
 
+/// Only the inlet arms observe backpressure. The outlet must remain able
+/// to drain the bin while any product exceeds the inventory threshold.
+pub(super) fn buffered_intake(
+    b: &mut Board,
+    op: &Process,
+    feed: &str,
+    chute: P,
+    start: P,
+    d: u8,
+    contacts: i32,
+) -> Answer<usize> {
+    // Reserve half the slots for in-flight ingredients, stochastic outputs
+    // and partially filled stacks when a downstream belt stops.
+    let slots = 48 / (2 * op.outputs.len().max(1));
+    let min_stack = op
+        .outputs
+        .keys()
+        .map(|k| crate::catalog::data().stack(k))
+        .min()
+        .unwrap_or(0);
+    let threshold = (slots * min_stack).min(4 * hand_capacity(STACK));
+    if threshold < hand_capacity(STACK) {
+        return Err(format!("{} 的分拣缓存无法容纳整手物料", op.recipe));
+    }
+    let gate = json!({"control_behavior":{"circuit_enabled":true,"circuit_condition":{
+        "first_signal":{"type":"virtual","name":"signal-everything"},
+        "comparator":"<","constant":threshold
+    }}});
+    let bin = b.add("steel-chest", chute, N, json!({}))?;
+    let mut prev = bin;
+    for x in (0..contacts).rev() {
+        let p = start + P(x, 0);
+        let pickup = b.add(BULK, p, d, gate.clone())?;
+        b.wire(prev, pickup, 1);
+        prev = pickup;
+        b.tag(p, feed);
+    }
+    for k in op.outputs.keys() {
+        b.tag(chute, k);
+    }
+    Ok(bin)
+}
+
 pub(super) struct Discharge {
     pub end: P,
     pub crossings: Vec<(P, i32)>,
@@ -108,40 +151,12 @@ pub(super) fn discharge(
     let first = 2;
     east(b, base.1, base.0, base.0 + first + contacts, feed)?;
     let circuits = selectors(routing.unwrap_or(&owners(op)));
-    // Reserve half the slots for in-flight ingredients, stochastic outputs
-    // and partially filled stacks when a downstream belt stops.
-    let slots = 48 / (2 * op.outputs.len().max(1));
-    let min_stack = op
-        .outputs
-        .keys()
-        .map(|k| crate::catalog::data().stack(k))
-        .min()
-        .unwrap_or(0);
-    let threshold = (slots * min_stack).min(4 * hand_capacity(STACK));
-    if threshold < hand_capacity(STACK) {
-        return Err(format!("{} 的分拣缓存无法容纳整手物料", op.recipe));
-    }
-    let gate = json!({"control_behavior":{"circuit_enabled":true,"circuit_condition":{
-        "first_signal":{"type":"virtual","name":"signal-everything"},
-        "comparator":"<","constant":threshold
-    }}});
     for s in [-1, 1] {
         let d = if s < 0 { S } else { N };
         let q = base + P(4, if s < 0 { -2 } else { 3 });
         b.machine(op, q, E)?;
         let chute = q + P(2, -1);
-        let bin = b.add("steel-chest", chute, N, json!({}))?;
-        let mut prev = bin;
-        for x in (first..first + contacts).rev() {
-            let p = base + P(x, s);
-            let pickup = b.add(BULK, p, d, gate.clone())?;
-            b.wire(prev, pickup, 1);
-            prev = pickup;
-            b.tag(p, feed);
-        }
-        for k in op.outputs.keys() {
-            b.tag(chute, k);
-        }
+        let bin = buffered_intake(b, op, feed, chute, base + P(first, s), d, contacts)?;
         for (i, (p, dir)) in [
             (chute + P(1, 0), W),
             (chute + P(0, s), d),
