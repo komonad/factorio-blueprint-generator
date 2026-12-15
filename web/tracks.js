@@ -122,6 +122,7 @@ function connected(e, next, i) {
 function contacts(plan) {
   const sockets = [];
   const byTile = new Map();
+  const mouths = new Map();
   function add(x, y, d, item, inlet) {
     const i = d / 4;
     const [u, v] = vectors[i];
@@ -131,8 +132,20 @@ function contacts(plan) {
     if (!e || !host || !faces(e, back)) return;
     let sign = 0;
     if (item) {
-      if (host.family !== "machine" || (e.family !== "pipe" && e.mark[5] !== "ee-infinity-pipe"))
+      if (host.family !== "machine") return;
+      if (e.family === "machine" && host !== e) {
+        const px = x - 0.5 * u;
+        const py = y - 0.5 * v;
+        const key = [px, py, item].join(",");
+        const opposite = mouths.get(key);
+        if (opposite?.i === back) {
+          const sign = opposite.inlet === inlet ? 0 : inlet ? -1 : 1;
+          sockets.push({ e, host, px, py, u, v, item, sign, direct: true });
+          mouths.delete(key);
+        } else mouths.set(key, { i, inlet });
         return;
+      }
+      if (e.family !== "pipe" && e.mark[5] !== "ee-infinity-pipe") return;
       if (e.flow.length && !e.flow.includes(item)) return;
       sign =
         typeof inlet === "boolean"
@@ -276,7 +289,7 @@ export function drawSockets(g, plan, z, options, active) {
   if (z < 3.5) return;
   g.save();
   g.lineCap = "butt";
-  for (const { e, host, px, py, u, v, sign, item } of plan.sockets) {
+  for (const { e, host, px, py, u, v, sign, item, direct } of plan.sockets) {
     const match = options.trace ? item === options.trace : active(e) || active(host);
     g.globalAlpha = match ? 1 : 0.16;
     g.save();
@@ -284,6 +297,22 @@ export function drawSockets(g, plan, z, options, active) {
     g.rotate(Math.atan2(v, u));
     const arrow = z >= 10 && sign;
     g.strokeStyle = match && options.trace ? tones.trace[1] : item ? tones.pipe[1] : tones.heat[1];
+    if (direct) {
+      const edge = g.strokeStyle;
+      g.beginPath();
+      g.moveTo(-0.4, 0);
+      g.lineTo(0.4, 0);
+      g.lineWidth = 0.51;
+      g.stroke();
+      g.strokeStyle = match && options.trace ? tones.trace[0] : tones.pipe[0];
+      g.lineWidth = 0.32;
+      g.stroke();
+      g.strokeStyle = edge;
+      if (!arrow) {
+        g.restore();
+        continue;
+      }
+    }
     g.lineWidth = arrow ? 0.56 : Math.min(0.38, Math.max(0.18, 1.7 / z));
     g.beginPath();
     g.moveTo(0, -0.34);

@@ -492,6 +492,25 @@ test("the overview preserves pipe elbows and separates fluid from heat without a
   assert.deepEqual(paint(plan, 20), close);
 });
 
+test("adjacent fluid boxes join once at reciprocal machine faces", () => {
+  const machines = [2, 6].map((x) => ({
+    family: "machine",
+    mark: [x, 2, 4, 4, 0, "electromagnetic-plant"],
+  }));
+  const east = [4.5, 1.5, 4, "water", true];
+  const west = [3.5, 1.5, 12, "water", true];
+  for (const ports of [[east, west], [west, east]]) {
+    const plan = plumbing(machines, ports);
+    assert.equal(plan.sockets.length, 1);
+    const [s] = plan.sockets;
+    assert.deepEqual([s.px, s.py, s.direct, s.sign], [4, 1.5, true, 0]);
+    assert.deepEqual(socketArrows(plan), []);
+  }
+  for (const other of [[3.5, 2.5, 12, "water", true], [3.5, 1.5, 12, "steam", true]]) {
+    assert.equal(plumbing(machines, [east, other]).sockets.length, 0);
+  }
+});
+
 function socketArrows(plan) {
   const triangles = [];
   let rotation, points;
