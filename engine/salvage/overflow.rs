@@ -264,13 +264,26 @@ impl Bank {
 }
 
 pub(crate) fn size(rates: &Rates, job: &Job) -> Answer<P> {
-    Ok(Layout::plan(rates, job)?.size())
+    Ok(Layout::plan(rates, job, false)?.size())
+}
+
+/// Every stack at the input is full. Splitters preserve that property.
+pub(crate) fn stacked_size(rates: &Rates, job: &Job) -> Answer<P> {
+    Ok(Layout::plan(rates, job, true)?.size())
+}
+
+pub(crate) fn stacked_build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
+    install(b, start, rates, job, true)
 }
 
 /// The first free tile of the eastbound belt lies on the center row.
 /// An odd last pair sits above the belt so its arm reaches the end tile.
 pub(crate) fn build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
-    let layout = Layout::plan(rates, job)?;
+    install(b, start, rates, job, false)
+}
+
+fn install(b: &mut Board, start: P, rates: &Rates, job: &Job, stacked: bool) -> Answer<P> {
+    let layout = Layout::plan(rates, job, stacked)?;
     let size = layout.size();
     let mut local = Board::default();
     job.quality

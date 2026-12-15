@@ -1,5 +1,5 @@
-//! A single-ingredient assembler can feed a recycler through a short arm.
-//! A separate arm puts its only reclaim back into the same assembler.
+//! A compression loop draws selected ingredients from the mixed belt. A
+//! second arm brings reclaimed ingredients back from its recycler's chest.
 
 use super::{Answer, Bank, Board, Job, Rates, BIN, BULK, E, EPS, N, P, RECYCLER, S, W};
 use crate::board::{modules, Entity};
@@ -8,7 +8,9 @@ use crate::linear::{decimal, scalar};
 use serde_json::json;
 
 struct Loop {
-    input: String,
+    fresh: Rates,
+    pickups: i32,
+    pocket: bool,
     recipe: String,
     output: String,
     reverse: String,
@@ -48,7 +50,7 @@ fn setup(job: &Job, key: &str, tool: &str, rate: f64) -> Option<(usize, f64)> {
 }
 
 impl Loop {
-    fn candidates(rates: &Rates, job: &Job) -> Vec<Self> {
+    fn candidates(rates: &Rates, job: &Job, stacked: bool) -> Vec<Self> {
         let db = job.rules();
         let site = Some(job.surface.as_str());
         let (swing, single) = job.quality.build(job.modules, || {
@@ -63,19 +65,19 @@ impl Loop {
         let free = (db.belts["turbo"].speed * 480. - occupied).max(0.);
         let mut loops = vec![];
         for (name, op) in &db.recipes {
-            let ([(input, qty)], [(output, made)]) = (&op.inputs[..], &op.outputs[..]) else {
+            let [(output, made)] = &op.outputs[..] else {
                 continue;
             };
-            let Some(&rate) = rates.get(input) else {
-                continue;
-            };
-            // Even if every other material arrives fully stacked, the belt
-            // has at most this many positions left for this ingredient.
-            let positions = free + rate / db.stack(input).min(4) as f64;
-            let pickup = (swing * (rate / positions).max(1.)).min(single);
-            if rate <= EPS
-                || rate > 2. * pickup * duty
-                || qty <= made
+            let mixed = op.inputs.len() > 1;
+            // A bulk arm can exclude at most five simultaneous item types.
+            if op.inputs.is_empty()
+                || (mixed && !stacked)
+                || op.inputs.len() > 5
+                || op
+                    .inputs
+                    .iter()
+                    .any(|(k, _)| rates.get(k).copied().unwrap_or(0.) <= EPS)
+                || op.inputs.iter().map(|(_, q)| q).sum::<f64>() <= *made
                 || db.is_fluid(output)
                 || db.spoil_ticks.contains_key(output)
                 || job.recipes.get(output).is_some_and(|key| key != name)
@@ -90,12 +92,16 @@ impl Loop {
             let Some(back) = db.recipes.get(&reverse) else {
                 continue;
             };
-            let [(item, amount)] = &back.outputs[..] else {
+            if back.outputs.is_empty()
+                || back
+                    .outputs
+                    .iter()
+                    .any(|(out, _)| !op.inputs.iter().any(|(k, _)| k == out))
+            {
                 continue;
-            };
+            }
             let reverse_tools = db.options(back, site);
-            if item != input
-                || !matches!(&back.inputs[..], [(k, v)] if k == output && *v == 1.)
+            if !matches!(&back.inputs[..], [(k, v)] if k == output && *v == 1.)
                 || !reverse_tools.contains(&RECYCLER)
                 || !db
                     .exclusion_with_recovery(back, site, true, &reverse_tools, true)
@@ -109,7 +115,16 @@ impl Loop {
                 });
                 decimal(1. + (tech + db.machines[tool].prod).min(db.recipes[recipe].limit))
             };
-            let returned = scalar(&back.output(item, *amount, &bonus(&reverse, RECYCLER)));
+            let bonus_back = bonus(&reverse, RECYCLER);
+            let reclaim = back
+                .outputs
+                .iter()
+                .map(|(k, q)| (k.clone(), scalar(&back.output(k, *q, &bonus_back))))
+                .collect::<Rates>();
+            let return_moves = reclaim
+                .values()
+                .map(|q| (q.ceil() / hand_capacity(BULK) as f64).ceil())
+                .sum::<f64>();
             for tool in tools {
                 let m = &db.machines[tool];
                 if m.size != 3 || m.automatic || m.burner.is_some() || m.planning_only {
@@ -118,32 +133,63 @@ impl Loop {
                 let product = scalar(&op.output(output, *made, &bonus(name, tool)));
                 // Net feed excludes everything carried back from the return
                 // chest. Every product still traverses the recycler.
-                let net = qty - product * returned;
-                if net <= EPS || product <= 0. {
+                let mut fresh = Rates::new();
+                let mut supply = f64::INFINITY;
+                let mut swings = 0.;
+                for (input, qty) in &op.inputs {
+                    let net = qty - product * reclaim.get(input).copied().unwrap_or(0.);
+                    if net <= EPS {
+                        supply = 0.;
+                        break;
+                    }
+                    let rate = rates[input];
+                    supply = supply.min(rate / net);
+                    // The other items occupy at least their fully stacked
+                    // positions. Their remaining space bounds partial stacks.
+                    let occupied = rate / db.stack(input).min(4) as f64;
+                    let space = if stacked { occupied } else { occupied + free };
+                    let stack = (rate / space).max(1.);
+                    swings += net / (swing * stack).min(single);
+                    fresh.insert(input.clone(), net);
+                }
+                if supply <= EPS || product <= 0. {
                     continue;
                 }
-                let runs = rate / net;
+                let pickups = if mixed { 3 } else { 2 };
+                let incoming = pickups as f64 / swings;
+                let returning = swing / return_moves.max(1.) / product;
+                let capacity = incoming.min(returning);
+                // Multiple ingredients must all be present in the same
+                // machine. Leave pickup slack for random arrival order.
+                let runs = if mixed {
+                    supply.min(capacity) * duty
+                } else if supply <= capacity * duty + EPS {
+                    supply
+                } else {
+                    continue;
+                };
                 let count = runs * product;
-                let moves = count.max(count * returned);
-                if moves > swing * duty {
-                    continue;
-                }
                 let Some((assembly, forming)) = setup(job, name, tool, runs) else {
                     continue;
                 };
                 let Some((recovery, breaking)) = setup(job, &reverse, RECYCLER, count) else {
                     continue;
                 };
-                let limit = forming.min(breaking.min(swing / returned.max(1.)) / product);
+                let limit = forming.min(breaking / product).min(capacity);
+                for q in fresh.values_mut() {
+                    *q *= runs;
+                }
                 loops.push(Self {
-                    input: input.clone(),
+                    fresh,
+                    pickups,
+                    pocket: mixed && job.beacons,
                     recipe: name.clone(),
                     output: output.clone(),
                     reverse: reverse.clone(),
                     machine: tool.into(),
                     assembly,
                     recovery,
-                    capacity: (limit * net).min(2. * pickup),
+                    capacity: limit / runs,
                 });
             }
         }
@@ -151,36 +197,52 @@ impl Loop {
     }
 
     fn build(&self, b: &mut Board, p: P) -> Answer<()> {
-        for (tool, recipe, cargo, pos, slots) in [
-            (
-                self.machine.as_str(),
-                &self.recipe,
-                &self.output,
-                P(1, 2),
-                self.assembly,
-            ),
-            (RECYCLER, &self.reverse, &self.input, P(5, 4), self.recovery),
+        let shift = self.pickups - 2;
+        let q = p + P(shift, 0);
+        for (tool, recipe, pos, slots) in [
+            (self.machine.as_str(), &self.recipe, P(1, 2), self.assembly),
+            (RECYCLER, &self.reverse, P(5, 4), self.recovery),
         ] {
             let attrs = if slots == 0 {
                 json!({})
             } else {
                 json!({"items":modules(0,slots,4)})
             };
-            let mut e = Entity::new(tool, p + pos, N, attrs);
+            let mut e = Entity::new(tool, q + pos, N, attrs);
             e.recipe = recipe.clone();
-            e.cargo.push(cargo.clone());
+            if tool == RECYCLER {
+                e.cargo.extend(self.fresh.keys().cloned());
+            } else {
+                e.cargo.push(self.output.clone());
+            }
             b.insert(e)?;
         }
-        b.add(BIN, p + P(4, 1), N, json!({}))?;
-        b.tag(p + P(4, 1), &self.input);
-        for (pos, d, item) in [
-            (P(1, 0), N, &self.input),
-            (P(2, 0), N, &self.input),
-            (P(3, 1), E, &self.input),
-            (P(3, 2), W, &self.output),
-        ] {
-            b.add(BULK, p + pos, d, json!({}))?;
-            b.tag(p + pos, item);
+        let chest = b.add(BIN, q + P(4, 1), N, json!({}))?;
+        b.add(BULK, q + P(3, 1), E, json!({}))?;
+        b.add(BULK, q + P(3, 2), W, json!({}))?;
+        b.tag(q + P(3, 2), &self.output);
+        for k in self.fresh.keys() {
+            b.tag(q + P(4, 1), k);
+            b.tag(q + P(3, 1), k);
+        }
+        // Suppress only the ingredients waiting in the return chest. A
+        // missing ingredient can still enter from the moving belt.
+        let mixed = self.fresh.len() > 1;
+        for x in 1..=self.pickups {
+            let pos = p + P(x, 0);
+            let attrs = if mixed {
+                json!({"use_filters":true,"filter_mode":"blacklist",
+                "control_behavior":{"circuit_set_filters":true}})
+            } else {
+                json!({})
+            };
+            let id = b.add(BULK, pos, N, attrs)?;
+            if mixed {
+                b.wire(chest, id, 1);
+            }
+            for k in self.fresh.keys() {
+                b.tag(pos, k);
+            }
         }
         Ok(())
     }
@@ -188,13 +250,14 @@ impl Loop {
 
 impl Layout {
     fn offset(&self) -> i32 {
-        if self.stage.is_none() {
-            0
-        } else if self.bank.pairs % 2 == 1 && self.bank.gaps == 0 {
-            4
-        } else {
-            6
-        }
+        self.stage.as_ref().map_or(0, |stage| {
+            stage.pickups
+                + if self.bank.pairs % 2 == 1 && self.bank.gaps == 0 {
+                    2
+                } else {
+                    4
+                }
+        })
     }
 
     pub(super) fn size(&self) -> P {
@@ -208,16 +271,21 @@ impl Layout {
         let arms = self.bank.arms as usize;
         let unit = usize::from(self.stage.is_some());
         let extra = self.stage.as_ref().map_or(0, |s| s.assembly + s.recovery);
+        let hands = self.stage.as_ref().map_or(0, |s| s.pickups as usize);
+        let wires = self
+            .stage
+            .as_ref()
+            .map_or(0, |s| if s.fresh.len() > 1 { hands } else { 0 });
         (
             n + unit,
-            n * (arms + 1),
+            n * (arms + 1) + wires,
             self.size().0,
-            n * (arms + 2) + 4 * unit,
+            n * (arms + 2) + 2 * unit + hands,
             n * self.bank.slots.iter().sum::<usize>() + extra,
         )
     }
 
-    pub(super) fn plan(rates: &Rates, job: &Job) -> Answer<Self> {
+    pub(super) fn plan(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
         let mut best = Self {
             bank: Bank::plan(rates, job)?,
             stage: None,
@@ -226,9 +294,12 @@ impl Layout {
             return Ok(best);
         }
         let width = best.size().0;
-        for stage in Loop::candidates(rates, job) {
+        for stage in Loop::candidates(rates, job, stacked) {
             let mut rest = rates.clone();
-            rest.remove(&stage.input);
+            for (k, q) in &stage.fresh {
+                *rest.get_mut(k).unwrap() -= q;
+            }
+            rest.retain(|_, q| *q > EPS);
             let Ok(bank) = Bank::plan(&rest, job) else {
                 continue;
             };
@@ -237,11 +308,7 @@ impl Layout {
                 stage: Some(stage),
             };
             let score = candidate.score();
-            let limit = |v: &Self| {
-                v.stage
-                    .as_ref()
-                    .map_or(f64::INFINITY, |s| s.capacity / rates[&s.input])
-            };
+            let limit = |v: &Self| v.stage.as_ref().map_or(f64::INFINITY, |s| s.capacity);
             if candidate.size().0 <= width
                 && (score < best.score()
                     || score == best.score() && limit(&candidate) > limit(&best))
@@ -264,17 +331,21 @@ impl Layout {
             }
             Ok(())
         };
+        let corner = self.stage.as_ref().map_or(0, |unit| unit.pickups + 1);
         if stage {
             belt(0, 0, N)?;
-            for x in 0..=3 {
-                belt(x, -1, if x == 3 { S } else { E })?;
+            for x in 0..=corner {
+                belt(x, -1, if x == corner { S } else { E })?;
             }
         }
-        for x in (if stage { 3 } else { 0 })..self.size().0 {
+        for x in corner..self.size().0 {
             belt(x, 0, E)?;
         }
         if let Some(unit) = &self.stage {
             unit.build(b, start)?;
+            if unit.pocket {
+                b.beacon(start + P(self.offset() - 2, -3))?;
+            }
         }
         // The unpaired bank occupies the top side above the return chest.
         self.bank.towers(b, start + P(self.offset(), 0))?;
@@ -292,6 +363,79 @@ mod tests {
     use super::*;
     use crate::catalog::data;
 
+    fn blended_feed() -> Rates {
+        Rates::from([
+            ("processing-unit".into(), 7.),
+            ("steel-plate".into(), 14.),
+            ("iron-gear-wheel".into(), 50.),
+            ("concrete".into(), 20.),
+            ("advanced-circuit".into(), 10.),
+            ("solid-fuel".into(), 24.),
+            ("low-density-structure".into(), 3.),
+            ("ice".into(), 12.),
+            ("stone".into(), 12.),
+        ])
+    }
+
+    #[test]
+    fn mixed_loops_require_available_ingredients_and_full_stacks() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let mut rates = blended_feed();
+        assert!(Loop::candidates(&rates, &job, false)
+            .iter()
+            .all(|u| u.fresh.len() == 1));
+        let variants = Loop::candidates(&rates, &job, true);
+        for name in ["recycler", "roboport", "centrifuge"] {
+            assert!(variants.iter().any(|u| u.recipe == name), "{name}");
+        }
+        rates.remove("processing-unit");
+        assert!(Loop::candidates(&rates, &job, true)
+            .iter()
+            .all(|u| u.recipe != "recycler"));
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_loop_returns_displace_fresh_feed_and_block_only_matching_pickups() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let rates = blended_feed();
+        let direct = Bank::plan(&rates, &job)?;
+        let layout = Layout::plan(&rates, &job, true)?;
+        assert!(layout.size().0 < direct.size().0);
+        let stage = layout.stage.as_ref().unwrap();
+        assert_eq!(stage.recipe, "recycler");
+        assert_eq!(stage.fresh.len(), 4);
+        let cycles = stage.fresh["iron-gear-wheel"] / 30.;
+        for (k, amount) in [
+            ("steel-plate", 15.),
+            ("processing-unit", 4.5),
+            ("concrete", 15.),
+        ] {
+            assert!((stage.fresh[k] - cycles * amount).abs() < EPS, "{k}");
+        }
+        let mut board = Board::default();
+        let p = P(-11, -17);
+        let size = super::super::stacked_build(&mut board, p, &rates, &job)?;
+        assert_eq!(size, super::super::stacked_size(&rates, &job)?);
+        assert!(board.occ.keys().all(|&q| {
+            let offset = q - p;
+            (0..size.0).contains(&offset.0) && offset.1.abs() <= size.1 / 2
+        }));
+        let mut arms = 0;
+        for (i, e) in board.entities.iter().enumerate() {
+            if e.attrs["filter_mode"] == "blacklist" {
+                assert_eq!(e.attrs["control_behavior"]["circuit_set_filters"], true);
+                assert!(board.wires.iter().any(|&[a, k, b, l]| b == i + 1
+                    && k == 1
+                    && l == 1
+                    && board.entities[a - 1].name == BIN));
+                arms += 1;
+            }
+        }
+        assert_eq!(arms, stage.pickups);
+        Ok(())
+    }
+
     #[test]
     fn single_ingredient_loop_fits_inside_the_mixed_bank() -> Answer<()> {
         let job = Job::parse(r#"{"surface":"fulgora","beacons":false}"#)?;
@@ -302,9 +446,9 @@ mod tests {
             .map(|(k, n)| (k.clone(), scalar(&r.output(k, *n, &decimal(192.)))))
             .collect::<Rates>();
         let direct = Bank::plan(&rates, &job)?;
-        let layout = Layout::plan(&rates, &job)?;
+        let layout = Layout::plan(&rates, &job, false)?;
         let stage = layout.stage.as_ref().unwrap();
-        assert_eq!(stage.input, "steel-plate");
+        assert!(stage.fresh.contains_key("steel-plate"));
         assert_eq!(stage.recipe, "steel-chest");
         assert_eq!((stage.assembly, stage.recovery), (0, 0));
         assert!(layout.size().0 <= direct.size().0);
@@ -330,24 +474,24 @@ mod tests {
         let mut job = Job::parse("{}")?;
         job.machine_modules = false;
         let mut rates = Rates::from([("iron-plate".into(), 10.), ("solid-fuel".into(), 3.)]);
-        let layout = Layout::plan(&rates, &job)?;
+        let layout = Layout::plan(&rates, &job, false)?;
         let stage = layout.stage.as_ref().unwrap();
-        assert_eq!(stage.input, "iron-plate");
+        assert!(stage.fresh.contains_key("iron-plate"));
         assert_eq!(stage.recipe, "iron-chest");
         job.buildings
             .insert("iron-chest".into(), "assembling-machine-2".into());
         assert_eq!(
-            Layout::plan(&rates, &job)?.stage.unwrap().machine,
+            Layout::plan(&rates, &job, false)?.stage.unwrap().machine,
             "assembling-machine-2"
         );
         job.recipes
             .insert("iron-chest".into(), "another-source".into());
-        assert!(Layout::plan(&rates, &job)?
+        assert!(Layout::plan(&rates, &job, false)?
             .stage
             .is_none_or(|u| u.recipe != "iron-chest"));
         job.recipes.clear();
         rates.insert("iron-plate".into(), 80.);
-        assert!(Layout::plan(&rates, &job)?.stage.is_none());
+        assert!(Layout::plan(&rates, &job, false)?.stage.is_none());
         Ok(())
     }
 }

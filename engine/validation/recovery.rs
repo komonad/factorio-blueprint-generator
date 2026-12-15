@@ -118,10 +118,13 @@ pub(super) fn bind(b: &Board, recovery: &Value) -> Result<Value> {
                             .recipes
                             .get(&dest.recipe)
                             .ok_or_else(|| format!("回流臂缺少生产配方 · {:?}", arm.pos))?;
-                        if arms.len() != 1
-                            || !matches!((&forward.inputs[..], &forward.outputs[..], &r.outputs[..]),
-                            ([(feed,_)], [(product,_)], [(reclaim,_)]) if feed==reclaim && product==&r.inputs[0].0)
-                        {
+                        let product =
+                            matches!(&forward.outputs[..],[(product,_)] if product==&r.inputs[0].0);
+                        let reclaim = r
+                            .outputs
+                            .iter()
+                            .all(|(item, _)| forward.inputs.iter().any(|(k, _)| k == item));
+                        if arms.len() != 1 || !product || !reclaim {
                             return Err(format!("回流臂与回收配方不符 · {:?}", arm.pos));
                         }
                         if !transfers.contains(&(dest.pos, p)) {
@@ -306,7 +309,7 @@ impl<'a> Meter<'a> {
             let recipe = format!("{item}-recycling");
             let n = integer(v)?;
             if n > integer(&record["produced"][item])?
-                || !completions.get(&recipe).is_some_and(|q| *q >= n)
+                || completions.get(&recipe).is_none_or(|q| *q < n)
                 || !db.recipes[&recipe].ignored_by_stats.contains_key(item)
             {
                 return Err(format!("回收返回计数与配方不符 · {p:?} {item} {n}"));
@@ -438,6 +441,11 @@ mod tests {
         b.add(BULK, P(23, 2), W, json!({}))?;
         assert!(bind(&b, &plan).is_ok());
         b.entities[m].recipe = "iron-chest".into();
+        assert!(bind(&b, &plan).is_err());
+        b.entities[m].recipe = "recycler".into();
+        plan["fixed"][1]["recipe"] = json!("recycler-recycling");
+        assert!(bind(&b, &plan).is_ok());
+        plan["fixed"][1]["recipe"] = json!("roboport-recycling");
         assert!(bind(&b, &plan).is_err());
         Ok(())
     }
