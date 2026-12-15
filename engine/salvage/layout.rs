@@ -117,7 +117,16 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     let mut graph = crate::synthesis::unfed(&local, &net.factory, trial)?;
     crate::discharge::stage(&mut graph, &local, &net.factory)?;
     let mut plant = Plant::new(job, net, &graph, trial)?;
-    let mut result = assemble(&local, &mut plant, graph, trial)?;
+    let mut result = loop {
+        match assemble(&local, &mut plant, graph.clone(), trial) {
+            Ok(candidate) => break candidate,
+            Err(reason) => {
+                if !plant.retry_feed() {
+                    return Err(reason);
+                }
+            }
+        }
+    };
     let b = &result.b;
     let metrics = report::estimate(b, job, plan, &Value::Null);
     for p in plan.processes.iter().filter(|p| p.machine == "recycler") {

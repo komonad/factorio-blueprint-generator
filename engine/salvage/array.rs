@@ -209,9 +209,39 @@ impl<'a> Plant<'a> {
         if order.iter().copied().eq(0..self.blocks.len()) {
             return;
         }
-        if let Ok(rack) = Rack::pack(&self.blocks, &order, self.rows, self.pitch, self.net.feed) {
+        if let Ok(rack) = Rack::in_band(
+            &self.blocks,
+            &order,
+            self.rows,
+            self.pitch,
+            self.net.feed,
+            self.rack.above,
+        ) {
             self.rack = rack;
         }
+    }
+    pub fn retry_feed(&mut self) -> bool {
+        if self.blocks.len() == 1 {
+            return false;
+        }
+        let order = (0..self.blocks.len()).collect::<Vec<_>>();
+        for above in Rack::bands(self.pitch)
+            .skip_while(|&side| side != self.rack.above)
+            .skip(1)
+        {
+            if let Ok(rack) = Rack::in_band(
+                &self.blocks,
+                &order,
+                self.rows,
+                self.pitch,
+                self.net.feed,
+                above,
+            ) {
+                self.rack = rack;
+                return true;
+            }
+        }
+        false
     }
     pub fn sources(&self, clearance: i32) -> crate::placement::Sources {
         let (lo, hi) = self.rack.board.bounds();

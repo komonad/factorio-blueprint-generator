@@ -6,7 +6,7 @@ use super::{
     packing::Block,
 };
 use crate::{
-    board::{Board, E, N, P},
+    board::{Board, E, N, P, S},
     catalog::Map,
     plan::Answer,
 };
@@ -17,6 +17,7 @@ pub(super) struct Rack {
     pub ports: Map<Vec<P>>,
     pub slots: Vec<i32>,
     pub width: i32,
+    pub above: i32,
 }
 
 struct Approach {
@@ -30,7 +31,12 @@ fn approach(b: &Board, lane: P, at: P, start: i32) -> Option<Approach> {
     let mut best = None;
     let mut fewest = usize::MAX;
     for x in (start..=at.0).rev() {
-        let Some(turn) = path(b, P(x, lane.1), lane.1 - at.1, N) else {
+        let Some(turn) = path(
+            b,
+            P(x, lane.1),
+            (lane.1 - at.1).abs(),
+            if lane.1 < at.1 { S } else { N },
+        ) else {
             continue;
         };
         // A side load into a tunnel mouth accepts only one lane.
@@ -61,7 +67,37 @@ fn approach(b: &Board, lane: P, at: P, start: i32) -> Option<Approach> {
 
 impl Rack {
     pub fn pack(blocks: &[Block], order: &[usize], rows: i32, pitch: i32, k: &str) -> Answer<Self> {
-        let mut rack = Self::default();
+        let mut error = String::new();
+        for above in Self::bands(pitch) {
+            match Self::in_band(blocks, order, rows, pitch, k, above) {
+                Ok(rack) => return Ok(rack),
+                Err(reason) => error = reason,
+            }
+        }
+        Err(error)
+    }
+
+    // Start at the midpoint between rows, then offer the full gap
+    // to either row so downstream routes can use the opposite flank.
+    pub fn bands(pitch: i32) -> impl Iterator<Item = i32> {
+        let middle = (pitch - 1) / 2;
+        std::iter::once(middle).chain([0, pitch - 1].into_iter().filter(move |&v| v != middle))
+    }
+
+    pub fn in_band(
+        blocks: &[Block],
+        order: &[usize],
+        rows: i32,
+        pitch: i32,
+        k: &str,
+        above: i32,
+    ) -> Answer<Self> {
+        let mut rack = Self {
+            above,
+            ..Self::default()
+        };
+        let mut offsets: Vec<i32> = (-above..pitch - above).filter(|y| *y != 0).collect();
+        offsets.sort_by_key(|y| (y.abs(), *y < 0));
         let mut last = vec![0; rows as usize];
         let mut free = 0;
         for (index, &id) in order.iter().enumerate() {
@@ -90,11 +126,13 @@ impl Rack {
                     let mut paths = Vec::with_capacity(last.len());
                     for (i, &used) in last.iter().enumerate() {
                         let y = i as i32 * pitch;
-                        let Some(a) = (used + 1..pitch).find_map(|off| {
-                            let lane = P(-1, y + off);
-                            let at = P(next, y);
-                            approach(&trial, lane, at, rack.width)
-                        }) else {
+                        let Some(a) =
+                            offsets.iter().enumerate().skip(used).find_map(|(j, &off)| {
+                                let lane = P(-1, y + off);
+                                let at = P(next, y);
+                                approach(&trial, lane, at, rack.width).map(|path| (j + 1, path))
+                            })
+                        else {
                             conflict = i;
                             break;
                         };
@@ -108,9 +146,11 @@ impl Rack {
                     // crossings before committing the current turn.
                     let mut score = (0, 0, 0, 0);
                     let remaining = order.len() - index - 1;
-                    for (i, p) in paths.iter().enumerate() {
-                        let n = p.y - i as i32 * pitch - last[i] - 1;
-                        let available = (p.y + 1..(i as i32 + 1) * pitch)
+                    for (i, &(at, ref p)) in paths.iter().enumerate() {
+                        let n = (at - last[i] - 1) as i32;
+                        let available = offsets[at..]
+                            .iter()
+                            .map(|off| i as i32 * pitch + off)
                             .filter(|&y| path(&trial, P(-1, y), next + extent + 2, E).is_some())
                             .take(remaining)
                             .count();
@@ -131,12 +171,12 @@ impl Rack {
                     format!("第 {} 行无法接至第 {} 组回收机", conflict + 1, index + 1)
                 })?;
                 rack.board = trial;
-                for (i, a) in paths.into_iter().enumerate() {
+                for (i, (at, a)) in paths.into_iter().enumerate() {
                     let y = i as i32 * pitch;
                     draw(&mut rack.board, &a.across, k, E)?;
-                    draw(&mut rack.board, &a.turn, k, N)?;
+                    draw(&mut rack.board, &a.turn, k, if a.y < y { S } else { N })?;
                     east(&mut rack.board, y, a.x, next, k)?;
-                    last[i] = a.y - y;
+                    last[i] = at;
                     rack.slots.push(a.y)
                 }
                 next
@@ -206,9 +246,24 @@ fn later_feeds_can_resurface_between_wide_obstacles() -> Answer<()> {
                 .add("steel-chest", P(x, 2), N, serde_json::json!({}))?;
         }
     }
-    let rack = Rack::pack(&blocks, &[0, 1, 2], 1, 3, "scrap")?;
+    let rack = Rack::in_band(&blocks, &[0, 1, 2], 1, 3, "scrap", 0)?;
     assert_eq!(rack.slots, vec![0, 1, 2]);
     assert_eq!(rack.board.get(P(6, 2)).unwrap().attrs["type"], "output");
     assert_eq!(rack.board.get(P(7, 2)).unwrap().attrs["type"], "input");
+    rack.board.check_belt_spans()
+}
+
+#[test]
+fn opposing_turns_share_the_space_between_pickups() -> Answer<()> {
+    let mut blocks = [Block::default(), Block::default(), Block::default()];
+    for block in &mut blocks {
+        for y in [0, 3] {
+            block.board.belt(P(0, y), E)?;
+        }
+    }
+    let rack = Rack::pack(&blocks, &[0, 1, 2], 2, 3, "scrap")?;
+    assert_eq!(rack.slots, [-1, 0, 1, 2, 3, 4]);
+    assert!(rack.board.entities.iter().any(|e| e.d == S));
+    assert!(rack.board.entities.iter().any(|e| e.d == N));
     rack.board.check_belt_spans()
 }
