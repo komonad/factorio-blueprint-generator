@@ -3,6 +3,45 @@ use crate::catalog;
 use crate::linear::{frac, whole};
 use num_traits::One;
 
+#[test]
+fn research_defaults_follow_enabled_equipment_and_preserve_overrides() {
+    let levels = |changes: Value| {
+        let mut job = json!({"spm":60});
+        job.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        Job::parse(&job.to_string()).unwrap().levels
+    };
+    let all = levels(json!({}));
+    assert_eq!(all.len(), 8);
+    assert!(all.values().all(|v| *v == 10));
+    assert_eq!(levels(json!({"power":{"quality":"normal"}})), all);
+    assert_eq!(
+        levels(json!({"beacons":false,"quality":{"beacons":"normal"}})),
+        all
+    );
+    assert_eq!(levels(json!({"modules":{"speed":{"tier":2}}})), all);
+    let mixed = job::standard_levels();
+    assert_eq!(levels(json!({"quality":{"machines":"normal"}})), mixed);
+    assert_eq!(
+        levels(json!({"modules":{"beacon":{"quality":"epic"}}})),
+        mixed
+    );
+    assert_eq!(
+        levels(json!({"quality":{"burner_inserters":"normal"}})),
+        mixed
+    );
+    let explicit = levels(json!({"levels":{"rocket-fuel":0,"steel-plate":3}}));
+    assert_eq!(
+        (
+            explicit["rocket-fuel"],
+            explicit["steel-plate"],
+            explicit["processing-unit"]
+        ),
+        (0, 3, 10)
+    );
+}
+
 fn plan(spec: Value) -> Plan {
     solve(&Job::parse(&spec.to_string()).unwrap()).unwrap()
 }
@@ -136,8 +175,13 @@ fn six_packs_close_exactly_and_count_whole_input_belts() {
     assert_eq!(p.summary["materials"]["stone"]["exact"], "5800/3");
     assert_eq!(p.summary["materials"]["stone"]["minimum_belts"], 9);
     assert_eq!(p.summary["materials"]["coal"]["minimum_belts"], 3);
-    assert_eq!(p.summary["minimum_machines"], 218);
-    assert_eq!(p.lower_bound["area"], 3515);
+    assert_eq!(p.summary["minimum_machines"], 213);
+    assert_eq!(p.lower_bound["area"], 3397);
+    let original =
+        solve(&Job::parse(include_str!("../../examples/science-compact.json")).unwrap()).unwrap();
+    assert_eq!(original.summary["minimum_machines"], 218);
+    assert_eq!(original.lower_bound["area"], 3515);
+    assert!(p.inputs_s["coal"] < original.inputs_s["coal"]);
     let water = plan(json!({"spm":14400,"oil":"water"}));
     assert!(water.inputs_s["water"] < p.inputs_s["water"]);
     assert!(water.inputs_s["crude-oil"] > p.inputs_s["crude-oil"]);
@@ -214,7 +258,7 @@ fn continuous_setup_choices_are_exclusive_and_scale_independent() {
     for planner in ["auto", "milp"] {
         for price in [1000., 0.1, 1e-6, 1e-12] {
             let p = plan(
-                json!({"planner":planner,"objective":"inputs","input_prices":{"molten-iron":price},
+                json!({"planner":planner,"objective":"inputs","input_prices":{"molten-iron":price}, "levels":{"steel-plate":6},
                     "per_min":{"steel-plate":1200},"raw":["molten-iron"]}),
             );
             assert_eq!(p.summary["materials"]["molten-iron"]["exact"], "4000/21");
@@ -231,7 +275,7 @@ fn continuous_setup_choices_are_exclusive_and_scale_independent() {
 #[test]
 fn integer_capacity_cost_and_rate_tiebreak() {
     let p = plan(json!({"planner":"milp","objective":"machines","spm":14400,"oil":"water"}));
-    assert_eq!(p.solver["value"], 218.);
+    assert_eq!(p.solver["value"], 213.);
     assert_eq!(p.solver["bound"], p.solver["value"]);
     for step in p.processes {
         let n = p.solver["counts"][&step.recipe].as_u64().unwrap();

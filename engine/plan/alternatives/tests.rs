@@ -220,6 +220,7 @@ fn profile_quality_and_catalyst_returns_are_applied_per_setup() {
 fn alternative_plastic_setups_recompute_the_entire_factory() {
     let mut config: Value =
         serde_json::from_str(include_str!("../../../examples/science.json")).unwrap();
+    config["levels"] = json!(crate::plan::job::standard_levels());
     let original = for_layout(&job(config.clone())).unwrap();
     config["objective"] = json!("inputs");
     config["equipment"] = json!({"plastic-bar":{"chemical-plant":[3],"cryogenic-plant":[8]}});

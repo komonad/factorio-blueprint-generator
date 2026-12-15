@@ -305,7 +305,15 @@ fn quantities(value: &mut Value, field: &str) -> Answer<Map<Q>> {
     Ok(out)
 }
 
-pub(super) fn defaults() -> Map<u32> {
+pub(super) fn legendary_levels(db: &Catalog) -> Map<u32> {
+    db.bonus
+        .values()
+        .filter(|(_, step)| *step > 0.)
+        .map(|(key, step)| (key.clone(), 10.min((3. / step + super::EPS).floor() as u32)))
+        .collect()
+}
+
+pub(super) fn standard_levels() -> Map<u32> {
     [
         ("processing-unit", 1),
         ("low-density-structure", 1),
@@ -471,6 +479,28 @@ impl Job {
         )
     }
     /// Transport components priced by placement before exact paths exist.
+    pub(super) fn default_levels(&self) -> Map<u32> {
+        use crate::quality::Grade::Legendary;
+        if self.game != "space-age" {
+            return Map::new();
+        }
+        let q = self.quality;
+        let legendary = q.machines == Legendary
+            && q.inserters == Legendary
+            && q.heating_towers == Legendary
+            && q.arm("burner-inserter") == Legendary
+            && (!self.beacons
+                || (q.beacons == Legendary && self.modules.beacon.quality == Legendary))
+            && (!self.machine_modules
+                || (self.modules.speed.quality == Legendary
+                    && self.modules.productivity.quality == Legendary));
+        if legendary {
+            legendary_levels(self.rules())
+        } else {
+            standard_levels()
+        }
+    }
+
     pub(crate) fn route_targets(&self) -> [bool; 2] {
         let mut targets = [false; 2];
         let mut add = |key: &str| match key {
@@ -646,10 +676,8 @@ impl Job {
         {
             return Err("价格应为非负数".into());
         }
-        if self.game == "space-age" {
-            for (k, v) in defaults() {
-                self.levels.entry(k).or_insert(v);
-            }
+        for (k, v) in self.default_levels() {
+            self.levels.entry(k).or_insert(v);
         }
         for (key, &count) in &self.levels {
             let bonus = db.bonus.values().find(|(name, _)| key == name);

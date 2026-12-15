@@ -3,7 +3,7 @@
 
 use super::balance::{select, Columns, Ledger};
 use super::equipment::{input_price, Scope, Setup};
-use super::job::{amount, defaults};
+use super::job::amount;
 use super::report::floats;
 use super::{Amounts, Answer, Job};
 use crate::catalog::{data, Map, Rates};
@@ -500,7 +500,7 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
     if job.modules != crate::quality::Modules::uniform(job.quality.modules) {
         spec["modules"] = json!(job.modules);
     }
-    if job.levels != defaults() {
+    if job.levels != job.default_levels() {
         spec["levels"] = json!(job.levels);
     }
     if !ledger.surplus.is_empty() {

@@ -26,7 +26,7 @@
 | `raw` | 允许外供的物品及流体，整个列表替换。设定星球不会自动推断当地原料 | 石头、煤、熔融铁、熔融铜、水、原油。纯本体用铁矿和铜矿替换熔融金属 |
 | `expected` | 允许对概率配方按期望值做物料规划 | `false` |
 | `byproducts` | 允许额外产物，余量列入 `surplus_s`。能布局时为它们[分配出口](production.md#流体成品出口)并一并验收 | `false` |
-| `levels` | 增产科技等级，按配方表中的科技键覆盖 | 太空时代蓝板 1、轻质框架 1、塑料 0、钢材 6，其余 0 |
+| `levels` | 增产科技等级，按配方表中的科技键覆盖 | 太空时代全传说设备各项 10 级。其他品质下蓝板、轻质框架各 1 级，钢材 6 级，其余 0 级 |
 | `planner` | `fixed` 使用配方优先次序，`auto` 联合选配方、机器、插件，`milp` 对固定的设备配置求整数台数 | `fixed` |
 | `recipes` | 物品名到配方名的映射 | 优先使用可用的铸造配方 |
 | `buildings` | 配方名到机器名的映射 | 由配方类别决定，部分化工配方使用低温工厂 |
@@ -46,7 +46,7 @@
 
 `surface` 决定在哪里生产，`planner` 决定怎样挑选配方和设备。两者可以独立取 `auto`，例如 `fbg plan examples/steel.json --surface auto --planner auto`。需要给不同地点分配不同的原料、产量或运力时，使用[跨地表任务](network.md)。
 
-例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#工艺路线选择)。
+增产科技的默认值取决于机器、机械臂、供热塔和启用的插件塔与插件的品质。电网和物流设施的品质、插件的型号不影响科技等级。基础版没有这些科技。显式指定的等级优先，例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#工艺路线选择)。
 
 同一种物料既能外供也能在本地生产时，把它同时列入 `raw` 和 `recipes`。例如允许铁矿和铁板输入，指定 `"recipes": {"iron-plate": "iron-plate"}`，并设置 `"input_limits_s": {"iron-plate": 40}`。用 `"planner": "auto"` 求解时，本地电炉可以补足超过每秒 40 块的需求。把外供改为定期到货的情况见[两地铁箱工厂](network.md#本地生产与进口合流)。
 

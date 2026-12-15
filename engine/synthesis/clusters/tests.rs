@@ -178,7 +178,9 @@ fn smelters_supply_both_consumers_from_one_or_two_materials() {
 
 #[test]
 fn one_intermediate_feeds_two_opposed_outlets() {
-    let p = plan();
+    let p =
+        for_layout(&Job::parse(include_str!("../../../examples/science-compact.json")).unwrap())
+            .unwrap();
     for trial in 0..2 {
         let b = super::super::island::combine(&p, "processing-unit", &[20., 20.], trial).unwrap();
         assert_eq!(b.cell.count, 5);

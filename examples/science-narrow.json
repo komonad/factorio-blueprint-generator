@@ -1,5 +1,6 @@
 {
   "spm": 14400,
+  "levels": {"steel-plate": 6, "processing-unit": 1, "low-density-structure": 1, "plastic-bar": 0},
   "constraints": {
     "max_interface_width": 70,
     "minimum_input_belts": true,

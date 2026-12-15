@@ -1,5 +1,6 @@
 {
   "per_min": {"steel-plate": 1200},
+  "levels": {"steel-plate": 6},
   "planner": "auto",
   "objective": "cost"
 }

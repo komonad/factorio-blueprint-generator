@@ -18,7 +18,8 @@ pub(crate) fn defaults(db: &Catalog) -> Value {
         }
     }
     json!({
-        "grades":grades,"quality":Quality::default(),"modules":crate::quality::Modules::default(),"levels":job::defaults(),
+        "grades":grades,"quality":Quality::default(),"modules":crate::quality::Modules::default(),"levels":job::legendary_levels(db),
+        "standard_levels":job::standard_levels(),
         "research":research,"poles":poles,"beacon_slots":db.beacon.slots,
         "furnace_fuel":"coal","furnace_fuels":db.furnace_fuels,
         "beacons":true, "machine_modules":true,

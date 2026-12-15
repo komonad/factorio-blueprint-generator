@@ -5,6 +5,7 @@ import {
   equipmentSummary,
   readDomain,
   readModule,
+  researchLevels,
   slotOptions,
   setInserters,
   setMachineModules,
@@ -75,6 +76,18 @@ test("quality and pole options follow the active catalog", () => {
   assert.match(equipmentSummary(cold, settings, String), /分项品质/);
   assert.match(equipmentError({ power: { quality: "rare" } }, settings), /供电/);
   assert.match(equipmentError({ equipment: [] }, settings), /JSON/);
+});
+
+test("production grades select research values without overwriting explicit levels", () => {
+  const levels = { "steel-plate": 10, "plastic-bar": 10 };
+  const standard_levels = { "steel-plate": 6, "plastic-bar": 0 };
+  const db = { ...settings, levels, standard_levels };
+  assert.deepEqual(researchLevels({ power: { quality: "normal" } }, db), levels);
+  assert.deepEqual(researchLevels({ quality: { machines: "normal" } }, db), standard_levels);
+  assert.deepEqual(researchLevels({ modules: { beacon: { quality: "rare" } } }, db), standard_levels);
+  const job = { levels: { "plastic-bar": 0 }, quality: { beacons: "epic" } };
+  assert.deepEqual(researchLevels(job, db), standard_levels);
+  assert.deepEqual(researchLevels({ ...job, beacons: false }, db), { ...levels, "plastic-bar": 0 });
 });
 
 test("module defaults apply per field and respect a shared quality", () => {

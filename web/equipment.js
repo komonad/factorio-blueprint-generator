@@ -63,15 +63,29 @@ export function equipmentError(config, settings) {
     return "不支持的供电设备、品质或对齐方式。";
 }
 
+function equipmentGrade(config, settings, key) {
+  const fallback = inheritedGrades[key] ?? key;
+  return config.quality?.[key] ?? config.quality?.[fallback] ?? settings.quality[fallback];
+}
+
+export function researchLevels(config, settings) {
+  const legendary = production.every((key) =>
+    (key === "beacons" && config.beacons === false) ||
+    equipmentGrade(config, settings, key) === "legendary"
+  ) && Object.keys(moduleNames).every((role) =>
+    (role === "beacon" ? config.beacons : config.machine_modules) === false ||
+    readModule(config, settings, role).quality === "legendary"
+  );
+  const defaults = legendary ? settings.levels : (settings.standard_levels ?? settings.levels);
+  return { ...defaults, ...config.levels };
+}
+
 export function equipmentSummary(config, settings, label) {
   const power = { ...settings.power, ...config.power };
   const grades = new Set(
     production
       .filter((key) => !Object.hasOwn(inheritedGrades, key) || ["aquilo", "auto"].includes(config.surface))
-      .map((key) => {
-        const fallback = inheritedGrades[key] ?? key;
-        return config.quality?.[key] ?? config.quality?.[fallback] ?? settings.quality[fallback];
-      }),
+      .map((key) => equipmentGrade(config, settings, key)),
   );
   for (const role of Object.keys(moduleNames))
     grades.add(readModule(config, settings, role).quality);
@@ -367,6 +381,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
       } else if (enabled) delete draft[key];
       else draft[key] = false;
       syncModules();
+      syncResearch();
       refresh();
     };
   }
@@ -389,6 +404,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
       } else fields.push(field);
       field.onchange = () => {
         writeModule(draft, settings, role, key, tier ? Number(field.value) : field.value);
+        syncResearch();
         refresh();
       };
       const cell = element("td");
@@ -518,6 +534,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
         key,
         field.value === (Object.hasOwn(inheritedGrades, key) ? "" : settings.quality[key]) ? undefined : field.value,
       );
+      syncResearch();
       refresh();
     };
   }
@@ -529,8 +546,15 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     };
   }
   const techName = (name) => (name === "asteroid" ? "星岩处理" : label(name));
+  function syncResearch() {
+    const levels = researchLevels(draft, settings);
+    for (const input of $("research-levels").querySelectorAll("input")) {
+      if (!input.validity.badInput) input.value = levels[input.name] ?? 0;
+    }
+    hint();
+  }
   function hint() {
-    const text = Object.entries({ ...settings.levels, ...draft.levels })
+    const text = Object.entries(researchLevels(draft, settings))
       .filter(([, value]) => value > 0)
       .map(([key, value]) => techName(key) + " " + value)
       .join(" · ");
@@ -551,22 +575,16 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
       value.min = "0";
       value.max = String(maximum);
       value.required = true;
-      value.value = draft.levels?.[key] ?? settings.levels[key] ?? 0;
+      value.name = key;
       value.oninput = () => {
-        if (value.validity.valid)
-          assign(
-            draft,
-            "levels",
-            key,
-            value.valueAsNumber === (settings.levels[key] ?? 0) ? undefined : value.valueAsNumber,
-          );
+        if (value.validity.valid) assign(draft, "levels", key, value.valueAsNumber);
         hint();
         refresh(360);
       };
       row.append(value);
       levels.append(row);
     }
-    hint();
+    syncResearch();
     for (const key of production)
       $("grade-" + key).value =
         draft.quality?.[key] ?? (Object.hasOwn(inheritedGrades, key) ? "" : settings.quality[key]);
