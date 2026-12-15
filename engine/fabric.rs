@@ -151,6 +151,42 @@ fn open_ends(b: &Board, size: P, links: &[Link]) -> Vec<Pin> {
         .collect()
 }
 
+pub(crate) fn pickup_turn(b: &Board, pin: Pin) -> Option<u8> {
+    let mut turn = None;
+    let id = *b.occ.get(&pin.p)?;
+    let src = &b.entities[id];
+    if src.attrs.get("control_behavior").is_some()
+        || b.wires.iter().any(|w| w[0] == id + 1 || w[2] == id + 1)
+    {
+        return None;
+    }
+    if src.name.ends_with("transport-belt") {
+        let sides = [(pin.d + 1) % 4, (pin.d + 3) % 4];
+        // Turning a pickup towards its own hand leaves the pickup tile and
+        // both lanes intact when the belt has just one straight approach.
+        let straight = b.get(pin.before()).is_some_and(|e| {
+            e.name.ends_with("belt") && e.d == pin.d && e.attrs["type"] != "input"
+        });
+        let mixed = sides.iter().any(|&d| {
+            b.get(pin.p.step(d, 1)).is_some_and(|e| {
+                (e.name.ends_with("belt") || e.name.ends_with("splitter") || e.name == LOAD)
+                    && e.d == (d + 2) % 4
+                    && e.attrs["type"] != "input"
+            })
+        });
+        if straight && !mixed {
+            turn = sides.into_iter().find(|&d| {
+                b.get(pin.p.step(d, 1)).is_some_and(|e| {
+                    e.name.ends_with("inserter")
+                        && e.name != "long-handed-inserter"
+                        && e.d == (d + 2) % 4
+                })
+            });
+        }
+    }
+    turn
+}
+
 fn isolate_ends(b: &mut Board, ends: &[Pin]) -> BTreeSet<P> {
     let mut cuts = BTreeSet::new();
     for &pin in ends {
@@ -164,32 +200,7 @@ fn isolate_ends(b: &mut Board, ends: &[Pin]) -> BTreeSet<P> {
         if downstream.d == (pin.d + 2) % 4 {
             continue;
         }
-        let mut turn = None;
-        let src = &b.entities[b.occ[&pin.p]];
-        if src.name.ends_with("transport-belt") {
-            let sides = [(pin.d + 1) % 4, (pin.d + 3) % 4];
-            // Turning a pickup towards its own hand leaves the pickup tile and
-            // both lanes intact when the belt has just one straight approach.
-            let straight = b.get(pin.before()).is_some_and(|e| {
-                e.name.ends_with("belt") && e.d == pin.d && e.attrs["type"] != "input"
-            });
-            let mixed = sides.iter().any(|&d| {
-                b.get(pin.p.step(d, 1)).is_some_and(|e| {
-                    (e.name.ends_with("belt") || e.name.ends_with("splitter") || e.name == LOAD)
-                        && e.d == (d + 2) % 4
-                        && e.attrs["type"] != "input"
-                })
-            });
-            if straight && !mixed {
-                turn = sides.into_iter().find(|&d| {
-                    b.get(pin.p.step(d, 1)).is_some_and(|e| {
-                        e.name.ends_with("inserter")
-                            && e.name != "long-handed-inserter"
-                            && e.d == (d + 2) % 4
-                    })
-                });
-            }
-        }
+        let turn = pickup_turn(b, pin);
         if let Some(d) = turn {
             b.entities[b.occ[&pin.p]].d = d;
         } else {
@@ -524,5 +535,152 @@ mod tests {
         route(&mut b, size, &[link], 0).unwrap();
         b.open_spans().unwrap();
         assert!(b.get(end).is_none());
+    }
+
+    #[test]
+    fn unfolded_spans_isolate_both_flanks_at_each_belt_tier() {
+        for prefix in ["", "fast-", "express-", "turbo-"] {
+            for direction in [N, E, S, W] {
+                let mut b = Board::default();
+                let cross = P(8, 8);
+                let a = cross.step(direction, -3);
+                let z = cross.step(direction, 3);
+                b.underground(a, z, direction, if prefix == "express-" { 7 } else { 1 })
+                    .unwrap();
+                for p in [a, z] {
+                    b.entities[b.occ[&p]].name = format!("{prefix}underground-belt");
+                }
+                let mut ends = Vec::new();
+                for (d, shift) in [((direction + 1) % 4, -1), ((direction + 3) % 4, 1)] {
+                    let source = cross.step(direction, shift).step(d, -1);
+                    let pin = Pin::new(source, d);
+                    b.belt(pin.before(), d).unwrap();
+                    b.belt(pin.p, d).unwrap();
+                    b.add(
+                        STACK,
+                        source.step(direction, 1),
+                        (direction + 2) % 4,
+                        serde_json::json!({}),
+                    )
+                    .unwrap();
+                    ends.push(pin);
+                }
+                b.open_spans().unwrap();
+                for p in ends {
+                    assert_eq!(b.get(p.p).unwrap().d, direction);
+                }
+                for p in (-3..=3).map(|i| cross.step(direction, i)) {
+                    let e = b.get(p).unwrap();
+                    assert_eq!(e.name, format!("{prefix}transport-belt"));
+                    assert_eq!(e.d, direction);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_mixed_pickup_blocks_a_projected_crossing() {
+        let mut b = Board::default();
+        b.underground(P(1, 3), P(9, 3), E, 7).unwrap();
+        let ends = [Pin::new(P(3, 2), S), Pin::new(P(7, 4), N)];
+        for pin in ends {
+            b.belt(pin.before(), pin.d).unwrap();
+            b.belt(pin.p, pin.d).unwrap();
+            b.belt(pin.p.step(W, 1), E).unwrap();
+            b.add(STACK, pin.p.step(E, 1), W, serde_json::json!({}))
+                .unwrap();
+        }
+        for &pin in &ends {
+            assert_eq!(pickup_turn(&b, pin), None);
+        }
+        for p in ends {
+            assert_eq!(b.get(p.p).unwrap().d, p.d);
+        }
+        assert!(b.open_spans().is_err());
+    }
+
+    #[test]
+    fn a_surface_crossing_retains_the_longer_span() {
+        let mut b = Board::default();
+        b.underground(P(1, 5), P(10, 5), E, 1).unwrap();
+        b.underground(P(4, 3), P(4, 7), S, 1).unwrap();
+        let pin = Pin::new(P(8, 4), S);
+        b.belt(pin.p, pin.d).unwrap();
+
+        b.open_spans().unwrap();
+        assert!(b.get(pin.next()).is_none());
+        assert_eq!(b.tunnels.len(), 1);
+        assert_eq!(b.tunnels[0].d, E);
+    }
+
+    #[test]
+    fn a_wired_terminal_keeps_its_direction() {
+        let mut b = Board::default();
+        let source = Pin::new(P(4, 3), S);
+        b.underground(P(1, 4), P(8, 4), E, 1).unwrap();
+        let first = b.belt(source.before(), S).unwrap();
+        let id = b.belt(source.p, S).unwrap();
+        b.add(STACK, source.p.step(E, 1), W, serde_json::json!({}))
+            .unwrap();
+        assert_eq!(pickup_turn(&b, source), Some(E));
+        b.wire(first, id, 1);
+        assert_eq!(pickup_turn(&b, source), None);
+        assert!(b.open_spans().is_err());
+    }
+
+    #[test]
+    fn a_blocked_flank_leaves_the_opposite_end_intact() {
+        let mut b = Board::default();
+        b.underground(P(1, 3), P(7, 3), E, 1).unwrap();
+        let end = Pin::new(P(4, 2), S);
+        b.belt(end.before(), S).unwrap();
+        b.belt(end.p, S).unwrap();
+        b.add(STACK, end.p.step(E, 1), W, serde_json::json!({}))
+            .unwrap();
+        b.belt(P(4, 4), N).unwrap();
+        assert!(b.open_spans().is_err());
+        assert_eq!(b.get(end.p).unwrap().d, S);
+        assert_eq!(b.tunnels.len(), 1);
+        assert!(b.get(P(4, 3)).is_none());
+    }
+
+    #[test]
+    fn opening_trims_only_the_unserved_straight_tail() {
+        let mut b = Board::default();
+        let end = Pin::new(P(4, 3), S);
+        b.belt(end.before(), S).unwrap();
+        b.belt(end.p, S).unwrap();
+        b.underground(P(1, 4), P(8, 4), E, 1).unwrap();
+        let mut remote = b.clone();
+        remote
+            .add(
+                "long-handed-inserter",
+                end.p.step(E, 2),
+                W,
+                serde_json::json!({}),
+            )
+            .unwrap();
+        assert!(remote.open_spans().is_err());
+        assert!(remote.get(end.p).is_some());
+        let mut covered = b.clone();
+        covered.underground(P(2, 3), P(6, 3), E, 7).unwrap();
+        assert!(covered.open_spans().is_err());
+        assert!(covered.get(end.p).is_some());
+        b.open_spans().unwrap();
+        assert!(b.get(end.before()).is_some());
+        assert!(b.get(end.p).is_none());
+        assert_eq!(b.get(end.next()).unwrap().d, E);
+    }
+
+    #[test]
+    fn loading_a_span_from_a_splitter_or_loader_is_rejected() {
+        for name in ["fast-splitter", LOAD] {
+            let mut b = Board::default();
+            b.add(name, P(4, 3), S, serde_json::json!({"type":"output"}))
+                .unwrap();
+            b.underground(P(1, 4), P(8, 4), E, 1).unwrap();
+            assert!(b.open_spans().is_err());
+            assert_eq!(b.tunnels.len(), 1);
+        }
     }
 }

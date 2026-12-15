@@ -516,32 +516,112 @@ impl Board {
         );
         Ok(())
     }
+    // A straight, unused belt after the last pickup can end one tile
+    // earlier. Removing an obstruction could open a second underground span.
+    fn unused_terminal(&self, pin: Pin) -> bool {
+        let Some(source) = self.get(pin.p) else {
+            return false;
+        };
+        let id = self.occ[&pin.p] + 1;
+        if !source.name.ends_with("transport-belt")
+            || source.attrs.get("control_behavior").is_some()
+            || self.wires.iter().any(|w| w[0] == id || w[2] == id)
+            || self.tails.iter().any(|t| t.drop == pin.p)
+            || self.tunnels.iter().any(|t| t.inside().any(|p| p == pin.p))
+            || self.get(pin.before()).is_none_or(|e| {
+                !e.name.ends_with("belt") || e.d != pin.d || e.attrs["type"] == "input"
+            })
+        {
+            return false;
+        }
+        for d in [N, E, S, W] {
+            let Some(e) = self.get(pin.p.step(d, 1)) else {
+                continue;
+            };
+            if e.name.ends_with("inserter")
+                || (d % 2 != pin.d % 2
+                    && (e.name.ends_with("belt") || e.name.ends_with("splitter") || e.name == LOAD)
+                    && e.d == (d + 2) % 4
+                    && e.attrs["type"] != "input")
+            {
+                return false;
+            }
+        }
+        [N, E, S, W].iter().all(|&d| {
+            self.get(pin.p.step(d, 2))
+                .is_none_or(|e| e.name != "long-handed-inserter" || e.d % 2 != d % 2)
+        })
+    }
     pub fn open_spans(&mut self) -> Answer<()> {
-        let mut tunnels = std::mem::take(&mut self.tunnels);
+        // Expand short crossings first. Each new surface belt can be a
+        // physical obstruction for a longer crossing in the other direction.
+        let mut tunnels = self.tunnels.clone();
         tunnels.sort_by_key(|t| t.a.distance(t.b));
+        let mut occupied = BTreeSet::new();
+        let mut retained = Vec::new();
+        let mut turns = Vec::new();
+        let mut unused = BTreeSet::new();
+        let mut clear = Vec::new();
         for t in tunnels {
-            if t.layer == 3 || t.inside().any(|p| self.occ.contains_key(&p)) {
-                self.tunnels.push(t);
+            if t.layer == 3
+                || t.inside()
+                    .any(|p| self.occ.contains_key(&p) || occupied.contains(&p))
+            {
+                retained.push(t);
                 continue;
             }
-            let name = if t.layer == 7 { EXPRESS } else { TURBO };
-            for p in t.inside() {
-                if [(t.d + 1) % 4, (t.d + 3) % 4].into_iter().any(|d| {
-                    self.get(p.step(d, -1)).is_some_and(|e| {
-                        e.d == d && e.name.ends_with("belt") && e.attrs["type"] != "input"
-                    })
-                }) {
-                    return Err(format!("地下带转地面会引入侧入 {p:?}"));
-                }
+            let Some(mouth) = self.get(t.a) else {
+                return Err("地下带缺少入口".into());
+            };
+            let Some(prefix) = mouth.name.strip_suffix("underground-belt") else {
+                return Err("地下带入口实体无效".into());
+            };
+            if self.get(t.b).is_none_or(|e| e.name != mouth.name) {
+                return Err("地下带两端类型不一致".into());
             }
+            let name = format!("{prefix}transport-belt");
+            for p in t.inside() {
+                for d in [(t.d + 1) % 4, (t.d + 3) % 4] {
+                    let source = Pin::new(p.step(d, -1), d);
+                    if !self.get(source.p).is_some_and(|e| {
+                        e.d == d
+                            && (e.name.ends_with("belt")
+                                || e.name.ends_with("splitter")
+                                || e.name == LOAD)
+                            && e.attrs["type"] != "input"
+                    }) {
+                        continue;
+                    }
+                    if self.unused_terminal(source) {
+                        unused.insert(source.p);
+                        continue;
+                    }
+                    let Some(to) = crate::fabric::pickup_turn(self, source) else {
+                        return Err(format!("地下带转地面会引入侧入 {p:?}"));
+                    };
+                    turns.push((self.occ[&source.p], to));
+                }
+                occupied.insert(p);
+            }
+            clear.push((t, name));
+        }
+        // Validate both flanks of every opening before moving any endpoint.
+        self.tunnels = retained;
+        for (id, d) in turns {
+            self.entities[id].d = d;
+        }
+        self.remove_unwired(&unused);
+        for (t, name) in clear {
             for p in [t.a, t.b] {
                 let e = &mut self.entities[self.occ[&p]];
-                e.name = name.into();
-                e.attrs = json!({});
+                e.name.clone_from(&name);
+                if let Some(fields) = e.attrs.as_object_mut() {
+                    fields.remove("type");
+                }
             }
             let cargo = self.entities[self.occ[&t.a]].cargo.clone();
             for p in t.inside() {
-                let id = self.add(name, p, t.d, json!({}))?;
+                let id = self.add(&name, p, t.d, json!({}))?;
                 self.entities[id].cargo.clone_from(&cargo);
             }
         }
