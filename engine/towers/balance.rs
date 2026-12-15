@@ -1,6 +1,7 @@
 //! Reassign powered beacon sites jointly within service groups.
 //! Interchangeability is determined by the recipients' aggregate service,
 //! including the transfer rate available at each machine.
+mod exchange;
 use super::*;
 use crate::normalize::{fields, Effects, Score};
 use std::cmp::Reverse;
@@ -304,7 +305,13 @@ impl Neighborhood {
     }
 }
 
-pub(crate) fn balance(b: &mut Board, cells: &[Cell], offsets: &[P], plan: &Plan) {
+pub(crate) fn balance(
+    b: &mut Board,
+    cells: &[Cell],
+    offsets: &[P],
+    plan: &Plan,
+    job: &crate::plan::Job,
+) {
     if !b.entities.iter().any(|e| e.name == BEACON) {
         return;
     }
@@ -386,6 +393,7 @@ pub(crate) fn balance(b: &mut Board, cells: &[Cell], offsets: &[P], plan: &Plan)
             }
         }
     }
+    exchange::improve(b, job, plan, &loads);
 }
 
 #[cfg(test)]

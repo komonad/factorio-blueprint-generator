@@ -279,7 +279,7 @@ fn finish(
     if !cold {
         crate::inserters::space(b);
         if !data().lightning.contains_key(&plan.surface) {
-            crate::towers::balance(b, &cells, &draft.offsets, plan);
+            crate::towers::balance(b, &cells, &draft.offsets, plan, job);
         }
         fabric::access::shorten(b, size, &job.build_prices);
     }

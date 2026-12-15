@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 pub(crate) mod clearance;
 #[path = "power/compact.rs"]
 mod compact;
+pub(crate) use compact::Mobility;
 pub(crate) mod guard;
 mod lattice;
 pub(crate) mod ports;

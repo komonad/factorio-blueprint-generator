@@ -1,8 +1,9 @@
 //! Compact the existing wire tree without changing endpoints, degrees or
 //! service. A move must keep every uniquely supplied load within reach.
-use super::{Board, Grid, P, POLE};
+use super::{clearance::Clearance, Board, Grid, P, POLE};
 use crate::board::{rect, square};
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 struct Box2 {
@@ -301,6 +302,126 @@ pub(super) fn relocate(
             b.entities[id].pos = p;
             b.occ.extend(square(p, side).map(|q| (q, id)));
         }
+    }
+}
+
+/// Remaining supply and cable constraints when a station vacates its footprint.
+pub(crate) struct Mobility<'a> {
+    grid: Grid<'a>,
+    bounds: Box2,
+    points: Vec<P>,
+}
+
+impl<'a> Mobility<'a> {
+    pub(crate) fn new(b: &Board, job: &'a crate::plan::Job) -> Option<Self> {
+        let grid = Grid::parse(job).ok()?;
+        if grid.align == "strict" {
+            return None;
+        }
+        let points = b
+            .entities
+            .iter()
+            .filter(|e| e.name == grid.name)
+            .map(|e| e.pos)
+            .collect();
+        let (lo, hi) = b.bounds();
+        Some(Self {
+            grid,
+            bounds: Box2 {
+                lo: lo + P(1, 0),
+                hi: hi - P(1, 0),
+            },
+            points,
+        })
+    }
+
+    pub(crate) fn poles(&self) -> impl Iterator<Item = P> + '_ {
+        self.points.iter().copied()
+    }
+
+    pub(crate) fn release(
+        &self,
+        b: &Board,
+        old: P,
+        pad: P,
+        beacon: P,
+        paths: &Clearance,
+    ) -> Option<P> {
+        let id = b.occ[&old];
+        let grid = &self.grid;
+        let mut limits = self.bounds;
+        let mut wires = Vec::new();
+        let radius = grid.spec.reach as i32;
+        let delta = P(radius, radius);
+        for &[a, ac, z, zc] in &b.wires {
+            let other = if a == id + 1 {
+                z
+            } else if z == id + 1 {
+                a
+            } else {
+                continue;
+            };
+            let e = &b.entities[other - 1];
+            if ac != 5 || zc != 5 || e.name != grid.name {
+                return None;
+            }
+            wires.push(e.pos);
+            limits.intersect(Box2 {
+                lo: e.pos - delta,
+                hi: e.pos + delta + P(1, 1),
+            });
+        }
+        let supplied = |r: Box2| self.points.iter().any(|&p| p != old && r.contains(p));
+        for e in b
+            .entities
+            .iter()
+            .filter(|e| e.pos != beacon && e.electrical())
+        {
+            let (lo, hi) = grid.window(e);
+            let r = Box2 { lo, hi };
+            if r.contains(old) && !supplied(r) {
+                limits.intersect(r);
+            }
+        }
+        let mut target = b.get(beacon)?.clone();
+        target.pos = pad;
+        let (lo, hi) = grid.window(&target);
+        let service = Box2 { lo, hi };
+        if !supplied(service) {
+            limits.intersect(service);
+        }
+        let side = grid.spec.size;
+        let mut best = None;
+        for p in rect(limits.lo, limits.hi) {
+            if !wires.iter().all(|&q| grid.linked(p, q)) {
+                continue;
+            }
+            let mut cuts = BTreeSet::new();
+            if !square(p, side).all(|q| {
+                if !self.bounds.contains(q) || (q.0 - pad.0).abs() <= 1 && (q.1 - pad.1).abs() <= 1
+                {
+                    return false;
+                }
+                if b.occ.get(&q) == Some(&id) {
+                    return true;
+                }
+                if b.reserved.contains(&q) {
+                    return false;
+                }
+                if !b.occ.contains_key(&q) {
+                    return true;
+                }
+                paths.allows(q) && cuts.insert(q)
+            }) {
+                continue;
+            }
+            let aligned = wires.iter().filter(|q| q.0 == p.0 || q.1 == p.1).count();
+            let rank = (Reverse(cuts.len()), aligned, Reverse(p.square(old)), p);
+            if best.as_ref().is_none_or(|r| *r < rank) && paths.conflict(&cuts).is_none() {
+                best = Some(rank);
+            }
+        }
+        best.map(|r| r.3)
     }
 }
 
