@@ -165,8 +165,6 @@ impl Bank {
         let (pickup, sparse) = if feeds == 1 {
             (single, single)
         } else {
-            let fill = (total / belt).max(1.) / hand_capacity(BULK) as f64;
-
             let mean = if stacked {
                 total / occupied
             } else {
@@ -174,7 +172,14 @@ impl Bank {
             };
             let useful = mean * adjacent_stacks(rates, total) / hand_capacity(BULK) as f64;
             let pickup = (direct * job.utilization.min(0.75) * useful.min(1.)).min(single);
-            (pickup, pickup.min(single * fill))
+            // A sparse, pre-stacked stream still presents a whole stack per pickup.
+            // Empty slots reduce the frequency of pickups.
+            let sparse_limit = if stacked {
+                direct * job.utilization.min(0.75) * mean / hand_capacity(BULK) as f64
+            } else {
+                single * mean / hand_capacity(BULK) as f64
+            };
+            (pickup, pickup.min(sparse_limit))
         };
         let mut transport = total / (4. * pickup);
         let mut load = [0.; 2];
@@ -489,6 +494,27 @@ mod tests {
             let d = p - start;
             (0..span.0).contains(&d.0) && d.1.abs() <= span.1 / 2
         }));
+        Ok(())
+    }
+
+    #[test]
+    fn sparse_full_stacks_keep_their_pickup_size() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let rates = Rates::from([
+            ("copper-plate".into(), 80.),
+            ("plastic-bar".into(), 20.),
+            ("steel-plate".into(), 8.),
+        ]);
+        let full = Bank::for_belt(&rates, &job, true)?;
+        let loose = Bank::for_belt(&rates, &job, false)?;
+        let pickups = |bank: &Bank| bank.pairs * bank.arms;
+        let hand = job
+            .quality
+            .build(job.modules, || throughput(BULK, "direct"));
+        let per_stack = hand * job.utilization.min(0.75) * 4. / hand_capacity(BULK) as f64;
+        assert!(f64::from(pickups(&full)) * per_stack >= rates.values().sum());
+        assert!(pickups(&full) < pickups(&loose));
+        assert_eq!(full.stages, loose.stages);
         Ok(())
     }
 
