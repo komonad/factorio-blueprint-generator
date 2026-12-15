@@ -541,7 +541,7 @@ fn bus(
     Some(())
 }
 
-pub(super) fn coverage(b: &Block, plan: &Plan) -> Option<usize> {
+pub(super) fn staging(b: &Block) -> Option<(Board, P, P)> {
     let c = &b.cell;
     let margin = P(4, 3);
     let size = c.size + margin + margin;
@@ -554,6 +554,12 @@ pub(super) fn coverage(b: &Block, plan: &Plan) -> Option<usize> {
     for f in &c.outputs {
         board.reserved.insert(f.pin.next() + offset);
     }
+    Some((board, size, offset))
+}
+
+pub(super) fn coverage(b: &Block, plan: &Plan) -> Option<usize> {
+    let c = &b.cell;
+    let (mut board, size, offset) = staging(b)?;
     crate::towers::assign(
         &mut board,
         size,

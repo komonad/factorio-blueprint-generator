@@ -724,9 +724,157 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
     Ok(b.g)
 }
 
+/// Generate local alternatives from the actual production groups. A direct
+/// supplier can change both the receiver count and its belt requirements.
+/// Rebuilding the graph charges the alternative for any new upstream feeders.
+pub(crate) fn row_moves(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Vec<Value>>> {
+    let policy = Policy::new(job, trial)?;
+    let graph = lower(job, plan, trial)?;
+    let mut groups = BTreeMap::new();
+    for block in &graph.blocks {
+        if block.kind != "row" || block.cell.outputs.len() != 1 {
+            continue;
+        }
+        let f = &block.cell.outputs[0];
+        let op = &plan.processes[block.cell.step];
+        if !op.inputs.keys().any(|k| data().is_fluid(k))
+            || !op.inputs.keys().any(|k| !data().is_fluid(k))
+        {
+            continue;
+        }
+        // Direct transfers have a separate rate constraint per machine.
+        let xs = block
+            .cell
+            .services
+            .iter()
+            .filter(|g| g.step == block.cell.step)
+            .flat_map(|g| g.centers.iter().map(|p| p.0));
+        let count = xs.clone().count() as i32;
+        if count < 2 {
+            continue;
+        }
+        let size = data().machines[&op.machine].size;
+        let span = xs.clone().max().unwrap() - xs.min().unwrap() + size;
+        let slack = span - count * size;
+        if slack > 0 {
+            let group = groups.entry(&f.name).or_insert((0, 0., 0, 0));
+            if slack > group.0 {
+                *group = (slack, f.rate, block.cell.step, span);
+            }
+        }
+    }
+    let mut moves = Vec::new();
+    for (item, (slack, rate, step, span)) in groups {
+        let mut local = policy.for_item(job, item)?;
+        if job
+            .design
+            .get("choices")
+            .and_then(Value::as_array)
+            .is_some_and(|cs| {
+                cs.iter()
+                    .any(|c| c[0] == *item && (c[1] == "seed" || c[1] == "direct"))
+            })
+        {
+            continue;
+        }
+        let mut loose = local.clone();
+        loose.direct = false;
+        let Some(seeds) = rows::compact_fronts(job, plan, loose, step, item, rate, span) else {
+            continue;
+        };
+        let mut variants = Vec::new();
+        for seed in seeds {
+            local.variant = seed;
+            let mut edits = vec![json!([item, "seed", seed])];
+            if contact::possible(plan, &local, step, item, rate) {
+                edits.push(json!([item, "direct", false]));
+            }
+            variants.push(edits);
+        }
+        if !variants.is_empty() {
+            moves.push((slack, variants));
+        }
+    }
+    // Start with the cheapest shortest face on each affected row. The
+    // subsequent alternatives vary one interface at a time in slack order.
+    moves.sort_by_key(|v| std::cmp::Reverse(v.0));
+    let mut alternatives = Vec::new();
+    for rank in 0..moves.iter().map(|(_, v)| v.len()).max().unwrap_or(0) {
+        for i in 0..moves.len() {
+            if rank >= moves[i].1.len() {
+                continue;
+            }
+            alternatives.push(
+                moves
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(j, (_, variants))| {
+                        variants[if i == j { rank } else { 0 }].iter().cloned()
+                    })
+                    .collect(),
+            );
+            if rank == 0 {
+                break;
+            }
+        }
+    }
+    Ok(alternatives)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_rows_explore_shorter_faces_without_overwriting_local_choices() {
+        for (item, ingredients) in [
+            ("rocket-fuel", vec!["solid-fuel", "light-oil"]),
+            (
+                "low-density-structure",
+                vec!["plastic-bar", "molten-iron", "molten-copper"],
+            ),
+        ] {
+            let mut job = Job::parse(
+                &json!({
+                    "per_min":{(item):7200},"raw":ingredients,
+                    "design":{"shared":true,"seed":0,"towers":7,"objective":"area"}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let plan = crate::plan::for_layout(&job).unwrap();
+            let spans = |job: &Job| {
+                let graph = lower(job, &plan, 0).unwrap();
+                graph
+                    .blocks
+                    .iter()
+                    .filter(|b| b.cell.outputs.iter().any(|p| p.name == item))
+                    .flat_map(|b| b.cell.services.iter().filter(|s| s.step == b.cell.step))
+                    .map(|s| {
+                        (
+                            s.centers.last().unwrap().0 - s.centers[0].0,
+                            (s.centers.len() as i32 - 1)
+                                * data().machines[&plan.processes[s.step].machine].size,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let wide = spans(&job);
+            assert!(wide.iter().any(|(a, b)| a > b), "{item} {wide:?}");
+            let moves = row_moves(&job, &plan, 0).unwrap();
+            assert!(!moves.is_empty(), "{item}");
+            job.design.insert("choices".into(), json!(moves[0]));
+            let compact = spans(&job);
+            assert!(
+                !compact.is_empty() && compact.iter().all(|(a, b)| a == b),
+                "{item} {compact:?}"
+            );
+            assert!(row_moves(&job, &plan, 0).unwrap().is_empty());
+            job.design
+                .insert("choices".into(), json!([[item, "seed", 0]]));
+            assert!(row_moves(&job, &plan, 0).unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn local_geometry_selection_leaves_other_work_faces_unchanged() {
         let mut job = Job::default();

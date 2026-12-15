@@ -1,5 +1,5 @@
-//! Local moves preserve the production graph and the geometric random stream.
-//! Each move occupies a trial in the same equipment sequence as its parent.
+//! Each proposal refines one routed layout under the same equipment plan.
+//! Reflow rebuilds dependent feeds and reroutes from the retained placement settings.
 
 use super::{large, layout, prefers, screen, Draft, Graph, Job, Plan};
 use crate::board::Board;
@@ -7,18 +7,41 @@ use crate::report::Candidate;
 use crate::towers::DEFAULT_PRICE;
 use serde_json::json;
 
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Refinement {
     Contract {
         gap: u64,
         trim: u64,
         price: f64,
     },
+    Reflow {
+        choices: Vec<Vec<serde_json::Value>>,
+        index: usize,
+    },
+    Align,
     Crop {
         crop: [u64; 4],
         trim: u64,
         price: f64,
     },
+}
+
+fn misaligned_rows(b: &Board) -> bool {
+    let mut rows = std::collections::BTreeMap::<_, std::collections::BTreeSet<i32>>::new();
+    for e in &b.entities {
+        if e.recipe.is_empty() {
+            continue;
+        }
+        let ys = rows.entry((&e.name, &e.recipe)).or_default();
+        if ys.insert(e.pos.1)
+            && ys
+                .range(e.pos.1 - e.size.1 + 1..e.pos.1 + e.size.1)
+                .any(|&y| y != e.pos.1)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn cheaper_edge(b: &Board) -> usize {
@@ -109,7 +132,8 @@ impl Refinement {
         base: &Job,
         plan: &Plan,
         candidate: &Candidate,
-        parent: Option<(u64, Self)>,
+        parent: Option<(u64, &Self)>,
+        rows: impl FnOnce() -> Option<Self>,
     ) -> Option<Self> {
         if !Self::enabled(base, plan) {
             return None;
@@ -118,6 +142,11 @@ impl Refinement {
         let floor = &replay["floor"];
         let gap = floor["gap"].as_u64()?;
         let trim = floor["trim"].as_u64()?;
+        if matches!(parent, Some((_, Self::Contract { .. }))) {
+            if let Some(change) = rows() {
+                return Some(change);
+            }
+        }
         match parent {
             None if gap > 1 => {
                 // Narrower channels increase the cost of routing around a reserved pad.
@@ -130,7 +159,9 @@ impl Refinement {
                     price: price * (gap - 1) as f64 / gap as f64,
                 })
             }
-            Some((area, Self::Contract { .. })) if candidate.metrics["area"].as_u64()? < area => {
+            Some((area, Self::Contract { .. } | Self::Reflow { .. }))
+                if candidate.metrics["area"].as_u64()? < area =>
+            {
                 // Reclaim one more column and the edge with fewer tall footprints.
                 // The lost perimeter also reduces the supply of beacon pads.
                 let mut crop: [u64; 4] = serde_json::from_value(floor["crop"].clone()).ok()?;
@@ -142,15 +173,76 @@ impl Refinement {
                     price: DEFAULT_PRICE * (gap + 1) as f64 / gap as f64,
                 })
             }
+            _ if floor["stitch"] == true
+                && floor["align_rows"] != true
+                && misaligned_rows(&candidate.b) =>
+            {
+                Some(Self::Align)
+            }
             _ => None,
         }
     }
 
-    pub(crate) fn apply(self, proposal: &mut Job) {
+    pub(crate) fn sibling(&self) -> Option<Self> {
+        let Self::Reflow { choices, index } = self else {
+            return None;
+        };
+        (index + 1 < choices.len()).then(|| Self::Reflow {
+            choices: choices.clone(),
+            index: index + 1,
+        })
+    }
+
+    pub(crate) fn apply(&self, proposal: &mut Job) {
         let (trim, price) = match self {
             Self::Contract { gap, trim, price } => {
                 proposal.floor.insert("gap".into(), json!(gap));
                 (trim, price)
+            }
+            Self::Align => {
+                proposal.floor.insert("align_rows".into(), json!(true));
+                return;
+            }
+            Self::Reflow { choices, index } => {
+                let edits = proposal
+                    .design
+                    .entry("choices".to_owned())
+                    .or_insert_with(|| json!([]));
+                if let Some(edits) = edits.as_array_mut() {
+                    edits.extend(choices[*index].iter().cloned());
+                }
+                if let Some(seed) = proposal.floor.get("seed").and_then(|v| v.as_u64()) {
+                    proposal
+                        .floor
+                        .insert("seed".into(), json!((seed as u32).wrapping_add(1)));
+                }
+                if let Some(reserve) = proposal.design.get("reserve") {
+                    for key in ["margin", "reserve_margin"] {
+                        proposal
+                            .allocation
+                            .entry(key.to_owned())
+                            .or_insert_with(|| reserve.clone());
+                    }
+                }
+                let gap = proposal.floor["gap"].as_f64().unwrap_or(1.).max(1.);
+                let cost = proposal
+                    .allocation
+                    .get("price")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(DEFAULT_PRICE);
+                // Price a reserved pad in surface steps. Tighter corridors increase
+                // detour costs, and reserve coverage adds optional competing pads.
+                let reserve = proposal
+                    .allocation
+                    .get("margin")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or_default();
+                let step = f64::from(crate::router::SURFACE_STEP);
+                let price = cost * gap / (gap + 1.) / (1. + reserve);
+                proposal
+                    .allocation
+                    .insert("price".into(), json!((price / step).round() * step));
+                return;
             }
             Self::Crop { crop, trim, price } => {
                 proposal.floor.insert("crop".into(), json!(crop));
@@ -202,5 +294,52 @@ mod tests {
         assert_eq!(job.equipment, before.equipment);
         assert_eq!(job.design, before.design);
         assert_eq!(before.floor["gap"], 6);
+    }
+
+    #[test]
+    fn alternate_faces_are_independent_of_failed_branches() {
+        let source = Job::parse(
+            r#"{"spm":60,"design":{"choices":[["iron-plate","reserve",0.2]],"reserve":0.08},
+            "floor":{"variant":4,"gap":3,"seed":9},"allocation":{"margin":0.04}}"#,
+        )
+        .unwrap();
+        let a = Refinement::Reflow {
+            choices: vec![
+                vec![json!(["iron-gear-wheel", "seed", 1])],
+                vec![json!(["iron-gear-wheel", "seed", 3])],
+            ],
+            index: 0,
+        };
+        let b = a.sibling().unwrap();
+        assert!(b.sibling().is_none());
+        let mut first = source.clone();
+        let mut second = source.clone();
+        a.apply(&mut first);
+        b.apply(&mut second);
+        assert_eq!(first.design["choices"][1][2], 1);
+        assert_eq!(second.design["choices"][1][2], 3);
+        assert_eq!(first.design["choices"][0], source.design["choices"][0]);
+        assert_eq!(source.design["choices"].as_array().unwrap().len(), 1);
+        assert_eq!(first.floor, second.floor);
+        assert_eq!(first.floor["variant"], 4);
+        assert_eq!(first.allocation["margin"], 0.04);
+        assert_eq!(first.allocation["reserve_margin"], 0.08);
+    }
+
+    #[test]
+    fn alignment_only_considers_overlapping_rows_of_the_same_recipe() {
+        let mut b = Board::default();
+        for p in [P(1, 1), P(6, 1), P(7, 4)] {
+            let i = b.add("assembling-machine-3", p, E, json!({})).unwrap();
+            b.entities[i].recipe = "iron-gear-wheel".into();
+        }
+        assert!(!misaligned_rows(&b));
+        let i = b
+            .add("assembling-machine-3", P(12, 2), E, json!({}))
+            .unwrap();
+        b.entities[i].recipe = "copper-cable".into();
+        assert!(!misaligned_rows(&b));
+        b.entities[i].recipe = "iron-gear-wheel".into();
+        assert!(misaligned_rows(&b));
     }
 }

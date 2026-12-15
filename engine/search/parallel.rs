@@ -13,6 +13,26 @@ pub(super) struct Outcome {
     pub next: Option<Pending>,
 }
 
+fn reflow(job: &Job, plan: &Plan, replay: &serde_json::Value) -> Option<Refinement> {
+    let proposal = resolve(job, replay).ok()?;
+    let trial = proposal.floor.get("variant")?.as_u64()? as usize;
+    let choices = job
+        .inserters
+        .scope(|| {
+            job.quality.build(job.modules, || {
+                crate::inserters::supply(plan, || {
+                    crate::synthesis::row_moves(
+                        &proposal,
+                        &super::design_plan(&proposal, plan),
+                        trial,
+                    )
+                })
+            })
+        })
+        .ok()?;
+    (!choices.is_empty()).then_some(Refinement::Reflow { choices, index: 0 })
+}
+
 pub(super) fn evaluate(
     job: &Job,
     plans: &[Plan],
@@ -32,8 +52,10 @@ pub(super) fn evaluate(
         };
         v.trial = trial;
         // An over-limit candidate can still yield a feasible descendant.
-        let source = parent.map(|p| (p.area, p.movement));
-        if let Some(movement) = Refinement::next(job, plan, &v, source) {
+        let source = parent.map(|p| (p.area, &p.movement));
+        if let Some(movement) =
+            Refinement::next(job, plan, &v, source, || reflow(job, plan, &v.replay))
+        {
             next = Some(Pending {
                 replay: v.replay.clone(),
                 movement,
@@ -61,6 +83,20 @@ pub(super) fn evaluate(
         Ok(score)
     };
     let result = run();
+    if let Some(p) = parent.filter(|p| {
+        result
+            .as_ref()
+            .ok()
+            .is_none_or(|s| s.metrics["area"].as_u64().is_none_or(|v| v >= p.area))
+    }) {
+        if let Some(movement) = p.movement.sibling() {
+            next = Some(Pending {
+                movement,
+                replay: p.replay.clone(),
+                area: p.area,
+            });
+        }
+    }
     (Outcome { result, next }, cached)
 }
 

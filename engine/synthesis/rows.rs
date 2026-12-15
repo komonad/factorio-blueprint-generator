@@ -247,6 +247,17 @@ fn pads(points: impl Iterator<Item = i32>, center: i32, y: i32) -> Vec<P> {
 }
 
 impl Order<'_> {
+    fn pitch(&self, size: i32, tracks: &[Track<'_>]) -> i32 {
+        let op = &self.plan.processes[self.step];
+        let inlet = op.inputs.keys().any(|k| data().is_fluid(k));
+        let outlet = op.outputs.keys().any(|k| data().is_fluid(k));
+        if !tracks.is_empty() && (inlet || (outlet && !data().is_fluid(self.item))) {
+            size + 3
+        } else {
+            size
+        }
+    }
+
     fn fronts(&self, tracks: &[Track<'_>], count: i32, pitch: i32) -> Option<Vec<weave::Front>> {
         let op = &self.plan.processes[self.step];
         let output_fluid = data().is_fluid(self.item);
@@ -419,22 +430,8 @@ impl Order<'_> {
                 .filter(|(k, _)| !chain.contains(&k.as_str()))
                 .map(|(k, v)| (k.clone(), *v))
                 .collect::<Rates>();
-            let has_liquid = op
-                .inputs
-                .keys()
-                .chain(op.outputs.keys())
-                .any(|k| data().is_fluid(k));
             for tracks in tracks(self.plan, &feed, ctrl.lane) {
-                let pitch = size
-                    + if has_liquid
-                        && !tracks.is_empty()
-                        && (!data().is_fluid(self.item)
-                            || op.inputs.keys().any(|k| data().is_fluid(k)))
-                    {
-                        3
-                    } else {
-                        0
-                    };
+                let pitch = self.pitch(size, &tracks);
                 let high = if chain.is_empty() {
                     (nmin * 3 + 3).max(5)
                 } else {
@@ -498,6 +495,127 @@ impl Order<'_> {
         }
         best.map(|(_, v)| v)
     }
+}
+
+/// Count transitions between fluids along each service face. Two consecutive
+/// mouths on different networks need a break in the surface manifold.
+fn face_load(board: &Board) -> ([usize; 4], usize) {
+    let mut counts = [0; 4];
+    let mut taps = Vec::new();
+    for (p, d, fluid) in &board.faces {
+        counts[*d as usize] += 1;
+        let position = if matches!(*d, N | S) { p.0 } else { p.1 };
+        taps.push((*d, position, fluid));
+    }
+    taps.sort_unstable();
+    let breaks = taps
+        .windows(2)
+        .filter(|w| w[0].0 == w[1].0 && w[0].2 != w[1].2)
+        .count();
+    (counts, breaks)
+}
+
+/// Route internal fluid nets in the same clearance envelope used to estimate
+/// beacon coverage. A single terminal still needs an external connection.
+fn probe(job: &crate::plan::Job, row: &Block, plan: &Plan) -> Option<(u64, usize, usize)> {
+    let (mut board, size, offset) = contact::staging(row)?;
+    board.terminals.retain(|_, ps| ps.len() >= 2);
+    board.pipes.retain(|_, ps| ps.len() >= 2);
+    crate::fabric::negotiated(&mut board, size, &[], 0, &Default::default(), job).ok()?;
+    let mut lengths = json!({});
+    crate::report::physical::transport(&board, &mut lengths);
+    let visible = board.entities.len();
+    crate::towers::assign(
+        &mut board,
+        size,
+        &[],
+        plan,
+        std::slice::from_ref(&row.cell),
+        &[offset],
+        0,
+    )
+    .ok()?;
+    Some((
+        lengths["routing_tiles"].as_u64()?,
+        board.entities.len() - visible,
+        board.tunnels.len(),
+    ))
+}
+
+/// The first physically buildable row for a cyclic ordering can be the same
+/// for several seeds. Only different working faces need a coverage solve.
+pub(super) fn compact_fronts(
+    job: &crate::plan::Job,
+    plan: &Plan,
+    mut policy: Policy,
+    step: usize,
+    item: &str,
+    rate: f64,
+    span_limit: i32,
+) -> Option<Vec<usize>> {
+    let op = &plan.processes[step];
+    let size = data().machines[&op.machine].size;
+    policy.variant = 0;
+    let order = Order {
+        plan,
+        policy: &policy,
+        step,
+        item,
+        rate,
+        runs: needs(plan, step, item, rate),
+    };
+    let feed = op
+        .inputs
+        .iter()
+        .filter(|(k, _)| !data().is_fluid(k))
+        .map(|(k, q)| (k.clone(), q * order.runs))
+        .collect::<Rates>();
+    let tracks = tracks(plan, &feed, policy.lane).into_iter().next()?;
+    let count = order.select()?.details["count"].as_i64()? as i32;
+    let fronts = order.fronts(&tracks, count, order.pitch(size, &tracks))?;
+    let mut seen = BTreeSet::new();
+    let mut best_width = span_limit - 1;
+    let mut candidates = std::collections::BTreeMap::new();
+    for (i, front) in fronts.iter().enumerate() {
+        if front.width(size) > best_width {
+            continue;
+        }
+        policy.variant = i;
+        let Some(row) = select(plan, &policy, step, item, rate) else {
+            continue;
+        };
+        let board = &row.cell.board;
+        let key = board
+            .entities
+            .iter()
+            .map(|e| (e.pos, e.d, e.name.clone(), e.attrs["mirror"] == true))
+            .collect::<Vec<_>>();
+        if !seen.insert(key) {
+            continue;
+        }
+        let centers = &row.cell.services[0].centers;
+        let span = centers.last()?.0 - centers.first()?.0 + size;
+        if span > best_width {
+            continue;
+        }
+        let routes = probe(job, &row, plan);
+        // An isolated row can require external routing space. Keep such a
+        // candidate behind routed ones when its beacon pads still fit.
+        if routes.is_none() && contact::coverage(&row, plan).is_none() {
+            continue;
+        }
+        if span < best_width {
+            candidates.clear();
+            best_width = span;
+        }
+        let (shape, breaks) = face_load(board);
+        let score = (routes.is_none(), breaks, routes, i);
+        let best = candidates.entry(shape).or_insert(score);
+        *best = (*best).min(score);
+    }
+    let mut ordered = candidates.into_values().collect::<Vec<_>>();
+    ordered.sort_unstable();
+    Some(ordered.into_iter().map(|(_, _, _, seed)| seed).collect())
 }
 
 pub(super) fn select(

@@ -273,9 +273,36 @@ fn unrestricted(job: &Job) -> bool {
 }
 
 pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
-    if let Some(candidate) = envelope::draft(job, demand, trial) {
-        return Ok(candidate);
+    // Wire length breaks area ties. Draw both levels of routing pressure
+    // and record the choice with the floor so a replay is self-contained.
+    let mut variant;
+    let job = if prefers(job, "area") && trial % 2 == 1 && !job.route_targets().contains(&true) {
+        variant = job.clone();
+        variant.floor.insert("route_focus".into(), json!(true));
+        &variant
+    } else {
+        job
+    };
+    let env = envelope::draft(job, demand, trial);
+    let base = alternate(job, demand, trial);
+    match (env, base) {
+        (Some(a), Ok(b)) => {
+            let key = |(cfg, graph, p): &Draft| {
+                let score = screen::score(cfg, demand, graph, p, trial).unwrap_or(f64::INFINITY);
+                (!screen::feasible(cfg, p), score)
+            };
+            if key(&a) <= key(&b) {
+                Ok(a)
+            } else {
+                Ok(b)
+            }
+        }
+        (Some(a), Err(_)) => Ok(a),
+        (None, b) => b,
     }
+}
+
+fn alternate(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
     if trial == 0 && (unrestricted(job) || sample::aligned(job)) {
         if let Some(revised) = opening(job, demand) {
             return Ok(revised);

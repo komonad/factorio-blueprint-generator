@@ -23,7 +23,7 @@ mod rows;
 mod sharing;
 mod upstream;
 
-pub(crate) use lower::{can_contact, lower};
+pub(crate) use lower::{can_contact, lower, row_moves};
 
 #[derive(Clone)]
 struct Policy {

@@ -53,6 +53,16 @@ pub(super) fn margins(t: &Topology, size: P, offsets: &[P], minimum: i32) -> Vec
             options.push(cut);
         }
     }
+    // A belt approach can use less space when the original beacon strips
+    // remain available. Vary horizontal clearance independently of height.
+    let east = (room[2] - 1).max(0);
+    for west in (0..=room[0]).rev() {
+        let cut = [west, 0, east, 0];
+        if cut != [0; 4] && !options.contains(&cut) {
+            options.push(cut);
+        }
+    }
+    options.sort_by_key(|&[l, t, r, b]| (size.0 - l - r) * (size.1 - t - b));
     options
 }
 
@@ -77,6 +87,7 @@ struct Strip {
     bottom: i32,
     profile: Profile,
     zones: Vec<Window>,
+    rows: BTreeMap<(usize, i32), i64>,
 }
 
 impl Strip {
@@ -84,6 +95,12 @@ impl Strip {
         let mut profile = Profile::new();
         for p in footprint(c) {
             include(&mut profile, x + p.0, p.1 - d.top);
+        }
+        let mut rows = BTreeMap::new();
+        for group in &c.services {
+            for p in &group.centers {
+                *rows.entry((group.step, p.1 - d.top)).or_default() += 1;
+            }
         }
         let mut zones = Vec::new();
         for m in c
@@ -125,6 +142,7 @@ impl Strip {
             bottom,
             profile,
             zones,
+            rows,
         }
     }
 
@@ -227,7 +245,7 @@ pub(super) fn vertical(
             upper[a] = upper[a].min(upper[b] - gap);
         }
         if top != upper {
-            stitch::optimize(&profiles, &arcs, &mut top, &upper);
+            stitch::optimize(&profiles, &arcs, &mut top, &upper, f.align_rows);
         }
     }
     for (j, &id) in order.iter().enumerate() {

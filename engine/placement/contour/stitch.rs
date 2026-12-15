@@ -10,7 +10,7 @@ struct Contact {
     above: usize,
     below: usize,
     limit: i32,
-    reward: i64,
+    reward: i128,
 }
 
 struct Search<'a> {
@@ -18,7 +18,7 @@ struct Search<'a> {
     upper: &'a [i32],
     contacts: &'a [Contact],
     best: Vec<i32>,
-    score: i64,
+    score: i128,
     remaining: usize,
 }
 
@@ -55,16 +55,17 @@ impl Search<'_> {
             .iter()
             .filter(|c| y[c.below] - y[c.above] <= c.limit)
             .map(|c| c.reward)
-            .sum::<i64>();
-        let score = gain - 6 * y.iter().map(|&v| v as i64).sum::<i64>();
+            .sum::<i128>();
+        let score = gain - 6 * y.iter().map(|&v| v as i128).sum::<i128>();
         if self.score < score {
             self.score = score;
             self.best.copy_from_slice(y);
         }
     }
 
-    fn visit(&mut self, i: usize, y: &[i32], bound: i64) {
-        if self.remaining == 0 || bound - 6 * y.iter().map(|&v| v as i64).sum::<i64>() <= self.score
+    fn visit(&mut self, i: usize, y: &[i32], bound: i128) {
+        if self.remaining == 0
+            || bound - 6 * y.iter().map(|&v| v as i128).sum::<i128>() <= self.score
         {
             return;
         }
@@ -105,6 +106,7 @@ pub(super) fn optimize(
     arcs: &[(usize, usize, i32)],
     lower: &mut [i32],
     upper: &[i32],
+    align_rows: bool,
 ) {
     let mut edges = vec![Vec::new(); profiles.len()];
     let mut contacts = Vec::new();
@@ -115,13 +117,13 @@ pub(super) fn optimize(
         if low >= high {
             continue;
         }
-        let mut gains = BTreeMap::<i32, i64>::new();
+        let mut gains = BTreeMap::<i32, i128>::new();
         for u in &profiles[a].zones {
             for v in &profiles[b].zones {
                 let overlap = u.right.min(v.right) - u.left.max(v.left) + 1;
                 let limit = u.bottom - v.top;
                 if overlap >= 2 && (low..high).contains(&limit) {
-                    *gains.entry(limit).or_default() += overlap.min(6) as i64 * 1000;
+                    *gains.entry(limit).or_default() += overlap.min(6) as i128 * 1000;
                 }
             }
         }
@@ -131,6 +133,58 @@ pub(super) fn optimize(
             limit,
             reward,
         }));
+    }
+    if align_rows {
+        // Preserve shared coverage first. With that fixed, an alignment
+        // outweighs every possible displacement inside the current outline.
+        let slack = upper
+            .iter()
+            .zip(lower.iter())
+            .map(|(hi, lo)| i128::from(hi - lo))
+            .sum::<i128>();
+        let step = 6 * slack + 1;
+        let mut matches = Vec::new();
+        for (a, u) in profiles.iter().enumerate() {
+            for (b, v) in profiles.iter().enumerate().skip(a + 1) {
+                if u.left <= v.right && v.left <= u.right {
+                    continue;
+                }
+                let low = lower[b] - upper[a];
+                let high = upper[b] - lower[a];
+                if low == high {
+                    continue;
+                }
+                for (&(op, y), &count) in &u.rows {
+                    for (&(_, z), &other) in v.rows.range((op, y - high)..=(op, y - low)) {
+                        // The two inequalities both hold only at equality.
+                        // An inequality guaranteed by the bounds is constant.
+                        let limit = y - z;
+                        let reward = i128::from(count.min(other)) * step;
+                        if limit < high {
+                            matches.push(Contact {
+                                above: a,
+                                below: b,
+                                limit,
+                                reward,
+                            });
+                        }
+                        if limit > low {
+                            matches.push(Contact {
+                                above: b,
+                                below: a,
+                                limit: -limit,
+                                reward,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let scale = step + matches.iter().map(|c| c.reward).sum::<i128>();
+        for c in &mut contacts {
+            c.reward = c.reward / 1000 * scale;
+        }
+        contacts.extend(matches);
     }
     if contacts.is_empty() {
         return;
@@ -142,7 +196,7 @@ pub(super) fn optimize(
         contacts: &contacts,
         upper,
         best: lower.to_vec(),
-        score: i64::MIN,
+        score: i128::MIN,
         remaining: 8192,
     };
     search.visit(0, lower, ceiling);
@@ -161,6 +215,7 @@ mod tests {
             top: 0,
             bottom: 2,
             profile: Profile::new(),
+            rows: BTreeMap::new(),
             zones: vec![Window {
                 left: x - 4,
                 right: x + 6,
@@ -174,7 +229,54 @@ mod tests {
             &[(0, 2, 6), (1, 2, 12)],
             &mut y,
             &[6, 0, 12],
+            true,
         );
         assert_eq!(y, [2, 0, 12]);
+    }
+
+    fn shelf(x: i32, op: usize, center: i32) -> Strip {
+        Strip {
+            left: x,
+            right: x + 5,
+            top: 0,
+            bottom: 6,
+            profile: Profile::new(),
+            zones: vec![],
+            rows: BTreeMap::from([((op, center), 3)]),
+        }
+    }
+
+    #[test]
+    fn matches_machine_centers_in_separate_strips_only_when_the_clearance_allows_it() {
+        let strips = [shelf(0, 1, 2), shelf(12, 1, 3), shelf(0, 2, 3)];
+        let mut y = [0, 1, 9];
+        optimize(&strips, &[(0, 2, 7)], &mut y, &[2, 1, 9], true);
+        assert_eq!(y, [2, 1, 9]);
+        let mut y = [0, 1, 9];
+        optimize(&strips, &[(0, 2, 8)], &mut y, &[1, 1, 9], true);
+        assert_eq!(y, [0, 1, 9]);
+        let mut y = [0, 1, 9];
+        optimize(&strips, &[(0, 2, 7)], &mut y, &[2, 1, 9], false);
+        assert_eq!(y, [0, 1, 9]);
+    }
+
+    #[test]
+    fn shared_pads_take_precedence_over_center_alignment() {
+        let mut strips = [shelf(0, 1, 2), shelf(12, 1, 2), shelf(0, 2, 2)];
+        strips[0].zones.push(Window {
+            left: 0,
+            right: 4,
+            top: -4,
+            bottom: 7,
+        });
+        strips[2].zones.push(Window {
+            left: 0,
+            right: 4,
+            top: -3,
+            bottom: 7,
+        });
+        let mut y = [0, 1, 12];
+        optimize(&strips, &[(0, 2, 10)], &mut y, &[2, 1, 12], true);
+        assert_eq!(y, [2, 1, 12]);
     }
 }

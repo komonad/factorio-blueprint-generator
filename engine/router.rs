@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::fmt::Write;
 const INF: i32 = 100_000_000;
+pub(crate) const SURFACE_STEP: i32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Edge {
@@ -427,7 +428,7 @@ impl Grid {
         };
         let origin = 4 * start + d;
         let step_cost = if self.hardware > 0 {
-            ((self.hardware + 12) / 12).min(10)
+            ((self.hardware + 12) / 12).min(SURFACE_STEP)
         } else {
             8
         };
@@ -475,7 +476,7 @@ impl Grid {
                 let cost = if self.hardware > 0 {
                     11 + (1 + self.bend) * i32::from(turn != 0)
                 } else if turn == 0 {
-                    10
+                    SURFACE_STEP
                 } else {
                     16 + self.bend
                 };
@@ -528,7 +529,7 @@ impl Grid {
                     let edge = if self.hardware > 0 {
                         self.hardware + len + 1
                     } else if self.polish > 0 {
-                        self.polish + 10 * (len + 1)
+                        self.polish + SURFACE_STEP * (len + 1)
                     } else if self.compact {
                         32 + 5 * len
                     } else {
@@ -735,7 +736,7 @@ impl Grid {
                 })
                 .sum::<i32>();
             (
-                10 * (r.edges.len() - pairs) as i32
+                SURFACE_STEP * (r.edges.len() - pairs) as i32
                     + tax * pairs as i32
                     + length
                     + bend * turns as i32
@@ -1344,9 +1345,17 @@ impl Grid {
                 let heading = d % stride;
                 let turn =
                     self.bend * i32::from(self.back[key].0 != key && key % stride != heading);
-                if v + 10 + turn < self.dist[a * stride + heading] && !bans.contains(&(a, a)) {
+                if v + SURFACE_STEP + turn < self.dist[a * stride + heading]
+                    && !bans.contains(&(a, a))
+                {
                     let wet = self.wet_price(a, net);
-                    self.push(a * stride + heading, key, 8, v + 10 + turn + wet, h);
+                    self.push(
+                        a * stride + heading,
+                        key,
+                        8,
+                        v + SURFACE_STEP + turn + wet,
+                        h,
+                    );
                 }
                 // The launch tile may be the terminal itself if its only
                 // surface connection faces the machine. A branch needs

@@ -64,6 +64,7 @@ const FLOOR: &[&str] = &[
     "align",
     "squeeze",
     "stitch",
+    "align_rows",
     "free_outputs",
     "bank_weight",
     "pivot",
@@ -94,6 +95,7 @@ const FLOOR: &[&str] = &[
     "residual",
     "collect",
     "spines",
+    "route_focus",
     "grid_freedom",
     "grid_variant",
     "interlock",
@@ -166,6 +168,7 @@ const MINIMIZE: &[&str] = &[
     "construction_missing",
     "parallel_columns",
     "beacon_stagger",
+    "beacon_irregularity",
     "aspect_ratio",
     "turns",
     "belt_turns",
@@ -503,6 +506,9 @@ impl Job {
     }
 
     pub(crate) fn route_targets(&self) -> [bool; 2] {
+        if self.floor.get("route_focus").is_some_and(|v| v == true) {
+            return [true; 2];
+        }
         let mut targets = [false; 2];
         let mut add = |key: &str| match key {
             "wiring" | "routing_tiles" => targets = [true; 2],
