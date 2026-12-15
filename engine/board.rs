@@ -451,6 +451,12 @@ impl Board {
         self.add(TURBO, p, d, json!({}))
     }
     pub fn underground(&mut self, a: P, b: P, d: u8, layer: usize) -> Answer<()> {
+        self.tunnel(a, b, d, layer, false)
+    }
+    pub fn connect_socket(&mut self, a: P, b: P, d: u8) -> Answer<()> {
+        self.tunnel(a, b, d, 3, true)
+    }
+    fn tunnel(&mut self, a: P, b: P, d: u8, layer: usize, on_port: bool) -> Answer<()> {
         let (reach, belt) = if layer == 3 {
             (10, None)
         } else {
@@ -464,14 +470,24 @@ impl Board {
                 "地下线路 {a:?} 到 {b:?} 必须同向且端点间距不超过 {reach} 格"
             ));
         }
-        if self.get(a).is_some() || self.get(b).is_some() {
+        if (!on_port && self.get(a).is_some()) || self.get(b).is_some() {
             return Err(format!("地下线路端点已占用 {a:?} 到 {b:?}"));
         }
         if let Some(name) = belt {
             self.add(name, a, d, json!({"type":"input"}))?;
             self.add(name, b, d, json!({"type":"output"}))?;
         } else {
-            self.add("pipe-to-ground", a, (d + 2) % 4, json!({}))?;
+            if on_port {
+                let id = *self.occ.get(&a).ok_or("管口缺少实体")?;
+                let e = &mut self.entities[id];
+                if e.name != "pipe" {
+                    return Err(format!("无法从 {a:?} 接入地下管道"));
+                }
+                e.name = "pipe-to-ground".into();
+                e.d = d ^ 2;
+            } else {
+                self.add("pipe-to-ground", a, d ^ 2, json!({}))?;
+            }
             self.add("pipe-to-ground", b, d, json!({}))?;
         }
         self.tunnels.push(Tunnel { a, b, d, layer });

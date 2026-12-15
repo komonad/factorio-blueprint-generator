@@ -143,6 +143,7 @@ struct Grid {
     slots: Vec<Slot>,
     weight: i32,
     fixed: Vec<usize>,
+    socket: Vec<u8>,
     wet: Vec<usize>,
     wet_cache: Vec<(u32, i32)>,
     epoch: u32,
@@ -333,6 +334,7 @@ impl Grid {
             slots: vec![Slot::default(); n * 9],
             weight: 0,
             fixed: vec![0; n],
+            socket: vec![4; n],
             wet: vec![0; n],
             wet_cache: vec![(0, 0); n],
             epoch: 0,
@@ -998,7 +1000,7 @@ impl Grid {
         if self.tree[p] {
             return 0;
         }
-        if self.wet[p] != 0 && self.wet[p] != net {
+        if self.local[p] || (self.wet[p] != 0 && self.wet[p] != net) {
             return INF;
         }
         let mut v = if self.fixed[p] == net {
@@ -1059,6 +1061,15 @@ impl Grid {
         prior: &Route,
         radius: i32,
     ) -> Option<Route> {
+        // A direct underground endpoint has one surface direction. The
+        // component splice below assumes a free junction at every terminal.
+        if prior
+            .edges
+            .iter()
+            .any(|e| e.kind >= 9 && self.fixed[e.from] != 0)
+        {
+            return None;
+        }
         let mut marks = HashSet::new();
         let mut hot = Vec::new();
         for &p in &prior.resources {
@@ -1312,11 +1323,15 @@ impl Grid {
                         });
                     }
                     if kind >= 9 {
-                        let d = kind - 9;
+                        let d = (kind - 9) % 4;
                         path.push(Edge {
-                            from: self.step(there, d).unwrap(),
+                            from: if kind >= 13 {
+                                there
+                            } else {
+                                self.step(there, d).unwrap()
+                            },
                             to: self.step(here, d ^ 2).unwrap(),
-                            kind,
+                            kind: 9 + d,
                         });
                     }
                     cur = prev;
@@ -1333,40 +1348,57 @@ impl Grid {
                     let wet = self.wet_price(a, net);
                     self.push(a * stride + heading, key, 8, v + 10 + turn + wet, h);
                 }
-                let inlet = self.price(a);
-                if inlet >= INF {
-                    continue;
-                }
-                let layer = (3 + d % 2) * self.n;
-                let mut cost = self.price(layer + a);
-                let mut r = a;
-                let (max_len, step) = self.ray(a, d);
-                for len in 1..=10.min(max_len - 1) {
-                    r = r.wrapping_add_signed(step);
-                    let price = self.price(layer + r);
-                    if price >= INF || cost >= INF {
+                // The launch tile may be the terminal itself if its only
+                // surface connection faces the machine. A branch needs
+                // an ordinary pipe to retain its other connections.
+                let on_port = self.back[key].0 == key
+                    && goal.is_some()
+                    && starts.len() == 1
+                    && self.socket[i] as usize == d
+                    && (0..4)
+                        .filter_map(|q| self.step(i, q))
+                        .all(|p| !self.tree[p] && !self.local[p] && self.fixed[p] == 0);
+                for direct in [false, true] {
+                    if direct && !on_port {
                         break;
                     }
-                    cost += price;
-                    let outlet = self.price(r);
-                    if len < 2 || outlet >= INF {
+                    let a = if direct { i } else { a };
+                    let inlet = if direct { 0 } else { self.price(a) };
+                    if inlet >= INF {
                         continue;
                     }
-                    let s = r.wrapping_add_signed(step);
-                    if bans.contains(&(s, s)) || bans.contains(&(a.min(r), a.max(r))) {
-                        continue;
+                    let layer = (3 + d % 2) * self.n;
+                    let mut cost = self.price(layer + a);
+                    let mut r = a;
+                    let (max_len, step) = self.ray(a, d);
+                    for len in 1..=10.min(max_len - 1) {
+                        r = r.wrapping_add_signed(step);
+                        let price = self.price(layer + r);
+                        if price >= INF || cost >= INF {
+                            break;
+                        }
+                        cost += price;
+                        let outlet = self.price(r);
+                        if len < 2 || outlet >= INF {
+                            continue;
+                        }
+                        let s = r.wrapping_add_signed(step);
+                        if bans.contains(&(s, s)) || bans.contains(&(a.min(r), a.max(r))) {
+                            continue;
+                        }
+                        let short = (5 - len).max(0) * self.bend / 4;
+                        let base = v + 31 + 5 * len + turn + short + cost + inlet + outlet;
+                        if base >= self.dist[s * stride + heading] {
+                            continue;
+                        }
+                        let price = self.wet_price(s, net);
+                        if price >= INF {
+                            continue;
+                        }
+                        let h = goal.map_or(0, |q| self.heuristic(s, q));
+                        let kind = if direct { 13 + d } else { 9 + d };
+                        self.push(s * stride + heading, key, kind, base + price, h);
                     }
-                    let short = (5 - len).max(0) * self.bend / 4;
-                    let base = v + 31 + 5 * len + turn + short + cost + inlet + outlet;
-                    if base >= self.dist[s * stride + heading] {
-                        continue;
-                    }
-                    let price = self.wet_price(s, net);
-                    if price >= INF {
-                        continue;
-                    }
-                    let h = goal.map_or(0, |q| self.heuristic(s, q));
-                    self.push(s * stride + heading, key, 9 + d, base + price, h);
                 }
             }
         }
@@ -1377,7 +1409,7 @@ impl Grid {
         let mut route = Route::default();
         self.driver = 0;
         let mut pending = terms.to_vec();
-        let root = if self.branch {
+        let mut root = if self.branch {
             self.bounds.fill(INF);
             let id = terms
                 .iter()
@@ -1389,6 +1421,11 @@ impl Grid {
         } else {
             pending.remove(0)
         };
+        if self.socket[root] < 4 {
+            if let Some(i) = pending.iter().position(|&p| self.socket[p] >= 4) {
+                std::mem::swap(&mut root, &mut pending[i]);
+            }
+        }
         let mut tree = vec![root];
         self.tree[root] = true;
         let mut known = 0;
@@ -1413,8 +1450,10 @@ impl Grid {
                 break;
             };
             route.bends += bends;
-            self.tree[start] = true;
-            tree.push(start);
+            if !path.iter().any(|e| e.kind >= 9 && e.from == start) {
+                self.tree[start] = true;
+                tree.push(start);
+            }
             for edge in path {
                 if edge.kind == 8 {
                     self.tree[edge.from] = true;
@@ -1480,11 +1519,14 @@ impl Grid {
     }
 }
 
-pub fn solve(input: &str) -> String {
+pub fn solve(input: &str, sockets: &[(usize, u8)]) -> String {
     let mut it = input.split_ascii_whitespace();
     let mut read = || it.next().unwrap().parse::<usize>().unwrap();
     let (w, h, rounds, compact, seed) = (read(), read(), read(), read(), read());
     let mut g = Grid::new(w, h, compact != 0);
+    for &(p, d) in sockets {
+        g.socket[p] = d;
+    }
     for _ in 0..read() {
         g.slots[read()].blocked = true;
     }

@@ -78,6 +78,29 @@ fn wet_sites(b: &Board, size: P) -> Answer<BTreeMap<P, usize>> {
     Ok(wet)
 }
 
+/// A pipe shared by several sockets or by a fixed branch needs more than
+/// the single surface connection of a pipe-to-ground.
+fn socket_launches(b: &Board, width: i32) -> Vec<(usize, u8)> {
+    let mut sockets = BTreeMap::new();
+    for (p, d, _) in &b.faces {
+        if b.get(*p).is_none_or(|e| e.name != "pipe")
+            || !b.occ.contains_key(&p.step(*d, 1))
+            || b.get(p.step(*d, -1)).is_none_or(|e| e.recipe.is_empty())
+            || p.neighbors().into_iter().any(|q| {
+                b.get(q)
+                    .is_some_and(|e| matches!(e.name.as_str(), "pipe" | "pipe-to-ground" | "pump"))
+            })
+        {
+            continue;
+        }
+        sockets
+            .entry(p.index(width))
+            .and_modify(|v| *v = 4)
+            .or_insert(*d);
+    }
+    sockets.into_iter().filter(|&(_, d)| d < 4).collect()
+}
+
 pub fn route(b: &mut Board, size: P, links: &[Link], seed: u32) -> Answer<usize> {
     priced(b, size, links, seed, &BTreeMap::new())
 }
@@ -400,7 +423,14 @@ fn solve_once(
             write!(spec, " {} {}", p.index(w), usize::from(end)).unwrap();
         }
     }
-    let out = router::solve(&spec);
+    // Provisional routes discard appended entities by index. Their original
+    // pipe terminals must survive that rollback unchanged.
+    let sockets = if rules.is_some() {
+        socket_launches(b, w)
+    } else {
+        Vec::new()
+    };
+    let out = router::solve(&spec, &sockets);
     let mut lines = out.lines();
     let mut head = lines.next().unwrap_or_default().split_ascii_whitespace();
     let code = head.next().unwrap_or_default();
@@ -471,14 +501,23 @@ fn solve_once(
                     } else {
                         (1, kind - 4)
                     };
-                    b.underground(a, z, d as u8, layer)?;
+                    let on_socket = layer == 3 && b.get(a).is_some_and(|e| e.name == "pipe");
+                    if on_socket {
+                        if !sockets.contains(&(a.index(w), d as u8)) {
+                            return Err(format!("地下管道起点 {a:?} 与机器管口不匹配"));
+                        }
+                        b.connect_socket(a, z, d as u8)?;
+                    } else {
+                        b.underground(a, z, d as u8, layer)?;
+                    }
                     b.tag(a, &k);
                     b.tag(z, &k);
                     if layer == 3 {
-                        b.pipes
-                            .get_mut(&k)
-                            .ok_or("地下管道没有流体网络")?
-                            .extend([a, z]);
+                        let points = b.pipes.get_mut(&k).ok_or("地下管道没有流体网络")?;
+                        if !on_socket {
+                            points.push(a);
+                        }
+                        points.push(z);
                     }
                 }
             }
@@ -491,6 +530,48 @@ fn solve_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blocked_socket() -> Board {
+        let mut b = Board::default();
+        let mut e = Entity::new("assembling-machine-3", P(4, 7), N, serde_json::json!({}));
+        e.recipe = "rocket-fuel".into();
+        b.insert(e).unwrap();
+        let p = P(4, 5);
+        b.pipe(p, "light-oil").unwrap();
+        b.faces.push((p, N, "light-oil".into()));
+        b.openings.insert(p, "light-oil".into());
+        b.pipe(P(4, 1), "light-oil").unwrap();
+        for q in [P(3, 5), P(5, 5)] {
+            b.add(STACK, q, S, serde_json::json!({})).unwrap();
+        }
+        b.belt(P(4, 4), E).unwrap();
+        b
+    }
+
+    #[test]
+    fn a_machine_port_between_inserters_can_launch_under_a_belt() {
+        let mut b = blocked_socket();
+        let opts = Rules::new(None, false);
+        solve(&mut b, P(9, 10), &[], 0, &BTreeMap::new(), Some(&opts)).unwrap();
+        let p = P(4, 5);
+        let e = b.get(p).unwrap();
+        assert_eq!(e.name, "pipe-to-ground");
+        assert_eq!(e.d, S);
+        assert_eq!(b.pipes["light-oil"].iter().filter(|&&q| q == p).count(), 1);
+        crate::pipeline::check(&b, 320).unwrap();
+    }
+
+    #[test]
+    fn shared_pipe_terminals_keep_all_surface_connections() {
+        let mut b = blocked_socket();
+        assert_eq!(socket_launches(&b, 9).len(), 1);
+        b.faces.push((P(4, 5), N, "light-oil".into()));
+        assert!(socket_launches(&b, 9).is_empty());
+        b.faces.pop();
+        let id = b.occ[&P(3, 5)];
+        b.entities[id] = Entity::new("pipe", P(3, 5), N, serde_json::json!({}));
+        assert!(socket_launches(&b, 9).is_empty());
+    }
 
     #[test]
     fn terminal_turn_preserves_a_straight_pickup_and_excludes_mixed_inputs() {
