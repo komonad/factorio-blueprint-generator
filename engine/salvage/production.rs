@@ -143,32 +143,68 @@ pub(super) struct Pickups {
     pub rate: f64,
 }
 
-/// Each face serves half of the rated flow. Both faces can pick from either lane.
-pub(super) fn pickups(op: &Process, beacons: usize, positions: i32) -> Pickups {
+/// All pickups on a face can reach both lanes. Opposing machines share
+/// the same belt budget.
+fn face(op: &Process, beacons: usize, positions: i32, sides: usize) -> Pickups {
     use crate::{
         board::BULK,
         inserters::{hand_capacity, throughput},
     };
-
     let db = crate::catalog::data();
     let feed = op.inputs.first_key_value().unwrap().0;
     let hand = hand_capacity(BULK);
     let speed = throughput(BULK, "feed").min(throughput(BULK, "feed-running"))
         * db.stack(feed).min(hand) as f64
         / hand as f64;
-    let demand = op.capacity(beacons).min(db.belt_rate(feed) / 2.);
+    let demand = op.capacity(beacons).min(db.belt_rate(feed) / sides as f64);
     let count = ((demand / speed).ceil() as i32).clamp(1, positions);
     Pickups {
         count,
-        rate: 2. * demand.min(speed * f64::from(count)),
+        rate: sides as f64 * demand.min(speed * f64::from(count)),
+    }
+}
+
+pub(super) fn pickups(op: &Process, beacons: usize, positions: i32) -> Pickups {
+    face(op, beacons, positions, 2)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Branch {
+    pub sides: usize,
+    pub contacts: i32,
+    pub rate: f64,
+}
+
+impl Branch {
+    fn new(op: &Process, sides: usize, positions: i32) -> Self {
+        let input = face(op, 0, positions, sides);
+        let hands = sides as f64 * crate::inserters::throughput(crate::board::STACK, "extract");
+        let belt = crate::catalog::data().belt_rate(op.inputs.first_key_value().unwrap().0);
+        // One recycling operation consumes one item. A discharge arm moves
+        // products, so its service rate is divided by the total expected yield.
+        let output = hands.min(belt) / op.outputs.values().sum::<f64>();
+        Self {
+            sides,
+            contacts: input.count,
+            rate: input.rate.min(output),
+        }
+    }
+
+    pub fn orientations(&self) -> impl Iterator<Item = i32> {
+        std::iter::once(-1).chain((self.sides == 1).then_some(1))
+    }
+
+    pub fn size(op: &Process, required: f64) -> Self {
+        for (sides, positions) in [(1, 1), (1, 2), (2, 1)] {
+            let candidate = Self::new(op, sides, positions);
+            if candidate.rate + EPS >= required {
+                return candidate;
+            }
+        }
+        Self::new(op, 2, 2)
     }
 }
 
 pub(super) fn branch_rate(op: &Process) -> f64 {
-    let hands = 2. * crate::inserters::throughput(crate::board::STACK, "extract");
-    let supply = crate::catalog::data().belt_rate(op.inputs.first_key_value().unwrap().0);
-    pickups(op, 0, 2)
-        .rate
-        .min(hands)
-        .min(hands.min(supply) / op.outputs.values().sum::<f64>())
+    Branch::new(op, 2, 2).rate
 }

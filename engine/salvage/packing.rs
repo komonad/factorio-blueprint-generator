@@ -146,7 +146,7 @@ fn connect(b: &mut Board, p: P, q: P, d: u8, k: &str) -> Answer<()> {
     Err(format!("回收支路入口无法连接 · {k}"))
 }
 
-pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> Answer<()> {
+pub(super) fn place(here: &mut Block, choices: &[(Block, P)], k: &str, d: u8) -> Answer<()> {
     let p = here
         .exits
         .remove(k)
@@ -158,11 +158,10 @@ pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> An
     let width = upper.0;
     let occupied = here.exits.values().map(|v| v.0).collect::<BTreeSet<_>>();
     let mut candidates = Vec::new();
-    for (rotation, branch) in choices.iter().enumerate() {
+    for (rotation, (branch, inlet)) in choices.iter().enumerate() {
         let (lo, hi) = branch.board.bounds();
         let extra = branch.depth(d);
         let rear = branch.depth(d ^ 2);
-        let inlet = if rotation == 0 { P(0, 0) } else { P(-1, -1) };
         // A branch placed just beyond the current envelope supplies a finite
         // fallback bound for the search over interlocking placements.
         for left in 0..=width {
@@ -177,7 +176,7 @@ pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> An
             }
             for depth in (p.1 * sign + 1)..=(old + rear + 3) {
                 let at = P(x, depth * sign);
-                let start = at + inlet;
+                let start = at + *inlet;
                 if (start.1 - p.1) * sign < 1 {
                     continue;
                 }
@@ -190,7 +189,7 @@ pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> An
     }
     candidates.sort_unstable();
     for ((_, _, _, far, rotation), shift, start) in candidates {
-        let unit = &choices[rotation];
+        let unit = &choices[rotation].0;
         if unit
             .board
             .occ

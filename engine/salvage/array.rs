@@ -5,7 +5,7 @@ use super::{
     distribution::{Sinks, Split},
     junction::{collect, east, rise, tap},
     packing::{self, Block},
-    production::Network,
+    production::{Branch, Network},
     rack::Rack,
 };
 use crate::{
@@ -22,6 +22,7 @@ pub(super) struct Plant<'a> {
     pub beacons: usize,
     first: Rates,
     returns: Vec<Rates>,
+    pub branches: Vec<Branch>,
     blocks: Vec<Block>,
     pub rack: Rack,
     retry_bands: Vec<i32>,
@@ -48,13 +49,12 @@ impl<'a> Plant<'a> {
         let capacity = take * job.utilization.min(0.95);
         let total = (net.root.runs_s / capacity).ceil().max(1.);
         let mut banks = 1.;
+        let mut branches = Vec::new();
+        let headroom = job.utilization.min(0.93);
         let mut returns = Vec::new();
         for (_, op) in &net.branches {
             let rate = super::production::branch_rate(op);
-            banks = f64::max(
-                banks,
-                (op.runs_s / (rate * job.utilization.min(0.93))).ceil(),
-            );
+            banks = f64::max(banks, (op.runs_s / (rate * headroom)).ceil());
             returns.push(products(op, rate));
         }
         if !total.is_finite()
@@ -81,26 +81,29 @@ impl<'a> Plant<'a> {
             let (k, amount) = op.outputs.first_key_value().unwrap();
             let supply = net.root.outputs[feed] * per_bank;
             let cap = (rates[k] / amount).min(supply);
-            let n = (op.runs_s / (cap * job.utilization.min(0.93)))
-                .ceil()
-                .max(1.) as usize;
+            let n = (op.runs_s / (cap * headroom)).ceil().max(1.) as usize;
             if n > active.len() {
                 return Err(format!("回收支路的取料上限不足 · {feed}"));
             }
+            let n = if op.outputs.len() == 1 {
+                active.len()
+            } else {
+                n
+            };
+            let nominal = op.runs_s / n as f64;
+            let branch = Branch::size(op, nominal / headroom);
+            let cap = branch.rate.min(supply);
+            branches.push(branch);
             for (item, q) in rates.iter_mut() {
                 let available = cap * op.outputs[item];
                 let demand = net.factory.inputs_s.get(item).copied().unwrap_or_default() / n as f64;
                 *q = available - 0.9 * demand.min(available);
             }
-            let n = if op.outputs.len() == 1 {
-                let nominal = op.runs_s / active.len() as f64;
+            if op.outputs.len() == 1 {
                 let low = nominal * super::distribution::MIN_DRAW;
-                let high = cap * job.utilization.min(0.93);
+                let high = cap * headroom;
                 draw_limits.insert(k.clone(), low * amount..=high * amount);
-                active.len()
-            } else {
-                n
-            };
+            }
             let mut candidates = (0..active.len()).collect::<Vec<_>>();
             candidates.sort_by_key(|&a| (active[a].len(), std::cmp::Reverse(a)));
             for id in candidates.into_iter().take(n) {
@@ -177,6 +180,7 @@ impl<'a> Plant<'a> {
             beacons,
             first,
             returns,
+            branches,
             sinks,
             blocks: Vec::new(),
             rack: Rack::default(),
@@ -398,10 +402,14 @@ impl<'a> Plant<'a> {
         super::stacks::support(&mut unit.board, net.root, self.beacons)?;
         unit.seal();
         for &i in group {
-            let forward = self.branch(i, d)?;
-            let mut back = self.branch(i, d ^ 2)?;
-            back.reverse();
-            packing::place(&mut unit, [forward, back], net.branches[i].0, d)?;
+            let mut choices = Vec::new();
+            for side in self.branches[i].orientations() {
+                let forward = self.branch(i, d, side)?;
+                let mut back = self.branch(i, d ^ 2, side)?;
+                back.reverse();
+                choices.extend([(forward, P(0, 0)), (back, P(-1, -1))]);
+            }
+            packing::place(&mut unit, &choices, net.branches[i].0, d)?;
         }
         Ok(unit)
     }
@@ -427,7 +435,7 @@ impl<'a> Plant<'a> {
             }
             for _ in 0..n {
                 let mut block = ProcessBlock::new("recovery", 0);
-                let branch = self.branch(i, N)?;
+                let branch = self.branch(i, N, 1)?;
                 block.cell.board = branch.board;
                 block.inlet(k, op.runs_s / n as f64, Pin::new(P(0, 0), E), false);
                 for (product, p) in branch.exits {
@@ -448,11 +456,11 @@ impl<'a> Plant<'a> {
         Ok(())
     }
 
-    fn branch(&self, i: usize, d: u8) -> Answer<Block> {
+    fn branch(&self, i: usize, d: u8, side: i32) -> Answer<Block> {
         let (k, op) = self.net.branches[i];
         let mut unit = Block::default();
         let b = &mut unit.board;
-        let mut to = pair(b, P(0, 0), op, k)?;
+        let mut to = process(b, P(0, 0), op, k, self.branches[i], side)?;
         for product in op
             .outputs
             .keys()
@@ -476,10 +484,10 @@ impl<'a> Plant<'a> {
     }
 }
 
-fn pair(b: &mut Board, base: P, op: &Process, k: &str) -> Answer<P> {
-    let contacts = super::production::pickups(op, 0, 2).count;
+fn process(b: &mut Board, base: P, op: &Process, k: &str, branch: Branch, first: i32) -> Answer<P> {
+    let contacts = branch.contacts;
     east(b, base.1, base.0, base.0 + 1 + contacts, k)?;
-    for side in [-1, 1] {
+    for side in [first, -first].into_iter().take(branch.sides) {
         let d = if side < 0 { S } else { N };
         let at = base + P(3, if side < 0 { -2 } else { 3 });
         b.machine(op, at, E)?;
@@ -512,6 +520,14 @@ fn pair(b: &mut Board, base: P, op: &Process, k: &str) -> Answer<P> {
         for product in op.outputs.keys() {
             b.tag(chute, product);
             b.tag(tip, product);
+        }
+        if branch.sides == 1 {
+            let out = tip + P(1, 0);
+            if op.outputs.len() == 1 {
+                return Ok(out);
+            }
+            b.belt(out, E)?;
+            return Ok(out + P(1, 0));
         }
         for i in 1..=(chute.1 - base.1).abs() {
             b.belt(base + P(7, side * i), d)?;

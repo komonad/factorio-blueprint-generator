@@ -131,7 +131,15 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
         let capacity = if p.recipe == plant.net.root.recipe {
             plant.net.machine_rate(plant.beacons) * machines as f64 / 2.
         } else {
-            super::production::branch_rate(p) * machines as f64 / 2.
+            let spec = plant
+                .net
+                .branches
+                .iter()
+                .zip(&plant.branches)
+                .find(|((_, op), _)| op.recipe == p.recipe)
+                .ok_or_else(|| format!("缺少回收支路 · {}", p.recipe))?
+                .1;
+            spec.rate * machines as f64 / spec.sides as f64
         };
         result.loads.as_array_mut().ok_or("缺少回收机的负载记录")?.push(json!({"recipe":p.recipe,"machines":machines,"capacity_s":capacity,"runs_s":p.runs_s,"fraction":p.runs_s/capacity}));
     }

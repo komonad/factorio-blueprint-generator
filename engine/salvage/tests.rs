@@ -182,6 +182,44 @@ fn pickup_capacity_tracks_beacon_load_and_available_positions() {
 }
 
 #[test]
+fn secondary_recovery_sizes_inputs_and_products_in_their_own_units() {
+    use crate::{
+        board::{BULK, STACK},
+        inserters::throughput,
+    };
+
+    let job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    let plan = solve(&job).unwrap();
+    let net = production::Network::new(&plan).unwrap();
+    let gear = net
+        .branches
+        .iter()
+        .find(|(feed, _)| *feed == "iron-gear-wheel")
+        .unwrap()
+        .1;
+    job.quality.build(job.modules, || {
+        let pickup = throughput(BULK, "feed").min(throughput(BULK, "feed-running"));
+        let discharge = throughput(STACK, "extract");
+        let light = production::Branch::size(gear, pickup);
+        assert_eq!((light.sides, light.contacts), (1, 1));
+
+        let single = production::Branch::size(gear, discharge + 1.);
+        assert_eq!((single.sides, single.contacts), (1, 2));
+        assert_eq!(single.orientations().collect::<Vec<_>>(), [-1, 1]);
+        assert!(single.rate > discharge);
+        assert!(single.rate * gear.outputs["iron-plate"] <= discharge);
+        assert!(single.rate <= pickup * single.contacts as f64);
+
+        let pair = production::Branch::size(gear, single.rate + 1.);
+        assert_eq!(pair.sides, 2);
+        assert_eq!(pair.orientations().count(), 1);
+        assert!(pair.rate > single.rate);
+        assert!(pair.rate <= job.rules().belt_rate("iron-gear-wheel"));
+        assert!(pair.rate <= gear.capacity(0) * 2.);
+    })
+}
+
+#[test]
 fn equal_import_plans_reduce_solid_transfers_before_machine_count() {
     let mut job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
     let closed = solve(&job).unwrap();
