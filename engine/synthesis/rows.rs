@@ -497,6 +497,45 @@ impl Order<'_> {
     }
 }
 
+fn taps(board: &Board) -> usize {
+    board
+        .faces
+        .iter()
+        .map(|f| f.0)
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+/// Opposed ports of the same flow direction can form a continuous chain of
+/// wet joints. Check the installed feed and pickup geometry on the full row.
+pub(super) fn paired_face(
+    plan: &Plan,
+    policy: &Policy,
+    block: &Block,
+    item: &str,
+    rate: f64,
+) -> Answer<Option<usize>> {
+    let cell = &block.cell;
+    let op = &plan.processes[cell.step];
+    let ports = fluid_sockets(&op.machine, &op.recipe, N)?;
+    if !ports.iter().any(|a| {
+        ports
+            .iter()
+            .any(|b| a.direction == (b.direction ^ 2) && a.inlet == b.inlet)
+    }) {
+        return Ok(None);
+    }
+    let mut paired = policy.clone();
+    paired.variant = 1;
+    let Some(row) = select(plan, &paired, cell.step, item, rate) else {
+        return Ok(None);
+    };
+    Ok((row.cell.count == cell.count
+        && row.cell.size.0 < cell.size.0
+        && taps(&row.cell.board) < taps(&cell.board))
+    .then_some(paired.variant))
+}
+
 /// Count transitions between fluids along each service face. Two consecutive
 /// mouths on different networks need a break in the surface manifold.
 fn face_load(board: &Board) -> ([usize; 4], usize) {
@@ -599,12 +638,7 @@ pub(super) fn compact_fronts(
         }
         // Two reciprocal mouths can use the same pipe tile. Retain the
         // shortest row and wider rows that reduce the external tap count.
-        let taps = board
-            .faces
-            .iter()
-            .map(|f| f.0)
-            .collect::<BTreeSet<_>>()
-            .len();
+        let taps = taps(board);
         if candidates.keys().any(|&(width, count, _)| {
             width <= span && count <= taps && (width, count) != (span, taps)
         }) {

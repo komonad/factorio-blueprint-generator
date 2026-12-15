@@ -733,6 +733,71 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
     Ok(b.g)
 }
 
+fn row_output<'a>(block: &'a Block, plan: &'a Plan) -> Option<(&'a str, f64)> {
+    if block.kind != "row" {
+        return None;
+    }
+    let op = &plan.processes[block.cell.step];
+    match block.cell.outputs.as_slice() {
+        [f] => Some((&f.name, f.rate)),
+        [] if op.solid_output().is_none() => {
+            let (name, &yield_) = op.outputs.first_key_value()?;
+            Some((name, block.cell.required * yield_))
+        }
+        _ => None,
+    }
+}
+
+/// Derive a row proposal from the actual loads on the consumer graph. Solid
+/// intermediates can lose a beacon pad to the belt that serves the next row.
+pub(crate) fn paired_rows(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Value>> {
+    if let Some(choices) = job.design.get("choices") {
+        return choices
+            .as_array()
+            .cloned()
+            .ok_or("生产单元设置需要数组".into());
+    }
+    let policy = Policy::new(job, trial)?;
+    let graph = lower(job, plan, trial)?;
+    paired_edits(plan, &policy, &graph)
+}
+
+fn paired_edits(plan: &Plan, policy: &Policy, graph: &Graph) -> Answer<Vec<Value>> {
+    let mut edits = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    for block in &graph.blocks {
+        let Some((item, rate)) = row_output(block, plan) else {
+            continue;
+        };
+        let cell = &block.cell;
+        let [service] = cell.services.as_slice() else {
+            continue;
+        };
+        if service.step != cell.step || !seen.insert((cell.step, rate.to_bits())) {
+            continue;
+        }
+        let op = &plan.processes[cell.step];
+        let count = service.centers.len();
+        let budget = policy.towers.saturating_sub(1);
+        if !data().is_fluid(item)
+            && !plan.outputs_s.contains_key(item)
+            && op.capacity(budget) < op.capacity(policy.towers)
+            && service.required * policy.margin > count as f64 * op.capacity(budget) + EPS
+        {
+            edits.insert((item, "towers", budget));
+        }
+        if count > 1 && !cell.board.faces.is_empty() {
+            if let Some(index) = rows::paired_face(plan, policy, block, item, rate)? {
+                edits.insert((item, "seed", index));
+            }
+        }
+    }
+    Ok(edits
+        .into_iter()
+        .map(|(k, key, n)| json!([k, key, n]))
+        .collect())
+}
+
 /// Generate local alternatives from the actual production groups. A direct
 /// supplier can change both the receiver count and its belt requirements.
 /// Rebuilding the graph charges the alternative for any new upstream feeders.
@@ -741,20 +806,10 @@ pub(crate) fn row_moves(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Vec<
     let graph = lower(job, plan, trial)?;
     let mut groups = BTreeMap::new();
     for block in &graph.blocks {
-        if block.kind != "row" {
+        let Some((item, rate)) = row_output(block, plan) else {
             continue;
-        }
-        let op = &plan.processes[block.cell.step];
-        let (item, rate) = match block.cell.outputs.as_slice() {
-            [f] => (&f.name, f.rate),
-            [] if op.solid_output().is_none() => {
-                let Some((name, &yield_)) = op.outputs.first_key_value() else {
-                    continue;
-                };
-                (name, block.cell.required * yield_)
-            }
-            _ => continue,
         };
+        let op = &plan.processes[block.cell.step];
         if !op.inputs.keys().any(|k| data().is_fluid(k))
             || !op.inputs.keys().any(|k| !data().is_fluid(k))
         {
@@ -836,12 +891,46 @@ pub(crate) fn row_moves(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Vec<
             }
         }
     }
+    if !job.design.contains_key("choices") {
+        let paired = paired_edits(plan, &policy, &graph)?;
+        if !paired.is_empty() && !alternatives.contains(&paired) {
+            alternatives.insert(1.min(alternatives.len()), paired);
+        }
+    }
     Ok(alternatives)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_rows_protect_only_suppliers_exposed_to_a_lost_beacon() {
+        let mut job = Job::parse(
+            &json!({
+                "surface":"fulgora","per_min":{"electromagnetic-science-pack":7200},
+                "raw":["electrolyte","holmium-solution","battery","iron-plate","supercapacitor"],
+                "buildings":{"accumulator":"electromagnetic-plant"},
+                "speed_modules":{"accumulator":5},
+                "design":{"towers":5,"shared":true}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let choices = paired_rows(&job, &plan, 0).unwrap();
+        assert_eq!(
+            choices,
+            vec![
+                json!(["accumulator", "towers", 4]),
+                json!(["electromagnetic-science-pack", "seed", 1])
+            ]
+        );
+        assert!(row_moves(&job, &plan, 0).unwrap().contains(&choices));
+        let explicit = vec![json!(["accumulator", "reserve", 0.1])];
+        job.design.insert("choices".into(), json!(explicit));
+        assert_eq!(paired_rows(&job, &plan, 0).unwrap(), explicit);
+    }
 
     #[test]
     fn single_socket_pairs_share_a_feed_without_losing_the_close_packed_face() {
