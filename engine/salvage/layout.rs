@@ -14,14 +14,12 @@ use crate::{
 };
 use serde_json::{json, Value};
 
-fn intake(b: &mut Board, plant: &Plant<'_>, y: i32) -> Answer<i32> {
-    let slots = plant.positions(y);
+fn intake(b: &mut Board, plant: &Plant<'_>, y: i32, slots: &[i32]) -> Answer<i32> {
     let n = slots.len() as i32;
     let start = (slots[0] + slots[slots.len() - 1] + 1 - n) / 2;
     let k = plant.net.feed;
-    let source =
-        (plant.net.machine_rate(plant.beacons) * n as f64 / data().belt_rate(k)).ceil() as i32;
-    let left = feed(b, &slots, source, k, plant.net.root.runs_s)?;
+    let source = (plant.net.root.runs_s / data().belt_rate(k)).ceil() as i32;
+    let left = feed(b, slots, source, k, plant.net.root.runs_s)?;
     for (i, liquid) in plant
         .net
         .factory
@@ -41,7 +39,7 @@ fn intake(b: &mut Board, plant: &Plant<'_>, y: i32) -> Answer<i32> {
     Ok(left)
 }
 
-fn assemble(job: &Job, plant: &Plant<'_>, trial: usize) -> Answer<Candidate> {
+fn assemble(job: &Job, plant: &mut Plant<'_>, trial: usize) -> Answer<Candidate> {
     let demand = &plant.net.factory;
     let mut graph = crate::synthesis::unfed(job, demand, trial)?;
     crate::discharge::stage(&mut graph, job, demand)?;
@@ -50,13 +48,20 @@ fn assemble(job: &Job, plant: &Plant<'_>, trial: usize) -> Answer<Candidate> {
     plant.processors(&mut graph, &mut placed.inputs_s)?;
     let clearance = job.floor.get("aisle").and_then(Value::as_i64).unwrap_or(5) as i32;
     let mut p = crate::placement::open(job, &placed, &mut graph, trial, plant.sources(clearance))?;
-    let height = p.size.1 + 2 * clearance;
+    let height = p.size.1 + clearance + 2;
     let mut b = Board::default();
-    let start = intake(&mut b, plant, height)?;
-    let supply = plant.build(&mut b, start, height)?;
     let top = plant.top();
+    plant.arrange(&graph, &p.offsets, p.size.0 - plant.total_width() - 1);
+    let mut front = Board::default();
+    let (mut supply, slots) = plant.build(&mut front, height)?;
+    let start = intake(&mut b, plant, height, &slots)?;
+    let shift = P(start, 0);
+    b.append(&front, shift)?;
+    for pin in supply.values_mut().flatten() {
+        *pin = *pin + shift;
+    }
     let right = (start + plant.total_width() + 1).max(p.size.0);
-    let by = P(right - p.size.0, top + clearance);
+    let by = P(right - p.size.0, top + 2);
     let size = P(right, b.bounds().1 .1.max(top + height));
     b.append(&p.b, by)?;
     for offset in &mut p.offsets {
@@ -105,7 +110,7 @@ fn assemble(job: &Job, plant: &Plant<'_>, trial: usize) -> Answer<Candidate> {
         links: p.links,
         offsets: p.offsets,
     };
-    crate::search::finish(job, demand, trial, cells, draft, true)
+    crate::search::finish(job, &plant.net.factory, trial, cells, draft, true)
 }
 
 pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
@@ -117,8 +122,8 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
         let choices = crate::synthesis::paired_rows(&local, &net.factory, trial)?;
         local.design.insert("choices".into(), Value::Array(choices));
     }
-    let plant = Plant::new(job, net, trial)?;
-    let mut result = assemble(&local, &plant, trial)?;
+    let mut plant = Plant::new(job, net, trial)?;
+    let mut result = assemble(&local, &mut plant, trial)?;
     let b = &result.b;
     let metrics = report::estimate(b, job, plan, &Value::Null);
     for p in plan.processes.iter().filter(|p| p.machine == "recycler") {

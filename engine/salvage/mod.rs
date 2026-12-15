@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 mod array;
 mod junction;
 mod layout;
+mod ordering;
 mod overflow;
 mod packing;
 mod production;

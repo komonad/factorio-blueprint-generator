@@ -21,15 +21,6 @@ pub(super) fn east(b: &mut Board, y: i32, x: i32, end: i32, k: &str) -> Answer<(
     Ok(())
 }
 
-pub(super) fn turn(b: &mut Board, x: i32, from: i32, to: i32, k: &str) -> Answer<()> {
-    let d = if from > to { N } else { S };
-    track(b, P(x, from), (from - to).abs(), k, d)?;
-    let at = P(x, to);
-    b.belt(at, E)?;
-    b.tag(at, k);
-    Ok(())
-}
-
 /// A blocked branch returns to the mixed stream. Only the selected output
 /// of the last splitter can discharge, so the branch cannot leak into a riser.
 pub(super) fn tap(b: &mut Board, p: P, k: &str, d: u8) -> Answer<P> {
@@ -74,6 +65,31 @@ pub(super) fn track(b: &mut Board, from: P, len: i32, k: &str, d: u8) -> Answer<
     if len <= 0 {
         return Ok(());
     }
+    let route = path(b, from, len, d).ok_or_else(|| {
+        format!(
+            "分拣带从 {from:?} 无法穿到 {:?} · {k}",
+            from.step(d, len - 1)
+        )
+    })?;
+    draw(b, &route, k, d)
+}
+pub(super) fn draw(b: &mut Board, route: &[(P, P)], k: &str, d: u8) -> Answer<()> {
+    for &(a, z) in route {
+        if a == z {
+            b.belt(a, d)?;
+        } else {
+            b.underground(a, z, d, 1)?;
+            b.tag(z, k);
+        }
+        b.tag(a, k)
+    }
+    Ok(())
+}
+
+pub(super) fn path(b: &Board, from: P, len: i32, d: u8) -> Option<Vec<(P, P)>> {
+    if len <= 0 {
+        return Some(Vec::new());
+    }
     let reach = BeltTier::by_layer(1).unwrap().reach();
     let mut next = vec![None; len as usize + 1];
     next[len as usize] = Some(len);
@@ -102,19 +118,13 @@ pub(super) fn track(b: &mut Board, from: P, len: i32, k: &str, d: u8) -> Answer<
         }
     }
     let mut i = 0;
+    let mut parts = Vec::new();
     while i < len {
-        let end = next[i as usize]
-            .ok_or_else(|| format!("分拣带从 {from:?} 无法穿到 {:?} · {k}", at(len - 1)))?;
-        if end == i + 1 {
-            b.belt(at(i), d)?;
-        } else {
-            b.underground(at(i), at(end - 1), d, 1)?;
-            b.tag(at(end - 1), k);
-        }
-        b.tag(at(i), k);
+        let end = next[i as usize]?;
+        parts.push((at(i), at(end - 1)));
         i = end;
     }
-    Ok(())
+    Some(parts)
 }
 
 /// Both hands unload onto one through belt. The underground passage exposes
@@ -154,24 +164,28 @@ fn allocation(n: usize, m: usize) -> Answer<Vec<(usize, usize)>> {
     let mut ready = vec![0; n];
     let mut steps = Vec::new();
     while !edges.is_empty() {
-        let prev = edges.len();
-        edges.retain(|&(i, flow)| {
-            let a = balance[i] - flow;
-            let z = balance[i + 1] + flow;
-            if ![a, z].into_iter().all(|q| (0..=n as i64).contains(&q)) {
-                return true;
-            }
-            let order = ready[i].max(ready[i + 1]);
-            steps.push((order, i));
-            ready[i] = order + 1;
-            ready[i + 1] = order + 1;
-            balance[i] = a;
-            balance[i + 1] = z;
-            false
-        });
-        if prev == edges.len() {
-            return Err("回收供料无法在传送带容量内安排分流顺序".into());
-        }
+        // Unblocked splitter outputs alternate. Prefer a transfer whose two
+        // outgoing loads match, then schedule disjoint rows in the same column.
+        let (edge, _) = edges
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &(i, flow))| {
+                let a = balance[i] - flow;
+                let z = balance[i + 1] + flow;
+                [a, z]
+                    .into_iter()
+                    .all(|q| (0..=n as i64).contains(&q))
+                    .then_some((idx, ((a - z).abs(), ready[i].max(ready[i + 1]), i)))
+            })
+            .min_by_key(|&(_, key)| key)
+            .ok_or("回收供料无法在传送带容量内安排分流顺序")?;
+        let (i, flow) = edges.swap_remove(edge);
+        let order = ready[i].max(ready[i + 1]);
+        steps.push((order, i));
+        ready[i] = order + 1;
+        ready[i + 1] = order + 1;
+        balance[i] -= flow;
+        balance[i + 1] += flow;
     }
     Ok(steps)
 }
@@ -341,6 +355,27 @@ fn prefix_transfers_supply_uniform_draws() {
             assert_eq!(cargo, vec![m as i64; n]);
         }
     }
+}
+
+#[test]
+fn equal_splits_feed_each_quarter_at_full_speed() -> Answer<()> {
+    for blocks in 1..=12 {
+        let n = blocks * 4;
+        for m in [blocks, 2 * blocks, 3 * blocks] {
+            let mut rates = vec![0.; n];
+            for i in 0..m {
+                rates[(2 * i + 1) * n / (2 * m)] = 1.;
+            }
+            let mut splits = allocation(n, m)?;
+            splits.sort_unstable();
+            for (_, i) in splits {
+                let half = (rates[i] + rates[i + 1]) / 2.;
+                rates[i..=i + 1].fill(half);
+            }
+            assert_eq!(rates, vec![m as f64 / n as f64; n]);
+        }
+    }
+    Ok(())
 }
 
 #[test]

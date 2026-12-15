@@ -133,7 +133,7 @@ pub(super) fn discharge(
         b.belt(base + P(6, 0), E)?;
         b.underground(base + P(7, 0), base + P(10, 0), E, 1)?;
         b.belt(base + P(8, 0), E)?;
-        east(b, base.1, base.0 + 11, base.0 + 14, "")?;
+        east(b, base.1, base.0 + 12, base.0 + 14, "")?;
         Ok(base + P(14, 0))
     } else {
         b.belt(base + P(6, -1), S)?;

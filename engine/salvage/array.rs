@@ -153,6 +153,74 @@ impl Split {
     }
 }
 
+impl Split {
+    fn balance(
+        &mut self,
+        sinks: &mut Sinks,
+        job: &Job,
+        rows: i32,
+        first: &Rates,
+        projected: i32,
+    ) -> Answer<()> {
+        let cap = crate::catalog::data().belt_rate(self.owners.first_key_value().unwrap().0);
+        let mut space = cap
+            - self
+                .residue
+                .keys()
+                .map(|k| first[k] * rows as f64)
+                .sum::<f64>();
+        let hand = crate::inserters::throughput(STACK, "extract") * 2.;
+        space = space.min(hand * rows as f64 - (cap - space));
+        let mut movable = self
+            .owners
+            .iter()
+            .filter_map(|(k, &i)| {
+                let amount = first[k] * rows as f64;
+                (i == 1 && amount <= space).then_some((k.clone(), amount))
+            })
+            .collect::<Vec<_>>();
+        movable.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut best = None;
+        let mut chosen = Vec::new();
+        let mut stack = vec![(0, space, Vec::<usize>::new())];
+        while let Some((index, free, items)) = stack.pop() {
+            let mut waste = self.waste.clone();
+            let mut residue = self.residue.clone();
+            for &j in &items {
+                let (k, q) = &movable[j];
+                waste.remove(k);
+                residue.insert(k.clone(), *q);
+            }
+            if let (Ok(w), Ok(r)) = (
+                sinks.size(&waste, job, true),
+                sinks.size(&residue, job, true),
+            ) {
+                let width = (14 + w.0).max(projected + r.0);
+                let terms = rows * w.0 + r.0;
+                let key = (width, terms, items.len());
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                    chosen = items.clone();
+                }
+            }
+            for (j, (_, q)) in movable.iter().enumerate().skip(index) {
+                if *q <= free {
+                    let mut next = items.clone();
+                    next.push(j);
+                    stack.push((j + 1, free - *q, next));
+                }
+            }
+        }
+        for j in chosen {
+            let (k, q) = &movable[j];
+            self.waste.remove(k);
+            self.residue.insert(k.clone(), *q);
+            self.owners.insert(k.clone(), 0);
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Plant<'a> {
     pub net: Network<'a>,
     pub rows: i32,
@@ -183,11 +251,14 @@ impl<'a> Plant<'a> {
         let total = (net.root.runs_s / capacity).ceil().max(1.);
         let mut banks = 1.;
         let mut returns = Vec::new();
-        for (_, op) in &net.branches {
-            let q = (2. * op.capacity(0)).min(2. * crate::inserters::throughput(BULK, "feed"));
-            let rate = q
-                .min(crate::catalog::data().belt_rate(net.feed) * 0.5)
-                .min(240. / op.outputs.values().sum::<f64>());
+        for (feed, op) in &net.branches {
+            let supply = crate::catalog::data().belt_rate(feed);
+            let hands = 2. * crate::inserters::throughput(STACK, "extract");
+            let rate = (2. * op.capacity(0))
+                .min(4. * crate::inserters::throughput(BULK, "feed"))
+                .min(supply)
+                .min(hands)
+                .min(hands.min(supply) / op.outputs.values().sum::<f64>());
             banks = f64::max(
                 banks,
                 (op.runs_s / (rate * job.utilization.min(0.93))).ceil(),
@@ -199,8 +270,12 @@ impl<'a> Plant<'a> {
         {
             return Err("回收机占地超出可用布局网格".into());
         }
-        let banks = (banks.max((total / 10.).ceil()) as i32).max(1);
-        let rows = (total / banks as f64).ceil() as i32;
+        let min_banks = banks as i32;
+        let pairs = total as i32;
+        let (banks, rows) = (1..=10.min(pairs))
+            .map(|rows| (min_banks.max((pairs + rows - 1) / rows), rows))
+            .min_by_key(|&(banks, rows)| (banks * rows, banks))
+            .unwrap();
         let first = products(net.root, take);
         let mut active = vec![Vec::new(); banks as usize];
         let mut target = vec![Rates::new(); banks as usize];
@@ -219,6 +294,11 @@ impl<'a> Plant<'a> {
                 let demand = net.factory.inputs_s.get(item).copied().unwrap_or_default() / n as f64;
                 *q = available - 0.9 * demand.min(available);
             }
+            let n = if op.outputs.len() == 1 {
+                active.len()
+            } else {
+                n
+            };
             let mut candidates = (0..active.len()).collect::<Vec<_>>();
             candidates.sort_by_key(|&a| (active[a].len(), std::cmp::Reverse(a)));
             for id in candidates.into_iter().take(n) {
@@ -258,14 +338,17 @@ impl<'a> Plant<'a> {
                 target[i].insert(k.clone(), q / n as f64);
             }
         }
-        let splits = active
+        let mut splits = active
             .iter()
             .zip(&target)
             .map(|(group, draw)| Split::plan(&net, &first, group, rows, draw, capacity / take))
             .collect::<Vec<_>>();
         let mut sinks = Sinks::default();
-        for (group, split) in active.iter().zip(&splits) {
+        for (group, split) in active.iter().zip(&mut splits) {
             if let Some(c) = split {
+                let taps = c.direct.iter().filter(|k| c.protect.contains(*k)).count();
+                let projected = 11 + (c.direct.len() + group.len() - 1 + 3 * taps) as i32;
+                c.balance(&mut sinks, job, rows, &first, projected)?;
                 sinks.size(&c.waste, job, true)?;
                 sinks.size(&c.residue, job, true)?;
             } else {
@@ -297,19 +380,45 @@ impl<'a> Plant<'a> {
             let d = if face == 0 { N } else { S };
             let block = plant.bank(group, split.as_ref(), d)?;
             let x = far[face];
-            far[face] = x + block.board.bounds().1 .0 + 1;
+            far[face] = x + block.board.bounds().1 .0 + 2;
             plant.width = plant.width.max(far[face]);
-            plant.heads[face] = plant.heads[face].max(block.depth(d) + 3);
+            plant.heads[face] = plant.heads[face].max(block.depth(d) + 1);
             plant.offsets.push(x);
             plant.blocks.push(block);
         }
+        plant.width -= 2;
         Ok(plant)
+    }
+    pub fn arrange(&mut self, graph: &crate::synthesis::Graph, offsets: &[P], edge: i32) {
+        use super::ordering::{self, Origin};
+        if self.faces != 1 || self.blocks.len() < 2 {
+            return;
+        }
+        let origins = self
+            .blocks
+            .iter()
+            .map(|b| Origin {
+                width: b.board.bounds().1 .0 + 2,
+                exits: &b.exits,
+            })
+            .collect::<Vec<_>>();
+        let order = ordering::arrange(&origins, graph, offsets, edge, self.rows);
+        let mut x = 0;
+        for (&id, offset) in order.iter().zip(&mut self.offsets) {
+            *offset = x;
+            x += origins[id].width;
+        }
+        let mut old = std::mem::take(&mut self.blocks);
+        self.blocks = order
+            .into_iter()
+            .map(|i| std::mem::take(&mut old[i]))
+            .collect();
     }
     fn columns(&self) -> i32 {
         (self.banks + self.faces - 1) / self.faces
     }
     fn pitch(&self) -> i32 {
-        self.columns() + 10
+        13
     }
     pub fn sources(&self, clearance: i32) -> crate::placement::Sources {
         let mut outlets = crate::placement::Sources {
@@ -351,20 +460,9 @@ impl<'a> Plant<'a> {
             (self.top() - self.heads[1], -1, S)
         }
     }
-    pub fn positions(&self, height: i32) -> Vec<i32> {
-        let mut slots = Vec::new();
-        for i in 0..self.banks {
-            let (line, s, _) = self.origin(i % self.faces, height);
-            let col = i / self.faces;
-            for row in 0..self.rows {
-                slots.push(line + s * (row * self.pitch() + if col == 0 { 0 } else { 5 + col }));
-            }
-        }
-        slots.sort();
-        slots
-    }
-    pub fn build(&self, b: &mut Board, x: i32, height: i32) -> Answer<Map<Vec<P>>> {
+    pub fn build(&self, b: &mut Board, height: i32) -> Answer<(Map<Vec<P>>, Vec<i32>)> {
         let mut ports = Map::new();
+        let x = 0;
         for i in 0..self.banks {
             let (line, _, _) = self.origin(i % self.faces, height);
             let block = &self.blocks[i as usize];
@@ -374,37 +472,58 @@ impl<'a> Plant<'a> {
                 ports.entry(k.clone()).or_insert_with(Vec::new).push(p + at);
             }
         }
-        for i in 0..self.banks {
-            let face = i % self.faces;
+        let mut slots = Vec::new();
+        let k = self.net.feed;
+        for face in 0..self.faces {
             let (line, s, _) = self.origin(face, height);
-            let col = i / self.faces;
-            let end = x + self.offsets[i as usize];
-            if col == 0 {
-                for row in 0..self.rows {
-                    east(b, line + s * row * self.pitch(), x - 1, end, self.net.feed)?;
-                }
-                continue;
-            }
             for row in 0..self.rows {
                 let y = line + s * row * self.pitch();
-                let turn = y + s * (5 + col);
-                let target = P(end - 1, y);
-                let tail = target - P(1, 0);
-                if let Some(&idx) = b.occ.get(&tail) {
-                    let belt = &b.entities[idx];
-                    if belt.name == TURBO && belt.d == E {
-                        b.entities[idx].d = N;
-                        b.reserved.remove(&target);
+                let mut last = 0;
+                for i in (face..self.banks).step_by(self.faces as usize) {
+                    let end = x + self.offsets[i as usize];
+                    if i == face {
+                        east(b, y, x - 1, end, k)?;
+                        slots.push(y);
+                        continue;
                     }
+                    let target = P(end - 1, y);
+                    let tail = target - P(1, 0);
+                    if let Some(&idx) = b.occ.get(&tail) {
+                        let belt = &b.entities[idx];
+                        if belt.name == TURBO && belt.d == E {
+                            b.entities[idx].d = N;
+                            b.reserved.remove(&target);
+                        }
+                    }
+                    let (offset, route) = (last + 1..self.pitch())
+                        .find_map(|offset| {
+                            let from = P(x - 1, y + s * offset);
+                            let route = super::junction::path(b, from, end - x, E)?;
+                            let turn = super::junction::path(
+                                b,
+                                P(end - 1, from.1),
+                                offset,
+                                if s == 1 { N } else { S },
+                            )?;
+                            Some((offset, (route, turn)))
+                        })
+                        .ok_or_else(|| {
+                            format!("回收进料行无法穿过第 {i} 组 · 行 {row} 末带 {last}")
+                        })?;
+                    let turn = y + s * offset;
+                    super::junction::draw(b, &route.0, k, E)?;
+                    super::junction::draw(b, &route.1, k, if s == 1 { N } else { S })?;
+                    east(b, y, end - 1, end, k)?;
+                    slots.push(turn);
+                    last = offset;
                 }
-                super::junction::track(b, P(x - 1, turn), end - x, self.net.feed, E)?;
-                super::junction::turn(b, end - 1, turn, y, self.net.feed)?;
             }
         }
+        slots.sort();
         for points in ports.values_mut() {
-            points.sort()
+            points.sort();
         }
-        Ok(ports)
+        Ok((ports, slots))
     }
     fn bank(&self, group: &[usize], split: Option<&Split>, d: u8) -> Answer<Block> {
         let mut unit = Block::default();
@@ -430,11 +549,28 @@ impl<'a> Plant<'a> {
                 let turn = base + P(9, 0);
                 b.belt(turn, d)?;
                 b.underground(turn.step(d, 1), turn.step(d, 6), d, 1)?;
-                let q = base + P(12, 0);
-                let pin = collect(b, q, high, d)?;
-                if let Some(lo) = output.insert(high.into(), pin) {
-                    rise(b, lo.step(d, 1), pin.1 + sign * 5, high, d)?
+                let q = base + P(11, 0);
+                let outlet = q.step(d, 3);
+                b.add(
+                    super::junction::SPLITTER,
+                    q + P(0, i32::from(d == S)),
+                    E,
+                    json!({"output_priority":if d==N{"left"}else{"right"}}),
+                )?;
+                let next = q + P(1, 0);
+                b.belt(next.step(d, 1), d)?;
+                if let Some(lo) = output.insert(high.into(), outlet) {
+                    rise(b, lo.step(d, 1), q.1 + sign * 2, high, d)?;
+                    b.underground(q.step(d ^ 2, 1), q.step(d, 2), d, 1)?;
+                    b.belt(next.step(d, 2), d)?;
+                    b.belt(next.step(d, 3), W)?;
+                    b.belt(outlet, d)?;
+                } else {
+                    b.belt(next.step(d, 2), W)?;
+                    b.belt(q.step(d, 2), d)?;
+                    b.belt(outlet, d)?;
                 }
+                b.tag(outlet, high);
                 let join = base + P(10, -7 * sign);
                 if let Some(low) = last {
                     rise(b, low.step(d, 1), join.1 + sign, "", d)?;
@@ -465,9 +601,9 @@ impl<'a> Plant<'a> {
                     output.insert(k.to_string(), tap(b, P(x, y), k, d)?);
                     x += 4;
                 } else {
-                    east(b, y, x, x + 2, "")?;
+                    east(b, y, x, x + 1, "")?;
                     output.insert(k.to_string(), collect(b, P(x, y), k, d)?);
-                    x += 2;
+                    x += 1;
                 }
             }
             self.sinks.place(b, P(x, y), &c.residue, true)?;
