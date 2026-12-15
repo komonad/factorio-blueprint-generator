@@ -120,6 +120,17 @@ impl<'a> Network<'a> {
         })
     }
 
+    pub fn input_belts(&self) -> i32 {
+        (self.root.runs_s / crate::catalog::data().belt_rate(self.feed)).ceil() as i32
+    }
+
+    /// Independent draws split the external supply uniformly across banks.
+    /// Every material diverted from a subset of banks is limited by that share.
+    pub fn bank_capacity(&self, take: f64, rows: i32, banks: i32) -> f64 {
+        let flow = f64::from(self.input_belts()) * crate::catalog::data().belt_rate(self.feed);
+        (flow / f64::from(banks)).min(take * f64::from(rows))
+    }
+
     pub fn machine_rate(&self, beacons: usize) -> f64 {
         let yield_all = self.root.outputs.values().sum::<f64>();
         let discharge = crate::catalog::data().belt_rate(self.feed) / yield_all;

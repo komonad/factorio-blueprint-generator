@@ -70,11 +70,13 @@ impl<'a> Plant<'a> {
         let index = crate::search::branch_index(trial) % choices.len();
         let (banks, rows) = choices[index];
         let first = products(net.root, take);
+        let per_bank = net.bank_capacity(take, rows, banks);
+        let utilization = (capacity / take).min(per_bank / (take * f64::from(rows)));
         let mut active = vec![Vec::new(); banks as usize];
         let mut target = vec![Rates::new(); banks as usize];
         for (i, (&(feed, op), rates)) in net.branches.iter().zip(&mut returns).enumerate() {
             let (k, amount) = op.outputs.first_key_value().unwrap();
-            let supply = first[feed] * rows as f64;
+            let supply = net.root.outputs[feed] * per_bank;
             let cap = (rates[k] / amount).min(supply);
             let n = (op.runs_s / (cap * job.utilization.min(0.93)))
                 .ceil()
@@ -112,7 +114,7 @@ impl<'a> Plant<'a> {
             .direct
             .iter()
             .map(|k| {
-                let supply = first[k] * rows as f64;
+                let supply = net.root.outputs[k] * per_bank;
                 let need = net.factory.inputs_s[k];
                 let n = (need / (supply * job.utilization.min(0.9)))
                     .ceil()
@@ -134,7 +136,7 @@ impl<'a> Plant<'a> {
         let mut splits = active
             .iter()
             .zip(&target)
-            .map(|(group, draw)| Split::plan(&net, &first, group, rows, draw, capacity / take))
+            .map(|(group, draw)| Split::plan(&net, &first, group, rows, draw, utilization))
             .collect::<Vec<_>>();
         let mut sinks = Sinks::default();
         for (group, split) in active.iter().zip(&mut splits) {

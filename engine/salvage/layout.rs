@@ -18,7 +18,7 @@ fn intake(b: &mut Board, plant: &Plant<'_>, y: i32, slots: &[i32]) -> Answer<i32
     let n = slots.len() as i32;
     let start = (slots[0] + slots[slots.len() - 1] + 1 - n) / 2;
     let k = plant.net.feed;
-    let source = (plant.net.root.runs_s / data().belt_rate(k)).ceil() as i32;
+    let source = plant.net.input_belts();
     let left = feed(b, slots, source, k, plant.net.root.runs_s)?;
     for (i, liquid) in plant
         .net

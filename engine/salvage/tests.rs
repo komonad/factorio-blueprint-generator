@@ -241,3 +241,29 @@ fn adjacent_recycler_pairs_share_a_beacon_row() {
         }
     });
 }
+
+#[test]
+fn a_collector_cannot_use_material_sent_to_another_bank() -> crate::plan::Answer<()> {
+    let mut config: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    config["per_min"]["electromagnetic-science-pack"] = json!(1440);
+    let job = Job::parse(&config.to_string())?;
+    let plan = solve(&job)?;
+    let net = production::Network::new(&plan)?;
+    job.quality.build(job.modules, || {
+        let take = net.machine_rate(2);
+        let share = net.bank_capacity(take, 1, 2);
+        let yield_per_feed = net.root.outputs["stone"];
+        assert_eq!(net.input_belts(), 1);
+        assert!(yield_per_feed * share < net.factory.inputs_s["stone"]);
+        assert!(yield_per_feed * take > net.factory.inputs_s["stone"]);
+        let plant = array::Plant::new(&job, net, &Default::default(), 0)?;
+        for k in &plant.net.direct {
+            let banks = plant.rack.ports[k].len();
+            assert!(
+                banks as f64 * plant.net.root.outputs[k] * share >= plant.net.factory.inputs_s[k]
+            );
+        }
+        Ok(())
+    })
+}
