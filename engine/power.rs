@@ -453,7 +453,24 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
                 *b = trial;
                 poles
             }
-            Err(_) => cover(b, size, &grid, None)?,
+            Err(_) => {
+                trial = b.clone();
+                let poles = match cover(&mut trial, size, &grid, None) {
+                    Err(first) if !data().heating.iter().any(|s| s == surface) => {
+                        trial = b.clone();
+                        // Opening an empty crossing can consume the last free pad.
+                        // Re-evaluate straight spans against the final surface.
+                        if !guard::recover(&mut trial, size, job, true)? {
+                            return Err(first);
+                        }
+                        trial.open_spans()?;
+                        cover(&mut trial, size, &grid, None)?
+                    }
+                    other => other?,
+                };
+                *b = trial;
+                poles
+            }
         }
     };
     let served = poles

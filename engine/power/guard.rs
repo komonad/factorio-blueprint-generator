@@ -357,6 +357,10 @@ pub(crate) fn requirements(b: &Board, size: P, job: &Job, anchors: &BTreeSet<P>)
 /// Each iteration commits one additional hard load and checks the changed
 /// electrical demand, including any inserters moved along a machine face.
 pub(crate) fn relieve(b: &mut Board, size: P, job: &Job) -> Answer<bool> {
+    recover(b, size, job, false)
+}
+
+pub(super) fn recover(b: &mut Board, size: P, job: &Job, flexible: bool) -> Answer<bool> {
     let grid = Grid::parse(job)?;
     let empty = BTreeSet::new();
     let mut nodes = Vec::new();
@@ -370,7 +374,11 @@ pub(crate) fn relieve(b: &mut Board, size: P, job: &Job) -> Answer<bool> {
         if loads.is_empty() {
             return Ok(true);
         }
-        let clearance = super::clearance::Clearance::new(b);
+        let clearance = if flexible {
+            Clearance::salvage(b, None)
+        } else {
+            Clearance::new(b)
+        };
         let mut options = BTreeMap::<P, usize>::new();
         for e in loads {
             for p in grid.choices(e) {

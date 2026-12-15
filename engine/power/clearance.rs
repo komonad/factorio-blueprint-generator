@@ -7,7 +7,17 @@ use crate::heat::Crossings;
 use crate::plan::Answer;
 use std::collections::{BTreeMap, BTreeSet};
 
-type Pool = (Vec<P>, Vec<P>);
+struct Pool {
+    current: Vec<P>,
+    // Each interchangeable arm slot has one exposed contact on the belt.
+    slots: Vec<(P, P)>,
+}
+
+#[derive(Default)]
+struct Moves {
+    arms: BTreeMap<P, P>,
+    exposed: BTreeSet<P>,
+}
 
 pub(crate) struct Clearance {
     belts: Crossings,
@@ -15,17 +25,46 @@ pub(crate) struct Clearance {
     arms: BTreeSet<P>,
 }
 
+impl Moves {
+    // A relocated arm can sit over an existing tunnel. Its new footprint
+    // must stay unavailable to the tunnel's replacement mouths.
+    fn claimed<'a>(&self, cuts: &'a BTreeSet<P>) -> std::borrow::Cow<'a, BTreeSet<P>> {
+        if self.arms.is_empty() {
+            std::borrow::Cow::Borrowed(cuts)
+        } else {
+            std::borrow::Cow::Owned(cuts.iter().chain(self.arms.values()).copied().collect())
+        }
+    }
+}
+
 impl Clearance {
     pub fn new(b: &Board) -> Self {
-        Self::with_pins(b, BTreeSet::new(), true)
+        Self::build(b, None, false)
     }
 
     pub fn routing(b: &Board, links: &[fabric::Link]) -> Self {
-        let pins = links.iter().flat_map(|l| [l.from.p, l.to.p]).collect();
-        Self::with_pins(b, pins, false)
+        Self::build(b, Some(links), false)
     }
 
-    fn with_pins(b: &Board, mut pins: BTreeSet<P>, move_hands: bool) -> Self {
+    pub(crate) fn salvage(b: &Board, links: Option<&[fabric::Link]>) -> Self {
+        Self::build(b, links, true)
+    }
+
+    fn build(b: &Board, links: Option<&[fabric::Link]>, flexible: bool) -> Self {
+        let mut pins = BTreeSet::new();
+        for link in links.unwrap_or_default() {
+            pins.extend([link.from.p, link.to.p]);
+            if flexible {
+                pins.extend([link.from.next(), link.to.before()]);
+            }
+        }
+        let index = |pins: &BTreeSet<P>| {
+            if flexible {
+                Crossings::space(b, pins)
+            } else {
+                Crossings::new(b, pins)
+            }
+        };
         let mut pools = Vec::new();
         let mut arms = BTreeSet::new();
         for t in &b.tails {
@@ -35,9 +74,9 @@ impl Clearance {
         for &[a, _, z, _] in &b.wires {
             pins.extend([b.entities[a - 1].pos, b.entities[z - 1].pos]);
         }
-        if !move_hands {
+        if links.is_some() {
             return Self {
-                belts: Crossings::new(b, &pins),
+                belts: index(&pins),
                 pools,
                 arms,
             };
@@ -47,27 +86,35 @@ impl Clearance {
                 continue;
             }
             let e = b.get(old[0]).unwrap();
-            let mut contacts = Vec::new();
-            for &q in &slots {
-                if !b.reserved.contains(&q) && !pins.contains(&q) {
-                    contacts.push(q);
-                }
-            }
-            if contacts.len() <= old.len() {
+            let offset = if b
+                .get(e.pos.step(e.d, 1))
+                .is_some_and(|t| !t.recipe.is_empty())
+            {
+                -1
+            } else {
+                1
+            };
+            let slots = slots
+                .into_iter()
+                .filter(|q| !b.reserved.contains(q) && !pins.contains(q))
+                .map(|q| (q, q.step(e.d, offset)))
+                .collect::<Vec<_>>();
+            if slots.len() <= old.len() {
                 continue;
             }
-            // Alternative contacts must stay exposed even when the original
-            // inserter moved before the tunnel mouths were selected.
-            for &p in &contacts {
-                for d in [1, -1] {
-                    pins.insert(p.step(e.d, d));
+            if !flexible {
+                for &(q, _) in &slots {
+                    pins.extend([q.step(e.d, 1), q.step(e.d, -1)]);
                 }
             }
             arms.extend(&old);
-            pools.push((old, contacts));
+            pools.push(Pool {
+                current: old,
+                slots,
+            });
         }
         Self {
-            belts: Crossings::new(b, &pins),
+            belts: index(&pins),
             pools,
             arms,
         }
@@ -77,30 +124,40 @@ impl Clearance {
         self.belts.allows(p) || self.arms.contains(&p)
     }
 
-    fn moves(&self, cuts: &BTreeSet<P>) -> Result<BTreeMap<P, P>, P> {
-        let mut moves = BTreeMap::new();
-        for (old, slots) in &self.pools {
-            let mut free = slots
-                .iter()
-                .filter(|p| !cuts.contains(p) && !old.contains(p));
-            for &p in old.iter().filter(|p| cuts.contains(p)) {
-                moves.insert(p, *free.next().ok_or(p)?);
+    fn moves(&self, cuts: &BTreeSet<P>) -> Result<Moves, P> {
+        let mut moves = Moves::default();
+        if self.arms.is_disjoint(cuts) {
+            return Ok(moves);
+        }
+        for pool in &self.pools {
+            let mut free = pool.slots.iter().filter(|(q, tile)| {
+                !cuts.contains(q) && !cuts.contains(tile) && !pool.current.contains(q)
+            });
+            for &p in pool.current.iter().filter(|p| cuts.contains(p)) {
+                let &(q, tile) = free.next().ok_or(p)?;
+                moves.arms.insert(p, q);
+                moves.exposed.insert(tile);
             }
         }
         Ok(moves)
     }
 
     pub fn conflict(&self, cuts: &BTreeSet<P>) -> Option<P> {
-        self.moves(cuts)
-            .err()
-            .or_else(|| self.belts.conflicts(cuts).into_iter().next())
+        match self.moves(cuts) {
+            Ok(moves) => self
+                .belts
+                .conflict_exposing(&moves.claimed(cuts), &moves.exposed),
+            Err(p) => Some(p),
+        }
     }
 
     pub fn apply(&self, b: &mut Board, cuts: &BTreeSet<P>) -> Answer<()> {
         let moves = self
             .moves(cuts)
             .map_err(|p| format!("机械臂接触点不足 {p:?}"))?;
-        self.belts.apply(b, cuts)?;
+        self.belts
+            .apply_exposing(b, &moves.claimed(cuts), &moves.exposed)?;
+        let moves = moves.arms;
         for (&p, &q) in &moves {
             if let Some(e) = b.get(q) {
                 return Err(format!("机械臂移位冲突 {:?} {}", q, e.name));
@@ -121,3 +178,6 @@ impl Clearance {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Site {
     Hidden,
+    // An empty tile inside an existing, uniquely assigned tunnel.
+    Vacant(P),
     Belt,
     Contact,
 }
@@ -25,28 +27,81 @@ impl Line {
         self.first.step(self.d, i as i32)
     }
 
-    /// Minimize pair count, then the number of existing surface tiles removed.
-    fn plan(&self, cuts: &BTreeSet<P>) -> Option<Vec<(usize, usize)>> {
+    /// Every feasible crossing joins a reachable prefix and suffix. Mark
+    /// their covered intervals together to avoid replanning a whole line
+    /// for each individual pad tile.
+    fn removable(&self) -> Vec<bool> {
+        let n = self.sites.len();
+        let reach = self.belt.reach() as usize;
+        let exits = |i| {
+            (i + 2..n.min(i + reach + 1))
+                .take_while(|&j| self.sites[j - 1] != Site::Contact)
+                .filter(|&j| self.sites[j] != Site::Hidden)
+        };
+        let mut prefix = vec![false; n + 1];
+        prefix[0] = true;
+        for i in 0..n {
+            if prefix[i] && self.sites[i] != Site::Hidden {
+                prefix[i + 1] = true;
+                for j in exits(i) {
+                    prefix[j + 1] = true;
+                }
+            }
+        }
+        let mut possible = vec![false; n];
+        let mut suffix = vec![false; n + 1];
+        suffix[n] = true;
+        for i in (0..n).rev() {
+            if self.sites[i] == Site::Hidden {
+                continue;
+            }
+            suffix[i] = suffix[i + 1];
+            for j in exits(i) {
+                if suffix[j + 1] {
+                    suffix[i] = true;
+                    if prefix[i] {
+                        possible[i + 1..j].fill(true);
+                    }
+                }
+            }
+        }
+        possible
+    }
+
+    /// Favor existing mouths, then minimize pair count and surface deletions.
+    fn plan(
+        &self,
+        cuts: &BTreeSet<P>,
+        exposed: &BTreeSet<P>,
+        pads: &BTreeSet<P>,
+    ) -> Option<Vec<(usize, usize)>> {
         let reach = self.belt.reach() as usize;
         let n = self.sites.len();
-        let free = |i: usize| self.sites[i] != Site::Hidden && !cuts.contains(&self.at(i));
+        let free = |i: usize| match self.sites[i] {
+            Site::Hidden => false,
+            Site::Vacant(_) => !pads.contains(&self.at(i)),
+            _ => !cuts.contains(&self.at(i)),
+        };
+        let emerge = |i: usize| usize::from(matches!(self.sites[i], Site::Vacant(_)));
         let mut best = vec![None; n + 1];
-        best[n] = Some((0, 0, n));
+        best[n] = Some((0, 0, 0, n));
         for i in (0..n).rev() {
             if !free(i) {
                 continue;
             }
-            best[i] = best[i + 1].map(|(pairs, hidden, _)| (pairs, hidden, i));
+            best[i] =
+                best[i + 1].map(|(new, pairs, hidden, _)| (new + emerge(i), pairs, hidden, i));
             let mut removed = 0;
             for j in i + 2..n.min(i + reach + 1) {
                 match self.sites[j - 1] {
                     Site::Contact => break,
+                    Site::Belt if exposed.contains(&self.at(j - 1)) => break,
                     Site::Belt => removed += 1,
-                    Site::Hidden => {}
+                    Site::Hidden | Site::Vacant(_) => {}
                 }
                 if free(j) {
-                    if let Some((pairs, hidden, _)) = best[j + 1] {
-                        let value = (pairs + 1, hidden + removed, j);
+                    if let Some((new, pairs, hidden, _)) = best[j + 1] {
+                        let value = (new + emerge(i) + emerge(j), pairs + 1, hidden + removed, j);
                         if best[i].is_none_or(|old| value < old) {
                             best[i] = Some(value);
                         }
@@ -57,7 +112,7 @@ impl Line {
         let mut path = Vec::new();
         let mut i = 0;
         while i < n {
-            let j = best[i]?.2;
+            let j = best[i]?.3;
             path.push((i, j));
             i = j + 1;
         }
@@ -83,6 +138,14 @@ pub(super) fn sidefeed(b: &Board, p: P, d: u8) -> bool {
 
 impl Crossings {
     pub fn new(b: &Board, pins: &BTreeSet<P>) -> Self {
+        Self::index(b, pins, false)
+    }
+
+    pub(crate) fn space(b: &Board, pins: &BTreeSet<P>) -> Self {
+        Self::index(b, pins, true)
+    }
+
+    fn index(b: &Board, pins: &BTreeSet<P>, expose: bool) -> Self {
         let mut fixed = pins.clone();
         for &[a, _, z, _] in &b.wires {
             fixed.extend([b.entities[a - 1].pos, b.entities[z - 1].pos]);
@@ -94,7 +157,9 @@ impl Crossings {
         }
         let mut hands = BTreeSet::new();
         for e in &b.entities {
-            if e.attrs.get("control_behavior").is_some() {
+            if e.attrs.get("control_behavior").is_some()
+                || e.attrs["quality"].as_str().is_some_and(|s| s != "normal")
+            {
                 fixed.insert(e.pos);
             }
             if e.name.ends_with("inserter") {
@@ -105,6 +170,26 @@ impl Crossings {
                 };
                 hands.extend([e.pos.step(e.d, n), e.pos.step(e.d, -n)]);
             }
+        }
+        let mut holes = BTreeSet::new();
+        if expose {
+            // A new mouth needs a real, uncovered surface. Two intersecting
+            // lines cannot both claim a previously vacant crossing.
+            let mut shared = BTreeSet::new();
+            for t in b.tunnels.iter().filter(|t| t.layer != 3) {
+                for p in t.inside() {
+                    if !holes.insert(p) {
+                        shared.insert(p);
+                    }
+                }
+            }
+            holes.retain(|p| {
+                !b.occ.contains_key(p)
+                    && !b.reserved.contains(p)
+                    && !fixed.contains(p)
+                    && !hands.contains(p)
+                    && !shared.contains(p)
+            });
         }
         let mut underground = BTreeSet::new();
         let mut parts = BTreeMap::new();
@@ -159,7 +244,14 @@ impl Crossings {
                 let end = parts[&p].0;
                 sites.push(site(p));
                 if p != end {
-                    sites.extend((1..p.distance(end)).map(|_| Site::Hidden));
+                    sites.extend((1..p.distance(end)).map(|n| {
+                        let q = p.step(d, n);
+                        if expose && holes.contains(&q) && !sidefeed(b, q, d) {
+                            Site::Vacant(p)
+                        } else {
+                            Site::Hidden
+                        }
+                    }));
                     sites.push(site(end));
                 }
                 p = end.step(d, 1);
@@ -170,7 +262,6 @@ impl Crossings {
             if sites.len() < 3 {
                 continue;
             }
-            let surface = !sites.contains(&Site::Hidden);
             let line = Line {
                 first,
                 belt: BeltTier::by_layer(layer).expect("indexed lines have a belt tier"),
@@ -178,13 +269,9 @@ impl Crossings {
                 sites,
             };
             let mut useful = false;
-            for i in 1..line.sites.len() - 1 {
-                if line.sites[i] != Site::Belt {
-                    continue;
-                }
-                let p = line.at(i);
-                if surface || line.plan(&BTreeSet::from([p])).is_some() {
-                    options.owners.insert(p, options.lines.len());
+            for (i, feasible) in line.removable().into_iter().enumerate() {
+                if feasible && line.sites[i] == Site::Belt {
+                    options.owners.insert(line.at(i), options.lines.len());
                     useful = true;
                 }
             }
@@ -214,10 +301,25 @@ impl Crossings {
     }
 
     pub fn prioritized(&self, tree: &BTreeSet<P>, priorities: &BTreeMap<P, u32>) -> BTreeSet<P> {
+        self.reject(tree, priorities, &BTreeSet::new())
+    }
+
+    pub(crate) fn conflict_exposing(&self, cuts: &BTreeSet<P>, exposed: &BTreeSet<P>) -> Option<P> {
+        self.reject(cuts, &BTreeMap::new(), exposed)
+            .into_iter()
+            .next()
+    }
+
+    fn reject(
+        &self,
+        tree: &BTreeSet<P>,
+        priorities: &BTreeMap<P, u32>,
+        exposed: &BTreeSet<P>,
+    ) -> BTreeSet<P> {
         let mut rejected = BTreeSet::new();
         for (i, cuts) in self.selected(tree) {
             let line = &self.lines[i];
-            if line.plan(&cuts).is_some() {
+            if line.plan(&cuts, exposed, tree).is_some() {
                 continue;
             }
             let mut accepted = BTreeSet::new();
@@ -230,7 +332,7 @@ impl Crossings {
             });
             for p in cuts {
                 accepted.insert(p);
-                if line.plan(&accepted).is_none() {
+                if line.plan(&accepted, exposed, tree).is_none() {
                     accepted.remove(&p);
                     rejected.insert(p);
                 }
@@ -240,15 +342,31 @@ impl Crossings {
     }
 
     pub fn apply(&self, b: &mut Board, tree: &BTreeSet<P>) -> Answer<()> {
+        self.apply_exposing(b, tree, &BTreeSet::new())
+    }
+
+    pub(crate) fn apply_exposing(
+        &self,
+        b: &mut Board,
+        tree: &BTreeSet<P>,
+        exposed: &BTreeSet<P>,
+    ) -> Answer<()> {
         let mut replaced = BTreeSet::new();
         let mut removed = BTreeSet::new();
         let mut new = Vec::new();
-        for (i, cuts) in self.selected(tree) {
-            let line = &self.lines[i];
-            let path = line.plan(&cuts).ok_or("热管跨越导致地下带配对失败")?;
+        let paths = self
+            .selected(tree)
+            .into_iter()
+            .map(|(i, cuts)| {
+                let line = &self.lines[i];
+                Some((line, line.plan(&cuts, exposed, tree)?))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or("地下带无法同时避开预留位置并保持配对")?;
+        for (line, path) in paths {
             let belt = line.belt;
             for (i, site) in line.sites.iter().enumerate() {
-                if *site == Site::Hidden {
+                if matches!(site, Site::Hidden | Site::Vacant(_)) {
                     continue;
                 }
                 replaced.insert(line.at(i));
@@ -257,6 +375,13 @@ impl Crossings {
             for (i, j) in path {
                 let a = line.at(i);
                 let z = line.at(j);
+                for k in [i, j].into_iter().take(if i == j { 1 } else { 2 }) {
+                    if let Site::Vacant(from) = line.sites[k] {
+                        let cargo = b.get(from).ok_or("地下带缺少原入口")?.cargo.clone();
+                        let id = b.add(belt.ground, line.at(k), line.d, json!({}))?;
+                        b.entities[id].cargo = cargo;
+                    }
+                }
                 if i == j {
                     let e = &mut b.entities[b.occ[&a]];
                     e.name = belt.ground.into();
@@ -308,4 +433,36 @@ pub(super) fn open(b: &mut Board) -> Answer<()> {
     b.open_spans()?;
     b.tunnels.extend(keep);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reachable_intervals_match_individual_cut_plans() {
+        let mut line = Line {
+            first: P(0, 0),
+            belt: BeltTier::by_layer(4).unwrap(),
+            d: E,
+            sites: vec![Site::Belt; 8],
+        };
+        let none = BTreeSet::new();
+        for mut pattern in 0..4usize.pow(6) {
+            for slot in &mut line.sites[1..7] {
+                *slot = [
+                    Site::Belt,
+                    Site::Contact,
+                    Site::Hidden,
+                    Site::Vacant(line.first),
+                ][pattern % 4];
+                pattern /= 4;
+            }
+            for (i, feasible) in line.removable().into_iter().enumerate() {
+                if line.sites[i] == Site::Belt {
+                    let cut = BTreeSet::from([line.at(i)]);
+                    assert_eq!(feasible, line.plan(&cut, &none, &cut).is_some());
+                }
+            }
+        }
+    }
 }

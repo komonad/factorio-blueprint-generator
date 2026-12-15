@@ -6,6 +6,7 @@ use super::{allocation as solve, Answer, Board, Cell, Link, Model, Plan, P};
 use crate::board::square;
 use crate::fabric;
 use crate::plan::Job;
+use crate::power::clearance::Clearance;
 use crate::power::guard::{self, Pads};
 use solve::{Row, Solution};
 use std::collections::{BTreeMap, BTreeSet};
@@ -314,21 +315,22 @@ impl Layout<'_> {
         Err("插件塔与电网的联合覆盖未收敛".into())
     }
 
-    /// A route may consume the last pad in a saturated machine group.
-    /// Price reversible edits, then separate joint tunnel or hand conflicts.
+    /// Pending links keep both approach tiles and their inserters fixed.
+    /// After routing, the same search can also exchange equivalent contacts.
     fn reclaim(
         &self,
         b: &mut Board,
         rows: &[Row],
         costs: &BTreeMap<P, f64>,
         first: &Solution,
+        clearance: Clearance,
+        pending: Option<&[Link]>,
     ) -> Answer<Option<Solution>> {
-        let clearance = crate::power::clearance::Clearance::new(b);
         let mut relieved = b.clone();
         relieved.occ.retain(|&p, _| !clearance.allows(p));
         // Moving an arm releases its footprint while its service remains
         // attached to the same machine and material.
-        let mut model = self.with_clearances(b, &relieved, &[]);
+        let mut model = self.with_clearances(b, &relieved, pending.unwrap_or_default());
         let mut prices = costs.clone();
         let mut allowed = 0;
         model.sites.retain(|s| {
@@ -381,6 +383,10 @@ impl Layout<'_> {
             }
             let mut draft = b.clone();
             clearance.apply(&mut draft, &cuts)?;
+            if pending.is_some() {
+                *b = draft;
+                return Ok(Some(chosen));
+            }
             let result = self.finish(&mut draft, rows, costs, &chosen)?;
             if result.valid() {
                 *b = draft;
@@ -542,6 +548,20 @@ impl Layout<'_> {
             );
         }
         if !planned.valid() {
+            let clearance = Clearance::salvage(&base, Some(self.links));
+            if let Some(other) = self.reclaim(
+                &mut base,
+                &rows,
+                &costs,
+                &planned,
+                clearance,
+                Some(self.links),
+            )? {
+                planned = other;
+                model = self.model(&base, self.links);
+            }
+        }
+        if !planned.valid() {
             #[cfg(not(target_arch = "wasm32"))]
             if std::env::var_os("FBG_TRACE_TOWERS").is_some() {
                 self.trace(&base, &model, &planned, &planned, 0);
@@ -591,7 +611,10 @@ impl Layout<'_> {
             rounds += fabric::negotiated(&mut draft, self.size, self.links, seed, &cost, self.job)?;
             let mut result = self.finish(&mut draft, &rows, &costs, &planned)?;
             if !result.valid() {
-                if let Some(restored) = self.reclaim(&mut draft, &rows, &costs, &result)? {
+                let clearance = Clearance::new(&draft);
+                if let Some(restored) =
+                    self.reclaim(&mut draft, &rows, &costs, &result, clearance, None)?
+                {
                     result = restored;
                 }
             }
@@ -630,7 +653,17 @@ impl Layout<'_> {
                     blocked = true;
                 }
             }
-            if !blocked {
+            if !blocked || pass == cfg.repairs {
+                // Repacking buried stretches changes site order in the
+                // covering heuristic. Keep the stable search frontier first.
+                let clearance = Clearance::salvage(&draft, None);
+                if self
+                    .reclaim(&mut draft, &rows, &costs, &result, clearance, None)?
+                    .is_some()
+                {
+                    *b = draft;
+                    return Ok(rounds);
+                }
                 break;
             }
         }
