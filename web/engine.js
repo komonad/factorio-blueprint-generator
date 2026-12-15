@@ -4,6 +4,7 @@ export { threadOptions } from "./search.js";
 // A layout search retains its own Wasm instance across pauses and extensions.
 const bundle = globalThis.fbgBundle;
 const requestLimit = 1 << 20;
+export const blueprintLimit = 10 << 20;
 const encoded = new TextEncoder();
 let compiled;
 
@@ -25,8 +26,8 @@ function connection() {
     signal?.throwIfAborted();
     if (closed) throw new Error("搜索已结束。");
     const input = config == null ? null : encoded.encode(JSON.stringify(config));
-    if (operation !== 12 && operation !== 13 && input?.byteLength > requestLimit)
-      throw new Error((operation === 8 ? "蓝图串" : "配置文件") + "请求不能超过 1 MiB。");
+    if (![8, 12, 13].includes(operation) && input?.byteLength > requestLimit)
+      throw new Error("配置文件请求不能超过 1 MiB。");
     const wasm = worker ? undefined : (compiled ?? bundle?.wasm);
     let cancel;
     try {
@@ -97,7 +98,10 @@ export function equipment(config, signal) {
   return run(11, config, signal);
 }
 
-export function inspect(blueprint, signal) {
+export async function inspect(blueprint, signal) {
+  blueprint = blueprint.trim();
+  if (blueprint.length > blueprintLimit || encoded.encode(blueprint).byteLength > blueprintLimit)
+    throw new Error("蓝图串不能超过 10 MiB。");
   return run(8, { blueprint }, signal);
 }
 

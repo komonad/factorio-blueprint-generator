@@ -7,6 +7,9 @@ use std::cell::RefCell;
 
 const MAX_REQUEST: usize = 1 << 20;
 const MAX_BATCH: usize = 8 << 20;
+const MAX_BLUEPRINT: usize = 10 << 20;
+// The transport serializes a base64 exchange string in a one-field JSON object.
+const MAX_INSPECT: usize = MAX_BLUEPRINT + br#"{"blueprint":""}"#.len();
 thread_local! {
     static IO: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static RUN: RefCell<Option<(Search, Queue)>> = const { RefCell::new(None) };
@@ -14,7 +17,7 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn fbg_alloc(n: usize) -> *mut u8 {
-    if n > MAX_BATCH {
+    if n > MAX_INSPECT {
         return std::ptr::null_mut();
     }
     IO.with(|buf| {
@@ -46,8 +49,11 @@ fn dispatch(op: u32) -> Result<String, String> {
     }
     IO.with(|buf| {
         let s = buf.borrow();
-        if !matches!(op, 12 | 13) && s.len() > MAX_REQUEST {
-            return Err("配置大小超过 1 MiB".into());
+        match op {
+            12 | 13 if s.len() > MAX_BATCH => return Err("并行批次超过 8 MiB".into()),
+            8 | 12 | 13 => (),
+            _ if s.len() > MAX_REQUEST => return Err("配置大小超过 1 MiB".into()),
+            _ => (),
         }
         let config = std::str::from_utf8(&s).map_err(|_| "配置需要 UTF-8 编码")?;
         match op {
@@ -67,7 +73,11 @@ fn dispatch(op: u32) -> Result<String, String> {
             8 => {
                 let source: serde_json::Value =
                     serde_json::from_str(config).map_err(|_| "需要蓝图交换串")?;
-                crate::inspect(source["blueprint"].as_str().ok_or("缺少蓝图交换串")?)
+                let text = source["blueprint"].as_str().ok_or("缺少蓝图交换串")?;
+                if text.len() > MAX_BLUEPRINT {
+                    return Err("蓝图串超过 10 MiB".into());
+                }
+                crate::inspect(text)
             }
             9 => {
                 #[derive(serde::Deserialize)]

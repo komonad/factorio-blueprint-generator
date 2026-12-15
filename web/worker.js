@@ -28,7 +28,7 @@ self.onmessage = async ({ data: { operation, input, wasm } }) => {
     const { memory, fbg_alloc, fbg_run, fbg_output } = engine;
     if (input) {
       const start = fbg_alloc(input.byteLength);
-      if (!start) throw new Error("配置文件过大。");
+      if (!start) throw new Error(operation === 8 ? "蓝图串过大。" : "配置文件过大。");
       new Uint8Array(memory.buffer, start, input.byteLength).set(input);
     }
     if (operation === 3) progress("计算物料平衡", 0);

@@ -829,7 +829,7 @@ function setupEditor() {
     event.target.value = "";
     if (!file) return;
     try {
-      if (file.size > 1024 * 1024) throw new Error("蓝图文件不能超过 1 MiB。");
+      if (file.size > engine.blueprintLimit) throw new Error("蓝图文件不能超过 10 MiB。");
       const text = await file.text();
       if (!$("inspect-dialog").open) return;
       $("inspect-text").value = text.trim();
