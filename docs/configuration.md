@@ -130,7 +130,7 @@
 
 2 级产能插件的基础增产为 6%，稀有品质乘以 1.6。两枚合计增产 19.2%，所以每秒生产 20 个齿轮需要约 `20 × 2 / 1.192 = 33.56` 块铁板。插件品质提高正向效果，耗电增幅和产能插件的减速按该等级原型计算。塔内速度加成还取决于插件塔的品质和覆盖台数。
 
-造价指数采用[单价表](../fbg/resources/prices.json)。1 级和 2 级插件的基础权重按同类 3 级插件的 1/16 和 1/4 估算。`build_prices` 可用物品名覆盖基础权重，或用 `物品名@品质` 指定含品质的最终单价。例如 `"speed-module": 2` 表示 1 级速度插件的基础权重，`"productivity-module-2@rare": 12` 表示 2 级稀有产能插件的最终单价。
+造价指数采用[单价表](../resources/prices.json)。1 级和 2 级插件的基础权重按同类 3 级插件的 1/16 和 1/4 估算。`build_prices` 可用物品名覆盖基础权重，或用 `物品名@品质` 指定含品质的最终单价。例如 `"speed-module": 2` 表示 1 级速度插件的基础权重，`"productivity-module-2@rare": 12` 表示 2 级稀有产能插件的最终单价。
 
 ## 2. 布局约束
 
@@ -157,7 +157,7 @@
 | `max_largest_void`、`max_open_area` | 最大空矩形面积、可容纳 4×4 建筑的空地并集面积上限 |
 | `min_direct`、`min_shared_rows` | 直插机械臂数、跨排共享塔数下限 |
 
-`power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。传送带、管道、箱子、运算器和机器人平台采用普通品质。供电半径和线长从[设备数据](../fbg/resources/poles.json)读取。
+`power.pole` 支持 `substation`、`small-electric-pole`、`medium-electric-pole`、`big-electric-pole`。默认使用普通变电站。传送带、管道、箱子、运算器和机器人平台采用普通品质。供电半径和线长从[设备数据](../resources/poles.json)读取。
 
 - `free` 允许电杆独立选址。
 - `adaptive` 根据负载和障碍物选取横纵坐标，允许相邻行列的间距不同。

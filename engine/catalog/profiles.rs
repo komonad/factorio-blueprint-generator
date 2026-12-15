@@ -33,9 +33,9 @@ struct Order {
 
 pub(super) fn source(game: &str) -> &'static str {
     if game == "base" {
-        include_str!("../../fbg/resources/base.json")
+        include_str!("../../resources/base.json")
     } else {
-        include_str!("../../fbg/resources/rules.json")
+        include_str!("../../resources/rules.json")
     }
 }
 

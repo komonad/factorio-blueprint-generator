@@ -41,7 +41,7 @@ pub(crate) fn long_feed(rate: f64, stack: usize) -> bool {
 pub(crate) fn throughput(arm: &str, mode: &str) -> f64 {
     static RATES: OnceLock<BTreeMap<(&'static str, &'static str), Rates>> = OnceLock::new();
     let rates = RATES.get_or_init(|| {
-        let mut rows = include_str!("../fbg/resources/inserters.csv").lines();
+        let mut rows = include_str!("../resources/inserters.csv").lines();
         let keys = rows.next().unwrap().split(',').skip(2).collect::<Vec<_>>();
         rows.filter_map(|line| {
             let mut v = line.split(',');

@@ -183,7 +183,7 @@ fn lightning(b: &Board, surface: &str) -> Result<Value> {
 }
 
 fn power(b: &Board) -> Result<Value> {
-    let poles: Value = serde_json::from_str(include_str!("../../fbg/resources/poles.json"))
+    let poles: Value = serde_json::from_str(include_str!("../../resources/poles.json"))
         .map_err(|e| e.to_string())?;
     let kinds = b
         .entities

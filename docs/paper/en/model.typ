@@ -10,7 +10,7 @@ The input rates are in units per minute. We use units per simulated second throu
 
 Editor Extensions supplies unlimited inputs, output interfaces and external power. Outlets either drain continuously or feed consumers at prescribed rates. For the six-product case the inputs are stone, coal, molten iron, molten copper, water and crude oil. The comparison excludes mining, production of the two molten metals and power generation.
 
-We use two rule sets extracted from Factorio 2.1.25. The #resource("fbg/resources/base.json")[base game] contains 217 recipe prototypes and #resource("fbg/resources/rules.json")[Space Age] contains 662. These counts include hidden, conditional and placeholder records. Machine categories, surface conditions and the treatment of random products determine which records can enter a plan. The physical designs use Space Age equipment and belt stacking. Production machines, beacons, modules and production inserters are of legendary quality. Belts, pipes, chests, combinators and substations are of normal quality. The grid equipment can be selected separately. Productivity research levels for processing units, low density structures, plastic bars and steel plates are $(1,1,0,6)$, respectively.
+We use two rule sets extracted from Factorio 2.1.25. The #resource("resources/base.json")[base game] contains 217 recipe prototypes and #resource("resources/rules.json")[Space Age] contains 662. These counts include hidden, conditional and placeholder records. Machine categories, surface conditions and the treatment of random products determine which records can enter a plan. The physical designs use Space Age equipment and belt stacking. Production machines, beacons, modules and production inserters are of legendary quality. Belts, pipes, chests, combinators and substations are of normal quality. The grid equipment can be selected separately. Productivity research levels for processing units, low density structures, plastic bars and steel plates are $(1,1,0,6)$, respectively.
 
 == Variables and feasibility <sec:decisions>
 
@@ -55,7 +55,7 @@ $ <eq:geometry>
 
 We report floor occupancy $rho$, area $A$, update time for an equal number of factories and construction cost $K$. A detour can raise occupancy without reducing area or increasing delivery. Inserter counts describe the equipment, and in-game timing measures computational cost.
 
-The construction index $K$ counts $N_(e q)$ entities or installed modules of type $e$ and quality $q$ at unit price $pi_(e q)$. The default #resource("fbg/resources/prices.json")[price schedule] applies factors of 1, 2, 4, 8 and 15 to the five quality grades. A foundry and a tier-three productivity module have base prices of 52 and 38. A legendary foundry with four legendary modules thus costs $15(52+4 times 38)=3060$.
+The construction index $K$ counts $N_(e q)$ entities or installed modules of type $e$ and quality $q$ at unit price $pi_(e q)$. The default #resource("resources/prices.json")[price schedule] applies factors of 1, 2, 4, 8 and 15 to the five quality grades. A foundry and a tier-three productivity module have base prices of 52 and 38. A legendary foundry with four legendary modules thus costs $15(52+4 times 38)=3060$.
 
 The operating input index $J$ weights the external flows. Each unit of coal or stone carries weight 1, each unit of molten metal or crude oil 0.1 and each unit of water 0.001. These weights are configurable. The two indices can favor different routes even when demand is fixed.
 

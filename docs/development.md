@@ -2,6 +2,8 @@
 
 命令行和网页共用 [Rust 库](../engine/lib.rs)。用同一个任务文件定位问题时，先找出最早出现差异的阶段。例如，出口缺料可能始于产能估计、带道合流或游戏内机械臂等待。先核对用量，再核对走线，最后看逐秒记录和机器状态，可以缩小需要重新求解的范围。
 
+早期 Python 生成器与实验夹具保存在 [archive/python](https://github.com/komonad/factorio-blueprint-generator/tree/archive/python)。固定布局的复测步骤见[论文实验环境](../tools/paper/README.md#早期实验环境)。
+
 ## 生成流程与代码入口
 
 | 阶段 | 主要入口 | 在此处检查什么 |
@@ -10,7 +12,7 @@
 | 计算产量 | [物料收支](../engine/plan/balance.rs)、[设备](../engine/plan/equipment.rs)、[生产路线](../engine/plan/alternatives.rs) | 概率产物、增产豁免、回流和外部供应上限逐项守恒 |
 | 组织生产单元 | [构造单元](../engine/cell.rs)、[共享设备](../engine/switching.rs)、[回收](../engine/circulation.rs) | 相邻单元的需求、可供速率和带道容量相容，切换配方时下游有可用库存 |
 | 搜索几何布局 | [搜索循环](../engine/search.rs)、[布局候选](../engine/placement/explore.rs)、[压缩](../engine/placement/explore/refine.rs) | 记录候选序号和参数，检查占地、接口上限、塔的覆盖范围及布线余量 |
-| 构造实体 | [占地表](../engine/board.rs)、[布线](../fbg/native/router.rs)、[供热](../engine/heat.rs)、[供电](../engine/power.rs) | 核对每个端口的连接、地下段配对、热源可达性、供电与施工覆盖 |
+| 构造实体 | [占地表](../engine/board.rs)、[布线](../engine/router.rs)、[供热](../engine/heat.rs)、[供电](../engine/power.rs) | 核对每个端口的连接、地下段配对、热源可达性、供电与施工覆盖 |
 | 导出和复核 | [候选指标](../engine/report.rs)、[蓝图编码](../engine/exchange.rs)、[测量](../engine/validation.rs)、[排名](../engine/ranking.rs) | 导出的实体、回放参数和测点对应同一张图，排名引用相同口径的结果 |
 
 [求解流程](architecture.md)给出各阶段的输入、输出与限制。[配置速查](configuration.md)说明哪些参数能直接改变搜索空间。
@@ -60,6 +62,6 @@ fbg prototypes --fresh -o output/prototypes
 fbg probe -o output/inserters
 ```
 
-[原型导出器](../engine/validation/prototypes.rs)分别运行本体与太空时代的游戏数据导出，并采集机器的流体接口。去掉 `--fresh` 可复用已有的导出文件。将结果中的 `base.json` 和 `rules.json` 与[内置数据](../fbg/resources)比较，重点核对配方数量、增产豁免、地表条件、实体尺寸和管口方位。
+[原型导出器](../engine/validation/prototypes.rs)分别运行本体与太空时代的游戏数据导出，并采集机器的流体接口。去掉 `--fresh` 可复用已有的导出文件。将结果中的 `base.json` 和 `rules.json` 与[内置数据](../resources)比较，重点核对配方数量、增产豁免、地表条件、实体尺寸和管口方位。
 
-机械臂测试在独立夹具上测量吞吐。更新[速率表](../fbg/resources/inserters.csv)时要核对科技、品质、堆叠与取放对象。真实工厂中，缺料、等待装满和落点被占都会降低吞吐，最后仍需用整厂试产检查交付。
+机械臂测试在独立夹具上测量吞吐。更新[速率表](../resources/inserters.csv)时要核对科技、品质、堆叠与取放对象。真实工厂中，缺料、等待装满和落点被占都会降低吞吐，最后仍需用整厂试产检查交付。

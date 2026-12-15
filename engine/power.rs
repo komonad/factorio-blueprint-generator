@@ -28,7 +28,7 @@ struct Spec {
 
 fn grids() -> &'static Map<Map<Spec>> {
     static GRIDS: OnceLock<Map<Map<Spec>>> = OnceLock::new();
-    GRIDS.get_or_init(|| serde_json::from_str(include_str!("../fbg/resources/poles.json")).unwrap())
+    GRIDS.get_or_init(|| serde_json::from_str(include_str!("../resources/poles.json")).unwrap())
 }
 
 pub(crate) fn supply_radius(name: &str, quality: &str) -> Option<f64> {

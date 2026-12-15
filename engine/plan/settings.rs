@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) fn defaults(db: &Catalog) -> Value {
     let mut grades = db.levels.keys().collect::<Vec<_>>();
     grades.sort_by(|a, b| db.levels[*a].total_cmp(&db.levels[*b]));
-    let poles: Value = serde_json::from_str(include_str!("../../fbg/resources/poles.json"))
+    let poles: Value = serde_json::from_str(include_str!("../../resources/poles.json"))
         .expect("pole prototype table");
     let mut research = BTreeMap::new();
     for (key, value) in db.bonus.values() {

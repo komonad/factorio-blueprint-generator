@@ -5,9 +5,7 @@ use std::sync::OnceLock;
 
 fn names() -> &'static Value {
     static NAMES: OnceLock<Value> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        serde_json::from_str(include_str!("../../fbg/resources/labels.json")).unwrap()
-    })
+    NAMES.get_or_init(|| serde_json::from_str(include_str!("../../resources/labels.json")).unwrap())
 }
 
 pub(super) fn caption(e: &Value) -> &str {

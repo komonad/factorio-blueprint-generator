@@ -448,7 +448,7 @@ test("zooming back in restores an arrow on each splitter lane", () => {
 });
 
 const rules = JSON.parse(
-  readFileSync(new URL("../fbg/resources/rules.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../resources/rules.json", import.meta.url), "utf8"),
 );
 
 function conduit([x, y], name = "pipe", d = 0, item = "water") {

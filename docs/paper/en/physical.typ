@@ -45,7 +45,7 @@ An inserter can move a product directly from the output inventory of one machine
 
 A _motif_ maps port demands and applicability conditions to a footprint, internal connections and exposed ports. A shared feeder, for example, removes an upstream belt while placing two sets of inserters in competition for one stream. The search can replace one motif while retaining the production plan. Recipes with compatible interfaces can use the same motif.
 
-Inserter capacity depends on the transfer. In the #resource("fbg/resources/inserters.csv")[calibration experiments], a legendary stack inserter moved 120 items/s between machines, 87.33 items/s from a belt and 80 items/s onto a belt. The corresponding rates for a legendary bulk inserter were 90, 72 and 25.72 items/s.
+Inserter capacity depends on the transfer. In the #resource("resources/inserters.csv")[calibration experiments], a legendary stack inserter moved 120 items/s between machines, 87.33 items/s from a belt and 80 items/s onto a belt. The corresponding rates for a legendary bulk inserter were 90, 72 and 25.72 items/s.
 
 For inserter type $h$ and transfer mode $mu$, let $s_(h mu)$ be the measured service rate and $b_h$ the nominal hand capacity. For item rates $q_i$ we estimate
 

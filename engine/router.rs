@@ -1,10 +1,8 @@
 //! Negotiated congestion routing for directed belts and branched fluid trees.
-//! Build with rustc --edition=2021 -O. No game or library files are read here.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::fmt::Write;
-use std::io::{self, Read};
 const INF: i32 = 100_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1482,14 +1480,6 @@ impl Grid {
     }
 }
 
-#[allow(dead_code)]
-fn main() {
-    let mut input = String::new();
-    io::stdin().read_to_string(&mut input).unwrap();
-    print!("{}", solve(&input));
-}
-
-/// Both the command-line adapter and the in-process planner use this wire format.
 pub fn solve(input: &str) -> String {
     let mut it = input.split_ascii_whitespace();
     let mut read = || it.next().unwrap().parse::<usize>().unwrap();

@@ -15,7 +15,7 @@ struct PriceTable {
 fn price(job: &Job, name: &str, grade: Grade) -> Q {
     static TABLE: OnceLock<PriceTable> = OnceLock::new();
     let db = TABLE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../fbg/resources/prices.json")).expect("price table")
+        serde_json::from_str(include_str!("../../resources/prices.json")).expect("price table")
     });
     let grade = grade.name();
     if let Some(v) = job.build_prices.get(&format!("{name}@{grade}")) {

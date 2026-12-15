@@ -503,7 +503,7 @@ impl Job {
         }
         let pole = option("pole").unwrap_or("substation");
         let quality = option("quality").unwrap_or("normal");
-        let poles: Value = serde_json::from_str(include_str!("../../fbg/resources/poles.json"))
+        let poles: Value = serde_json::from_str(include_str!("../../resources/poles.json"))
             .expect("pole prototype table");
         poles[pole][quality]["size"]
             .as_u64()

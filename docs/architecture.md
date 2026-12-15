@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | 设计问题与相关工作 | [第 1–2 节](paper/sections/introduction.typ) | [文献记录](paper/references.bib) |
 | 物料守恒、设备选择和跨地表运输 | [第 3–4 节](paper/sections/model.typ) | [钢材](../examples/steel.json)、[双产品](../examples/duo.json)、[跨地表供应](../examples/iron-imports.json) |
-| 机器排、共享塔位、传送带、管道和供热 | [第 5–6 节](paper/sections/physical.typ) | [机械臂测量](../fbg/resources/inserters.csv)、[多源铜缆](figures/mixed-supply.txt)、[低温科技包](figures/aquilo.txt) |
+| 机器排、共享塔位、传送带、管道和供热 | [第 5–6 节](paper/sections/physical.typ) | [机械臂测量](../resources/inserters.csv)、[多源铜缆](figures/mixed-supply.txt)、[低温科技包](figures/aquilo.txt) |
 | 交付计数和局部修正 | [第 7 节](paper/sections/verification.typ) | [配对蓝图与测点](figures/paper-duo-designs.csv)、[逐刻记录方法](../engine/validation/arms/phase.rs) |
 | 实验设计和结果 | [第 8–9 节](paper/sections/experiments.typ) | [原始记录目录](figures/)、[表格统计方法](paper/results.typ) |
 | 结果的适用范围 | [第 10–11 节](paper/sections/discussion.typ) | [复现实验附录](paper/sections/appendix.typ) |

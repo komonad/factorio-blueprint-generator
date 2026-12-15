@@ -45,26 +45,44 @@ fbg plan examples/duo.json
 fbg plan examples/science.json
 ```
 
-下列命令分别生成双产品、铜缆、六产品、低温科技包和跨地表铁板供应方案。`generate` 加 `--layout-only` 时只构造几何。游戏实测需要安装对应版本的游戏与扩展并配置路径，详见[实验测量说明](../../docs/measurement.md)。
+本地程序和网页调用同一 Rust 求解器。以下命令在独立目录内保存配置、布局和交换串。加 `--verify` 可用本地游戏对候选布局取货验收，环境要求见[运行测量](../../docs/runtime.md)。
 
-```bash
-fbg generate examples/duo.json --strict --copies 32 -o output/duo
-fbg generate examples/mixed-supply.json -o output/copper
-fbg generate examples/science.json --copies 32 -o output/science
-fbg generate examples/aquilo.json -o output/aquilo
-fbg network examples/iron-imports.json --generate --warmup 240 --seconds 250 -o output/iron
-fbg verify output/iron --native --warmup 240 --seconds 250 --out output/iron/native.json
+```sh
+cargo run --release --bin fbg -- generate examples/duo.json -o output/duo
+cargo run --release --bin fbg -- generate examples/mixed-supply.json -o output/copper
+cargo run --release --bin fbg -- generate examples/science-compact.json -o output/science
+cargo run --release --bin fbg -- generate examples/aquilo.json -o output/aquilo
 ```
 
-`plan.json` 记录物料计划，`manifest.json` 记录单元与连接，`trials.json` 记录候选及失败信息，`validation.json` 保存运行观测，`blueprint.txt` 为可导入的交换串。论文中的布局来自多次搜索。种子、时限或求解器版本不同，搜索可能选择不同的候选。对同一设计复测时，应先将删除首尾空白的交换串与归档记录比较，确保布局和测点均相同。
+论文中的布局来自多次搜索。种子、时限或求解器版本不同，搜索可能选择不同的候选。复测同一设计时，先将去掉首尾空白的交换串与归档记录比较，确保布局和测点均相同。
 
-下列命令用网页内核的原生入口执行双产品任务，输出 JSON。对比结果前应核对原料边界、工艺、设备、产量目标和候选预算。
+## 从归档数据绘图
 
-```bash
-cargo run --release --bin fbg -- generate examples/duo.json
+直接使用已归档的观测时，运行下列命令即可核对示例时间偏移并从交换串和观测表生成中英文矢量图。
+
+```sh
+python tools/paper/discharge.py
+cargo run --release --example paper-figures
 ```
 
-## 复测固定布局并绘制插图
+## 早期实验环境
+
+[archive/python](https://github.com/komonad/factorio-blueprint-generator/tree/archive/python) 保存 Python 生成器、原生辅助程序、采样夹具和配对计时工具。以下实验在该分支的独立副本中运行。安装需要 Python 3.12 或更高版本以及 Rust。复测游戏内行为还需要本地 Factorio 和相应模组。
+
+```sh
+git clone --single-branch --branch archive/python https://github.com/komonad/factorio-blueprint-generator.git fbg-python
+cd fbg-python
+python -m venv .venv
+```
+
+在 Windows PowerShell 中执行 `.venv\Scripts\Activate.ps1`，在 Linux 或 macOS 中执行 `. .venv/bin/activate`，然后安装依赖。
+
+```sh
+python -m pip install -e .
+cargo build --release --bin anneal --bin router
+```
+
+### 复测固定布局
 
 `paper-duo-designs.csv` 保存 D00、D01、D10 和 D11 的交换串及测点。下列命令跳过结构搜索，重新运行单厂和阵列试验。输出依次为方案名、机自和物流科技包单厂缺额秒数，以及两种产品合计的阵列缺额观测数。
 
@@ -79,14 +97,7 @@ python -m fbg.benchmarks.discharge
 python tools/paper/discharge.py --traces output/discharge
 ```
 
-直接使用已归档的观测时，运行下列命令即可核对示例时间偏移并从交换串和观测表生成中英文矢量图。
-
-```sh
-python tools/paper/discharge.py
-cargo run --release --example paper-figures
-```
-
-## 从配对观测复算更新用时
+### 从配对观测复算更新用时
 
 这两条命令读取归档的进程级数据，无须启动游戏。第一条处理十份生成方案，第二条处理包含人工设计的四份方案。每份档案均包含 48 对同存档对照。
 

@@ -11,7 +11,6 @@ use crate::synthesis::{Endpoint, Graph};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 
-#[path = "../fbg/native/anneal.rs"]
 mod anneal;
 mod banks;
 mod contour;

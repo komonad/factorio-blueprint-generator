@@ -182,8 +182,8 @@ mod tests {
     #[test]
     fn catalog_roundtrip_retains_local_diffs() {
         for s in [
-            include_str!("../../fbg/resources/base.json"),
-            include_str!("../../fbg/resources/rules.json"),
+            include_str!("../../resources/base.json"),
+            include_str!("../../resources/rules.json"),
         ] {
             let doc = serde_json::from_str(s).unwrap();
             let encoded = encode(doc).unwrap();

@@ -231,7 +231,7 @@ pub fn profile(game: &str) -> Result<&'static Catalog, String> {
 pub fn labels() -> &'static Map<String> {
     static LABELS: OnceLock<Map<String>> = OnceLock::new();
     LABELS.get_or_init(|| {
-        serde_json::from_str(include_str!("../fbg/resources/labels.json")).expect("embedded labels")
+        serde_json::from_str(include_str!("../resources/labels.json")).expect("embedded labels")
     })
 }
 pub fn label(key: &str) -> &str {

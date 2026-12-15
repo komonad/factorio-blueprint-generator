@@ -11,9 +11,8 @@ pub(crate) mod physical;
 
 pub(crate) fn cost(bill: &Map<usize>, overrides: &Rates) -> (f64, Rates) {
     static PRICES: OnceLock<Map<Rates>> = OnceLock::new();
-    let prices = PRICES.get_or_init(|| {
-        serde_json::from_str(include_str!("../fbg/resources/prices.json")).unwrap()
-    });
+    let prices = PRICES
+        .get_or_init(|| serde_json::from_str(include_str!("../resources/prices.json")).unwrap());
     let mut totals = Rates::new();
     for (key, &n) in bill {
         let (name, quality) = key.split_once('@').unwrap();
