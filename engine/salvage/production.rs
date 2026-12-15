@@ -1,0 +1,130 @@
+//! Separate automatic recovery operations at their solid material boundary.
+
+use crate::{
+    catalog::Rates,
+    plan::{Answer, Job, Plan, Process, EPS},
+};
+use std::collections::BTreeSet;
+
+pub(crate) fn validate(job: &Job, ops: &[Process], exports: &Rates) -> Answer<()> {
+    let db = job.rules();
+    let mut feeds = BTreeSet::new();
+    for op in ops.iter().filter(|op| op.machine == "recycler") {
+        let (k, q) = op.inputs.first_key_value().ok_or("回收配方缺少原料")?;
+        if op.inputs.len() != 1
+            || (*q - 1.).abs() > EPS
+            || db.is_fluid(k)
+            || op.outputs.keys().any(|v| db.is_fluid(v))
+            || !feeds.insert(k.as_str())
+        {
+            return Err(format!(
+                "回收工序需要单一固体进料和可分拣的固体产物 · {}",
+                op.recipe
+            ));
+        }
+    }
+    if feeds.is_empty() {
+        return Err("未找到需要分拣的回收工序".into());
+    }
+    for k in exports.keys().filter(|k| !job.per_min.contains_key(*k)) {
+        if !ops
+            .iter()
+            .any(|p| p.machine == "recycler" && p.outputs.contains_key(k))
+        {
+            return Err(format!("{} 的余料来自回收机以外的工序", k));
+        }
+    }
+    Ok(())
+}
+/// A sorted stream has a single owner until it joins the input manifold.
+/// A feed can supply an intermediate recovery step or a manufacturing inlet.
+pub(super) struct Network<'a> {
+    pub root: &'a Process,
+    pub feed: &'a str,
+    pub branches: Vec<(&'a str, &'a Process)>,
+    pub direct: Vec<String>,
+    pub factory: Plan,
+}
+
+impl<'a> Network<'a> {
+    pub fn new(plan: &'a Plan) -> Answer<Self> {
+        let mut root = None;
+        let mut branches = Vec::new();
+        let mut owned = BTreeSet::new();
+        let mut factory = plan.clone();
+        factory.recycle_s.clear();
+        factory.processes.retain(|op| op.machine != "recycler");
+        let mut balance = plan.outputs_s.clone();
+        for p in &factory.processes {
+            for (k, n) in &p.inputs {
+                *balance.entry(k.clone()).or_default() += p.runs_s * n;
+            }
+            for (k, n) in &p.outputs {
+                *balance.entry(k.clone()).or_default() -= p.runs_s * n;
+            }
+        }
+        balance.retain(|_, q| *q > EPS);
+        factory.inputs_s = balance;
+        for op in plan.processes.iter().filter(|op| op.machine == "recycler") {
+            let (k, _) = op.inputs.first_key_value().ok_or("回收机缺少进料")?;
+            if plan.inputs_s.contains_key(k) {
+                if root.replace((k.as_str(), op)).is_some() {
+                    return Err("分拣阵列需要单一外供回收原料".into());
+                }
+            } else {
+                branches.push((k.as_str(), op))
+            }
+            for item in op
+                .outputs
+                .keys()
+                .filter(|k| factory.inputs_s.contains_key(*k))
+            {
+                if !owned.insert(item.clone()) {
+                    return Err(format!("回收分拣有多个来源 · {item}"));
+                }
+            }
+        }
+        let (feed, root) = root.ok_or("没有外供回收原料")?;
+        for &(k, op) in &branches {
+            if !root.outputs.contains_key(k)
+                || factory.inputs_s.contains_key(k)
+                || !op.outputs.keys().any(|v| owned.contains(v))
+            {
+                return Err(format!("二次分拣需要独立的上游产物 · {k}"));
+            }
+        }
+        if plan
+            .inputs_s
+            .keys()
+            .any(|k| k != feed && !crate::catalog::data().is_fluid(k))
+        {
+            return Err("回收阵列暂不支持额外的固体外供".into());
+        }
+        for k in factory.inputs_s.keys().filter(|k| !owned.contains(*k)) {
+            if !plan.inputs_s.contains_key(k) {
+                return Err(format!("生产区有未连接的物料 · {k}"));
+            }
+        }
+        let direct = root
+            .outputs
+            .keys()
+            .filter(|k| owned.contains(*k))
+            .cloned()
+            .collect();
+        Ok(Self {
+            feed,
+            root,
+            branches,
+            direct,
+            factory,
+        })
+    }
+
+    pub fn machine_rate(&self, beacons: usize) -> f64 {
+        let yield_all = self.root.outputs.values().sum::<f64>();
+        let hand = crate::inserters::throughput(crate::board::BULK, "feed");
+        let pair = (self.root.capacity(beacons) * 2.).min(hand * 6.);
+        let discharge = crate::catalog::data().belt_rate(self.feed) / yield_all;
+        pair.min(discharge)
+    }
+}

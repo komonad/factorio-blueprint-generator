@@ -246,6 +246,7 @@ pub struct Job {
     pub attempts: Option<usize>,
     pub effort: Option<Effort>,
     pub byproducts: bool,
+    pub recycle_overflow: bool,
     pub recycle: Vec<String>,
     pub expected: bool,
     pub power: Map<Value>,
@@ -653,6 +654,13 @@ impl Job {
             {
                 return Err(format!("已禁用机内插件，{recipe} 的插件数量必须为 0"));
             }
+        }
+        if self.recycle_overflow {
+            if !self.recycle.is_empty() {
+                return Err("混合余料回收与单独指定回收物料不能同时启用".into());
+            }
+            self.expected = true;
+            self.byproducts = true;
         }
         let raw = self.external();
         if self.raw.as_ref().is_some_and(|a| a.len() != raw.len()) {

@@ -107,7 +107,7 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
     ledger.check_limits(job)?;
     let objective = ledger.score(job, &result.proof);
     let input_index = ledger.input_index(job);
-    let issues = ledger.issues(job, site);
+    let mut issues = ledger.issues(job, site);
     let summary = if layout {
         Value::Null
     } else {
@@ -148,11 +148,25 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
         ledger.lower_bound(job)?
     };
     let mut outputs_s = floats(&ledger.outlets());
-    let recycle_s = job
+    if job.recycle_overflow {
+        if let Err(reason) = crate::salvage::validate(job, &processes, &outputs_s) {
+            issues.push(reason);
+        }
+    }
+    let mut recycle_s: Rates = job
         .recycle
         .iter()
         .filter_map(|k| outputs_s.remove(k).map(|rate| (k.clone(), rate)))
         .collect();
+    if job.recycle_overflow {
+        outputs_s.retain(|k, q| {
+            if job.per_min.contains_key(k) {
+                return true;
+            }
+            recycle_s.insert(k.clone(), *q);
+            false
+        });
+    }
     let plan = Plan {
         quality: job.quality,
         modules: job.modules,

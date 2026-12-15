@@ -73,3 +73,86 @@ fn recovery_research_scales_scrap_draws_and_leaves_other_inputs_unchanged() {
         assert!((rates[0].1 - oil).abs() < 1e-9);
     }
 }
+
+#[test]
+fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
+    use crate::board::{Board, BULK, P, STACK};
+    use crate::inserters::hand_capacity;
+    let job=Job::parse(r#"{"surface":"fulgora","raw":["scrap"],"per_min":{"holmium-ore":240},"recycle_overflow":true,"planner":"auto"}"#).unwrap();
+    let plan = solve(&job).unwrap();
+    assert!(plan.outputs_s.keys().eq(["holmium-ore"]));
+    assert!(plan.recycle_s.contains_key("stone"));
+    let op = &plan.processes[0];
+    let mut board = Board::default();
+    stacks::discharge(&mut board, P(0, 0), op, "scrap", 2, None).unwrap();
+    let id = |p: P| board.occ[&p] + 1;
+    let mut seen = BTreeSet::new();
+    let cap = hand_capacity(STACK) as i64;
+    for (bin, entity) in board
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.name == "steel-chest")
+    {
+        let mut group = BTreeSet::from([bin + 1]);
+        loop {
+            let n = group.len();
+            for &[a, wire, b, _] in &board.wires {
+                if wire == 1 && (group.contains(&a) || group.contains(&b)) {
+                    group.insert(a);
+                    group.insert(b);
+                }
+            }
+            if group.len() == n {
+                break;
+            }
+        }
+        let mut owned = BTreeSet::new();
+        let mut inlets = 0;
+        for &i in &group {
+            assert!(seen.insert(i));
+            let e = &board.entities[i - 1];
+            let c = &e.attrs["control_behavior"];
+            match e.name.as_str() {
+                BULK => {
+                    assert_eq!(c["circuit_enabled"], true);
+                    let condition = &c["circuit_condition"];
+                    assert_eq!(condition["first_signal"]["name"], "signal-everything");
+                    assert_eq!(condition["comparator"], "<");
+                    assert!(condition["constant"].as_i64().unwrap() >= cap);
+                    inlets += 1;
+                }
+                STACK => {
+                    assert_eq!(entity.pos, e.pos.step(e.d, 1));
+                    assert_eq!(c["circuit_set_filters"], true);
+                    assert!(c.get("circuit_enabled").is_none());
+                    let bias = board
+                        .wires
+                        .iter()
+                        .find(|w| w[1] == 2 && w[2] == id(e.pos))
+                        .unwrap()[0];
+                    let filters = &board.entities[bias - 1].attrs["control_behavior"]["sections"]
+                        ["sections"][0]["filters"];
+                    assert_eq!(filters.as_array().unwrap().len(), op.outputs.len());
+                    for f in filters.as_array().unwrap() {
+                        let count = f["count"].as_i64().unwrap();
+                        if count == 1 - cap {
+                            assert!(owned.insert(f["name"].as_str().unwrap().to_owned()));
+                        } else {
+                            assert!(count < -cap);
+                        }
+                    }
+                }
+                _ => assert_eq!(i, bin + 1),
+            }
+        }
+        assert_eq!(inlets, 3);
+        assert_eq!(owned, op.outputs.keys().cloned().collect());
+    }
+    assert_eq!(seen.len(), 14);
+    assert!(board
+        .entities
+        .iter()
+        .filter(|e| e.name == "recycler")
+        .all(|e| e.serialized(0).get("recipe").is_none()));
+}

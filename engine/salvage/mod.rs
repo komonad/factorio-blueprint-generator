@@ -6,6 +6,16 @@ use crate::catalog::Catalog;
 use crate::plan::Job;
 use std::collections::BTreeSet;
 
+mod array;
+mod header;
+mod junction;
+mod layout;
+mod overflow;
+mod production;
+mod stacks;
+pub(crate) use layout::synthesize;
+pub(crate) use production::validate;
+
 #[cfg(test)]
 mod tests;
 

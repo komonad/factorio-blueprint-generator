@@ -296,8 +296,10 @@ impl Entity {
         if self.d != 0 {
             v["direction"] = json!(self.d * 4);
         }
-        // A furnace selects its recipe from the smelting input in game.
-        if !self.recipe.is_empty() && !data().machines.get(&self.name).is_some_and(|m| m.automatic)
+        // Furnaces and recyclers select their recipes from the incoming item.
+        if !self.recipe.is_empty()
+            && self.name != "recycler"
+            && !data().machines.get(&self.name).is_some_and(|m| m.automatic)
         {
             v["recipe"] = json!(self.recipe);
             v["recipe_quality"] = json!("normal");

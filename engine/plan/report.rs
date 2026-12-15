@@ -129,12 +129,13 @@ impl Ledger {
                     "shared fluid outlet needs a priority tap for {k} consumed by {r}"
                 ));
             }
-            if db.recipes[r].random() {
+            let sorted = job.recycle_overflow && op.machine == "recycler";
+            if db.recipes[r].random() && !sorted {
                 issues.push(format!(
                     "{r} has probabilistic outputs, expected rates only"
                 ));
             }
-            if machine.planning_only {
+            if machine.planning_only && !sorted {
                 issues.push(format!("{} has no physical layout model", op.machine));
             }
             if let Some(fuel) = machine.burner.as_ref().filter(|_| !machine.automatic) {
@@ -152,7 +153,9 @@ impl Ledger {
                 .filter(|k| !db.is_fluid(k))
                 .cloned()
                 .collect();
-            if solids.len() > 1 || (op.outputs.len() > 1 && solids.is_empty() && !feeds.is_empty())
+            if !sorted
+                && (solids.len() > 1
+                    || (op.outputs.len() > 1 && solids.is_empty() && !feeds.is_empty()))
             {
                 issues.push(format!(
                     "joint outputs with solid ports require a dedicated cell for {r}"
@@ -299,6 +302,26 @@ impl Ledger {
         let mut per_recipe = Map::new();
         for (name, (op, rate)) in &self.operations {
             let size = db.machines[&op.machine].size as usize;
+            if op.machine == "recycler" {
+                // A recycler can eject into a belt without an output arm.
+                // Ignore beacon area and allow every transmission count here.
+                let area = crate::board::dimensions(&op.machine, 0).area() as usize;
+                let max = if op.beacons {
+                    db.beacon.profile.len()
+                } else {
+                    0
+                };
+                let (bound, towers) = (0..=max)
+                    .map(|t| (whole(area) * rate / op.capacity(db, t), t))
+                    .min()
+                    .unwrap();
+                per_recipe.insert(
+                    name.clone(),
+                    json!({"area":scalar(&bound),"beacons":towers}),
+                );
+                production += bound;
+                continue;
+            }
             if size < 3 && op.beacons {
                 return Err("面积松弛需要至少三格宽的生产设备".into());
             }
@@ -329,7 +352,7 @@ impl Ledger {
         let mut sinks = 0;
         let mut solids = 0;
         for (k, q) in self.outlets() {
-            if job.recycle.contains(&k) {
+            if job.recycle.contains(&k) || (job.recycle_overflow && !job.per_min.contains_key(&k)) {
                 continue;
             }
             let n = ports(db, &k, &q);

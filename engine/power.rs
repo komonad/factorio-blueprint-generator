@@ -496,7 +496,7 @@ fn rods(b: &mut Board, open: &BTreeSet<P>, radius: f64) -> Answer<()> {
         let count = targets.cover(p, false);
         if count == 0 {
             if options.is_empty() {
-                return Err("避雷范围不能覆盖边缘".into());
+                return Err(format!("仍有 {left} 个实体缺少避雷覆盖"));
             }
             continue;
         }
@@ -586,7 +586,7 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
     }
     let grid = Grid::parse(job)?;
     let bounds = b.bounds();
-    let poles = if grid.align == "strict" {
+    let mut poles = if grid.align == "strict" {
         lattice::cover(b, size, &grid)?
     } else {
         // An interior preference may consume the only pad for a later
@@ -630,7 +630,27 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
         .ok_or("缺少供电接口的安装位置")?;
     b.add(POWER, p, N, json!({}))?;
     if let Some(&r) = data().lightning.get(surface) {
-        rods(b, &served, r)?;
+        if let Err(first) = rods(b, &served, r) {
+            if grid.align == "strict" {
+                return Err(first);
+            }
+            // Long passive transport corridors may sit beyond every consumer's supply area.
+            let sites = rect(P(1, 0), P(size.0 - 1, size.1))
+                .filter(|p| !b.occ.contains_key(p) && !b.reserved.contains(p))
+                .filter(|&p| {
+                    let x = grid.spec.supply as i32;
+                    let y = (2. * grid.spec.supply) as i32 - x;
+                    rect(p - P(y - 1, y - 1), p + P(x + 1, x + 1)).any(|pad| {
+                        free(b, size, pad, grid.spec.size)
+                            && !square(pad, grid.spec.size).any(|q| q == p)
+                    })
+                })
+                .collect();
+            rods(b, &sites, r)?;
+            b.wires.retain(|w| w[1] != 5);
+            poles = cover(b, size, &grid, None)?;
+            extend_lightning(b, size, job, surface)?;
+        }
     }
     if grid.align != "strict" {
         compact::relocate(

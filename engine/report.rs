@@ -367,6 +367,25 @@ impl Candidate {
           "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
           "surface":p.surface,"quality":p.quality,"modules":p.modules,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
           "pipes":fluids,"search":search});
+        if p.processes.iter().any(|op| op.machine == "recycler") {
+            let fixed = b
+                .entities
+                .iter()
+                .filter(|e| e.name == "recycler" && !e.recipe.is_empty())
+                .map(|e| {
+                    let (x, y) = e.center();
+                    json!({"x":x,"y":y,"recipe":e.recipe})
+                })
+                .collect::<Vec<_>>();
+            let feed = p
+                .processes
+                .iter()
+                .filter(|op| op.machine == "recycler")
+                .flat_map(|op| op.inputs.keys())
+                .find(|k| p.inputs_s.contains_key(*k));
+            result["recovery"] =
+                json!({"feed":feed,"fixed":fixed,"expected_surplus_s":p.recycle_s});
+        }
         result["layout"] = preview(b);
         result
     }

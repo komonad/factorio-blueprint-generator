@@ -24,7 +24,9 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let job = &*job.for_surface(&plan.surface);
     check_grid_bound(std::slice::from_ref(plan))?;
     let mut result = crate::inserters::supply(plan, || {
-        if crate::placement::regions::use_regions(job, plan, trial) {
+        if job.recycle_overflow {
+            crate::salvage::synthesize(job, plan, trial, assemble)
+        } else if crate::placement::regions::use_regions(job, plan, trial) {
             crate::placement::regions::build(job, plan, trial, assemble)
         } else {
             assemble(job, plan, trial)
