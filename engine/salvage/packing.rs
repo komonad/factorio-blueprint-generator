@@ -48,9 +48,45 @@ impl Block {
     }
 }
 
+/// Move the exposed end of the collector into the occupied span. The cell
+/// above it may need a different orientation or a longer supply branch.
+pub(super) fn compact(
+    body: &Board,
+    header: &Board,
+    join: P,
+    d: u8,
+    mut complete: impl FnMut(Board, P) -> Answer<Block>,
+) -> Answer<Block> {
+    let (lo, hi) = body.bounds();
+    let (start, end) = header.bounds();
+    let overhang = (end.0 - hi.0).max(0).min((start.0 - lo.0).max(0));
+    let mut best = None;
+    let mut cost = (i64::MAX, i32::MAX);
+    let mut reason = String::new();
+    for slide in 0..=overhang {
+        let mut trial = body.clone();
+        let result = stack(&mut trial, header, join, d, slide).and_then(|by| complete(trial, by));
+        let unit = match result {
+            Ok(v) => v,
+            Err(e) => {
+                reason = e;
+                continue;
+            }
+        };
+        let (a, z) = unit.board.bounds();
+        let size = z - a;
+        let key = (i64::from(size.0) * i64::from(size.1), slide);
+        if key < cost {
+            cost = key;
+            best = Some(unit);
+        }
+    }
+    best.ok_or(reason)
+}
+
 /// The incoming strip starts at y = 0. Its nearest disjoint translation is
 /// determined by the two silhouettes in columns occupied by both strips.
-pub(super) fn stack(b: &mut Board, header: &Board, join: P, d: u8) -> Answer<P> {
+fn stack(b: &mut Board, header: &Board, join: P, d: u8, slide: i32) -> Answer<P> {
     let sign = if d == N { -1 } else { 1 };
     let mut edge = std::collections::BTreeMap::<i32, i32>::new();
     for &P(x, y) in b.occ.keys().chain(&b.reserved) {
@@ -63,11 +99,15 @@ pub(super) fn stack(b: &mut Board, header: &Board, join: P, d: u8) -> Answer<P> 
         .occ
         .keys()
         .chain(&header.reserved)
-        .filter_map(|&P(x, y)| edge.get(&x).map(|v| v - y * sign + 1))
-        .fold(join.1 * sign + 1, i32::max);
-    let by = P(0, delta * sign);
-    rise(b, join.step(d, 1), by.1 - sign, "", d)?;
+        .filter_map(|&P(x, y)| edge.get(&(x - slide)).map(|v| v - y * sign + 1))
+        .fold(join.1 * sign + 1 + i32::from(slide != 0), i32::max);
+    let by = P(-slide, delta * sign);
     b.append(header, by)?;
+    if slide == 0 {
+        rise(b, join.step(d, 1), by.1 - sign, "", d)?;
+    } else {
+        connect(b, join, P(join.0 - slide, by.1), d, "")?;
+    }
     Ok(by)
 }
 
@@ -201,13 +241,45 @@ fn strips_interlock_until_their_facing_columns_touch() -> Answer<()> {
         header.belt(P(0, 0), E)?;
         header.add("steel-chest", P(1, -sign), N, serde_json::json!({}))?;
         header.add("steel-chest", P(2, -3 * sign), N, serde_json::json!({}))?;
-        let by = stack(&mut body, &header, P(0, 0), d)?;
+        let by = stack(&mut body, &header, P(0, 0), d, 0)?;
         assert_eq!(by, P(0, 6 * sign));
         assert!(body.get(P(1, 5 * sign)).is_some());
         assert!(body.get(P(2, 3 * sign)).is_some());
         for i in 1..6 {
             assert_eq!(body.get(P(0, i * sign)).unwrap().d, d);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn collector_position_accounts_for_all_return_equipment() -> Answer<()> {
+    for d in [N, S] {
+        let mut body = Board::default();
+        body.belt(P(3, 0), d)?;
+        body.add("steel-chest", P(4, 0), N, serde_json::json!({}))?;
+        for x in 0..=4 {
+            body.add(
+                "steel-chest",
+                P(x, 0).step(d ^ 2, 8),
+                N,
+                serde_json::json!({}),
+            )?;
+        }
+        let mut header = Board::default();
+        for x in 3..7 {
+            header.belt(P(x, 0), E)?;
+        }
+        let unit = compact(&body, &header, P(3, 0), d, |mut board, by| {
+            let end = by + P(6, 0);
+            board.add("steel-chest", end.step(d ^ 2, 2), N, serde_json::json!({}))?;
+            Ok(Block {
+                board,
+                exits: Map::from([("plate".to_owned(), end)]),
+            })
+        })?;
+        assert_eq!(unit.exits["plate"].0, 5);
+        unit.board.check_belt_spans()?;
     }
     Ok(())
 }

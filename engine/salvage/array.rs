@@ -350,8 +350,11 @@ impl<'a> Plant<'a> {
                 }
             }
             self.sinks.place(&mut header, P(x, 0), &c.residue)?;
-            let by = packing::stack(b, &header, join, d)?;
-            output.extend(ports.into_iter().map(|(k, p)| (k, p + by)));
+            return packing::compact(b, &header, join, d, |board, by| {
+                let mut exits = output.clone();
+                exits.extend(ports.iter().map(|(k, &p)| (k.clone(), p + by)));
+                self.complete(Block { board, exits }, &[c.target], d)
+            });
         } else {
             for row in (0..self.rows).rev() {
                 let base = start.step(d ^ 2, row * self.pitch);
@@ -375,13 +378,14 @@ impl<'a> Plant<'a> {
                 self.sinks.place(b, pos, &self.first)?;
             }
         }
-        super::stacks::support(b, net.root, self.beacons)?;
         unit.exits = output;
+        self.complete(unit, group, d)
+    }
+    fn complete(&self, mut unit: Block, group: &[usize], d: u8) -> Answer<Block> {
+        let net = &self.net;
+        super::stacks::support(&mut unit.board, net.root, self.beacons)?;
         unit.seal();
         for &i in group {
-            if split.is_some_and(|s| s.target != i) {
-                continue;
-            }
             let forward = self.branch(i, d)?;
             let mut back = self.branch(i, d ^ 2)?;
             back.reverse();
