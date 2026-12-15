@@ -404,51 +404,108 @@ fn cover(b: &mut Board, size: P, grid: &Grid, bounds: Option<(P, P)>) -> Answer<
     Ok(nodes)
 }
 
-fn rods(b: &mut Board, open: &BTreeSet<P>, radius: f64) -> Answer<()> {
-    let installed = b
-        .entities
-        .iter()
-        .filter(|e| e.name == "lightning-rod")
-        .map(Entity::center)
-        .collect::<Vec<_>>();
-    let centers = b
-        .entities
-        .iter()
-        .map(Entity::center)
-        .filter(|&(x, y)| {
-            !installed
-                .iter()
-                .any(|&(u, v)| (x - u).powi(2) + (y - v).powi(2) <= radius.powi(2))
-        })
-        .collect::<Vec<_>>();
-    let mut uncovered = (0..centers.len()).collect::<BTreeSet<_>>();
-    let mut options = BTreeMap::<P, Vec<usize>>::new();
-    for (i, &(x, y)) in centers.iter().enumerate() {
-        for p in square(P(x as i32, y as i32), 2 * radius as i32 + 1) {
-            if open.contains(&p)
-                && !b.occ.contains_key(&p)
-                && (x - p.0 as f64 - 0.5).powi(2) + (y - p.1 as f64 - 0.5).powi(2) <= radius.powi(2)
-            {
-                options.entry(p).or_default().push(i);
-            }
+/// Each entity has a distinct centre on the half-tile grid. Circular
+/// coverage intersects every row of the grid in a single inclusive span.
+struct RodTargets {
+    origin: P,
+    size: P,
+    stride: usize,
+    bits: Vec<u64>,
+    spans: Vec<(i32, i32)>,
+}
+
+impl RodTargets {
+    fn new(b: &Board, radius: f64) -> Self {
+        let (origin, end) = b.bounds();
+        let P(w, h) = end - origin;
+        let size = P(2 * w, 2 * h);
+        let stride = (size.0 as usize).div_ceil(64);
+        let mut bits = vec![0u64; stride * size.1 as usize];
+        for e in &b.entities {
+            let (x, y) = e.center();
+            let col = (2. * (x - origin.0 as f64)) as usize;
+            let row = (2. * (y - origin.1 as f64)) as usize;
+            bits[row * stride + col / 64] |= 1u64 << (col % 64);
+        }
+        let reach = 2. * radius;
+        let extent = reach as i32;
+        let spans = (-extent..=extent)
+            .map(|dy| (dy, (reach.powi(2) - (dy as f64).powi(2)).sqrt() as i32))
+            .collect();
+        Self {
+            origin,
+            size,
+            stride,
+            bits,
+            spans,
         }
     }
-    while !uncovered.is_empty() {
-        let Some((&p, ids)) = options
-            .iter()
-            .max_by_key(|(_, v)| v.iter().filter(|id| uncovered.contains(id)).count())
-        else {
+
+    fn cover(&mut self, p: P, clear: bool) -> usize {
+        let P(x, y) = p - self.origin;
+        let (cx, cy) = (2 * x + 1, 2 * y + 1);
+        let mut count = 0;
+        for &(dy, half) in &self.spans {
+            let row = cy + dy;
+            let start = (cx - half).max(0);
+            let end = (cx + half + 1).min(self.size.0);
+            if row < 0 || row >= self.size.1 || end <= start {
+                continue;
+            }
+            let (start, end) = (start as usize, end as usize);
+            for col in start / 64..end.div_ceil(64) {
+                let mask = (u64::MAX << start.saturating_sub(col * 64))
+                    & (u64::MAX >> ((col + 1) * 64).saturating_sub(end));
+                let word = &mut self.bits[row as usize * self.stride + col];
+                count += (*word & mask).count_ones() as usize;
+                if clear {
+                    *word &= !mask;
+                }
+            }
+        }
+        count
+    }
+}
+
+fn rods(b: &mut Board, open: &BTreeSet<P>, radius: f64) -> Answer<()> {
+    let mut left = b.entities.len();
+    if left == 0 {
+        return Ok(());
+    }
+    let mut targets = RodTargets::new(b, radius);
+    for e in b.entities.iter().filter(|e| e.name == "lightning-rod") {
+        left -= targets.cover(e.pos, true);
+    }
+    if left == 0 {
+        return Ok(());
+    }
+    let mut options = open
+        .iter()
+        .filter(|p| !b.occ.contains_key(p))
+        .filter_map(|&p| {
+            let count = targets.cover(p, false);
+            (count > 0).then_some((count, p))
+        })
+        .collect::<std::collections::BinaryHeap<_>>();
+    while left > 0 {
+        let Some((_, p)) = options.pop() else {
             return Err("避雷针缺少可供电的安装位置".into());
         };
-        let old = uncovered.len();
-        for i in ids {
-            uncovered.remove(i);
+        // Coverage only shrinks, so stale heap keys remain upper bounds.
+        // The coordinate breaks ties in favour of the last ordered site.
+        let count = targets.cover(p, false);
+        if count == 0 {
+            if options.is_empty() {
+                return Err("避雷范围不能覆盖边缘".into());
+            }
+            continue;
         }
-        if old == uncovered.len() {
-            return Err("避雷范围不能覆盖边缘".into());
+        if options.peek().is_some_and(|&next| next > (count, p)) {
+            options.push((count, p));
+            continue;
         }
         b.add("lightning-rod", p, N, json!({}))?;
-        options.remove(&p);
+        left -= targets.cover(p, true);
     }
     Ok(())
 }
@@ -461,6 +518,44 @@ pub(crate) fn extend_lightning(b: &mut Board, size: P, job: &Job, surface: &str)
     let mut served = supplied_tiles(b, job)?;
     served.retain(|p| p.inside(size) && p.0 > 0 && p.0 < size.0 - 1);
     rods(b, &served, radius)
+}
+
+#[test]
+fn lightning_matches_ordered_greedy_for_mixed_entity_sizes() {
+    let mut b = Board::default();
+    let open: BTreeSet<_> = rect(P(-2, -2), P(82, 27)).collect();
+    for &p in &open {
+        if p.0.rem_euclid(4) == 1 && p.1.rem_euclid(5) == 1 {
+            b.add(POLE, p, N, json!({})).unwrap();
+        }
+        if p.0.rem_euclid(4) == 3 && p.1.rem_euclid(3) == 1 {
+            b.add("pipe", p, N, json!({})).unwrap();
+        }
+    }
+    let start = b.entities.len();
+    let radius = data().lightning["fulgora"];
+    let mut left: Vec<_> = b.entities.iter().map(Entity::center).collect();
+    let covers = |p: P, (x, y): (f64, f64)| {
+        (p.0 as f64 + 0.5 - x).powi(2) + (p.1 as f64 + 0.5 - y).powi(2) <= radius.powi(2)
+    };
+    let mut expected = Vec::new();
+    while !left.is_empty() {
+        let (count, p) = open
+            .iter()
+            .filter(|p| !b.occ.contains_key(p))
+            .map(|&p| (left.iter().filter(|&&xy| covers(p, xy)).count(), p))
+            .max()
+            .unwrap();
+        assert!(count > 0);
+        left.retain(|&xy| !covers(p, xy));
+        expected.push(p);
+    }
+    rods(&mut b, &open, radius).unwrap();
+    let actual = b.entities[start..]
+        .iter()
+        .map(|e| e.pos)
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
 }
 
 #[test]
