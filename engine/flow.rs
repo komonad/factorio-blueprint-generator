@@ -9,6 +9,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 mod inputs;
+mod lanes;
 mod sources;
 
 #[derive(Clone, Default)]

@@ -153,6 +153,7 @@ impl Hubs<'_> {
         let Some((left, rates)) = partition(k, sinks) else {
             return Ok(None);
         };
+        lanes::align(self.b, &mut self.links, [a, b], sinks);
         let p = a.pin.next();
         let q = b.pin.next();
         let mid = P((p.0 + q.0) / 2, (p.1 + q.1) / 2);
