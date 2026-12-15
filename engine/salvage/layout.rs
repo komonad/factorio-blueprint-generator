@@ -57,8 +57,8 @@ fn assemble(
     let shift = P(start, line);
     b.append(&rack.board, shift)?;
     let right = (start + rack.width + 1).max(p.size.0);
-    let by = P(right - p.size.0, 2);
-    let size = P(right, b.bounds().1 .1.max(height));
+    let size = crate::power::guard::powered_extent(&b, P(right, b.bounds().1 .1.max(height)), job)?;
+    let by = P(size.0 - p.size.0, 2);
     b.append(&p.b, by)?;
     for offset in &mut p.offsets {
         *offset = *offset + by;

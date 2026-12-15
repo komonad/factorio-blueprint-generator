@@ -177,6 +177,49 @@ impl<'a> Spatial<'a> {
     }
 }
 
+/// A floor can grow at its right and bottom edges. Keep the last column
+/// clear for output ports and consider movable belts before adding space.
+pub(crate) fn powered_extent(b: &Board, size: P, job: &Job) -> Answer<P> {
+    if job.platform() {
+        return Ok(size);
+    }
+    let anchors = BTreeSet::new();
+    let cells = Spatial::new(b, size, job, &anchors, &[])?;
+    let grid = &cells.grid;
+    let side = grid.spec.size;
+    let loads = b
+        .entities
+        .iter()
+        .filter(|e| e.electrical())
+        .filter(|e| {
+            let (_, hi) = grid.window(e);
+            (hi.0 + side >= size.0 || hi.1 + side >= size.1) && cells.scarce(e, 1).is_some()
+        })
+        .collect::<Vec<_>>();
+    if loads.is_empty() {
+        return Ok(size);
+    }
+    let expanded = size + P(side, side);
+    let clearance = Clearance::routing(b, &[]);
+    let costs = impacts(b, expanded, side, &[], &anchors, Some(&clearance));
+    let mut envelopes = rect(size, expanded + P(1, 1)).collect::<Vec<_>>();
+    for load in loads {
+        let far = (side + 1) / 2;
+        let sites = grid
+            .choices(load)
+            .filter(|p| p.inside(expanded) && costs[p.index(expanded.0)].is_some())
+            .map(|p| p + P(far + 1, far))
+            .collect::<Vec<_>>();
+        if !sites.is_empty() {
+            envelopes.retain(|&s| sites.iter().any(|p| p.0 <= s.0 && p.1 <= s.1));
+        }
+    }
+    Ok(envelopes
+        .into_iter()
+        .min_by_key(|s| (s.area(), s.1))
+        .unwrap_or(size))
+}
+
 /// Preserve sites for loads whose only remaining choices cross planned beacons.
 pub(crate) fn protect(
     b: &mut Board,
@@ -421,6 +464,35 @@ pub(super) fn recover(b: &mut Board, size: P, job: &Job, flexible: bool) -> Answ
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn edge_loads_keep_room_for_the_pole_and_output_column() -> Answer<()> {
+        let job = Job::parse(r#"{"spm":60}"#)?;
+        let mut b = Board::default();
+        b.add(BULK, P(3, 4), S, json!({}))?;
+        let size = P(8, 18);
+        assert_eq!(powered_extent(&b, size, &job)?, size);
+        b.reserved.extend(rect(P(1, 0), P(6, size.1)));
+        let edge = powered_extent(&b, size, &job)?;
+        assert_eq!(edge, P(9, 18));
+        assert_eq!(
+            protect(&mut b, edge, &job, &[], &BTreeSet::new(), usize::MAX)?.len(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_clearance_minimizes_added_floor_area() -> Answer<()> {
+        let job = Job::parse(r#"{"spm":60}"#)?;
+        for (size, extra) in [(P(8, 6), P(2, 0)), (P(7, 12), P(0, 2))] {
+            let mut b = Board::default();
+            b.add(BULK, P(3, 5), S, json!({}))?;
+            b.reserved.extend(rect(P(1, 0), P(size.0 - 1, size.1)));
+            assert_eq!(powered_extent(&b, size, &job)?, size + extra);
+        }
+        Ok(())
+    }
 
     #[test]
     fn reversible_belt_pad_preserves_a_continuous_beacon_row() -> Answer<()> {
