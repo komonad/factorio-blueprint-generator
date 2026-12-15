@@ -1,5 +1,5 @@
-//! Bind automatic recipes to the recycler's actual ejection tile. Fixed
-//! machines have a dedicated belt meter, mixed machines a return chest.
+//! Bind each automatic recipe to its dedicated ejection belt or chest.
+//! Chest meters follow every outgoing arm and include both inventories.
 
 use super::{integer, num, rows, text, Result};
 use crate::board::{Board, E, N, P, S};
@@ -21,6 +21,20 @@ pub(super) fn control(script: String) -> String {
             r#"if ref.changes>0 and (not ref.recovery or ref.recovery.fixed) then fail(c,"multiple furnace recipes ""#.into()),
         ("        set_recipe=ref.set_recipe,changes=ref.changes,",
             "        recovery=ref.recovery and recovery_snapshot(ref.recovery,false),\n        set_recipe=ref.set_recipe,changes=ref.changes,".into()),
+    ])
+}
+
+pub(super) fn with_return_chests(source: String) -> String {
+    super::supply::apply(source, [
+        ("local function bind_recovery(c)", format!("{}\nlocal function bind_recovery(c)",include_str!("lua/recovery_chests.lua"))),
+        ("    if r.fixed then\n      local belt=at(entry.belt,entry.drop)",
+         "    if entry.arms then bind_recovery_arms(r,entry,at)\n    elseif r.fixed then\n      local belt=at(entry.belt,entry.drop)".into()),
+        ("      r.held=r.stack.valid_for_read and r.stack.count or 0",
+         "      if r.arms then sample_recovery_arms(r,true)\n      else r.held=r.stack.valid_for_read and r.stack.count or 0 end".into()),
+        ("  return {produced=r.produced,returned=r.returned,",
+         "  return {produced=r.produced,returned=r.returned,arm_counts=r.counts,".into()),
+        ("    recovery_lines(r)\n    return active",
+         "    if r.arms then sample_recovery_arms(r,false) else recovery_lines(r) end\n    return active".into()),
     ])
 }
 
@@ -47,6 +61,8 @@ pub(super) fn bind(b: &Board, recovery: &Value) -> Result<Value> {
     if !fixed.values().any(|&k| k == source) {
         return Err("回收原料缺少固定进料设备".into());
     }
+    let mut destinations = BTreeSet::new();
+    let mut transfers = BTreeSet::new();
     let mut pickups = BTreeMap::<P, Vec<_>>::new();
     for e in b.entities.iter().filter(|e| e.name.ends_with("inserter")) {
         let distance = if e.name == crate::inserters::LONG {
@@ -54,10 +70,13 @@ pub(super) fn bind(b: &Board, recovery: &Value) -> Result<Value> {
         } else {
             1
         };
-        pickups
-            .entry(e.pos.step(e.d, distance))
-            .or_default()
-            .push(e);
+        let from = e.pos.step(e.d, distance);
+        let to = e.pos.step(e.d, -distance);
+        destinations.insert(to);
+        if let (Some(source), Some(target)) = (b.get(from), b.get(to)) {
+            transfers.insert((source.pos, target.pos));
+        }
+        pickups.entry(from).or_default().push((e, to));
     }
     let mut machines = Vec::new();
     let mut meters = BTreeSet::new();
@@ -75,25 +94,51 @@ pub(super) fn bind(b: &Board, recovery: &Value) -> Result<Value> {
         if !meters.insert(drop) {
             return Err(format!("回收机出料测点重复 · {drop:?}"));
         }
-        let record = if let Some(recipe) = fixed.get(&p) {
-            if !target.name.ends_with("transport-belt") {
-                return Err(format!("固定回收机未直接落带 · {p:?}"));
-            }
+        let fixed_recipe = fixed.get(&p).copied();
+        let record = if target.name.ends_with("transport-belt") {
+            let recipe = fixed_recipe.ok_or_else(|| format!("回收带缺少固定配方 · {p:?}"))?;
             json!({"center":e.center(),"recipe":recipe,"belt":target.name,"drop":target.center()})
         } else {
             let arms = pickups.get(&drop).map(Vec::as_slice).unwrap_or_default();
-            if target.name != "steel-chest" || arms.len() != 1 {
-                return Err(format!("混料回收需要独立出料箱和回流臂 · {p:?}"));
+            if target.name != "steel-chest" || arms.is_empty() || destinations.contains(&drop) {
+                return Err(format!("回收需要独立出料箱和取料臂 · {p:?}"));
             }
-            let arm = arms[0];
-            let reach = arm.pos.distance(drop);
-            if !b
-                .get(arm.pos.step(arm.d, -reach))
-                .is_some_and(|q| q.name == "recycler")
-            {
-                return Err(format!("回流臂未接通回收机 · {:?}", arm.pos));
+            let mut outbound = Vec::new();
+            for &(arm, to) in arms {
+                let dest = b
+                    .get(to)
+                    .ok_or_else(|| format!("取料臂缺少目标 · {:?}", arm.pos))?;
+                if let Some(key) = fixed_recipe {
+                    if !dest.name.ends_with("transport-belt")
+                        && !dest.name.ends_with("underground-belt")
+                        && !dest.name.ends_with("splitter")
+                    {
+                        let r = &db.recipes[key];
+                        let forward = db
+                            .recipes
+                            .get(&dest.recipe)
+                            .ok_or_else(|| format!("回流臂缺少生产配方 · {:?}", arm.pos))?;
+                        if arms.len() != 1
+                            || !matches!((&forward.inputs[..], &forward.outputs[..], &r.outputs[..]),
+                            ([(feed,_)], [(product,_)], [(reclaim,_)]) if feed==reclaim && product==&r.inputs[0].0)
+                        {
+                            return Err(format!("回流臂与回收配方不符 · {:?}", arm.pos));
+                        }
+                        if !transfers.contains(&(dest.pos, p)) {
+                            return Err(format!("回收机缺少配对进料臂 · {p:?}"));
+                        }
+                    }
+                } else if dest.name != "recycler" || arms.len() != 1 {
+                    return Err(format!("混料回流臂未接通唯一回收机 · {:?}", arm.pos));
+                }
+                outbound.push(json!({"pickup":arm.center(),"inserter":arm.name}));
             }
-            json!({"center":e.center(),"drop":target.center(),"pickup":arm.center(),"inserter":arm.name})
+            if let Some(key) = fixed_recipe {
+                json!({"center":e.center(),"drop":target.center(),"recipe":key,"arms":outbound})
+            } else {
+                let (arm, _) = arms[0];
+                json!({"center":e.center(),"drop":target.center(),"pickup":arm.center(),"inserter":arm.name})
+            }
         };
         machines.push(record);
     }
@@ -114,7 +159,12 @@ pub(super) fn bind(b: &Board, recovery: &Value) -> Result<Value> {
 #[derive(Default)]
 pub(super) struct Meter<'a> {
     feed: &'a str,
-    machines: BTreeMap<P, Option<&'a str>>,
+    machines: BTreeMap<P, &'a Value>,
+    buffered: usize,
+    arms: usize,
+    picked: u64,
+    initial: u64,
+    final_stock: u64,
     fixed: usize,
     sources: usize,
     mixed: usize,
@@ -133,10 +183,9 @@ impl<'a> Meter<'a> {
             meter.feed = text(&spec["feed"])?;
             for entry in rows(&spec["machines"])? {
                 let p = &entry["center"];
-                meter.machines.insert(
-                    P(num(&p[0])? as i32, num(&p[1])? as i32),
-                    entry["recipe"].as_str(),
-                );
+                meter
+                    .machines
+                    .insert(P(num(&p[0])? as i32, num(&p[1])? as i32), entry);
             }
         }
         Ok(meter)
@@ -151,10 +200,11 @@ impl<'a> Meter<'a> {
     ) -> Result<()> {
         let position = &m["position"];
         let p = P(num(&position["x"])? as i32, num(&position["y"])? as i32);
-        let fixed = self
+        let entry = self
             .machines
             .remove(&p)
             .ok_or_else(|| format!("未知回收机测点 · {p:?}"))?;
+        let fixed = entry["recipe"].as_str();
         let record = &m["recovery"];
         let changes = integer(&m["changes"])?;
         if let Some(recipe) = fixed {
@@ -215,6 +265,26 @@ impl<'a> Meter<'a> {
             }
         }
         let observed = record["produced"].as_object().ok_or("回收机出料计数缺失")?;
+        if let Some(arms) = entry["arms"].as_array() {
+            let counts = rows(&record["arm_counts"])?;
+            let taken = super::sum_counts(counts.iter())?;
+            let start = integer(&record["opening"])?;
+            let end = integer(&record["closing"])?;
+            let produced = super::sum_counts(observed.values())?;
+            if counts.len() != arms.len()
+                || start as u128 + produced as u128 != end as u128 + taken as u128
+            {
+                return Err(format!("回收出料箱与取料计数不符 · {p:?}"));
+            }
+            self.buffered += 1;
+            self.arms += arms.len();
+            self.picked = self.picked.checked_add(taken).ok_or("取料计数超出范围")?;
+            self.initial = self.initial.checked_add(start).ok_or("期初库存超出范围")?;
+            self.final_stock = self
+                .final_stock
+                .checked_add(end)
+                .ok_or("期末库存超出范围")?;
+        }
         let survivors = record["returned"].as_object().ok_or("回收机返回计数缺失")?;
         for (item, v) in observed {
             let n = integer(v)?;
@@ -273,11 +343,14 @@ impl<'a> Meter<'a> {
                 self.feed
             ));
         }
-        Ok(
-            json!({"feed":self.feed,"consumed":consumed,"feed_s":consumed as f64/seconds as f64,
+        let mut stats = json!({"feed":self.feed,"consumed":consumed,"feed_s":consumed as f64/seconds as f64,
             "fixed":self.fixed,"mixed":self.mixed,"mixed_active":self.active,"changes":self.changes,
-            "opening":self.opening,"closing":self.closing,"fixed_crafts":self.sorted,"mixed_crafts":self.recipes}),
-        )
+            "opening":self.opening,"closing":self.closing,"fixed_crafts":self.sorted,"mixed_crafts":self.recipes});
+        if self.buffered > 0 {
+            stats["fixed_buffers"] = json!({"count":self.buffered,"arms":self.arms,"picked":self.picked,
+                "opening":self.initial,"closing":self.final_stock});
+        }
+        Ok(stats)
     }
 }
 
@@ -314,6 +387,57 @@ mod tests {
         plan["fixed"][0]["x"] = json!(0);
         let arm = b.occ[&P(6, 1)];
         b.entities[arm].d = N;
+        assert!(bind(&b, &plan).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn counted_chest_accounts_for_each_pickup_and_inventory_change() -> Result<()> {
+        let mut b = Board::default();
+        b.add("recycler", P(0, 0), E, json!({}))?;
+        b.add("steel-chest", P(2, -1), N, json!({}))?;
+        b.add(crate::board::STACK, P(3, -1), W, json!({}))?;
+        b.belt(P(4, -1), E)?;
+        b.add(crate::board::STACK, P(2, 0), N, json!({}))?;
+        b.belt(P(2, 1), S)?;
+        let plan = json!({"feed":"scrap","fixed":[{"x":0,"y":0,"recipe":"scrap-recycling"}]});
+        let spec = bind(&b, &plan)?;
+        assert_eq!(rows(&spec["machines"][0]["arms"])?.len(), 2);
+        let mut sample = json!({"position":{"x":0,"y":0},"recipe":"scrap-recycling","changes":0,
+            "recovery":{"produced":{"stone":44},"returned":{},"opening":10,"closing":6,"arm_counts":[16,32]}});
+        let tally = Map::from([("scrap-recycling".into(), 100)]);
+        let observe = |m: &Value| -> Result<Value> {
+            let mut meter = Meter::new(&spec)?;
+            meter.record(m, &tally, &mut Rates::new(), &mut Map::new())?;
+            meter.summary(&json!({"scrap":{"used":100}}), &json!({}), 1)
+        };
+        assert_eq!(observe(&sample)?["fixed_buffers"]["picked"], 48);
+        sample["recovery"]["closing"] = json!(7);
+        assert!(observe(&sample).is_err());
+        sample["recovery"]["closing"] = json!(6);
+        sample["recovery"]["arm_counts"] = json!([48]);
+        assert!(observe(&sample).is_err());
+        b.add(BULK, P(2, -2), N, json!({}))?;
+        assert!(bind(&b, &plan).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_return_requires_both_transfers_and_inverse_recipes() -> Result<()> {
+        let (mut b, mut plan) = pair()?;
+        let m = b.add("assembling-machine-1", P(21, 2), N, json!({}))?;
+        b.entities[m].recipe = "steel-chest".into();
+        b.add("recycler", P(25, 4), N, json!({}))?;
+        b.add("steel-chest", P(24, 1), N, json!({}))?;
+        b.add(BULK, P(23, 1), E, json!({}))?;
+        plan["fixed"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"x":25,"y":4,"recipe":"steel-chest-recycling"}));
+        assert!(bind(&b, &plan).is_err());
+        b.add(BULK, P(23, 2), W, json!({}))?;
+        assert!(bind(&b, &plan).is_ok());
+        b.entities[m].recipe = "iron-chest".into();
         assert!(bind(&b, &plan).is_err());
         Ok(())
     }

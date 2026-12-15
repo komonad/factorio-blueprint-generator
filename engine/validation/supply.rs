@@ -122,10 +122,11 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     static MODULES: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
-    static EXTENSIONS: [[[OnceLock<String>; 3]; 3]; 3] =
-        [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 3];
+    static EXTENSIONS: [[[OnceLock<String>; 3]; 3]; 5] =
+        [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 5];
     let mut platform = false;
     let mut recovery = false;
+    let mut reclaim = false;
     let mut fuel = false;
     let mut liquids = false;
     let mut graded = false;
@@ -133,6 +134,9 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     for s in raw {
         platform |= s["power"]["external"].is_object();
         recovery |= s["recovery"].is_object();
+        reclaim |= s["recovery"]["machines"]
+            .as_array()
+            .is_some_and(|machines| machines.iter().any(|m| m["arms"].is_array()));
         liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
         modules |= s["module_items"].is_object();
@@ -158,7 +162,7 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     } else {
         (0, source)
     };
-    let mask = platform as usize | ((recovery as usize) << 1);
+    let mask = platform as usize | if reclaim { 4 } else { (recovery as usize) << 1 };
     if mask == 0 {
         return script;
     }
@@ -173,6 +177,9 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
         }
         if recovery {
             src = super::recovery::control(src);
+            if reclaim {
+                src = super::recovery::with_return_chests(src);
+            }
         }
         src
     })
@@ -268,6 +275,12 @@ mod tests {
                     assert_eq!(script.contains("c.environment.external_power"), platform);
                     assert_eq!(script.contains("bind_liquids(c)"), liquids);
                     assert_eq!(script.contains("module mismatch"), graded);
+                    let buffers = json!({"recovery":{"machines":[{"arms":[{}]}]}});
+                    let instrumented = control([&spec, &buffers]);
+                    assert!(instrumented.contains("sample_recovery_arms(r,true)"));
+                    assert!(instrumented.contains("arm_counts=r.counts"));
+                    assert!(!script.contains("arm_counts=r.counts"));
+                    assert_eq!(control([&spec, &json!({"recovery":{}})]), script);
                     assert!(!original.contains("recovery_tick"));
                     assert_eq!(control([&spec]), original);
                     let _ = crate::validation::delivery::control(script, &json!("auto"));
