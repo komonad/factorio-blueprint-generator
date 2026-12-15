@@ -56,6 +56,30 @@ impl Paths {
     }
 }
 
+/// A routed tunnel can reuse a machine's surface pipe as its first mouth.
+/// Restore that terminal when the far mouth is removed with its network.
+fn retract(base: &Board, original: &Board, remove: &BTreeSet<P>) -> Option<Board> {
+    let mut draft = original.clone();
+    for t in &original.tunnels {
+        let (a, z) = (remove.contains(&t.a), remove.contains(&t.b));
+        if a == z {
+            continue;
+        }
+        let p = if a { t.b } else { t.a };
+        let pin = base.get(p).filter(|e| t.layer == 3 && e.name == "pipe")?;
+        draft.entities[draft.occ[&p]] = pin.clone();
+    }
+    draft
+        .tunnels
+        .retain(|t| !remove.contains(&t.a) && !remove.contains(&t.b));
+    draft.entities.retain(|e| !remove.contains(&e.pos));
+    draft.occ.clear();
+    for (i, e) in draft.entities.iter().enumerate() {
+        draft.occ.extend(e.tiles().map(|p| (p, i)));
+    }
+    Some(draft)
+}
+
 pub(super) struct Replay<'a> {
     pub base: &'a Board,
     pub b: &'a Board,
@@ -145,13 +169,7 @@ impl<'a> Replay<'a> {
                 remove.insert(e.pos);
             }
         }
-        let mut draft = original.clone();
-        draft.entities.retain(|e| !remove.contains(&e.pos));
-        draft.occ.clear();
-        for (i, e) in draft.entities.iter().enumerate() {
-            draft.occ.extend(e.tiles().map(|p| (p, i)));
-        }
-        draft.tunnels.retain(|t| !remove.contains(&t.a));
+        let mut draft = retract(base, original, &remove)?;
         draft.reserved.extend(cuts);
         draft.pipes = base
             .pipes
@@ -205,6 +223,31 @@ impl<'a> Replay<'a> {
 mod tests {
     use super::*;
     use crate::board::{Pin, E, TURBO};
+
+    #[test]
+    fn rerouting_a_fluid_restores_its_reused_socket() {
+        let mut base = Board::default();
+        let a = P(2, 8);
+        let z = P(8, 8);
+        base.pipe(a, "water").unwrap();
+        base.underground(P(1, 3), P(7, 3), E, 3).unwrap();
+        let mut routed = base.clone();
+        routed.connect_socket(a, z, E).unwrap();
+        let draft = retract(&base, &routed, &BTreeSet::from([z])).unwrap();
+        assert_eq!(draft.get(a).unwrap().name, "pipe");
+        assert!(draft.get(z).is_none());
+        assert_eq!(draft.tunnels.len(), 1);
+        assert_eq!(routed.get(a).unwrap().name, "pipe-to-ground");
+        crate::pipeline::check(&draft, crate::pipeline::LIMIT).unwrap();
+    }
+
+    #[test]
+    fn a_belt_cannot_lose_only_one_of_its_mouths() {
+        let mut routed = Board::default();
+        routed.underground(P(2, 3), P(7, 3), E, 1).unwrap();
+        assert!(retract(&Board::default(), &routed, &BTreeSet::from([P(7, 3)])).is_none());
+    }
+
     #[test]
     fn local_belt_replay_keeps_parallel_shipments_and_rejects_endpoint_edits() {
         let mut base = Board::default();

@@ -39,6 +39,7 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
         }
     }
     result.b.check_belt_spans()?;
+    crate::pipeline::check(&result.b, crate::pipeline::LIMIT)?;
     Ok(result)
 }
 
@@ -304,9 +305,6 @@ fn finish(
     if !cold {
         crate::normalize::pipes::compact(b, job);
         heat::compact_belts(b)?;
-    }
-    if size.0.max(size.1) > crate::pipeline::LIMIT {
-        crate::pipeline::check(b, crate::pipeline::LIMIT)?;
     }
     let metrics = report::estimate(b, job, plan, &heating);
     let candidate = Candidate {
