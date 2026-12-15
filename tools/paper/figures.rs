@@ -441,7 +441,9 @@ impl Tracks {
                     tracks.connect((at.0 + i, at.1 + j), d, &grid, true, false)
                 }
             } else if let Some(recipe) = e["recipe"].as_str() {
-                for socket in geometry::fluid_sockets(k, recipe, dir(e)).unwrap_or_default() {
+                for socket in geometry::oriented_sockets(k, recipe, dir(e), e["mirror"] == true)
+                    .unwrap_or_default()
+                {
                     let ext = (at.0 + socket.dx, at.1 + socket.dy);
                     tracks.connect(ext, socket.direction, &grid, false, socket.inlet)
                 }

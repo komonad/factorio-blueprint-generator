@@ -1,7 +1,7 @@
 //! A pump connects two pressure domains. A tank signal identifies the
 //! transferred fluid but does not imply equal levels on both sides.
 use super::{integer, num, rows, text, Result};
-use crate::{board::*, catalog::data, geometry::fluid_sockets, heat::regulator::sockets};
+use crate::{board::*, catalog::data, heat::regulator::sockets};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,7 +62,7 @@ fn segments(b: &Board, edges: &Pipes, bridges: &[(P, P)]) -> Result<()> {
                 feeds.insert(segment(e.pos));
             }
         } else if !e.recipe.is_empty() && data().machines.contains_key(&e.name) {
-            for socket in fluid_sockets(&e.name, &e.recipe, e.d)? {
+            for socket in e.sockets()? {
                 if socket.inlet {
                     continue;
                 }
@@ -186,7 +186,7 @@ pub(super) fn bind(
             if !data().machines.contains_key(&e.name) || e.recipe.is_empty() {
                 return Ok(false);
             }
-            for s in fluid_sockets(&e.name, &e.recipe, e.d)? {
+            for s in e.sockets()? {
                 if e.pos + P(s.dx, s.dy) == q.step(face, 1) && s.direction == face {
                     if s.fluid != material
                         || into_machine.is_some_and(|incoming| s.inlet != incoming)

@@ -2,7 +2,6 @@
 //! occupied rectangle, including the distance between underground mouths.
 use crate::{
     board::*,
-    geometry::fluid_sockets,
     plan::{Answer, Job, Plan},
 };
 use serde_json::json;
@@ -172,7 +171,7 @@ impl Supply {
             if e.recipe.is_empty() {
                 continue;
             }
-            for s in fluid_sockets(&e.name, &e.recipe, e.d)? {
+            for s in e.sockets()? {
                 let p = e.pos + P(s.dx, s.dy);
                 protected.insert(p);
                 if !nodes.contains(&p) || !faces(b.get(p).unwrap(), (s.direction + 2) % 4) {

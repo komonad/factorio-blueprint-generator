@@ -1,7 +1,6 @@
 //! A corridor has two physical connections at every editable tile.
 //! Machine, pump and tank sockets terminate a corridor.
 use super::*;
-use crate::geometry::fluid_sockets;
 
 pub(super) fn outlets(b: &Board) -> BTreeMap<P, u8> {
     let mut faces = BTreeMap::new();
@@ -32,7 +31,7 @@ pub(super) fn outlets(b: &Board) -> BTreeMap<P, u8> {
                 }
             }
             _ if !e.recipe.is_empty() => {
-                for s in fluid_sockets(&e.name, &e.recipe, e.d).unwrap_or_default() {
+                for s in e.sockets().unwrap_or_default() {
                     tip(e.pos + P(s.dx, s.dy), s.direction);
                 }
             }

@@ -451,7 +451,7 @@ pub(crate) fn preview(b: &Board) -> Value {
                 heat_ports.push(json!([u, v, dir * 4]));
             }
         } else if !e.recipe.is_empty() {
-            let ports = crate::geometry::fluid_sockets(&e.name, &e.recipe, e.d).unwrap_or_default();
+            let ports = e.sockets().unwrap_or_default();
             for port in ports {
                 let (u, v) = socket(port.dx, port.dy);
                 faces.push(json!([u, v, port.direction * 4, port.fluid, port.inlet]));

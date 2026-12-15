@@ -187,7 +187,12 @@ pub(super) fn span(b: &mut Board, line: P, stops: &[i32], _trial: usize) -> Answ
 fn join_output(b: &mut Board, inlet: P, recipe: &str, fluid: &str) -> Answer<()> {
     let mut sockets = Vec::new();
     for machine in b.entities.iter().filter(|e| e.recipe == recipe) {
-        for s in crate::geometry::fluid_sockets(&machine.name, recipe, machine.d)? {
+        for s in crate::geometry::oriented_sockets(
+            &machine.name,
+            recipe,
+            machine.d,
+            machine.attrs["mirror"] == true,
+        )? {
             if !s.inlet && s.fluid == fluid && s.direction == E {
                 let p = machine.pos + P(s.dx, s.dy);
                 if p.0 == inlet.0 {

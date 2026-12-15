@@ -1,5 +1,5 @@
 //! Tile geometry shared by placement, blueprint inspection, and diagrams.
-use crate::board::{dimensions, P};
+use crate::board::{dimensions, Entity, P};
 use crate::catalog::data;
 
 pub fn footprint(name: &str, turns: u8) -> (i32, i32) {
@@ -36,6 +36,28 @@ fn adjacent(x: f64, y: f64, rotation: u8) -> P {
 /// Return pipe tile offsets relative to the floored machine center.
 /// Rotation and socket directions count clockwise quarter turns from north.
 pub fn fluid_sockets(kind: &str, recipe_name: &str, rotation: u8) -> Result<Vec<Socket>, String> {
+    oriented_sockets(kind, recipe_name, rotation, false)
+}
+
+impl Entity {
+    pub(crate) fn sockets(&self) -> Result<Vec<Socket>, String> {
+        oriented_sockets(
+            &self.name,
+            &self.recipe,
+            self.d,
+            self.attrs["mirror"] == true,
+        )
+    }
+}
+
+/// Blueprint mirroring reflects the prototype's local X axis before rotation.
+/// Transform the fractional coordinates before rounding even-sided footprints.
+pub fn oriented_sockets(
+    kind: &str,
+    recipe_name: &str,
+    rotation: u8,
+    mirror: bool,
+) -> Result<Vec<Socket>, String> {
     let db = data();
     let recipe = db
         .recipes
@@ -63,8 +85,14 @@ pub fn fluid_sockets(kind: &str, recipe_name: &str, rotation: u8) -> Result<Vec<
             }
             for j in active {
                 let (_, d, x, y) = *sockets.get(j).ok_or("设备缺少配方所需的流体接口")?;
-                let face = (*d as u8 / 4 + rotation) % 4;
-                let offset = adjacent(*x, *y, rotation).step(face, 1);
+                let direction = *d as u8 / 4;
+                let (x, direction) = if mirror {
+                    (-*x, (4 - direction) % 4)
+                } else {
+                    (*x, direction)
+                };
+                let face = (direction + rotation) % 4;
+                let offset = adjacent(x, *y, rotation).step(face, 1);
                 result.push(Socket {
                     fluid: k.clone(),
                     dx: offset.0,
@@ -93,6 +121,38 @@ mod tests {
             assert_eq!(a.inlet, a.fluid == "fluoroketone-hot");
         }
     }
+    #[test]
+    fn shared_inlet_offsets_match_rotated_and_mirrored_even_footprints() {
+        use crate::board::{E, N, S, W};
+        for (turn, expected) in [
+            (N, [(2, 0, E), (-3, -1, W)]),
+            (E, [(-1, 2, S), (0, -3, N)]),
+            (S, [(-3, -1, W), (2, 0, E)]),
+            (W, [(0, -3, N), (-1, 2, S)]),
+        ] {
+            let sockets =
+                oriented_sockets("electromagnetic-plant", "processing-unit", turn, true).unwrap();
+            let actual: Vec<_> = sockets.iter().map(|p| (p.dx, p.dy, p.direction)).collect();
+            assert_eq!(actual, expected);
+            assert!(sockets
+                .iter()
+                .all(|s| s.inlet && s.fluid == "sulfuric-acid"));
+        }
+    }
+
+    #[test]
+    fn a_reflection_keeps_separate_liquids_bound_to_their_boxes() {
+        let ports = oriented_sockets("foundry", "casting-low-density-structure", 1, true).unwrap();
+        assert_eq!(
+            (&*ports[0].fluid, ports[0].dx, ports[0].dy),
+            ("molten-iron", -3, 1)
+        );
+        assert_eq!(
+            (&*ports[1].fluid, ports[1].dx, ports[1].dy),
+            ("molten-copper", -3, -1)
+        );
+    }
+
     #[test]
     fn rectangular_footprints_follow_rotation() {
         assert_eq!(footprint("decider-combinator", 0), (1, 2));
