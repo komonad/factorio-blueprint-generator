@@ -7,12 +7,14 @@ use crate::plan::Job;
 use std::collections::BTreeSet;
 
 mod array;
+mod distribution;
 mod junction;
 mod layout;
 mod ordering;
 mod overflow;
 mod packing;
 mod production;
+mod rack;
 mod stacks;
 pub(crate) use layout::synthesize;
 pub(crate) use production::validate;

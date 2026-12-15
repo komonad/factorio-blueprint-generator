@@ -2,10 +2,11 @@
 //! expose product pins toward their consumers.
 
 use super::{
+    distribution::{Sinks, Split},
     junction::{collect, east, rise, tap},
-    overflow,
     packing::{self, Block},
     production::Network,
+    rack::Rack,
 };
 use crate::{
     board::*,
@@ -14,225 +15,15 @@ use crate::{
 };
 use serde_json::json;
 
-type Feed = (bool, Vec<(String, u64)>);
-
-/// Reuse complete circuits only within a single job and loadout.
-#[derive(Default)]
-struct Sinks(std::collections::BTreeMap<Feed, (Board, P)>);
-
-impl Sinks {
-    fn key(rates: &Rates, stacked: bool) -> Feed {
-        (
-            stacked,
-            rates
-                .iter()
-                .map(|(k, v)| (k.clone(), v.to_bits()))
-                .collect(),
-        )
-    }
-    fn size(&mut self, rates: &Rates, job: &Job, stacked: bool) -> Answer<P> {
-        let key = Self::key(rates, stacked);
-        if let Some((_, size)) = self.0.get(&key) {
-            return Ok(*size);
-        }
-        let mut unit = Board::default();
-        let add = if stacked {
-            overflow::stacked_build
-        } else {
-            overflow::build
-        };
-        let size = add(&mut unit, P(0, 0), rates, job)?;
-        self.0.insert(key, (unit, size));
-        Ok(size)
-    }
-    fn place(&self, b: &mut Board, start: P, rates: &Rates, stacked: bool) -> Answer<()> {
-        let (module, _) = self
-            .0
-            .get(&Self::key(rates, stacked))
-            .ok_or("缺少余料处理单元")?;
-        b.append(module, start)
-    }
-}
-
-/// Estimate missed stacks while one hand returns and its partner fills.
-/// A mixed belt carries bursts. With Poisson arrivals N in one swing
-/// the exposed loss is E[max(N - hand, 0)] stacks per swing.
-fn captured(rate: f64, hand: usize, service: f64) -> f64 {
-    if rate <= 0. || hand == 0 || service <= 0. {
-        return 0.;
-    }
-    let mean = rate * hand as f64 / service;
-    let mut probability = (-mean).exp();
-    let mut taken = hand as f64;
-    for n in 0..hand {
-        taken -= (hand - n) as f64 * probability;
-        probability *= mean / (n + 1) as f64;
-    }
-    (taken * service / hand as f64).clamp(0., rate)
-}
-
-struct Split {
-    protect: std::collections::BTreeSet<String>,
-    direct: Vec<String>,
-    owners: Map<usize>,
-    target: usize,
-    waste: Rates,
-    residue: Rates,
-}
-impl Split {
-    fn plan(
-        net: &Network<'_>,
-        first: &Rates,
-        group: &[usize],
-        rows: i32,
-        draw: &Rates,
-        utilization: f64,
-    ) -> Option<Self> {
-        let target = group.iter().copied().max_by(|&i, &j| {
-            net.branches[i]
-                .1
-                .runs_s
-                .total_cmp(&net.branches[j].1.runs_s)
-        })?;
-        let high = net.branches[target].0;
-        let mut owners = Map::new();
-        let mut waste = Rates::new();
-        let mut residue = Rates::new();
-        let mut load = [0.; 3];
-        for (k, &q) in first {
-            let category = if k == high {
-                0
-            } else if draw.contains_key(k) {
-                2
-            } else {
-                1
-            };
-            owners.insert(k.clone(), 2 - category);
-            load[category] += q;
-            let take = draw.get(k).copied().unwrap_or(0.);
-            if category == 2 {
-                residue.insert(k.clone(), (q * rows as f64 - take * 0.9).max(q * 0.10));
-            } else {
-                let take = if category == 0 {
-                    take / f64::from(rows)
-                } else {
-                    0.
-                };
-                waste.insert(k.clone(), (q - take * 0.9).max(q * 0.25));
-            }
-        }
-        let hand = crate::inserters::throughput(STACK, "extract");
-        let full = crate::catalog::data().belt_rate(high);
-        if load.iter().any(|&q| q <= 0. || q > 2. * hand)
-            || load[2] * rows as f64 > full
-            || load[0] + load[1] > full
-        {
-            return None;
-        }
-        let protect = draw
-            .iter()
-            .filter(|(k, need)| {
-                let available = first[*k] * rows as f64 * utilization;
-                captured(available, crate::inserters::hand_capacity(STACK) / 4, hand) < **need
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        Some(Self {
-            protect,
-            direct: net
-                .direct
-                .iter()
-                .filter(|k| draw.contains_key(*k))
-                .cloned()
-                .collect(),
-            owners,
-            target,
-            waste,
-            residue,
-        })
-    }
-}
-
-impl Split {
-    fn balance(
-        &mut self,
-        sinks: &mut Sinks,
-        job: &Job,
-        rows: i32,
-        first: &Rates,
-        projected: i32,
-    ) -> Answer<()> {
-        let cap = crate::catalog::data().belt_rate(self.owners.first_key_value().unwrap().0);
-        let mut space = cap
-            - self
-                .residue
-                .keys()
-                .map(|k| first[k] * rows as f64)
-                .sum::<f64>();
-        let hand = crate::inserters::throughput(STACK, "extract") * 2.;
-        space = space.min(hand * rows as f64 - (cap - space));
-        let mut movable = self
-            .owners
-            .iter()
-            .filter_map(|(k, &i)| {
-                let amount = first[k] * rows as f64;
-                (i == 1 && amount <= space).then_some((k.clone(), amount))
-            })
-            .collect::<Vec<_>>();
-        movable.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut best = None;
-        let mut chosen = Vec::new();
-        let mut stack = vec![(0, space, Vec::<usize>::new())];
-        while let Some((index, free, items)) = stack.pop() {
-            let mut waste = self.waste.clone();
-            let mut residue = self.residue.clone();
-            for &j in &items {
-                let (k, q) = &movable[j];
-                waste.remove(k);
-                residue.insert(k.clone(), *q);
-            }
-            if let (Ok(w), Ok(r)) = (
-                sinks.size(&waste, job, true),
-                sinks.size(&residue, job, true),
-            ) {
-                let width = (14 + w.0).max(projected + r.0);
-                let terms = rows * w.0 + r.0;
-                let key = (width, terms, items.len());
-                if best.is_none_or(|old| key < old) {
-                    best = Some(key);
-                    chosen = items.clone();
-                }
-            }
-            for (j, (_, q)) in movable.iter().enumerate().skip(index) {
-                if *q <= free {
-                    let mut next = items.clone();
-                    next.push(j);
-                    stack.push((j + 1, free - *q, next));
-                }
-            }
-        }
-        for j in chosen {
-            let (k, q) = &movable[j];
-            self.waste.remove(k);
-            self.residue.insert(k.clone(), *q);
-            self.owners.insert(k.clone(), 0);
-        }
-        Ok(())
-    }
-}
-
 pub(super) struct Plant<'a> {
     pub net: Network<'a>,
     pub rows: i32,
-    pub banks: i32,
-    pub faces: i32,
+    pitch: i32,
     pub beacons: usize,
     first: Rates,
     returns: Vec<Rates>,
     blocks: Vec<Block>,
-    offsets: Vec<i32>,
-    width: i32,
-    heads: [i32; 2],
+    pub rack: Rack,
     sinks: Sinks,
 }
 
@@ -348,7 +139,7 @@ impl<'a> Plant<'a> {
             if let Some(c) = split {
                 let taps = c.direct.iter().filter(|k| c.protect.contains(*k)).count();
                 let projected = 11 + (c.direct.len() + group.len() - 1 + 3 * taps) as i32;
-                c.balance(&mut sinks, job, rows, &first, projected)?;
+                c.balance(&mut sinks, job, rows, &first, projected);
                 sinks.size(&c.waste, job, true)?;
                 sinks.size(&c.residue, job, true)?;
             } else {
@@ -363,167 +154,80 @@ impl<'a> Plant<'a> {
         let mut plant = Self {
             net,
             rows,
-            banks,
-            faces: 1,
+            pitch: 0,
             beacons,
             first,
             returns,
             sinks,
             blocks: Vec::new(),
-            offsets: Vec::new(),
-            width: 0,
-            heads: [0; 2],
+            rack: Rack::default(),
         };
-        let mut far = [0; 2];
-        for (i, (group, split)) in active.iter().zip(&splits).enumerate() {
-            let face = i % plant.faces as usize;
-            let d = if face == 0 { N } else { S };
-            let block = plant.bank(group, split.as_ref(), d)?;
-            let x = far[face];
-            far[face] = x + block.board.bounds().1 .0 + 2;
-            plant.width = plant.width.max(far[face]);
-            plant.heads[face] = plant.heads[face].max(block.depth(d) + 1);
-            plant.offsets.push(x);
-            plant.blocks.push(block);
+        let mut bounds = Board::default();
+        super::stacks::discharge(
+            &mut bounds,
+            P(0, 0),
+            plant.net.root,
+            plant.net.feed,
+            beacons,
+            None,
+        )?;
+        let (lo, hi) = bounds.bounds();
+        let physical = (hi.1 - lo.1).max(plant.sinks.height());
+        let mut err = String::new();
+        let order = (0..active.len()).collect::<Vec<_>>();
+        // A separate unobstructed track per remaining inlet supplies a
+        // physical bound on row pitch when no underground passage fits.
+        for pitch in physical.max(banks)..=physical + banks - 1 {
+            plant.pitch = pitch;
+            plant.blocks = active
+                .iter()
+                .zip(&splits)
+                .map(|(group, split)| plant.bank(group, split.as_ref(), N))
+                .collect::<Answer<_>>()?;
+            match Rack::pack(&plant.blocks, &order, rows, pitch, plant.net.feed) {
+                Ok(rack) => {
+                    plant.rack = rack;
+                    return Ok(plant);
+                }
+                Err(failure) => err = failure,
+            }
         }
-        plant.width -= 2;
-        Ok(plant)
+        Err(err)
     }
     pub fn arrange(&mut self, graph: &crate::synthesis::Graph, offsets: &[P], edge: i32) {
         use super::ordering::{self, Origin};
-        if self.faces != 1 || self.blocks.len() < 2 {
-            return;
-        }
         let origins = self
             .blocks
             .iter()
             .map(|b| Origin {
-                width: b.board.bounds().1 .0 + 2,
+                width: b.board.bounds().1 .0 + 1,
                 exits: &b.exits,
             })
             .collect::<Vec<_>>();
         let order = ordering::arrange(&origins, graph, offsets, edge, self.rows);
-        let mut x = 0;
-        for (&id, offset) in order.iter().zip(&mut self.offsets) {
-            *offset = x;
-            x += origins[id].width;
+        if order.iter().copied().eq(0..self.blocks.len()) {
+            return;
         }
-        let mut old = std::mem::take(&mut self.blocks);
-        self.blocks = order
-            .into_iter()
-            .map(|i| std::mem::take(&mut old[i]))
-            .collect();
-    }
-    fn columns(&self) -> i32 {
-        (self.banks + self.faces - 1) / self.faces
-    }
-    fn pitch(&self) -> i32 {
-        13
+        if let Ok(rack) = Rack::pack(&self.blocks, &order, self.rows, self.pitch, self.net.feed) {
+            self.rack = rack;
+        }
     }
     pub fn sources(&self, clearance: i32) -> crate::placement::Sources {
+        let (lo, hi) = self.rack.board.bounds();
         let mut outlets = crate::placement::Sources {
-            size: P(
-                self.width,
-                self.heads.iter().sum::<i32>() + self.faces * self.pitch() * self.rows,
-            ),
+            size: P(self.rack.width, hi.1 - lo.1 + 1),
             ..Default::default()
         };
-        for (i, block) in self.blocks.iter().enumerate() {
-            let (_, _, dir) = self.origin(i as i32 % self.faces, 0);
-            let y = if dir == N { clearance } else { -clearance - 1 };
-            for (item, p) in &block.exits {
-                let x = p.0 + self.offsets[i] - self.width - 1;
-                outlets
-                    .ports
-                    .entry(item.clone())
-                    .or_default()
-                    .push(Pin::new(P(x, y), dir));
-            }
+        for (item, points) in &self.rack.ports {
+            outlets.ports.insert(
+                item.clone(),
+                points
+                    .iter()
+                    .map(|p| Pin::new(P(p.0 - self.rack.width - 1, clearance), N))
+                    .collect(),
+            );
         }
         outlets
-    }
-
-    pub fn total_width(&self) -> i32 {
-        self.width
-    }
-    pub fn top(&self) -> i32 {
-        if self.faces == 1 {
-            0
-        } else {
-            self.pitch() * (self.rows - 1) + self.columns() + 7 + self.heads[1]
-        }
-    }
-    fn origin(&self, face: i32, height: i32) -> (i32, i32, u8) {
-        if face == 0 {
-            (self.top() + height + self.heads[0], 1, N)
-        } else {
-            (self.top() - self.heads[1], -1, S)
-        }
-    }
-    pub fn build(&self, b: &mut Board, height: i32) -> Answer<(Map<Vec<P>>, Vec<i32>)> {
-        let mut ports = Map::new();
-        let x = 0;
-        for i in 0..self.banks {
-            let (line, _, _) = self.origin(i % self.faces, height);
-            let block = &self.blocks[i as usize];
-            let at = P(x + self.offsets[i as usize], line);
-            b.append(&block.board, at)?;
-            for (k, &p) in &block.exits {
-                ports.entry(k.clone()).or_insert_with(Vec::new).push(p + at);
-            }
-        }
-        let mut slots = Vec::new();
-        let k = self.net.feed;
-        for face in 0..self.faces {
-            let (line, s, _) = self.origin(face, height);
-            for row in 0..self.rows {
-                let y = line + s * row * self.pitch();
-                let mut last = 0;
-                for i in (face..self.banks).step_by(self.faces as usize) {
-                    let end = x + self.offsets[i as usize];
-                    if i == face {
-                        east(b, y, x - 1, end, k)?;
-                        slots.push(y);
-                        continue;
-                    }
-                    let target = P(end - 1, y);
-                    let tail = target - P(1, 0);
-                    if let Some(&idx) = b.occ.get(&tail) {
-                        let belt = &b.entities[idx];
-                        if belt.name == TURBO && belt.d == E {
-                            b.entities[idx].d = N;
-                            b.reserved.remove(&target);
-                        }
-                    }
-                    let (offset, route) = (last + 1..self.pitch())
-                        .find_map(|offset| {
-                            let from = P(x - 1, y + s * offset);
-                            let route = super::junction::path(b, from, end - x, E)?;
-                            let turn = super::junction::path(
-                                b,
-                                P(end - 1, from.1),
-                                offset,
-                                if s == 1 { N } else { S },
-                            )?;
-                            Some((offset, (route, turn)))
-                        })
-                        .ok_or_else(|| {
-                            format!("回收进料行无法穿过第 {i} 组 · 行 {row} 末带 {last}")
-                        })?;
-                    let turn = y + s * offset;
-                    super::junction::draw(b, &route.0, k, E)?;
-                    super::junction::draw(b, &route.1, k, if s == 1 { N } else { S })?;
-                    east(b, y, end - 1, end, k)?;
-                    slots.push(turn);
-                    last = offset;
-                }
-            }
-        }
-        slots.sort();
-        for points in ports.values_mut() {
-            points.sort();
-        }
-        Ok((ports, slots))
     }
     fn bank(&self, group: &[usize], split: Option<&Split>, d: u8) -> Answer<Block> {
         let mut unit = Block::default();
@@ -536,7 +240,7 @@ impl<'a> Plant<'a> {
             let mut last: Option<P> = None;
             let high = net.branches[c.target].0;
             for row in (0..self.rows).rev() {
-                let base = start.step(d ^ 2, row * self.pitch());
+                let base = start.step(d ^ 2, row * self.pitch);
                 let end = super::stacks::discharge(
                     b,
                     base,
@@ -586,7 +290,7 @@ impl<'a> Plant<'a> {
                 }
                 last = Some(join);
             }
-            let y = start.1 - sign * 13;
+            let y = start.1 - sign * 12;
             rise(b, start + P(10, -8 * sign), y + sign, "", d)?;
             let mut x = start.0 + 11;
             east(b, y, start.0 + 10, x, "")?;
@@ -609,7 +313,7 @@ impl<'a> Plant<'a> {
             self.sinks.place(b, P(x, y), &c.residue, true)?;
         } else {
             for row in (0..self.rows).rev() {
-                let base = start.step(d ^ 2, row * self.pitch());
+                let base = start.step(d ^ 2, row * self.pitch);
                 let mut pos =
                     super::stacks::discharge(b, base, net.root, net.feed, self.beacons, None)?;
                 east(b, base.1, pos.0, pos.0 + 1, "")?;

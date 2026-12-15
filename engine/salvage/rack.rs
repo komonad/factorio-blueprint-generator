@@ -1,0 +1,140 @@
+//! Recovery inlets advance across occupied rows. Each turn stays on a
+//! surface belt to keep both lanes available to the next pair.
+
+use super::{
+    junction::{draw, east, path},
+    packing::Block,
+};
+use crate::{
+    board::{Board, E, N, P},
+    catalog::Map,
+    plan::Answer,
+};
+
+#[derive(Default)]
+pub(super) struct Rack {
+    pub board: Board,
+    pub ports: Map<Vec<P>>,
+    pub slots: Vec<i32>,
+    pub width: i32,
+}
+
+struct Approach {
+    x: i32,
+    y: i32,
+    across: Vec<(P, P)>,
+    turn: Vec<(P, P)>,
+}
+
+fn approach(b: &Board, lane: P, at: P, start: i32) -> Option<Approach> {
+    for x in (start..=at.0).rev() {
+        let Some(turn) = path(b, P(x, lane.1), lane.1 - at.1, N) else {
+            continue;
+        };
+        // A side load into a tunnel mouth accepts only one lane.
+        if turn.first().is_none_or(|(a, z)| a != z)
+            || (x..at.0).any(|u| b.get(P(u, at.1)).is_some() || b.reserved.contains(&P(u, at.1)))
+        {
+            continue;
+        }
+        if let Some(across) = path(b, lane, x - lane.0, E) {
+            return Some(Approach {
+                x,
+                y: lane.1,
+                across,
+                turn,
+            });
+        }
+    }
+    None
+}
+
+impl Rack {
+    pub fn pack(blocks: &[Block], order: &[usize], rows: i32, pitch: i32, k: &str) -> Answer<Self> {
+        let mut rack = Self::default();
+        let mut last = vec![0; rows as usize];
+        let mut free = 0;
+        for (index, &id) in order.iter().enumerate() {
+            let block = &blocks[id];
+            let extent = block.board.bounds().1 .0;
+            let x = if index == 0 {
+                rack.board.append(&block.board, P(0, 0))?;
+                0
+            } else {
+                // Beyond the last reserved edge, a tunnel exit and a
+                // ground turn give the same access as any wider gap.
+                let mut selected = None;
+                let mut conflict = 0;
+                for next in free..=free + 2 {
+                    let mut trial = rack.board.clone();
+                    trial.append(&block.board, P(next, 0))?;
+                    if rack.board.reserved.iter().any(|p| {
+                        p.0 >= next
+                            && trial.get(*p).is_some_and(|e| {
+                                e.name.ends_with("belt") || e.name.ends_with("splitter")
+                            })
+                    }) {
+                        continue;
+                    }
+                    let mut paths = Vec::with_capacity(last.len());
+                    for (i, &used) in last.iter().enumerate() {
+                        let y = i as i32 * pitch;
+                        let Some(a) = (used + 1..pitch).find_map(|off| {
+                            let lane = P(-1, y + off);
+                            let at = P(next, y);
+                            approach(&trial, lane, at, rack.width)
+                        }) else {
+                            conflict = i;
+                            break;
+                        };
+                        paths.push(a);
+                    }
+                    if paths.len() == last.len() {
+                        selected = Some((next, trial, paths));
+                        break;
+                    }
+                }
+                let (next, trial, paths) = selected.ok_or_else(|| {
+                    format!("第 {} 行无法接至第 {} 组回收机", conflict + 1, index + 1)
+                })?;
+                rack.board = trial;
+                for (i, a) in paths.into_iter().enumerate() {
+                    let y = i as i32 * pitch;
+                    draw(&mut rack.board, &a.across, k, E)?;
+                    draw(&mut rack.board, &a.turn, k, N)?;
+                    east(&mut rack.board, y, a.x, next, k)?;
+                    last[i] = a.y - y;
+                    rack.slots.push(a.y)
+                }
+                next
+            };
+            for (k, &p) in &block.exits {
+                rack.ports.entry(k.clone()).or_default().push(p + P(x, 0))
+            }
+            if index == 0 {
+                for row in 0..rows {
+                    let y = row * pitch;
+                    east(&mut rack.board, y, -1, 0, k)?;
+                    rack.slots.push(y);
+                }
+            }
+            rack.width = x + extent;
+            free = rack.width + i32::from(block.board.reserved.contains(&P(extent, 0)));
+        }
+        rack.slots.sort_unstable();
+        Ok(rack)
+    }
+}
+
+#[test]
+fn turns_keep_both_lanes_before_a_crossing() -> Answer<()> {
+    let mut b = Board::default();
+    b.belt(P(2, 3), E)?;
+    let a = approach(&b, P(-1, 4), P(2, 0), 1).unwrap();
+    assert_eq!(a.x, 1);
+    let a = approach(&b, P(-1, 5), P(2, 0), 1).unwrap();
+    assert_eq!(a.x, 2);
+    assert_eq!(a.turn[0], (P(2, 5), P(2, 5)));
+    assert_ne!(a.turn[1].0, a.turn[1].1);
+    Ok(())
+}

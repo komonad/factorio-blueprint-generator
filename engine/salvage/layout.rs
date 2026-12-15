@@ -28,11 +28,7 @@ fn intake(b: &mut Board, plant: &Plant<'_>, y: i32, slots: &[i32]) -> Answer<i32
         .filter(|k| data().is_fluid(k))
         .enumerate()
     {
-        let row = if plant.faces == 1 {
-            (y / 2).min(start - 2)
-        } else {
-            start - 2
-        } - i as i32 * 2;
+        let row = (y / 2).min(start - 2) - i as i32 * 2;
         b.port(P(0, row), liquid, false)?;
         b.pipe(P(1, row), liquid)?;
     }
@@ -50,19 +46,16 @@ fn assemble(job: &Job, plant: &mut Plant<'_>, trial: usize) -> Answer<Candidate>
     let mut p = crate::placement::open(job, &placed, &mut graph, trial, plant.sources(clearance))?;
     let height = p.size.1 + clearance + 2;
     let mut b = Board::default();
-    let top = plant.top();
-    plant.arrange(&graph, &p.offsets, p.size.0 - plant.total_width() - 1);
-    let mut front = Board::default();
-    let (mut supply, slots) = plant.build(&mut front, height)?;
+    plant.arrange(&graph, &p.offsets, p.size.0 - plant.rack.width - 1);
+    let rack = &plant.rack;
+    let line = height + 1 - rack.board.bounds().0 .1;
+    let slots = rack.slots.iter().map(|&y| y + line).collect::<Vec<_>>();
     let start = intake(&mut b, plant, height, &slots)?;
-    let shift = P(start, 0);
-    b.append(&front, shift)?;
-    for pin in supply.values_mut().flatten() {
-        *pin = *pin + shift;
-    }
-    let right = (start + plant.total_width() + 1).max(p.size.0);
-    let by = P(right - p.size.0, top + 2);
-    let size = P(right, b.bounds().1 .1.max(top + height));
+    let shift = P(start, line);
+    b.append(&rack.board, shift)?;
+    let right = (start + rack.width + 1).max(p.size.0);
+    let by = P(right - p.size.0, 2);
+    let size = P(right, b.bounds().1 .1.max(height));
     b.append(&p.b, by)?;
     for offset in &mut p.offsets {
         *offset = *offset + by;
@@ -78,20 +71,16 @@ fn assemble(job: &Job, plant: &mut Plant<'_>, trial: usize) -> Answer<Candidate>
     for &a in &graph.supply {
         bus.add(graph.source(a).clone(), p.offsets[a.owner], true);
     }
-    for (k, points) in supply {
+    for (k, points) in &rack.ports {
         let sinks = bus
             .sinks
-            .get(&k)
+            .get(k)
             .ok_or_else(|| format!("缺少 {k} 的消耗端"))?;
         let q = sinks.iter().map(|v| v.rate).sum::<f64>() / points.len() as f64;
-        for pin in points {
-            let (d, row) = if pin.1 < top {
-                (S, top - 1)
-            } else {
-                (N, top + height)
-            };
-            rise(&mut b, pin.step(d, 1), row, &k, d)?;
-            bus.add(Flow::new(&k, q, P(pin.0, row), d), P(0, 0), true);
+        for &pos in points {
+            let pin = pos + shift;
+            rise(&mut b, pin.step(N, 1), height, k, N)?;
+            bus.add(Flow::new(k, q, P(pin.0, height), N), P(0, 0), true);
         }
     }
     let routes = flow::distributed(bus, &mut b, size, &p.links)?;

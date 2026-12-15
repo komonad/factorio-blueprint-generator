@@ -1,0 +1,221 @@
+//! Allocate mixed products across parallel outlets and size their returns.
+
+use super::{overflow, production::Network};
+use crate::{
+    board::{Board, P, STACK},
+    catalog::{Map, Rates},
+    plan::{Answer, Job},
+};
+
+type Feed = (bool, Vec<(String, u64)>);
+
+/// Reuse complete circuits only within a single job and loadout.
+#[derive(Default)]
+pub(super) struct Sinks(std::collections::BTreeMap<Feed, (Board, P)>);
+
+impl Sinks {
+    pub fn height(&self) -> i32 {
+        self.0.values().map(|(_, v)| v.1).max().unwrap_or(0)
+    }
+    fn key(rates: &Rates, stacked: bool) -> Feed {
+        (
+            stacked,
+            rates
+                .iter()
+                .map(|(k, v)| (k.clone(), v.to_bits()))
+                .collect(),
+        )
+    }
+    pub fn size(&mut self, rates: &Rates, job: &Job, stacked: bool) -> Answer<P> {
+        let key = Self::key(rates, stacked);
+        if let Some((_, size)) = self.0.get(&key) {
+            return Ok(*size);
+        }
+        let mut unit = Board::default();
+        let add = if stacked {
+            overflow::stacked_build
+        } else {
+            overflow::build
+        };
+        let size = add(&mut unit, P(0, 0), rates, job)?;
+        self.0.insert(key, (unit, size));
+        Ok(size)
+    }
+    pub fn place(&self, b: &mut Board, start: P, rates: &Rates, stacked: bool) -> Answer<()> {
+        let (module, _) = self
+            .0
+            .get(&Self::key(rates, stacked))
+            .ok_or("缺少余料处理单元")?;
+        b.append(module, start)
+    }
+}
+
+/// Estimate missed stacks while one hand returns and its partner fills.
+/// A mixed belt carries bursts. With Poisson arrivals N in one swing
+/// the exposed loss is E[max(N - hand, 0)] stacks per swing.
+fn captured(rate: f64, hand: usize, service: f64) -> f64 {
+    if rate <= 0. || hand == 0 || service <= 0. {
+        return 0.;
+    }
+    let mean = rate * hand as f64 / service;
+    let mut probability = (-mean).exp();
+    let mut taken = hand as f64;
+    for n in 0..hand {
+        taken -= (hand - n) as f64 * probability;
+        probability *= mean / (n + 1) as f64;
+    }
+    (taken * service / hand as f64).clamp(0., rate)
+}
+
+pub(super) struct Split {
+    pub protect: std::collections::BTreeSet<String>,
+    pub direct: Vec<String>,
+    pub owners: Map<usize>,
+    pub target: usize,
+    pub waste: Rates,
+    pub residue: Rates,
+}
+impl Split {
+    pub fn plan(
+        net: &Network<'_>,
+        first: &Rates,
+        group: &[usize],
+        rows: i32,
+        draw: &Rates,
+        utilization: f64,
+    ) -> Option<Self> {
+        let target = group.iter().copied().max_by(|&i, &j| {
+            net.branches[i]
+                .1
+                .runs_s
+                .total_cmp(&net.branches[j].1.runs_s)
+        })?;
+        let high = net.branches[target].0;
+        let mut owners = Map::new();
+        let mut waste = Rates::new();
+        let mut residue = Rates::new();
+        let mut load = [0.; 3];
+        for (k, &q) in first {
+            let category = if k == high {
+                0
+            } else if draw.contains_key(k) {
+                2
+            } else {
+                1
+            };
+            owners.insert(k.clone(), 2 - category);
+            load[category] += q;
+            let take = draw.get(k).copied().unwrap_or(0.);
+            if category == 2 {
+                residue.insert(k.clone(), (q * rows as f64 - take * 0.9).max(q * 0.10));
+            } else {
+                let take = if category == 0 {
+                    take / f64::from(rows)
+                } else {
+                    0.
+                };
+                waste.insert(k.clone(), (q - take * 0.9).max(q * 0.25));
+            }
+        }
+        let hand = crate::inserters::throughput(STACK, "extract");
+        let full = crate::catalog::data().belt_rate(high);
+        if load.iter().any(|&q| q <= 0. || q > 2. * hand)
+            || load[2] * rows as f64 > full
+            || load[0] + load[1] > full
+        {
+            return None;
+        }
+        let protect = draw
+            .iter()
+            .filter(|(k, need)| {
+                let available = first[*k] * rows as f64 * utilization;
+                captured(available, crate::inserters::hand_capacity(STACK) / 4, hand) < **need
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        Some(Self {
+            protect,
+            direct: net
+                .direct
+                .iter()
+                .filter(|k| draw.contains_key(*k))
+                .cloned()
+                .collect(),
+            owners,
+            target,
+            waste,
+            residue,
+        })
+    }
+}
+
+impl Split {
+    pub fn balance(
+        &mut self,
+        sinks: &mut Sinks,
+        job: &Job,
+        rows: i32,
+        first: &Rates,
+        projected: i32,
+    ) {
+        let cap = self
+            .owners
+            .keys()
+            .map(|k| job.rules().belt_rate(k))
+            .fold(f64::INFINITY, f64::min);
+        let mut space = cap
+            - self
+                .residue
+                .keys()
+                .map(|k| first[k] * rows as f64)
+                .sum::<f64>();
+        let hand = crate::inserters::throughput(STACK, "extract") * 2.;
+        space = space.min(hand * rows as f64 - (cap - space));
+        let mut movable = self
+            .owners
+            .iter()
+            .filter_map(|(k, &i)| {
+                let amount = first[k] * rows as f64;
+                (i == 1 && amount <= space).then_some((k.clone(), amount))
+            })
+            .collect::<Vec<_>>();
+        movable.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut best = None;
+        let mut chosen = Vec::new();
+        let mut stack = vec![(0, space, Vec::<usize>::new())];
+        while let Some((index, free, items)) = stack.pop() {
+            let mut waste = self.waste.clone();
+            let mut residue = self.residue.clone();
+            for &j in &items {
+                let (k, q) = &movable[j];
+                waste.remove(k);
+                residue.insert(k.clone(), *q);
+            }
+            if let (Ok(w), Ok(r)) = (
+                sinks.size(&waste, job, true),
+                sinks.size(&residue, job, true),
+            ) {
+                let width = (14 + w.0).max(projected + r.0);
+                let terms = rows * w.0 + r.0;
+                let key = (width, terms, items.len());
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                    chosen = items.clone();
+                }
+            }
+            for (j, (_, q)) in movable.iter().enumerate().skip(index) {
+                if *q <= free {
+                    let mut next = items.clone();
+                    next.push(j);
+                    stack.push((j + 1, free - *q, next));
+                }
+            }
+        }
+        for j in chosen {
+            let (k, q) = &movable[j];
+            self.waste.remove(k);
+            self.residue.insert(k.clone(), *q);
+            self.owners.insert(k.clone(), 0);
+        }
+    }
+}
