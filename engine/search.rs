@@ -212,6 +212,9 @@ fn finish(
         crate::towers::reserve(b, size, job, plan, &cells, &draft.offsets)?;
     }
     crate::inserters::fit(b, plan);
+    if !cold {
+        fabric::access::shorten(b, size, &job.build_prices);
+    }
     let (capacity, machines) = crate::towers::capacity(b, plan, &cells, &draft.offsets)?;
     cell::limit_routed_inventory(b, plan, &machines);
     if let Some(op) = plan

@@ -23,6 +23,7 @@ pub(crate) fn check_grid(P(w, h): P) -> Answer<()> {
     Ok(())
 }
 
+pub(crate) mod access;
 mod flexible;
 pub(crate) use flexible::hand_pools;
 use flexible::Rules;

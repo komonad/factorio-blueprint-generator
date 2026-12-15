@@ -1,0 +1,254 @@
+//! A path may carry both lanes. Its boundaries keep the same position and
+//! arrival direction, so bends inside the path cannot change the receiving lane.
+use super::*;
+use crate::catalog::Rates;
+
+mod path;
+#[cfg(test)]
+mod tests;
+mod transaction;
+
+use path::Bores;
+use transaction::commit;
+
+const DIRS: [u8; 4] = [N, E, S, W];
+
+fn tier(name: &str) -> Option<&'static str> {
+    match name {
+        TURBO | "turbo-underground-belt" => Some(TURBO),
+        EXPRESS | "express-underground-belt" => Some(EXPRESS),
+        "fast-transport-belt" | "fast-underground-belt" => Some("fast-transport-belt"),
+        "transport-belt" | "underground-belt" => Some("transport-belt"),
+        _ => None,
+    }
+}
+
+fn feeds(b: &Board, p: P, d: u8) -> bool {
+    b.get(p).is_some_and(|e| {
+        e.d == d
+            && e.attrs["type"] != "input"
+            && (e.name.ends_with("belt")
+                || e.name.ends_with("splitter")
+                || e.name.ends_with("loader"))
+    })
+}
+
+fn receive(b: &Board, p: P, d: u8) -> bool {
+    b.get(p).is_some_and(|e| {
+        e.name.ends_with("transport-belt") && e.d != (d ^ 2)
+            || e.name.ends_with("underground-belt") && e.attrs["type"] == "input" && e.d == d
+            || e.name.ends_with("splitter") && e.d == d
+            || e.name.ends_with("loader") && e.attrs["type"] == "input" && e.d == d
+    })
+}
+
+struct Contacts {
+    fixed: BTreeSet<P>,
+    roots: Vec<Pin>,
+    mouths: BTreeMap<P, P>,
+}
+
+impl Contacts {
+    fn new(b: &Board) -> Self {
+        let mut fixed = b.reserved.clone();
+        let mut watched = BTreeSet::new();
+        for &[a, _, z, _] in &b.wires {
+            for i in [a, z] {
+                let e = &b.entities[i - 1];
+                if e.name.ends_with("belt") {
+                    watched.insert(e.pos);
+                }
+                fixed.extend(e.tiles());
+            }
+        }
+        for t in &b.tails {
+            fixed.extend(t.channel());
+            fixed.extend((-2..=0).map(|i| t.drop.step(t.forward, i)));
+        }
+        let mut mouths = BTreeMap::new();
+        for t in &b.tunnels {
+            if t.layer != 3 {
+                mouths.insert(t.a, t.b);
+                mouths.insert(t.b, t.a);
+            }
+        }
+        for e in &b.entities {
+            if e.name.ends_with("inserter") {
+                let n = if e.name == "long-handed-inserter" {
+                    2
+                } else {
+                    1
+                };
+                fixed.insert(e.pos.step(e.d, n));
+                fixed.insert(e.pos.step(e.d, -n));
+                continue;
+            }
+            let Some(kind) = tier(&e.name) else { continue };
+            if e.attrs.get("control_behavior").is_some() {
+                watched.insert(e.pos);
+            }
+            let p = e.pos;
+            let mut inputs = DIRS.into_iter().filter(|&d| feeds(b, p.step(d, -1), d));
+            let incoming = inputs.next();
+            let valid = if e.name == kind {
+                incoming.is_some_and(|d| d != (e.d ^ 2)) && inputs.next().is_none()
+            } else if e.attrs["type"] == "input" {
+                incoming == Some(e.d) && inputs.next().is_none() && mouths.contains_key(&p)
+            } else {
+                incoming.is_none() && mouths.contains_key(&p)
+            };
+            let q = p.step(e.d, 1);
+            let free_exit = e.attrs["type"] == "input"
+                || (receive(b, q, e.d)
+                    && b.get(q)
+                        .and_then(|e| tier(&e.name))
+                        .is_none_or(|t| t == kind));
+            if !valid || !free_exit || e.attrs["quality"].as_str().is_some_and(|q| q != "normal") {
+                fixed.insert(p);
+            }
+        }
+        // A circuit may observe the contents of an entire belt, including
+        // items in underground sections upstream or downstream of its wire.
+        let mut stack = watched.iter().copied().collect::<Vec<_>>();
+        while let Some(p) = stack.pop() {
+            let Some(e) = b.get(p) else { continue };
+            for q in DIRS
+                .into_iter()
+                .filter_map(|d| {
+                    let q = p.step(d, -1);
+                    feeds(b, q, d).then_some(q)
+                })
+                .chain(mouths.get(&p).copied())
+                .chain((e.attrs["type"] != "input").then_some(p.step(e.d, 1)))
+            {
+                if b.get(q).is_some_and(|v| tier(&v.name).is_some()) && watched.insert(q) {
+                    stack.push(q)
+                }
+            }
+        }
+        fixed.extend(watched);
+        for t in &b.tunnels {
+            if t.layer != 3 && (fixed.contains(&t.a) || fixed.contains(&t.b)) {
+                fixed.extend([t.a, t.b]);
+            }
+        }
+        let mut roots = Vec::new();
+        for e in &b.entities {
+            if e.name.ends_with("splitter")
+                || e.name.ends_with("loader") && e.attrs["type"] == "output"
+                || tier(&e.name).is_some() && fixed.contains(&e.pos) && e.attrs["type"] != "input"
+            {
+                roots.extend(e.tiles().map(|p| Pin::new(p, e.d)));
+            }
+        }
+        Self {
+            fixed,
+            roots,
+            mouths,
+        }
+    }
+}
+
+struct Segment {
+    start: Pin,
+    end: Pin,
+    freed: BTreeSet<P>,
+    kind: &'static str,
+    cargo: BTreeSet<String>,
+    length: i32,
+    surfaces: i32,
+    turns: i32,
+}
+
+impl Segment {
+    fn trace(b: &Board, set: &Contacts, start: Pin) -> Option<Self> {
+        if !feeds(b, start.p, start.d) || set.fixed.contains(&start.next()) {
+            return None;
+        }
+        let kind = tier(&b.get(start.next())?.name)?;
+        let mut freed = BTreeSet::new();
+        let mut cargo = BTreeSet::new();
+        let (mut length, mut surfaces, mut turns) = (0, 0, 0);
+        let mut end = Pin::new(start.next(), start.d);
+        while !set.fixed.contains(&end.p) {
+            let p = end.p;
+            let e = b.get(p)?;
+            if tier(&e.name) != Some(kind) || e.d == (end.d ^ 2) || !freed.insert(p) {
+                return None;
+            }
+            cargo.extend(e.cargo.iter().cloned());
+            let exit = if e.name == kind {
+                surfaces += 1;
+                p
+            } else {
+                let q = *set.mouths.get(&p)?;
+                if e.attrs["type"] != "input" || e.d != end.d || !freed.insert(q) {
+                    return None;
+                }
+                cargo.extend(b.get(q)?.cargo.iter().cloned());
+                q
+            };
+            turns += i32::from(end.d != e.d);
+            length += p.distance(exit) + 1;
+            end = Pin::new(exit.step(e.d, 1), e.d);
+            if b.get(end.p).and_then(|e| tier(&e.name)) != Some(kind) {
+                break;
+            }
+        }
+        if length <= start.next().distance(end.before()) + 1
+            || end.p == start.p
+            || !receive(b, end.p, end.d)
+        {
+            return None;
+        }
+        Some(Self {
+            start,
+            end,
+            freed,
+            kind,
+            cargo,
+            length,
+            surfaces,
+            turns,
+        })
+    }
+}
+
+fn level(tier: &str) -> (&'static str, usize, i32) {
+    let (name, layer, key) = match tier {
+        TURBO => ("turbo-underground-belt", 1, "turbo"),
+        EXPRESS => ("express-underground-belt", 7, "express"),
+        "fast-transport-belt" => ("fast-underground-belt", 5, "fast"),
+        _ => ("underground-belt", 4, "basic"),
+    };
+    (name, layer, data().belts[key].reach)
+}
+
+struct Edit {
+    ground: Vec<(P, u8)>,
+    bores: Vec<Tunnel>,
+    used: BTreeSet<P>,
+    length: i32,
+}
+
+pub(crate) fn shorten(b: &mut Board, size: P, prices: &Rates) -> usize {
+    if b.entities.iter().any(|e| e.name == HEAT || e.name == TOWER) {
+        return 0;
+    }
+    let set = Contacts::new(b);
+    let mut bores = Bores::index(b);
+    let mut edits = vec![];
+
+    for &start in &set.roots {
+        let Some(run) = Segment::trace(b, &set, start) else {
+            continue;
+        };
+
+        let Some(edit) = run.plan(b, &set, size, &bores) else {
+            continue;
+        };
+        bores.reserve(&edit);
+        edits.push((run, edit));
+    }
+    commit(b, &edits, &set, prices)
+}
