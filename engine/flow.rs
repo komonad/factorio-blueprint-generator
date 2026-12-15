@@ -531,14 +531,20 @@ fn wire(
         spread,
         distributed,
     };
+    let mut assignments = Map::new();
     if distributed {
         for (k, sources) in &mut bus.sources {
             if let Some(sinks) = bus.sinks.get(k) {
                 if sources::independent(sources, sinks) {
                     continue;
                 }
-                *sources =
-                    hubs.gather(k, std::mem::take(sources), sinks, bus.draw_limits.get(k))?;
+                if let Some(bounds) = bus.draw_limits.get(k) {
+                    if let Some(ships) = hubs.grouped_draws(k, sources, sinks, bounds)? {
+                        assignments.insert(k.clone(), ships);
+                        continue;
+                    }
+                }
+                *sources = hubs.gather(k, std::mem::take(sources), sinks)?;
             }
         }
     }
@@ -547,7 +553,9 @@ fn wire(
             .sinks
             .get(k)
             .ok_or_else(|| format!("{} 缺少接收端", label(k)))?;
-        let balanced = if distributed && !sources::independent(sources, sinks) {
+        let balanced = if let Some(ships) = assignments.remove(k) {
+            Some(ships)
+        } else if distributed && !sources::independent(sources, sinks) {
             hubs.exchange(k, sources, sinks)?
         } else {
             None

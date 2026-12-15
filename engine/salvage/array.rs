@@ -24,6 +24,7 @@ pub(super) struct Plant<'a> {
     returns: Vec<Rates>,
     blocks: Vec<Block>,
     pub rack: Rack,
+    retry_bands: Vec<i32>,
     pub draw_limits: Map<std::ops::RangeInclusive<f64>>,
     sinks: Sinks,
 }
@@ -74,6 +75,7 @@ impl<'a> Plant<'a> {
         let per_bank = net.bank_capacity(take, rows, banks);
         let utilization = (capacity / take).min(per_bank / (take * f64::from(rows)));
         let mut active = vec![Vec::new(); banks as usize];
+        let mut draw_limits = Map::new();
         let mut target = vec![Rates::new(); banks as usize];
         for (i, (&(feed, op), rates)) in net.branches.iter().zip(&mut returns).enumerate() {
             let (k, amount) = op.outputs.first_key_value().unwrap();
@@ -91,6 +93,10 @@ impl<'a> Plant<'a> {
                 *q = available - 0.9 * demand.min(available);
             }
             let n = if op.outputs.len() == 1 {
+                let nominal = op.runs_s / active.len() as f64;
+                let low = nominal * super::distribution::MIN_DRAW;
+                let high = cap * job.utilization.min(0.93);
+                draw_limits.insert(k.clone(), low * amount..=high * amount);
                 active.len()
             } else {
                 n
@@ -124,7 +130,6 @@ impl<'a> Plant<'a> {
             })
             .collect::<Vec<_>>();
         needed.sort_by_key(|&(n, k, _)| (std::cmp::Reverse(n), k));
-        let mut draw_limits = Map::new();
         for (n, k, q) in needed {
             let available = first[k] * rows as f64 * utilization;
             draw_limits.insert(
@@ -175,6 +180,7 @@ impl<'a> Plant<'a> {
             sinks,
             blocks: Vec::new(),
             rack: Rack::default(),
+            retry_bands: Vec::new(),
             draw_limits,
         };
         let physical = (hi.1 - lo.1).max(plant.sinks.height());
@@ -197,7 +203,8 @@ impl<'a> Plant<'a> {
                 }
             };
             match Rack::pack(&plant.blocks, &order, rows, pitch, plant.net.feed) {
-                Ok(rack) => {
+                Ok((rack, retry_bands)) => {
+                    plant.retry_bands = retry_bands;
                     plant.rack = rack;
                     return Ok(plant);
                 }
@@ -232,14 +239,8 @@ impl<'a> Plant<'a> {
         }
     }
     pub fn retry_feed(&mut self) -> bool {
-        if self.blocks.len() == 1 {
-            return false;
-        }
         let order = (0..self.blocks.len()).collect::<Vec<_>>();
-        for above in Rack::bands(self.pitch)
-            .skip_while(|&side| side != self.rack.above)
-            .skip(1)
-        {
+        while let Some(above) = self.retry_bands.pop() {
             if let Ok(rack) = Rack::in_band(
                 &self.blocks,
                 &order,

@@ -66,22 +66,46 @@ fn approach(b: &Board, lane: P, at: P, start: i32) -> Option<Approach> {
 }
 
 impl Rack {
-    pub fn pack(blocks: &[Block], order: &[usize], rows: i32, pitch: i32, k: &str) -> Answer<Self> {
+    pub fn pack(
+        blocks: &[Block],
+        order: &[usize],
+        rows: i32,
+        pitch: i32,
+        k: &str,
+    ) -> Answer<(Self, Vec<i32>)> {
         let mut error = String::new();
-        for above in Self::bands(pitch) {
+        let mut best = None;
+        let mut ranked = Vec::new();
+        let middle = (pitch - 1) / 2;
+        let bands = std::iter::once(middle)
+            .chain([0, pitch - 1].into_iter().filter(|&side| side != middle));
+        // Turns in an asymmetric block may fit entirely within the processor
+        // overhang on one side. Compare the occupied spans of routed inlets.
+        for above in bands {
             match Self::in_band(blocks, order, rows, pitch, k, above) {
-                Ok(rack) => return Ok(rack),
+                Ok(rack) => {
+                    let (lo, hi) = rack.board.bounds();
+                    let area = i64::from(hi.1 - lo.1) * i64::from(rack.width);
+                    if best.as_ref().is_none_or(|&(cost, _)| area < cost) {
+                        best = Some((area, rack));
+                    }
+                    ranked.push((area, above));
+                }
                 Err(reason) => error = reason,
             }
+            if order.len() == 1 {
+                break;
+            }
         }
-        Err(error)
-    }
-
-    // Start at the midpoint between rows, then offer the full gap
-    // to either row so downstream routes can use the opposite flank.
-    pub fn bands(pitch: i32) -> impl Iterator<Item = i32> {
-        let middle = (pitch - 1) / 2;
-        std::iter::once(middle).chain([0, pitch - 1].into_iter().filter(move |&v| v != middle))
+        let (_, rack) = best.ok_or(error)?;
+        ranked.sort_by_key(|&(area, _)| area);
+        let retry = ranked
+            .into_iter()
+            .skip(1)
+            .rev()
+            .map(|(_, side)| side)
+            .collect();
+        Ok((rack, retry))
     }
 
     pub fn in_band(
@@ -226,7 +250,7 @@ fn an_early_turn_leaves_room_for_later_inlets() -> Answer<()> {
     blocks[1]
         .board
         .add("steel-chest", P(0, 2), N, serde_json::json!({}))?;
-    let rack = Rack::pack(&blocks, &[0, 1, 2], 1, 5, "scrap")?;
+    let (rack, _) = Rack::pack(&blocks, &[0, 1, 2], 1, 5, "scrap")?;
     assert_eq!(rack.slots.len(), 3);
     assert!(rack.slots.windows(2).all(|p| p[0] < p[1]));
     assert!(rack.slots[2] < 5);
@@ -261,9 +285,25 @@ fn opposing_turns_share_the_space_between_pickups() -> Answer<()> {
             block.board.belt(P(0, y), E)?;
         }
     }
-    let rack = Rack::pack(&blocks, &[0, 1, 2], 2, 3, "scrap")?;
+    let (rack, _) = Rack::pack(&blocks, &[0, 1, 2], 2, 3, "scrap")?;
     assert_eq!(rack.slots, [-1, 0, 1, 2, 3, 4]);
     assert!(rack.board.entities.iter().any(|e| e.d == S));
     assert!(rack.board.entities.iter().any(|e| e.d == N));
+    rack.board.check_belt_spans()
+}
+
+#[test]
+fn inlet_turns_fit_under_an_existing_overhang() -> Answer<()> {
+    let mut blocks = [Block::default(), Block::default()];
+    for block in &mut blocks {
+        block.board.belt(P(0, 0), E)?;
+    }
+    blocks[1]
+        .board
+        .add("steel-chest", P(1, -1), N, serde_json::json!({}))?;
+    let (rack, retry) = Rack::pack(&blocks, &[0, 1], 1, 5, "scrap")?;
+    assert_eq!(rack.slots, [-1, 0]);
+    assert!(!retry.contains(&rack.above));
+    assert!(retry.contains(&0));
     rack.board.check_belt_spans()
 }

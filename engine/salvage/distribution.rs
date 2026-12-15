@@ -69,7 +69,7 @@ fn captured(rate: f64, hand: usize, service: f64) -> f64 {
 }
 
 /// A residue line can absorb every unclaimed product down to this draw.
-const MIN_DRAW: f64 = 0.9;
+pub(super) const MIN_DRAW: f64 = 0.9;
 
 fn hand_limit(available: f64) -> f64 {
     captured(
