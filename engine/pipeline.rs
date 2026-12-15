@@ -17,7 +17,7 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-const PUMP_RATE: f64 = 1200.;
+pub(crate) const PUMP_RATE: f64 = 1200.;
 const END: &str = "pipe-to-ground";
 type Points = BTreeSet<P>;
 

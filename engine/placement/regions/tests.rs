@@ -72,7 +72,12 @@ fn fluid_feeds_leave_splitter_input_clearances_unoccupied() {
 #[test]
 fn assembled_bounds_and_replay_are_whole_plant_constraints() {
     let mut source = two_products();
+    source["floor"]["regions"]["count"] = json!(6);
     let original = generate(&source);
+    assert_eq!(
+        original["search"]["replay"]["floor"]["regions"]["transverse"],
+        true
+    );
     let m = &original["metrics"];
     let ports = original["ports"].as_array().unwrap();
     assert_eq!(m["input_belts"], 2);
@@ -81,7 +86,7 @@ fn assembled_bounds_and_replay_are_whole_plant_constraints() {
     assert_eq!(original["outputs_s"]["logistic-science-pack"], 4.);
     assert!(m["roboports"].as_u64().unwrap() > 1);
     for load in original["loads"].as_array().unwrap() {
-        assert_eq!(load["machines"].as_u64().unwrap() % 4, 0);
+        assert_eq!(load["machines"].as_u64().unwrap() % 6, 0);
     }
     for (k, v) in original["search"]["replay"].as_object().unwrap() {
         source[k] = v.clone();

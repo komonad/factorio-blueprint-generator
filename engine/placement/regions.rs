@@ -11,6 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+mod axis;
 mod collect;
 mod feed;
 #[cfg(test)]
@@ -32,6 +33,8 @@ struct Proposal {
     trial: usize,
     utilization: f64,
     guide: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transverse: Option<bool>,
 }
 
 fn envelope(job: &Job, plan: &Plan) -> f64 {
@@ -141,6 +144,7 @@ fn propose(job: &Job, plan: &Plan, trial: usize) -> Proposal {
         trial: trial / 7,
         utilization: job.utilization,
         guide: None,
+        transverse: None,
     }
 }
 
@@ -301,7 +305,10 @@ pub(crate) fn build(
     }
     for prefix in (start..=end).step_by(2) {
         let size = P(prefix + part.size.0 + collection.room(), h);
-        if job.max_depth.is_some_and(|cap| size.0 - 2 > cap) {
+        let across = cfg
+            .transverse
+            .unwrap_or_else(|| size.1 > size.0 && job.max_depth.is_none_or(|cap| size.1 <= cap));
+        if !across && job.max_depth.is_some_and(|cap| size.0 - 2 > cap) {
             return Err(format!("{} 区需要主体进深 {} 格", cfg.count, size.0 - 2));
         }
         let bound = i64::from(size.0 - 2) * i64::from(occupied);
@@ -340,6 +347,12 @@ pub(crate) fn build(
                 "分区和集流带超过本轮合并预算 {BOARD_ENTITIES} 个实体"
             ));
         }
+        let (mut b, size) = if across {
+            axis::layout(b, size, plan, &loads, cfg.count, pitch)?
+        } else {
+            (b, size)
+        };
+        cfg.transverse = Some(across);
         b.open_spans()?;
         pipeline::check(&b, pipeline::LIMIT)?;
         power::construction(&mut b, size, job)?;
