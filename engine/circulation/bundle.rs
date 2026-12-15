@@ -220,9 +220,8 @@ fn bank(b: &mut Board, c: &Cycle<'_>, l: &Layout, s: i32, trial: usize) -> Answe
     // dropping through the aisle beside the furnace beacons.
     let near = l.inner - l.product_pitch;
     let far = l.inner + 3 * l.product_pitch;
-    supply::header_at(b, c, f, s, near)?;
     let trunk = l.trunk;
-    b.pipe(p(trunk, near), c.back)?;
+    supply::header_at(b, c, f, s, near, Some(trunk))?;
     let mut row = near;
     while row < far {
         let next = (row + 2 * l.product_pitch).min(far);

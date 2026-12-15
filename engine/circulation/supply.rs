@@ -219,28 +219,44 @@ pub(super) fn top_up(b: &mut Board, anchor: P, s: i32, fluid: &str) -> Answer<(P
 }
 
 pub(super) fn header(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
-    header_at(b, c, f, s, f.offset - 9)
+    header_at(b, c, f, s, f.offset - 9, None)
 }
 
-pub(super) fn header_at(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32, y: i32) -> Answer<()> {
-    let p = |x, y| f.at(x, s, y);
-    let (inlet, outlet) = top_up(b, p(f.supply, y), s, c.back)?;
-    join_output(b, inlet, &c.makeup.recipe, c.back)?;
-    let mut i = outlet.0;
-    b.pipe(p(i, y), c.back)?;
-    let end = f.first - 3;
-    while end - i > 4 {
-        let n = (end - i - 2).min(10);
-        tube(b, p(i + 1, y), p(i + n + 1, y), E, c.back)?;
-        i += n + 2;
-        if i < end {
-            b.pipe(p(i, y), c.back)?;
+/// Two spans can cross on different layers without exchanging fluid.
+/// Each branch therefore splits the buried run at a surface junction.
+fn connect_header(b: &mut Board, mut p: P, end: P, tap: Option<i32>, fluid: &str) -> Answer<()> {
+    if p.1 != end.1 || end.0 < p.0 || tap.is_some_and(|x| x < p.0 || x > end.0) {
+        return Err("回流支管位于总管范围外".into());
+    }
+    b.pipe(p, fluid)?;
+    for x in tap.into_iter().chain([end.0]) {
+        while p.0 < x {
+            let distance = x - p.0;
+            if distance > 4 {
+                let n = (distance - 2).min(10);
+                tube(b, p.step(E, 1), p.step(E, n + 1), E, fluid)?;
+                p = p.step(E, n + 2);
+            } else {
+                p = p.step(E, 1);
+            }
+            b.pipe(p, fluid)?;
         }
     }
-    for j in i + 1..end {
-        b.pipe(p(j, y), c.back)?;
-    }
     Ok(())
+}
+
+pub(super) fn header_at(
+    b: &mut Board,
+    c: &Cycle<'_>,
+    f: &Frame,
+    s: i32,
+    y: i32,
+    tap: Option<i32>,
+) -> Answer<()> {
+    let at = |x| f.at(x, s, y);
+    let (inlet, outlet) = top_up(b, at(f.supply), s, c.back)?;
+    join_output(b, inlet, &c.makeup.recipe, c.back)?;
+    connect_header(b, outlet, at(f.first - 3), tap, c.back)
 }
 
 fn fuel(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> {
@@ -457,6 +473,37 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branches_land_on_the_surface_between_buried_runs() -> Answer<()> {
+        let start = P(1, 3);
+        for distance in 1..=40 {
+            let end = start.step(E, distance);
+            for x in start.0..=end.0 {
+                let mut b = Board::default();
+                connect_header(&mut b, start, end, Some(x), "water")?;
+                let tap = P(x, start.1);
+                for p in [start, tap, end] {
+                    assert_eq!(b.get(p).unwrap().name, "pipe");
+                }
+                assert!(b.tunnels.iter().all(|t| t.a.0 > x || t.b.0 < x));
+                let mut cursor = start;
+                while cursor != end {
+                    let next = cursor.step(E, 1);
+                    let pipe = b.get(next).unwrap();
+                    if pipe.name == "pipe" {
+                        cursor = next;
+                    } else {
+                        assert_eq!(pipe.d, W);
+                        let tunnel = b.tunnels.iter().find(|t| t.a == next).unwrap();
+                        assert_eq!(b.get(tunnel.b).unwrap().d, E);
+                        cursor = tunnel.b;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn moving_either_header_keeps_the_makeup_port_connected() -> Answer<()> {
