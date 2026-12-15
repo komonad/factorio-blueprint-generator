@@ -19,7 +19,7 @@
 | [planet-vulcanus.json](planet-vulcanus.json) | 祝融星的冶金科技包每分钟 28,800 个，按钨板和碳化钨的用量分配钨矿 |
 | [cryogenic.json](cryogenic.json) | 玄冥星的低温科技包每分钟 28,800 个，预装固体燃料点火，升温后厂内自供燃料 |
 | [vulcanus.json](vulcanus.json) | 祝融星的冶金科技包，检查气压与钨制品用量 |
-| [fulgora.json](fulgora.json) | 雷神星的电磁科技包，检查两种流体的管道 |
+| [fulgora.json](fulgora.json) | 雷神星的电磁科技包末级装配，外供超级电容器、蓄电器、电解液和钬溶液 |
 | [gleba.json](gleba.json) | 句芒星的农业科技包，另计生物室的营养物消耗 |
 | [aquilo.json](aquilo.json) | 玄冥星的低温科技包，回收氟酮并给设备供热 |
 | [platform.json](platform.json) | 太空平台的太空科技包，按零重力筛选配方 |
@@ -40,13 +40,14 @@
 
 ## 只计算物料
 
-下面四个例子用于查看 `fbg plan` 的收支和 `layout_limitations`。相应的实体结构还需要额外处理。[生产模型](../docs/production.md)给出了计算过程。
+下面的例子用于查看 `fbg plan` 的收支和 `layout_limitations`。相应的实体结构还需要额外处理。[生产模型](../docs/production.md)给出了计算过程。
 
 | 配置 | 要检查的数值 |
 | --- | --- |
 | [base.json](base.json) | 纯本体的设备与传送带运力 |
 | [asteroids.json](asteroids.json) | 金属星块粉碎后随机返还的期望数量 |
 | [scrap.json](scrap.json) | 从废料取得钬矿时，每秒还要处理多少其他产物 |
+| [planet-fulgora.json](planet-fulgora.json) | 雷神星每分钟 28,800 个电磁科技包，仅输入废料和重油，计算各级回收和余料流量 |
 | [kovarex.json](kovarex.json) | 铀浓缩的净产量、催化剂返还和首批启动库存 |
 
 ## 在同一六色目标下比较布局

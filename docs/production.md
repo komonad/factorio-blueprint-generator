@@ -94,11 +94,16 @@ fbg generate examples/mixed-supply.json -o output/supply
 ```shell
 fbg plan examples/asteroids.json
 fbg plan examples/scrap.json -o output/scrap.json
+fbg plan examples/planet-fulgora.json -o output/fulgora.json
 ```
 
 [金属星块粉碎](../examples/asteroids.json)启用 `expected`。每次平均产出 30 个铁矿并返还 0.45 个星块。要供应每秒 100 个铁矿，平均每秒粉碎 10/3 次，净消耗 11/6 个星块，也就是每分钟 110 个。短时间内返还次数可能更少。这个数值不保证某一分钟能供够铁矿。
 
 [废料回收](../examples/scrap.json)还启用 `byproducts`。在没有废料增产科技时，平均每秒回收 100 份废料得到 1 个钬矿。其余 11 种产物各自记到 `summary.surplus_s`。没有为这些副产物安排去处，回收机就可能堵住。规划结果保留了这项物流需求。
+
+[雷神星电磁科技包](../examples/planet-fulgora.json)每分钟生产 28,800 个，仅输入废料和重油。钬矿来自废料回收，冰融化为水，电池由废料回收和厂内生产共同供应。废料回收增产为 0 级时，18 道工序平均每秒需要 8,435.88 份废料和 2,128.89 单位重油。按每条带每秒 240 份折算，废料入口下界为 36 条。增产升至 10 级或 30 级时，这一下界分别降至 18 条和 9 条。
+
+三种增产等级的剩余物流总量相同，每秒约 3,213.57 件，分属 10 种物品。`summary.surplus_s` 逐项列出净余量。随机产物需要分拣、缓冲和溢流处理。`fbg plan` 给出的是期望收支，`layout_limitations` 列出仍缺少实体布局的工序。
 
 ## 流体成品出口
 

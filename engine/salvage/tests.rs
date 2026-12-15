@@ -45,17 +45,15 @@ fn recovery_research_scales_scrap_draws_and_leaves_other_inputs_unchanged() {
     let rates: Vec<_> = [0, 10, 30]
         .into_iter()
         .map(|level| {
-            let job = Job::parse(
-                &json!({
-                    "surface":"fulgora","per_min":{"electromagnetic-science-pack":600},
-                    "raw":["scrap","heavy-oil"],"expected":true,"byproducts":true,
-                    "planner":"auto","objective":"inputs","levels":{"scrap-recycling":level}
-                })
-                .to_string(),
-            )
-            .unwrap();
+            let mut config: serde_json::Value =
+                serde_json::from_str(include_str!("../../examples/planet-fulgora.json")).unwrap();
+            config["levels"]["scrap-recycling"] = json!(level);
+            let job = Job::parse(&config.to_string()).unwrap();
             let plan = solve(&job).unwrap();
             assert_eq!(plan.inputs_s.len(), 2);
+            assert_eq!(plan.outputs_s["electromagnetic-science-pack"], 480.);
+            assert!(plan.outputs_s["iron-gear-wheel"] > 0.);
+            assert!(!plan.layout_limitations.is_empty());
             let scrap = plan
                 .processes
                 .iter()
