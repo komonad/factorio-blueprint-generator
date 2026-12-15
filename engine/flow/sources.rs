@@ -18,6 +18,52 @@ pub(super) fn independent(sources: &[Flow], sinks: &[Flow]) -> bool {
         .all(|(a, b)| (a - b).abs() <= EPS)
 }
 
+/// Split a row of interchangeable collectors into contiguous groups. Each
+/// group serves one whole draw. The lower bound is the minimum withdrawal
+/// needed to keep the residue within disposal capacity.
+fn dedicated(
+    count: usize,
+    targets: &[&Flow],
+    limits: &std::ops::RangeInclusive<f64>,
+) -> Option<Vec<usize>> {
+    let (&low, &high) = (limits.start(), limits.end());
+    if low <= EPS || high < low || targets.len() < 2 || count < targets.len() {
+        return None;
+    }
+    let mut lower = 0;
+    let mut upper = 0;
+    let mut counts = Vec::with_capacity(targets.len());
+    for sink in targets {
+        let min = ((sink.rate - EPS) / high).ceil().max(1.) as usize;
+        let max = (((sink.rate + EPS) / low).floor() as usize).min(count);
+        if min > max {
+            return None;
+        }
+        lower += min;
+        upper += max;
+        counts.push((min, max));
+    }
+    if !(lower..=upper).contains(&count) {
+        return None;
+    }
+    let total = targets.iter().map(|f| f.rate).sum::<f64>();
+    let mut share = 0.;
+    let mut used = 0;
+    let mut result = Vec::with_capacity(targets.len());
+    for (sink, (min, max)) in targets.iter().zip(counts) {
+        lower -= min;
+        upper -= max;
+        share += sink.rate * count as f64 / total;
+        let next = (share.round() as usize).clamp(
+            (used + min).max(count.saturating_sub(upper)),
+            (used + max).min(count - lower),
+        );
+        result.push(next - used);
+        used = next;
+    }
+    Some(result)
+}
+
 fn cut(sources: &[Flow], target: i32, lane: f64) -> usize {
     let total = sources.iter().map(|v| v.rate).sum::<f64>();
     let mut left = 0.;
@@ -80,6 +126,7 @@ impl Hubs<'_> {
         k: &str,
         mut sources: Vec<Flow>,
         sinks: &[Flow],
+        limits: Option<&std::ops::RangeInclusive<f64>>,
     ) -> Answer<Vec<Flow>> {
         if sources.is_empty() || sinks.is_empty() {
             return Ok(sources);
@@ -89,6 +136,25 @@ impl Hubs<'_> {
         targets.sort_by_key(|v| v.pin.p.0);
         let cap = data().belt_rate(k);
         let mut result = Vec::new();
+        if let Some(counts) = limits.and_then(|limit| dedicated(sources.len(), &targets, limit)) {
+            let supply = sources.iter().map(|v| v.rate).sum::<f64>();
+            let demand = sinks.iter().map(|v| v.rate).sum::<f64>();
+            if (supply - demand).abs() > EPS {
+                return Err(format!("{} 的端口供需不平衡", label(k)));
+            }
+            sources.sort_by_key(|v| v.pin.p.0);
+            let mut rest = sources.as_mut_slice();
+            for (n, sink) in counts.into_iter().zip(&targets) {
+                let (group, remaining) = rest.split_at_mut(n);
+                let rate = sink.rate / n as f64;
+                for src in group.iter_mut() {
+                    src.rate = rate;
+                }
+                result.push(self.gather_pair(k, group, sink.pin.p.0)?);
+                rest = remaining;
+            }
+            return Ok(result);
+        }
         let mut load = 0.;
         for side in sources.chunk_by(|a, b| a.pin.p.1 == b.pin.p.1) {
             let rate = side.iter().map(|v| v.rate).sum::<f64>();
@@ -110,6 +176,17 @@ impl Hubs<'_> {
                     .pin
                     .p
                     .0;
+                // When the last merge requires a splitter and the next
+                // fork needs both outputs, one 2×2 exchange serves both.
+                if group.len() == sources.len() && group.len() > 1 && sinks.len() > 1 {
+                    let cut_at = cut(group, x, cap / 2.);
+                    let (a, b) = group.split_at(cut_at);
+                    let over_lane =
+                        |s: &[Flow]| s.iter().map(|v| v.rate).sum::<f64>() > cap / 2. + EPS;
+                    if over_lane(a) || over_lane(b) {
+                        return Ok(vec![self.gather_pair(k, a, x)?, self.gather_pair(k, b, x)?]);
+                    }
+                }
                 let trunk = self.gather_pair(k, group, x)?;
                 load += trunk.rate;
                 result.push(trunk);
@@ -231,5 +308,63 @@ mod tests {
         assert_eq!(cut(&sources, 5, 120.), 2);
         assert_eq!(cut(&sources, 5, 140.), 3);
         assert_eq!(cut(&sources, -3, 140.), 1);
+    }
+
+    #[test]
+    fn collector_counts_respect_each_draw_and_leave_enough_for_the_suffix() {
+        let taps = [40., 100., 40.].map(|q| Flow::new("iron-plate", q, P(0, 0), E));
+        let ports = taps.iter().collect::<Vec<_>>();
+        assert_eq!(dedicated(6, &ports, &(20.0..=40.0)), Some(vec![1, 4, 1]));
+        assert_eq!(dedicated(5, &ports, &(20.0..=40.0)), Some(vec![1, 3, 1]));
+        assert_eq!(dedicated(4, &ports, &(20.0..=40.0)), None);
+        assert_eq!(dedicated(6, &ports, &(32.0..=40.0)), None);
+        assert_eq!(dedicated(5, &ports, &(41.0..=45.0)), None);
+    }
+
+    #[test]
+    fn flexible_ports_serve_whole_draws_within_residue_and_pickup_bounds() -> Answer<()> {
+        let k = "iron-plate";
+        let cap = data().belt_rate(k);
+        for (flexible, splitters) in [(false, 1), (true, 0)] {
+            let mut b = Board::default();
+            let mut bus = Bus::default();
+            let origins = [10, 20, 30, 40, 50].map(|x| P(x, 35));
+            for p in origins {
+                b.belt(p, N)?;
+                bus.add(Flow::new(k, cap * 0.18, p, N), P(0, 0), true);
+            }
+            for (x, part) in [(10, 0.74), (45, 0.16)] {
+                let p = P(x, 3);
+                b.belt(p, N)?;
+                bus.add(Flow::new(k, cap * part, p, N), P(0, 0), false);
+            }
+            if flexible {
+                bus.draw_limits.insert(k.into(), cap * 0.16..=cap * 0.20);
+            }
+            let links = distributed(bus, &mut b, P(60, 40), &[])?;
+            assert_eq!(
+                b.entities
+                    .iter()
+                    .filter(|e| e.name.ends_with("splitter"))
+                    .count(),
+                splitters
+            );
+            let supplied = links
+                .iter()
+                .filter(|l| origins.contains(&l.from.p))
+                .map(|l| l.rate)
+                .collect::<Vec<_>>();
+            assert_eq!(supplied.len(), 5);
+            assert!((supplied.iter().sum::<f64>() - cap * 0.90).abs() < EPS);
+            if flexible {
+                assert!(links.iter().any(|l| l.from.p == P(50, 35)
+                    && l.to.p == P(45, 3)
+                    && (l.rate - cap * 0.16).abs() < EPS));
+                assert!(supplied
+                    .iter()
+                    .all(|&q| (cap * 0.16..=cap * 0.20).contains(&q)));
+            }
+        }
+        Ok(())
     }
 }

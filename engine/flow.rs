@@ -17,6 +17,7 @@ pub struct Bus {
     pub sources: Map<Vec<Flow>>,
     pub sinks: Map<Vec<Flow>>,
     pub margin: Option<f64>,
+    pub draw_limits: Map<std::ops::RangeInclusive<f64>>,
 }
 
 pub(crate) struct Feeder {
@@ -536,7 +537,8 @@ fn wire(
                 if sources::independent(sources, sinks) {
                     continue;
                 }
-                *sources = hubs.gather(k, std::mem::take(sources), sinks)?;
+                *sources =
+                    hubs.gather(k, std::mem::take(sources), sinks, bus.draw_limits.get(k))?;
             }
         }
     }
