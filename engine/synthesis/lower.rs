@@ -415,7 +415,8 @@ impl Supply<'_> {
                         return Some(b);
                     }
                 }
-                rows::select(self.plan, self.policy, self.step, self.item, q)
+                contact::select(self.plan, self.policy, self.step, self.item, q)
+                    .or_else(|| rows::select(self.plan, self.policy, self.step, self.item, q))
             })
             .as_ref()
     }

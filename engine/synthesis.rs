@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 mod batch;
 mod branches;
 mod clusters;
+mod contact;
 mod flank;
 mod hands;
 mod inline;
