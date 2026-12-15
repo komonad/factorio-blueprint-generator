@@ -17,7 +17,7 @@
 | [lava.json](lava.json) | 每秒产出 1,000 单位熔融铁时，给联产的石头留多少带宽 |
 | [propellants.json](propellants.json) | 在太空平台上融冰，分两路制造推进剂，检查两个流体出口 |
 | [planet-vulcanus.json](planet-vulcanus.json) | 祝融星的冶金科技包每分钟 28,800 个，按钨板和碳化钨的用量分配钨矿 |
-| [cryogenic.json](cryogenic.json) | 玄冥星的低温科技包每分钟 14,400 个，预装固体燃料点火，升温后厂内自供燃料 |
+| [cryogenic.json](cryogenic.json) | 玄冥星的低温科技包每分钟 28,800 个，预装固体燃料点火，升温后厂内自供燃料 |
 | [vulcanus.json](vulcanus.json) | 祝融星的冶金科技包，检查气压与钨制品用量 |
 | [fulgora.json](fulgora.json) | 雷神星的电磁科技包，检查两种流体的管道 |
 | [gleba.json](gleba.json) | 句芒星的农业科技包，另计生物室的营养物消耗 |

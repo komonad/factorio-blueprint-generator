@@ -33,7 +33,7 @@
 
 [普通品质的六色工厂](https://komonad.github.io/factorio-blueprint-generator/?example=science-normal)每种科技包的目标为每分钟 1,440 个。电路联产也用普通设备。它从熔融铁、熔融铜、煤、水和原油起步，生产的集成电路一部分供给处理器工序，剩下的交付到出口。要调整工厂的生产范围，在“外部输入”中选“自选”，只保留允许外供的物料。
 
-[祝融星的冶金工厂](https://komonad.github.io/factorio-blueprint-generator/?example=planet-vulcanus)把钨矿分成两路，分别制造钨板和碳化钨，合成每分钟 28,800 个冶金科技包。[玄冥星的低温工厂](https://komonad.github.io/factorio-blueprint-generator/?example=cryogenic)每分钟生产 14,400 个低温科技包，外供钬板、氨水、氟、锂盐水和原油。冷启动时需要给供热塔预装固体燃料，升温后工厂自行生产燃料并循环使用氟酮。
+[祝融星的冶金工厂](https://komonad.github.io/factorio-blueprint-generator/?example=planet-vulcanus)把钨矿分成两路，分别制造钨板和碳化钨，合成每分钟 28,800 个冶金科技包。[玄冥星的低温工厂](https://komonad.github.io/factorio-blueprint-generator/?example=cryogenic)每分钟生产 28,800 个低温科技包，外供钬板、氨水、氟、锂盐水和原油。冷启动时需要给供热塔预装固体燃料，升温后工厂自行生产燃料并循环使用氟酮。
 
 ## 六色科技包示例
 

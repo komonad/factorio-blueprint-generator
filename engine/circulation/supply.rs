@@ -3,7 +3,7 @@ use super::*;
 use crate::fabric::Link;
 use crate::heat::regulator::{self, Mode};
 
-fn attach(
+pub(super) fn attach(
     b: &mut Board,
     op: &Process,
     p: P,
@@ -21,8 +21,9 @@ fn attach(
         }
         let d = socket.direction;
         if Some(k.as_str()) == overflow {
-            let center = q.step(d, 3).step(S, 1);
-            let (inlet, outlet) = regulator::install(b, center, E, -1, &k, Mode::Overflow, 4500)?;
+            let center = q.step(d, 3).step(d + 3, 1);
+            let (inlet, outlet) =
+                regulator::install(b, center, (d + 2) % 4, -1, &k, Mode::Overflow, 4500)?;
             if q.step(d, -1) != outlet {
                 return Err("溢流泵未对准机器".into());
             }

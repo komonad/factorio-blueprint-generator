@@ -9,6 +9,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 
+mod bundle;
 mod rows;
 mod start;
 mod strip;
@@ -200,7 +201,13 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     let frame = rows::Frame::new(&panel, trial, job, partitions)?;
     let packed = frame.extent()?;
     let (size, rounds) = if partitions > 1 && job.max_interface.is_some_and(|h| h < packed.1 - 2) {
-        strip::place(&mut b, &panel, &frame, job, plan, trial)?
+        // Keep the independent supply panels in the search when shared
+        // banks need more local heat or electrical clearance.
+        if trial % 4 != 3 && bundle::eligible(&panel, &frame, job.max_interface.unwrap()) {
+            bundle::place(&mut b, &panel, &frame, plan, trial)?
+        } else {
+            strip::place(&mut b, &panel, &frame, job, plan, trial)?
+        }
     } else {
         (
             packed,

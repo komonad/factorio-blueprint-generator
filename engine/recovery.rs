@@ -168,6 +168,68 @@ fn join(b: &mut Board, unit: &Board) -> Answer<()> {
     b.append(unit, P(0, 0))
 }
 
+/// Feed an opposed recycler pair directly across a producer's edge.
+/// Only the first recycler receives fresh items, so its four intake tiles
+/// bound the number of parallel hands even on a wider producer.
+pub(crate) fn direct(
+    b: &mut Board,
+    producer: P,
+    face: u8,
+    along: u8,
+    item: &str,
+    rate: f64,
+    job: &Job,
+) -> Answer<()> {
+    if face >= 4 || along >= 4 || (along + face).is_multiple_of(2) {
+        return Err("直插回收机必须与供料方向垂直".into());
+    }
+    let conversion = Conversion::read(item, job)?;
+    if conversion.product != item {
+        return Err("直插回收必须闭合在同一物料上".into());
+    }
+    let arm_capacity =
+        crate::inserters::throughput(BULK, "direct") * data().stack(item).min(12) as f64 / 12.;
+    if !rate.is_finite() || rate <= 0. || arm_capacity <= 0. {
+        return Err("直插回收流量或机械臂运力无效".into());
+    }
+    let arms = (rate / arm_capacity).ceil() as i32;
+    let donor = b
+        .get(producer)
+        .filter(|e| e.pos == producer)
+        .ok_or("缺少直插回收的生产设备")?;
+    let width = if along.is_multiple_of(2) {
+        donor.size.1
+    } else {
+        donor.size.0
+    };
+    if arms > 4.min(width) {
+        return Err("直插回收机缺少送料臂位置".into());
+    }
+    let (first, second) = conversion.loop_slots(rate)?;
+    let edge = donor
+        .tiles()
+        .filter(|p| {
+            b.get(p.step(face, 1))
+                .is_none_or(|other| other.pos != producer)
+        })
+        .min_by_key(|p| p.distance(producer))
+        .ok_or("缺少回收机直插边")?;
+    let side = if (along + 1) % 4 == face { 1 } else { -1 };
+    let frame = Frame::new(edge.step(along, -1), along, side)?;
+    let mut local = Board::default();
+    for j in 0..arms {
+        let arm = frame.at((4 - arms) / 2 + j, 1);
+        if b.get(arm.step(face, -1)).is_none_or(|e| e.pos != producer) {
+            return Err("直插臂偏离生产设备".into());
+        }
+        local.add(BULK, arm, (face + 2) % 4, json!({}))?;
+        local.tag(arm, item);
+    }
+    frame.machine(&mut local, 0, first)?;
+    frame.machine(&mut local, 4, second)?;
+    join(b, &local)
+}
+
 /// Start at the first free belt tile. Offset +1 extends to the right of
 /// travel, -1 to the left. The opposing pair spans eight by four tiles.
 pub(crate) fn absorb(

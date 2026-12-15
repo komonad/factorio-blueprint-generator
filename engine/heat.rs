@@ -252,6 +252,30 @@ pub(crate) fn negotiate(
     trial: usize,
     compact_tree: bool,
 ) -> Answer<usize> {
+    route_contacts(b, size, links, job, trial, compact_tree, compact_tree)
+}
+
+/// Fixed return headers leave few lateral escapes. Keep the solid feeds
+/// in place when the last unheated contacts only require moving pipe mouths.
+pub(crate) fn negotiate_headers(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    job: &Job,
+    trial: usize,
+) -> Answer<usize> {
+    route_contacts(b, size, links, job, trial, false, true)
+}
+
+fn route_contacts(
+    b: &mut Board,
+    size: P,
+    links: &[Link],
+    job: &Job,
+    trial: usize,
+    compact_tree: bool,
+    refit: bool,
+) -> Answer<usize> {
     let mut base = b.clone();
     let guard = terminals(&base, links);
     if compact_tree && trial % 3 == 1 {
@@ -302,7 +326,7 @@ pub(crate) fn negotiate(
         let mut ready = plan.displace.is_empty();
         if ready {
             install(&mut next, &plan.tree, &options)?;
-        } else if compact_tree
+        } else if refit
             && patches < 4
             && plan.displace.len() < last_fit
             && plan.displace.iter().all(|&p| {

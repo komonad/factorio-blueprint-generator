@@ -1,9 +1,11 @@
 {
   "surface": "aquilo",
-  "per_min": {"cryogenic-science-pack": 14400},
+  "per_min": {"cryogenic-science-pack": 28800},
   "raw": ["holmium-plate", "ammoniacal-solution", "fluorine", "lithium-brine", "crude-oil"],
   "recycle": ["solid-fuel"],
   "planner": "auto",
   "objective": "inputs",
+  "attempts": 3,
+  "constraints": {"max_interface_width": 70, "construction": "connected"},
   "productivity_modules": {"solid-fuel-from-ammonia": 0}
 }
