@@ -13,6 +13,7 @@ import {
 } from "./controls.js";
 import { configurePlanner, plannerTitle } from "./planner.js";
 import { searchPanel } from "./progress.js";
+import { effortHint, effortNames, nextEffort, normalizeEffort } from "./effort.js";
 import { equipmentLabel, pigment, science, shortName } from "./materials.js";
 import { makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
@@ -160,6 +161,7 @@ function normalized(source) {
   if (!source || typeof source !== "object" || Array.isArray(source))
     throw new Error("配置应为 JSON 对象。");
   const cfg = structuredClone(source);
+  normalizeEffort(cfg);
   cfg.surface ??= "nauvis";
   cfg.objective ??= "balanced";
   cfg.seed ??= 0;
@@ -243,7 +245,15 @@ function summarizeOptions() {
   $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
 }
 
+function renderEffort() {
+  $("fixed-effort").hidden = draft.attempts == null;
+  $("effort").value = draft.effort ?? "fixed";
+  $("effort-text").textContent = $("effort").selectedOptions[0].label;
+  $("effort-hint").textContent = effortHint(draft);
+}
+
 function renderOptions() {
+  renderEffort();
   $("construction").value = draft.constraints?.construction ?? "";
   $("minimum_input_belts").value = draft.constraints?.minimum_input_belts ? "minimum" : "";
   for (const field of bounds) {
@@ -257,6 +267,14 @@ function renderOptions() {
 }
 
 function setupOptions() {
+  for (const [value, title] of Object.entries(effortNames))
+    $("effort").add(new Option(title, value));
+  $("effort").onchange = () => {
+    if ($("effort").value === "fixed") delete draft.effort;
+    else draft.effort = $("effort").value;
+    renderEffort();
+    changed();
+  };
   for (const key of ["construction", "minimum_input_belts"]) {
     const field = $(key);
     field.onchange = () => {
@@ -276,8 +294,11 @@ function setupOptions() {
       let value = input.validity.badInput || input.value !== "" ? input.valueAsNumber : undefined;
       if (field.percent && value !== undefined)
         value = input.validity.valid ? Number((value / 100).toPrecision(15)) : NaN;
-      if (field.key === "attempts") modifyOption(null, field.key, value);
-      else {
+      if (field.key === "attempts") {
+        modifyOption(null, field.key, value);
+        normalizeEffort(draft);
+        renderEffort();
+      } else {
         // Imported top-level bounds and nested constraints can refer to the same dimension.
         const legacy = field.legacy && Object.hasOwn(draft, field.legacy);
         if (legacy) modifyOption(null, field.legacy, value);
@@ -686,6 +707,7 @@ function editorConfig(source) {
   if (data.examples.includes(source)) {
     delete config.attempts;
     delete config.constraints?.max_area;
+    normalizeEffort(config);
   }
   return config;
 }
@@ -1261,6 +1283,8 @@ function endSearch(phase) {
 function busy(controller) {
   request = controller;
   const running = Boolean(controller);
+  const state = session?.search.state;
+  const more = !running && state?.stop_reason ? nextEffort(state.effort) : null;
   $("settings").disabled = $("config-menu").disabled = false;
   $("threads").disabled = Boolean(session);
   $("threads").title = session ? "停止搜索后可调整线程数" : "";
@@ -1269,17 +1293,19 @@ function busy(controller) {
   $("generate").classList.toggle("busy", running);
   $("generate").querySelector("span").textContent = running
     ? "停止搜索"
-    : session
-      ? "继续搜索"
-      : "生成蓝图";
+    : more
+      ? "继续 · " + effortNames[more]
+      : session
+        ? "继续搜索"
+        : "生成蓝图";
   $("pause").hidden = !session;
   $("pause").disabled = false;
-  $("pause").textContent = running ? "暂停" : "停止";
+  $("pause").textContent = running ? "暂停" : more ? "结束" : "停止";
   $("pause").title = running ? "已分配的任务完成后暂停" : "结束搜索，保留已生成的蓝图";
   $("search-state").hidden = !session;
   showWorkload();
   if (session) trackTime(running);
-  if (session) progress.update(session.search.state, running ? "搜索中" : "已暂停", running);
+  if (session) progress.update(state, running ? "搜索中" : more ? "自动停止" : "已暂停", running);
   $("generate")
     .querySelector("i")
     .replaceChildren(icon(running ? "stop" : "generate"));
@@ -1288,6 +1314,13 @@ function busy(controller) {
 }
 
 function updateSearch(state) {
+  if (state.effort && state.effort !== draft.effort) {
+    draft.effort = state.effort;
+    session.signature = signature(draft);
+    if (session.best) session.best.signature = session.signature;
+    renderEffort();
+    indicate();
+  }
   if (state.layout) {
     display(state.layout, null, false, Boolean(session.best));
     session.best = result;
@@ -1328,12 +1361,18 @@ async function solve(event) {
       if (task === request) updateSearch(state);
     }, task.signal);
     if (task !== request) return;
-    if (state.paused && (state.limit === null || state.step < state.limit)) busy(null);
+    if ((state.paused || state.stop_reason) && (state.limit === null || state.step < state.limit))
+      busy(null);
     else endSearch("已完成");
   } catch (err) {
     if (task !== request || task.signal.aborted) return;
+    const state = session.search.state;
     endSearch("搜索结束");
-    feedback(err.message || "未能生成蓝图，请调整输入后重试。");
+    const message = err.message || "未能生成蓝图，请调整输入后重试。";
+    // Per-trial diagnostics and grouped counts are already visible in the search panel.
+    const summary =
+      !state.solved && state.reason && state.failures.length && message.startsWith("已搜索 ");
+    feedback(summary ? message.split("。", 1)[0] + "。" : message);
   }
 }
 

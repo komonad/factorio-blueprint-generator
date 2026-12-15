@@ -363,6 +363,24 @@ h1 svg.icon {
   display: block;
   margin-bottom: 10px;
 }
+#effort-group {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+#settings #effort-group label {
+  margin-bottom: 0;
+}
+#effort-text,
+#effort-hint {
+  white-space: nowrap;
+}
+#effort-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .field,
 #inspect-text,
 #exchange-text {
@@ -1057,6 +1075,10 @@ h1 svg.icon {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
+}
+#search-outcome {
+  margin-top: 3px;
+  color: var(--text);
 }
 #progress {
   position: relative;
@@ -2106,6 +2128,7 @@ noscript {
   }
   #settings {
     border-top: 1px solid var(--line);
+    background: var(--panel);
     overflow-y: visible;
     display: flex;
     flex-direction: column;

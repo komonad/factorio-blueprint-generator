@@ -1,3 +1,5 @@
+import { nextEffort } from "./effort.js";
+
 export function threadOptions(cores = globalThis.navigator?.hardwareConcurrency) {
   const max = Number.isInteger(cores) && cores > 0 ? Math.min(cores, 16) : 4;
   const auto = Math.max(1, Math.min(4, Math.floor(max / 2)));
@@ -44,6 +46,11 @@ export function searchSession(config, coordinator, requested) {
   let exploring = 0;
   let refining = 0;
   let failures = [];
+  let effort = config.effort ?? null;
+  let stopReason = null;
+  let stagnant = 0;
+  let recentGain = null;
+  let windowSize = 0;
   const active = new Map();
   const state = () => ({
     step,
@@ -62,6 +69,11 @@ export function searchSession(config, coordinator, requested) {
     exploring,
     refining,
     failures,
+    effort,
+    stop_reason: stopReason,
+    stagnant,
+    recent_gain: recentGain,
+    window: windowSize,
     active: active.size,
     active_refining: parallel ? [...active.values()].filter(Boolean).length : null,
   });
@@ -119,6 +131,20 @@ export function searchSession(config, coordinator, requested) {
     );
   }
 
+  async function resume(signal) {
+    const more = nextEffort(effort);
+    if (!more) throw new Error("当前搜索无法继续，请重新生成。");
+    // Workers evaluate individual layouts. Only the coordinator monitors convergence.
+    const state = await call(coordinator, 15, { effort: more }, signal);
+    if (state.effort !== more || state.step !== step || state.steps !== steps)
+      throw new Error("继续搜索的进度与当前任务不一致。");
+    effort = more;
+    stopReason = null;
+    recentGain = null;
+    windowSize = 0;
+    stagnant = 0;
+  }
+
   async function publish(summary, signal, report, owner) {
     if (!summary.search && !Object.hasOwn(summary, "best_trial"))
       throw new Error("计算模块与网页版本不匹配，请刷新页面。");
@@ -155,6 +181,11 @@ export function searchSession(config, coordinator, requested) {
     exploring = stats.exploring ?? null;
     refining = stats.refining ?? null;
     failures = stats.failures ?? [];
+    effort = stats.effort ?? effort;
+    stopReason = stats.stop_reason ?? null;
+    stagnant = stats.stagnant ?? 0;
+    recentGain = stats.recent_gain ?? null;
+    windowSize = stats.window ?? 0;
     reason = summary.reason || "";
     trial = winner;
     report({ layout });
@@ -171,6 +202,7 @@ export function searchSession(config, coordinator, requested) {
       completed = ++step;
       await publish(summary, signal, report);
       if (step === limit && trial === null) await call(coordinator, 10, null, signal);
+      if (stopReason) return;
       if (limit === null && !paused) await throttle(started);
     }
   }
@@ -224,13 +256,16 @@ export function searchSession(config, coordinator, requested) {
       }
       if (reserved >= 0 && status.tasks[reserved]) evaluate(idle[reserved], status.tasks[reserved]);
       answers = [];
-      if (status.done && limit !== null) {
+      if (step === limit && !pending.size) {
         // Ask Rust for the full diagnostic when the finite budget has no feasible winner.
         if (trial === null) await call(coordinator, 10, null, signal);
         return;
       }
+      // In-flight work can improve the winner and reopen dispatch. Only the
+      // final summary with an empty queue can suspend the search.
+      if (stopReason && !pending.size && !status.tasks.length) return;
       if (limit === null && !paused && status.completed) await throttle(started, threads);
-      if (status.done) continue;
+      if (status.done && !pending.size) continue;
       if (!workers.size && status.tasks.length) {
         answers.push(await compute(coordinator, signal, status.tasks[0]));
       } else if (pending.size) {
@@ -281,6 +316,7 @@ export function searchSession(config, coordinator, requested) {
       };
       try {
         if (!steps) await start(signal, report);
+        else if (stopReason && step !== limit) await resume(signal);
         report();
         await (parallel ? dispatch : serial)(signal, report);
         signal.throwIfAborted();

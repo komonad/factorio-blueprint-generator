@@ -1,6 +1,8 @@
 import { $, element, elapsedTime, number, searchStatus } from "./controls.js";
+import { stopMessage } from "./effort.js";
 
 const metrics = {
+  balanced: ["balanced", "综合评分", ""],
   area: ["area", "面积", " 格"],
   occupancy: ["occupancy", "地面利用率", "%"],
   used_fraction: ["used_fraction", "地面利用率", "%"],
@@ -15,14 +17,20 @@ const metrics = {
   inputs: ["input_index", "输入指数", ""],
   interface_width: ["interface_width", "接口宽度", " 格"],
   depth: ["depth", "长度", " 格"],
+  direct: ["direct", "直插机械臂", " 个"],
+  shared_rows: ["across_rows", "跨排共享塔", " 座"],
+  beacons: ["beacons", "插件塔", " 座"],
+  pipe_entities: ["pipe_entities", "管道实体", " 个"],
+  belt_entities: ["belt_entities", "传送带实体", " 个"],
 };
 
 export function bestMetric(config, values) {
   if (!values) return null;
-  const first = config.optimize?.[0] ?? config.objective;
+  const first = config.optimize?.[0] ?? config.objective ?? "balanced";
   const key = typeof first === "string" ? first : Object.keys(first ?? {})[0];
-  const spec = Object.hasOwn(metrics, key) ? metrics[key] : null;
-  const [field, label, unit] = spec && Number.isFinite(values[spec[0]]) ? spec : metrics.area;
+  const [field, label, unit] = Object.hasOwn(metrics, key)
+    ? metrics[key]
+    : (Object.values(metrics).find(([k]) => k === key) ?? [key, key, ""]);
   if (!Number.isFinite(values[field])) return null;
   const value = values[field];
   const text = unit === "%" ? number.format(Math.round(value * 10000) / 100) : number.format(value);
@@ -95,14 +103,22 @@ export function searchPanel() {
     const fmt = (value) => (value == null ? "—" : number.format(value));
     write("search-exploring", "探索 " + fmt(state.exploring));
     write("search-refining", "局部改进 " + fmt(state.refining));
+    describe(
+      "search-gain",
+      state.window && Number.isFinite(state.recent_gain)
+        ? "近 " + fmt(state.window) + " 轮 · 主指标改善 " + fmt(state.recent_gain * 100) + "%"
+        : "",
+    );
     const rejected = state.completed - state.solved;
     $("search-failures").hidden = rejected <= 0;
     write("search-rejected", number.format(rejected) + " 轮");
     const failures = state.failures.length
-      ? state.failures
+      ? [...state.failures]
       : state.reason
         ? [{ reason: state.reason }]
         : [];
+    const other = rejected - state.failures.reduce((n, item) => n + item.count, 0);
+    if (other > 0 && state.failures.length) failures.push({ reason: "其他原因", count: other });
     const key = JSON.stringify(failures);
     if (key !== lastFailures) {
       lastFailures = key;
@@ -143,11 +159,17 @@ export function searchPanel() {
       best = bestMetric(config, state.best_metrics);
       $("search-best").hidden = !best;
       if (best) {
-        recordBest(points, state.last_improvement || state.completed, best.value);
+        const prev = points.at(-1);
+        const step =
+          prev && prev.value !== best.value && prev.step >= state.last_improvement
+            ? state.completed
+            : state.last_improvement || state.completed;
+        recordBest(points, step, best.value);
         initial ??= best.text;
         write("search-metric", "最优图" + best.label + " " + best.text);
         write("search-last", status.winner);
       }
+      describe("search-outcome", phase === "自动停止" ? stopMessage(state) : "");
       describe("search-note", status.note);
       $("search-note").title = status.note;
       const bar = $("progress");

@@ -167,6 +167,17 @@
                 ></button>
               </div>
             </div>
+            <div id="effort-group">
+              <label for="effort">搜索强度</label>
+              <div class="select-field field">
+                <strong id="effort-text"></strong>
+                <small id="effort-hint"></small>
+                <select id="effort" name="effort" aria-describedby="effort-hint">
+                  <option id="fixed-effort" value="fixed" hidden>固定轮数</option>
+                </select>
+                <i data-icon="angle"></i>
+              </div>
+            </div>
           </section>
           <button
             type="button"
@@ -309,6 +320,7 @@
               <span id="search-metric"></span>
               <span id="search-last" title="按完成顺序计数，候选编号见详情"></span>
             </div>
+            <p id="search-outcome" role="status" hidden></p>
             <p id="search-note" hidden></p>
             <div id="search-log" hidden>
               <div id="search-trend" hidden>
@@ -331,6 +343,7 @@
                 <span id="search-rate" title="已完成轮数 / 实际求解用时"></span>
               </div>
               <p id="search-active" hidden></p>
+              <p id="search-gain" hidden></p>
               <div id="search-failures" hidden>
                 <div><strong>未通过</strong><span id="search-rejected"></span></div>
                 <ul id="search-reasons"></ul>
@@ -860,8 +873,11 @@
           用建筑占用的格数除以主体矩形面积，外部接口和地板均不计入。选择“地面利用率”目标可兼顾空地、面积和物流成本。也可以在“布局条件”中指定最低百分比，与任何目标组合使用。
         </p>
         <h3>生成与查看</h3>
+        <p>
+          “首个可行解”找到布局后停止派发任务。“均衡”随改进放缓自动停止，“深入优化”允许更长的探索。“持续搜索”可随时手动停止。自动停止后可以保留当前进度，继续用下一档强度搜索。
+        </p>
         <p id="attempts-info">
-          各线程共用轮数上限，留空时持续搜索。实际线程数取决于可并行的任务数。线程越多，占用的内存越大。
+          在“布局条件”里可选填轮数上限，各线程共用。需要跑满指定轮数时，填入上限后将搜索强度选为“固定轮数”。实际线程数取决于可并行的任务数。线程越多，占用的内存越大。
         </p>
         <p>
           选择优化目标后点击“生成蓝图”，或按 Ctrl +

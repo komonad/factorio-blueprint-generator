@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { createSearch, threadOptions } from "../web/engine.js";
 import { plannedMachines, elapsedTime, searchStatus } from "../web/controls.js";
 import { bestCurve, bestMetric, recordBest } from "../web/progress.js";
+import { normalizeEffort, nextEffort, effortHint, stopMessage } from "../web/effort.js";
 
 test("search effort uses the active plan and counts whole seconds", () => {
   const summary = { minimum_machines: 159 };
@@ -50,6 +51,8 @@ function pool({
   miss,
   noWinner,
   interrupt,
+  effort,
+  reasonAt,
   threads = 4,
 } = {}) {
   const events = {
@@ -59,10 +62,12 @@ function pool({
     recovered: [],
     closed: [],
     reads: [],
+    resumes: [],
     peak: 0,
   };
   const config = { seed: 17 };
   if (attempts) config.attempts = attempts;
+  if (effort) config.effort = effort;
   const answered = new Set();
   let releaseFirst;
   const firstReply = new Promise((resolve) => {
@@ -123,6 +128,11 @@ function pool({
     },
     async call(op, input) {
       if (op === 3) return { steps, parallelism };
+      if (op === 15) {
+        effort = input.effort;
+        events.resumes.push(effort);
+        return { steps, step: committed, effort };
+      }
       if (op === 9) {
         events.extensions.push(0);
         steps += input.attempts;
@@ -130,7 +140,13 @@ function pool({
       }
       if (op === 4) {
         answered.add(committed++);
-        return { step: committed, best_trial: best(), solved: committed };
+        return {
+          step: committed,
+          best_trial: best(),
+          solved: noWinner ? 0 : committed,
+          effort,
+          stop_reason: reasonAt?.(committed, effort),
+        };
       }
       if (op === 10) {
         events.reads.push(op);
@@ -150,7 +166,8 @@ function pool({
       }
       committed = answered.size;
       const tasks = [];
-      for (let trial = 0; trial < steps && tasks.length < input.slots; trial++) {
+      const reason = reasonAt?.(committed, effort);
+      for (let trial = 0; !reason && trial < steps && tasks.length < input.slots; trial++) {
         if (events.issued.includes(trial)) continue;
         const parent = trial < 4 ? null : trial - 4;
         if (parent !== null && !answered.has(parent)) continue;
@@ -159,6 +176,11 @@ function pool({
       }
       return {
         tasks,
+        effort,
+        stop_reason: reason,
+        window: committed,
+        stagnant: Math.max(0, committed - 2),
+        recent_gain: committed > 1 ? 0.1 : null,
         committed,
         completed: answered.size,
         best_trial: best(),
@@ -420,7 +442,11 @@ test("the displayed metric uses the primary objective, including tolerance keys"
     routing_tiles: 912,
     underground_pairs: 82,
   };
-  assert.equal(bestMetric({ objective: "balanced" }, values).value, 3072);
+  assert.equal(bestMetric({ objective: "balanced" }, values), null);
+  assert.equal(
+    bestMetric({ objective: "balanced" }, { ...values, balanced: 9123.4 }).value,
+    9123.4,
+  );
   assert.equal(bestMetric({ objective: "cost" }, values).value, 503.75);
   assert.equal(bestMetric({ objective: "inputs" }, values).value, 2.25);
   assert.equal(bestMetric({ objective: "wiring" }, values).value, 912);
@@ -446,4 +472,105 @@ test("a bounded step trace retains first and latest observations without linear 
   assert.equal(points.at(-1).step, 50000);
   assert.ok(points.slice(1).every((p, i) => p.step > points[i].step));
   assert.doesNotMatch(bestCurve(points, 50000).path, /NaN|Infinity/);
+});
+
+test("new editor jobs default to balanced, imported numeric budgets remain exact", () => {
+  for (const [input, expected] of [
+    [{}, { effort: "balanced" }],
+    [{ attempts: null, effort: null }, { effort: "balanced" }],
+    [{ attempts: 49 }, { attempts: 49 }],
+    [
+      { attempts: 13, effort: "first" },
+      { attempts: 13, effort: "first" },
+    ],
+    [{ effort: "continuous" }, { effort: "continuous" }],
+  ]) {
+    normalizeEffort(input);
+    assert.deepEqual(input, expected);
+  }
+  assert.throws(() => normalizeEffort({ effort: "fixed" }), /搜索强度/);
+  assert.equal(effortHint({ attempts: 32 }), "共 32 轮");
+  assert.equal(effortHint({ attempts: 32, effort: "balanced" }), "最多 32 轮");
+  assert.deepEqual(["first", "balanced", "deep"].map(nextEffort), [
+    "balanced",
+    "deep",
+    "continuous",
+  ]);
+});
+
+test("automatic stop drains issued tickets then increases only the coordinator's effort", async () => {
+  const { search, events, run } = pool({
+    effort: "first",
+    attempts: 16,
+    reasonAt(n, level) {
+      if (n && level === "first") return "first";
+      if (n >= 5 && level === "balanced") return "plateau";
+      if (n >= 9 && level === "deep") return "plateau";
+      return null;
+    },
+  });
+  const first = await run();
+  assert.equal(first.completed, 4);
+  assert.equal(first.stop_reason, "first");
+  assert.equal(first.active, 0);
+  assert.deepEqual(events.issued, [0, 1, 2, 3]);
+  assert.match(stopMessage(first), /可行/);
+  const second = await run();
+  assert.equal(second.effort, "balanced");
+  assert.equal(second.completed, 8);
+  assert.equal(second.recent_gain, 0.1);
+  assert.equal(second.window, 8);
+  assert.equal(second.stagnant, 6);
+  assert.match(stopMessage(second), /6 轮/);
+  assert.equal((await run()).effort, "deep");
+  const end = await run();
+  assert.equal(end.completed, 16);
+  assert.equal(end.stop_reason, null);
+  assert.equal(end.effort, "continuous");
+  assert.deepEqual(events.resumes, ["balanced", "deep", "continuous"]);
+  assert.equal(new Set(events.received).size, 16);
+  assert.deepEqual(events.closed, []);
+  search.close();
+});
+
+test("a result arriving during automatic drain can reopen dispatch", async () => {
+  const { search, run, events, progress } = pool({
+    attempts: 8,
+    effort: "balanced",
+    reasonAt: (n) => (n === 1 ? "plateau" : null),
+  });
+  const state = await run();
+  assert.ok(progress.some((s) => s.stop_reason === "plateau"));
+  assert.equal(state.completed, 8);
+  assert.equal(state.stop_reason, null);
+  assert.deepEqual(events.resumes, []);
+  search.close();
+});
+
+test("an open-ended serial search can resume after no layout without throwing or rerunning any trial", async () => {
+  const { search, run, events } = pool({
+    threads: 1,
+    effort: "balanced",
+    noWinner: true,
+    reasonAt: (n, effort) => (n >= 2 && effort === "balanced" ? "no_layout" : null),
+  });
+  const state = await run();
+  assert.equal(state.completed, 2);
+  assert.equal(state.trial, null);
+  assert.equal(state.stop_reason, "no_layout");
+  assert.match(stopMessage(state), /2 轮/);
+  assert.deepEqual(events.reads, []);
+  const paused = await run((s) => {
+    if (s.step === 4) search.pause();
+  });
+  assert.equal(paused.completed, 4);
+  assert.equal(paused.stop_reason, null);
+  assert.equal(paused.paused, true);
+  const resumed = await run((s) => {
+    if (s.step === 5) search.pause();
+  });
+  assert.equal(resumed.completed, 5);
+  assert.deepEqual(events.extensions, [0]);
+  assert.deepEqual(events.resumes, ["deep"]);
+  search.close();
 });
