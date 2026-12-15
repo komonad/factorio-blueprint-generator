@@ -74,7 +74,7 @@ impl Rack {
                 // Beyond the last reserved edge, a tunnel exit and a
                 // ground turn give the same access as any wider gap.
                 let mut selected = None;
-                let mut best = (i32::MAX, i64::MAX, usize::MAX);
+                let mut best = (usize::MAX, i32::MAX, i64::MAX, usize::MAX);
                 let mut conflict = 0;
                 for next in free..=free + 2 {
                     let mut trial = rack.board.clone();
@@ -103,20 +103,27 @@ impl Rack {
                     if paths.len() != last.len() {
                         continue;
                     }
-                    // Each skipped offset closes a crossing for every later bank.
-                    // With identical access, prefer the turn with fewer tunnels.
-                    let mut score = (0, 0, 0);
+                    // A later feed may need two free tiles between obstacles
+                    // to exit one tunnel and enter the next. Count reachable
+                    // crossings before committing the current turn.
+                    let mut score = (0, 0, 0, 0);
+                    let remaining = order.len() - index - 1;
                     for (i, p) in paths.iter().enumerate() {
                         let n = p.y - i as i32 * pitch - last[i] - 1;
-                        score.0 = score.0.max(n);
-                        score.1 += i64::from(n);
-                        score.2 += p.turn.iter().filter(|(a, b)| a != b).count();
+                        let available = (p.y + 1..(i as i32 + 1) * pitch)
+                            .filter(|&y| path(&trial, P(-1, y), next + extent + 2, E).is_some())
+                            .take(remaining)
+                            .count();
+                        score.0 += remaining - available;
+                        score.1 = score.1.max(n);
+                        score.2 += i64::from(n);
+                        score.3 += p.turn.iter().filter(|(a, b)| a != b).count();
                     }
                     if score < best {
                         best = score;
                         selected = Some((next, trial, paths));
                     }
-                    if best == (0, 0, 0) {
+                    if best == (0, 0, 0, 0) {
                         break;
                     }
                 }
@@ -183,5 +190,25 @@ fn an_early_turn_leaves_room_for_later_inlets() -> Answer<()> {
     assert_eq!(rack.slots.len(), 3);
     assert!(rack.slots.windows(2).all(|p| p[0] < p[1]));
     assert!(rack.slots[2] < 5);
+    rack.board.check_belt_spans()
+}
+
+#[test]
+fn later_feeds_can_resurface_between_wide_obstacles() -> Answer<()> {
+    let mut blocks = [Block::default(), Block::default(), Block::default()];
+    for block in &mut blocks {
+        block.board.belt(P(0, 0), E)?;
+    }
+    for block in &mut blocks[..2] {
+        for x in 0..6 {
+            block
+                .board
+                .add("steel-chest", P(x, 2), N, serde_json::json!({}))?;
+        }
+    }
+    let rack = Rack::pack(&blocks, &[0, 1, 2], 1, 3, "scrap")?;
+    assert_eq!(rack.slots, vec![0, 1, 2]);
+    assert_eq!(rack.board.get(P(6, 2)).unwrap().attrs["type"], "output");
+    assert_eq!(rack.board.get(P(7, 2)).unwrap().attrs["type"], "input");
     rack.board.check_belt_spans()
 }
