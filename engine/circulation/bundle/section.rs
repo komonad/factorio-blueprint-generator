@@ -40,6 +40,55 @@ impl Layout {
     }
 }
 
+fn output_pair(c: &Cycle<'_>, f: &mut Frame, pitch: i32) -> Answer<Board> {
+    // A one-sided cooler frees the discharge end for the two side feeds.
+    // Verify each row on its own, including asymmetric beacon coverage.
+    if f.buffered {
+        f.inlet_cooling = true;
+        f.last = f.first + pitch * f.count;
+        let mut pair = Board::default();
+        if strip::fold::product(&mut pair, c, f, 0, 1).is_ok()
+            && [c.cooling, c.product].iter().all(|op| {
+                let mut by_row = std::collections::BTreeMap::<i32, f64>::new();
+                for e in pair
+                    .entities
+                    .iter()
+                    .filter(|e| e.recipe == op.recipe && e.name == op.machine)
+                {
+                    *by_row.entry(e.pos.1).or_default() +=
+                        op.capacity(reach(&pair, e.pos, e.size.0));
+                }
+                by_row.len() == 2
+                    && by_row
+                        .values()
+                        .all(|&available| available + EPS >= op.runs_s * 0.5)
+            })
+        {
+            return Ok(pair);
+        }
+    }
+    f.inlet_cooling = false;
+    f.last = f.first + pitch * (f.count + 1);
+    let mut pair = Board::default();
+    strip::fold::product(&mut pair, c, f, 0, 1)?;
+    Ok(pair)
+}
+
+// Distinct drops protect both lanes. Prefer spans long enough to admit
+// an underground crossing, then minimize the combined donor footprint.
+fn stagger(span: i32) -> i32 {
+    let hand = span / 2;
+    (1..=span)
+        .filter(|&gap| gap != 2 * hand)
+        .min_by_key(|&gap| {
+            let mut contacts = [-hand, hand, gap - hand, gap + hand];
+            contacts.sort_unstable();
+            let short = contacts.windows(2).filter(|w| w[1] - w[0] < 3).count();
+            (short, gap)
+        })
+        .unwrap_or(span)
+}
+
 /// An opposing product bank supplies its own outer and inner clearance.
 /// The fuel line shares the near return corridor with the tower taps.
 fn section(c: &Cycle<'_>, template: &Frame) -> Answer<Layout> {
@@ -55,10 +104,8 @@ fn section(c: &Cycle<'_>, template: &Frame) -> Answer<Layout> {
     let pairs = ((p.runs_s * 0.5 + loss - EPS) / (2. * p.capacity(5))).ceil() as i32;
     f.count = 2 * pairs.max(1);
     f.first = 0;
-    f.last = product_pitch * (f.count + 1);
     f.mid = 0;
-    let mut slice = Board::default();
-    strip::fold::product(&mut slice, c, &f, 0, 1)?;
+    let slice = output_pair(c, &mut f, product_pitch)?;
     let (low, high) = slice.bounds();
     let inner = dimensions(TOWER, N).1 / 2 + 2 - low.1;
     f.mid = inner + high.1;
@@ -96,7 +143,8 @@ fn section(c: &Cycle<'_>, template: &Frame) -> Answer<Layout> {
     // between their final drop and the first staggered pair of heaters.
     let span = machine(c.fuel);
     let first = start + span / 2;
-    let donor = [first + span, first];
+    let gap = if f.inlet_cooling { stagger(span) } else { span };
+    let donor = [first + gap, first];
     let tower = dimensions(TOWER, N).0 / 2;
     let first_heat = donor[0] + span / 2 + 1 + tower;
     let makeup = first_heat + 1 + tower + 1 + lead;
@@ -181,7 +229,7 @@ pub(super) fn layouts(c: &Cycle<'_>, template: &Frame) -> Answer<Vec<Layout>> {
             l.f.furnaces = n;
             l.trunk = l.f.supply + n * l.furnace_pitch;
             l.f.first = l.trunk + width + contact(c.cooling) - 1;
-            l.f.last = l.f.first + l.product_pitch * (l.f.count + 1);
+            l.f.last = l.f.first + l.product_pitch * (l.f.count + i32::from(!l.f.inlet_cooling));
             let mut board = Board::default();
             let Ok(tap) = bank(&mut board, c, &l, 1, 0) else {
                 continue;

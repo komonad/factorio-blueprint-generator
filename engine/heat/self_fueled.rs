@@ -362,6 +362,63 @@ fn report(b: &Board, audit: bool) -> Answer<(Value, BurnerSettings)> {
     ))
 }
 
+/// Opposing taps keep both thermal approaches open during material routing.
+/// A tap off the ignition path can retire when the backbone supplies its
+/// contacts and every remaining network fits within its own thermal budget.
+pub(super) fn consolidate(b: &Board, base: &Board, size: P) -> Option<Board> {
+    let removable = |p: P| {
+        !crate::geometry::heating_sockets()
+            .any(|(x, y, _)| base.get(p + P(x, y)).is_some_and(|e| e.name == HEAT))
+    };
+    let mut removed = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    let mut active = b.entities.iter().filter(|e| e.name == TOWER).count();
+    let minimum = (super::heating(b) / super::tower_watts()).ceil() as usize;
+    for (i, hand) in b.entities.iter().enumerate() {
+        if active <= minimum {
+            break;
+        }
+        if hand.name != "burner-inserter" {
+            continue;
+        }
+        let Some(source) = b.get(hand.pos.step(hand.d, -1)) else {
+            continue;
+        };
+        if source.name != TOWER || source.attrs["items"].is_array() || !removable(source.pos) {
+            continue;
+        }
+        let pair = [i + 1, b.occ[&source.pos] + 1];
+        if b.wires
+            .iter()
+            .any(|[a, _, z, _]| pair.contains(a) != pair.contains(z))
+        {
+            continue;
+        }
+        active -= 1;
+        removed.extend([source.pos, hand.pos]);
+        ids.extend(pair);
+    }
+    if removed.is_empty() {
+        return None;
+    }
+
+    let mut candidate = b.clone();
+    for e in &b.entities {
+        if e.name == HEAT && base.get(e.pos).is_none_or(|t| t.name != HEAT) {
+            removed.insert(e.pos);
+        }
+    }
+    candidate.wires.retain(|w| !ids.contains(&w[0]));
+    candidate.remove_unwired(&removed);
+    super::grow(&mut candidate, size, &[], &[]).ok()?;
+    candidate.open_spans().ok()?;
+    super::forest::refine(&mut candidate, base, size).ok()?;
+    super::prime::connect(&mut candidate).ok()?;
+    super::ignition::monitor(&mut candidate).ok()?;
+    report(&candidate, false).ok()?;
+    Some(candidate)
+}
+
 pub(crate) fn finish(b: &mut Board) -> Answer<Value> {
     let (h, arms) = report(b, false)?;
     for (arm, threshold) in arms {

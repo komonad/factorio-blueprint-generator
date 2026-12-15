@@ -357,9 +357,16 @@ fn route_contacts(
                     compact::refine(&mut next, size)?;
                 }
             } else if !base.heat_clearance.is_empty() {
-                forest::refine(&mut next, &base, size)?;
-                prime::connect(&mut next)?;
-                ignition::monitor(&mut next)?;
+                if let Some(shared) = refit
+                    .then(|| self_fueled::consolidate(&next, &base, size))
+                    .flatten()
+                {
+                    next = shared;
+                } else {
+                    forest::refine(&mut next, &base, size)?;
+                    prime::connect(&mut next)?;
+                    ignition::monitor(&mut next)?;
+                }
             }
             *b = next;
             return Ok(rounds);

@@ -29,11 +29,22 @@ pub(super) fn beacons(
         };
         b.beacon(P(x + offset, y + 6 * side))?;
     }
+    if f.inlet_cooling {
+        // The common beacon serves both coolers. Each terminal producer
+        // needs its own outside beacon to keep the merge free.
+        let pitch = dimensions(BEACON, N).0 + 1;
+        if j == 0 && bank == Bank::Inner {
+            b.beacon(P(x + 1 - pitch, y + 6 * s))?;
+        }
+        if j == f.count {
+            b.beacon(P(x + pitch, y - 6 * s))?;
+        }
+    }
     Ok(())
 }
 
 pub(super) fn release(f: &Frame, x: i32, j: i32) -> i32 {
-    if f.buffered && j == f.count {
+    if f.buffered && !f.inlet_cooling && j == f.count {
         x + 1
     } else if j % 2 == 0 {
         x - 2
@@ -43,7 +54,10 @@ pub(super) fn release(f: &Frame, x: i32, j: i32) -> i32 {
 }
 
 pub(super) fn discharge(b: &mut Board, f: &Frame, P(x, line): P, j: i32, s: i32) -> Answer<()> {
-    if f.buffered && j == f.count {
+    if f.inlet_cooling && j == f.count {
+        // Both feeds sideload the same bend, on opposite lanes.
+        b.belt(P(release(f, x, j), line), W)?;
+    } else if f.buffered && j == f.count {
         // Join one tile after the penultimate drop. The direct hand needs
         // first access to slots approaching the last underground crossing.
         for dx in [-3, -2] {
@@ -92,15 +106,25 @@ pub(super) fn return_line(
     header(b, &xs[1..], y, s, k, 9)
 }
 
-pub(super) fn common(b: &mut Board, xs: &[i32], y: i32, s: i32, k: &str) -> Answer<()> {
+pub(super) fn common(b: &mut Board, f: &Frame, xs: &[i32], y: i32, s: i32, k: &str) -> Answer<()> {
+    // The last tee moves one tile towards the near machine to clear
+    // the terminal inserter. Both branches still meet the same riser.
+    let branch = |x| {
+        if f.inlet_cooling && xs.last() == Some(&x) {
+            3
+        } else {
+            4
+        }
+    };
     for &x in xs {
-        for dy in [2, 3, 4, 10] {
+        let reach = branch(x);
+        for dy in (2..=reach).chain([10]) {
             b.pipe(P(x, y + s * dy), k)?;
         }
-        tube(b, P(x, y + s * 5), P(x, y + s * 9), forward(s), k)?;
+        tube(b, P(x, y + s * (reach + 1)), P(x, y + s * 9), forward(s), k)?;
     }
-    let line = y + 4 * s;
     for pair in xs.windows(2) {
+        let line = y + branch(pair[1]) * s;
         tube(b, P(pair[0] + 1, line), P(pair[1] - 1, line), E, k)?;
     }
     Ok(())

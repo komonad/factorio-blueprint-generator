@@ -28,7 +28,12 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, l: &Layout, trial: usize) -> Answer<()>
         return Err("供热公用带流量超出带宽".into());
     }
     let mut stops = BTreeSet::new();
-    let end = f.last - 2 * dimensions("recycler", E).0;
+    let recovery = 2 * dimensions("recycler", E).0;
+    let end = if f.inlet_cooling {
+        f.size().0 - 3 - recovery
+    } else {
+        f.last - recovery
+    };
     let arm = contact(c.fuel) - 2;
     for (s, at) in [-1, 1].into_iter().zip(l.donor) {
         attach(
@@ -46,6 +51,16 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, l: &Layout, trial: usize) -> Answer<()>
     }
     let heater = dimensions(TOWER, N);
     let pitch = l.product_pitch;
+    // This part of the factory already has both production banks. Reserve
+    // enough taps for their measured footprint and one near each end.
+    let heat = &data().heat_watts;
+    let watts = b
+        .entities
+        .iter()
+        .filter(|e| e.pos.0 >= l.makeup)
+        .map(|e| heat.get(&e.name).copied().unwrap_or_default())
+        .sum::<f64>();
+    let downstream = (watts / crate::heat::tower_watts()).ceil() as i32;
     let mut tower = |target: i32, sign: i32| -> Answer<()> {
         let (col, center) = (target - pitch / 2..=target + pitch / 2)
             .filter(|&x| x > l.start && x < end && !stops.contains(&x))
@@ -63,10 +78,10 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, l: &Layout, trial: usize) -> Answer<()>
     };
     tower(l.first_heat, 1)?;
     tower(l.first_heat + 1, -1)?;
-    // Alternate single and paired taps between the return mouths.
+    // Snap each tap to a gap in the shared return line.
     let first = l.makeup + 2 * pitch;
     let run = end - pitch - first;
-    let intervals = ((run + 3 * pitch - 1) / (3 * pitch)).max(1);
+    let intervals = (downstream - 1).max(1);
     let port = contact(c.cooling) - 1;
     let base = f.first - pitch - port;
     for j in 0..=intervals {
@@ -78,9 +93,6 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, l: &Layout, trial: usize) -> Answer<()>
         };
         let sign = if j % 2 == 0 { 1 } else { -1 };
         tower(col, sign)?;
-        if j % 2 == 1 {
-            tower(col + 1, -sign)?;
-        }
     }
     let pickup = contact(c.makeup) - 2;
     stops.extend([l.makeup - pickup, l.makeup + pickup, l.start, end]);

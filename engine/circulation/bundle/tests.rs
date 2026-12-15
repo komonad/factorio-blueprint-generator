@@ -122,6 +122,68 @@ fn direct_recycling_rotates_and_rejects_incompatible_flows_atomically() -> Answe
 }
 
 #[test]
+fn cooler_count_tracks_the_covered_capacity_of_each_product_row() -> Answer<()> {
+    let job = Job::parse(CONFIG)?;
+    let mut plan = half_plan(&job)?;
+    let shape = |p: &Plan| -> Answer<Frame> {
+        let c = Cycle::match_graph(p, &job).unwrap();
+        let f = Frame::new(&c, 2, &job, 2)?;
+        Ok(section::layouts(&c, &f)?.remove(0).f)
+    };
+    let compact = shape(&plan)?;
+    assert!(compact.inlet_cooling);
+    let c = Cycle::match_graph(&plan, &job).unwrap();
+    let mut slice = Board::default();
+    strip::fold::product(&mut slice, &c, &compact, 0, 1)?;
+    let coolers: Vec<_> = slice
+        .entities
+        .iter()
+        .filter(|e| e.recipe == c.cooling.recipe)
+        .map(|e| c.cooling.capacity(reach(&slice, e.pos, e.size.0)))
+        .collect();
+    assert_eq!(coolers.len(), 2);
+    assert!(coolers.iter().all(|&r| 2. * r + EPS >= c.cooling.runs_s));
+
+    let recipe = c.cooling.recipe.clone();
+    let weak = coolers.into_iter().reduce(f64::min).unwrap();
+    let cooler = plan
+        .processes
+        .iter_mut()
+        .find(|op| op.recipe == recipe)
+        .unwrap();
+    cooler.runs_s = 2. * weak + 1.;
+    let split = shape(&plan)?;
+    assert!(!split.inlet_cooling);
+    assert_eq!(split.count, compact.count);
+    assert!(split.size().0 > compact.size().0);
+    Ok(())
+}
+
+#[test]
+fn heating_tower_quality_changes_supply_density_without_moving_the_products() -> Answer<()> {
+    let job = Job::parse(CONFIG)?;
+    let plan = half_plan(&job)?;
+    let c = Cycle::match_graph(&plan, &job).unwrap();
+    let frame = Frame::new(&c, 2, &job, 2)?;
+    let l = section::layouts(&c, &frame)?.remove(0);
+    let mut base = Board::default();
+    start::reserve(&mut base, l.f.mid, &job)?;
+    for sign in [-1, 1] {
+        strip::fold::product(&mut base, &c, &l.f, l.inner, sign)?;
+        bank(&mut base, &c, &l, sign, 2)?;
+    }
+    let count = |grade| -> Answer<usize> {
+        let mut b = base.clone();
+        let mut q = job.quality;
+        q.heating_towers = grade;
+        q.build(job.modules, || heaters(&mut b, &c, &l, 2))?;
+        Ok(b.entities.iter().filter(|e| e.name == TOWER).count())
+    };
+    assert!(count(crate::quality::Grade::Normal)? > count(crate::quality::Grade::Legendary)?);
+    Ok(())
+}
+
+#[test]
 fn narrow_recovery_keeps_both_heated_outputs_and_building_coverage() -> Answer<()> {
     let job = Job::parse(CONFIG)?;
     let plan = crate::plan::for_layout(&job)?;
@@ -129,6 +191,16 @@ fn narrow_recovery_keeps_both_heated_outputs_and_building_coverage() -> Answer<(
     let c = Cycle::match_graph(&plan, &job).unwrap();
     let b = &candidate.b;
     assert_eq!(candidate.heating["self_fueled"], true);
+    // The independent starter and the shared delivery network each retain
+    // a physical source. Removing a spare tap must preserve the fuel circuit.
+    let heating = &candidate.heating;
+    assert_eq!(heating["networks"], 2);
+    assert!(heating["watts"].as_f64().unwrap() < heating["capacity_watts"].as_f64().unwrap());
+    #[cfg(not(target_arch = "wasm32"))]
+    assert_eq!(
+        crate::heat::self_fueled::inspect(b)?["sources"],
+        heating["sources"]
+    );
     assert_eq!(candidate.metrics["construction_missing"], 0);
     assert!(candidate.metrics["roboports"].as_u64().unwrap() > 0);
     assert!(

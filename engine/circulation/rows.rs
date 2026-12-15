@@ -42,6 +42,7 @@ pub(super) struct Frame {
     pub count: i32,
     pub buffered: bool,
     pub spread_headers: bool,
+    pub inlet_cooling: bool,
     pub panels: usize,
     pub pitch: i32,
     pub distribution: Distribution,
@@ -106,6 +107,7 @@ impl Frame {
             count,
             buffered,
             spread_headers: false,
+            inlet_cooling: false,
         })
     }
     pub fn extent(&self) -> Answer<P> {
@@ -164,7 +166,7 @@ pub(super) fn aligned(
     let machine_dir = |j: i32| if j % 2 == 0 { W } else { E };
     let mut supply = vec![];
     let mut returns = vec![];
-    for j in 0..f.count + 2 {
+    for j in 0..f.count + 2 - i32::from(f.inlet_cooling) {
         let x = f.first + 6 * j;
         let end = j == 0 || j == f.count + 1;
         let op = if end { c.cooling } else { c.product };
@@ -231,11 +233,17 @@ pub(super) fn aligned(
             supply.push(left)
         }
     }
-    returns.push(f.last + 3);
+    // The terminal product takes cold fluid on its east face. With a
+    // second cooler in that position the same header carries hot return.
+    if f.inlet_cooling {
+        supply.push(f.last + 3);
+    } else {
+        returns.push(f.last + 3);
+    }
     if paired {
         paired::return_line(b, f, &returns, y, -s, c.back)?;
         if bank == Bank::Inner {
-            paired::common(b, &supply, y, s, c.flow)?;
+            paired::common(b, f, &supply, y, s, c.flow)?;
         }
     } else {
         header(b, &returns, y, -s, c.back, 9)?;

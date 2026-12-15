@@ -16,7 +16,11 @@ pub(in crate::circulation) fn product(
     rows::aligned(b, c, f, s, inner, rows::Bank::Inner)?;
     rows::aligned(b, c, f, -s, outer, rows::Bank::Outer)?;
     let center = (inner + outer) / 2;
-    let x = f.last + 5;
+    let x = if f.inlet_cooling {
+        f.last - 3
+    } else {
+        f.last + 5
+    };
     for d in [-1, 1] {
         for i in f.last..x {
             b.belt(P(i, center + d * 2), E)?;

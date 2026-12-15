@@ -176,7 +176,6 @@ pub(super) fn fill(
     let rate = c.split.runs_s * c.split.outputs[item] / 2.;
     // A mirrored beacon gives two nearby placements for each separator.
     // Keep both belt turns and recycler orientations in the search.
-    let feeder_rank = 2 * (trial % 2);
     let loop_rank = 2 * (trial % 3);
     for s in [-1, 1] {
         let clip = if s < 0 {
@@ -201,6 +200,13 @@ pub(super) fn fill(
                 }
             }
             let to = leads[i];
+            // Staggered donors narrow the clearance by the return header.
+            // Include both mirrors of each inlet in the ranked placements.
+            let feeder_rank = if l.donor[0] - l.donor[1] < dimensions(&c.fuel.machine, N).0 {
+                trial % parts.len().max(1)
+            } else {
+                2 * (trial % 2)
+            };
             let from = fit(b, &parts, clip, Some(to), feeder_rank, &mut guard)?
                 .ok_or("分解单元缺少固体输出")?;
             links.push(Link {
