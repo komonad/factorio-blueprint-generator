@@ -13,6 +13,13 @@ fn layer(round: usize) -> usize {
     (((8 * n + 1).isqrt() - 1) / 2) as usize
 }
 
+/// Interleave the head of the current layer with all active search branches.
+pub(crate) fn branch_index(round: usize) -> usize {
+    let n = round.saturating_sub(OPENING_MOVES);
+    let k = layer(round);
+    ((k as u128 + 1) * (k as u128 + 2) / 2 - 1 - n as u128) as usize
+}
+
 pub(super) fn capacity(rounds: usize) -> usize {
     rounds.checked_sub(1).map_or(0, |r| layer(r) + 1)
 }

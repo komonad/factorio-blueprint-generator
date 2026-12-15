@@ -9,6 +9,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 
+pub(super) const SPLIT_END: i32 = 14;
+
 /// Partition material names by traffic. One selector owns each item so that
 /// simultaneous swings cannot consume the same inventory reservation.
 fn owners(op: &Process) -> Map<usize> {
@@ -133,8 +135,8 @@ pub(super) fn discharge(
         b.belt(base + P(6, 0), E)?;
         b.underground(base + P(7, 0), base + P(10, 0), E, 1)?;
         b.belt(base + P(8, 0), E)?;
-        east(b, base.1, base.0 + 12, base.0 + 14, "")?;
-        Ok(base + P(14, 0))
+        east(b, base.1, base.0 + 12, base.0 + SPLIT_END, "")?;
+        Ok(base + P(SPLIT_END, 0))
     } else {
         b.belt(base + P(6, -1), S)?;
         east(b, base.1, base.0 + 6, base.0 + 9, "")?;

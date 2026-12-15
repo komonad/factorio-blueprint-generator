@@ -376,7 +376,6 @@ pub(crate) fn size(rates: &Rates, job: &Job) -> Answer<P> {
 }
 
 /// Every stack at the input is full. Splitters preserve that property.
-#[cfg(test)]
 pub(crate) fn stacked_size(rates: &Rates, job: &Job) -> Answer<P> {
     Ok(Layout::plan(rates, job, true)?.size())
 }

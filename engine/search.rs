@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 mod effort;
 mod parallel;
 mod schedule;
+pub(crate) use schedule::branch_index;
 mod telemetry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use parallel::Queue;

@@ -35,7 +35,12 @@ fn products(op: &Process, rate: f64) -> Rates {
 }
 
 impl<'a> Plant<'a> {
-    pub fn new(job: &Job, net: Network<'a>, _trial: usize) -> Answer<Self> {
+    pub fn new(
+        job: &Job,
+        net: Network<'a>,
+        graph: &crate::synthesis::Graph,
+        trial: usize,
+    ) -> Answer<Self> {
         let beacons = if job.beacons { 2 } else { 0 };
         let take = net.machine_rate(beacons);
         let capacity = take * job.utilization.min(0.95);
@@ -61,12 +66,12 @@ impl<'a> Plant<'a> {
         {
             return Err("回收机占地超出可用布局网格".into());
         }
-        let min_banks = banks as i32;
-        let pairs = total as i32;
-        let (banks, rows) = (1..=10.min(pairs))
-            .map(|rows| (min_banks.max((pairs + rows - 1) / rows), rows))
-            .min_by_key(|&(banks, rows)| (banks * rows, banks))
-            .unwrap();
+        let mut bounds = Board::default();
+        super::stacks::discharge(&mut bounds, P(0, 0), net.root, net.feed, beacons, None)?;
+        let (lo, hi) = bounds.bounds();
+        let choices = super::shape::rank(job, &net, graph, total as i32, banks as i32, hi - lo);
+        let index = crate::search::branch_index(trial) % choices.len();
+        let (banks, rows) = choices[index];
         let first = products(net.root, take);
         let mut active = vec![Vec::new(); banks as usize];
         let mut target = vec![Rates::new(); banks as usize];
@@ -162,16 +167,6 @@ impl<'a> Plant<'a> {
             blocks: Vec::new(),
             rack: Rack::default(),
         };
-        let mut bounds = Board::default();
-        super::stacks::discharge(
-            &mut bounds,
-            P(0, 0),
-            plant.net.root,
-            plant.net.feed,
-            beacons,
-            None,
-        )?;
-        let (lo, hi) = bounds.bounds();
         let physical = (hi.1 - lo.1).max(plant.sinks.height());
         let mut err = String::new();
         let order = (0..active.len()).collect::<Vec<_>>();

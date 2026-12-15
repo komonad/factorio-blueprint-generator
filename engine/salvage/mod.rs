@@ -15,6 +15,7 @@ mod overflow;
 mod packing;
 mod production;
 mod rack;
+mod shape;
 mod stacks;
 pub(crate) use layout::synthesize;
 pub(crate) use production::validate;
