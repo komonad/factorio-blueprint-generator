@@ -5,7 +5,7 @@ use crate::plan::Job;
 use std::collections::{BTreeMap, VecDeque};
 
 impl Policy {
-    fn new(job: &Job, trial: usize) -> Answer<Self> {
+    pub(super) fn new(job: &Job, trial: usize) -> Answer<Self> {
         let num = |key: &str, default: f64| {
             job.design
                 .get(key)
@@ -389,6 +389,7 @@ struct Supply<'a> {
     item: &'a str,
     step: usize,
     trial: usize,
+    probe: Option<plane::Probe>,
     limit: f64,
     rows: BTreeMap<u64, Option<Block>>,
 }
@@ -415,7 +416,9 @@ impl Supply<'_> {
                         return Some(b);
                     }
                 }
-                contact::select(self.plan, self.policy, self.step, self.item, q)
+                self.probe
+                    .and_then(|p| p.select(self.plan, self.policy, self.item, q))
+                    .or_else(|| contact::select(self.plan, self.policy, self.step, self.item, q))
                     .or_else(|| rows::select(self.plan, self.policy, self.step, self.item, q))
             })
             .as_ref()
@@ -592,18 +595,20 @@ pub(crate) fn can_contact(job: &Job, plan: &Plan, trial: usize) -> bool {
     let Ok(root) = Policy::new(job, trial) else {
         return false;
     };
+    let probe = plane::probe(plan, trial);
     plan.outputs_s.iter().any(|(item, rate)| {
         let Some(step) = provider(plan, item) else {
             return false;
         };
         root.for_item(job, item).is_ok_and(|policy| {
-            contact::possible(
-                plan,
-                &policy,
-                step,
-                item,
-                rate.min(data().belt_rate(item) * 0.5),
-            )
+            probe.is_some_and(|p| p.applies(&policy, step))
+                || contact::possible(
+                    plan,
+                    &policy,
+                    step,
+                    item,
+                    rate.min(data().belt_rate(item) * 0.5),
+                )
         })
     })
 }
@@ -612,6 +617,7 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
     let policy = Policy::new(job, trial)?;
     let ops = order::processes(job, plan);
     let order = order::solids(job, plan, &ops)?;
+    let probe = plane::probe(plan, trial);
     let mut b = Builder::default();
     b.targets(job, plan, &policy, trial)?;
     b.fluids(plan, &policy, &ops)?;
@@ -629,6 +635,7 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
             item: &k,
             step,
             trial,
+            probe: probe.filter(|p| p.applies(&policy, step)),
             limit,
             rows: BTreeMap::new(),
         };

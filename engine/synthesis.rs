@@ -18,8 +18,10 @@ mod hands;
 mod inline;
 mod island;
 mod lower;
+mod plane;
 mod rows;
 mod sharing;
+mod upstream;
 
 pub(crate) use lower::{can_contact, lower};
 

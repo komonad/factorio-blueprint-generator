@@ -541,7 +541,7 @@ fn bus(
     Some(())
 }
 
-fn coverage(b: &Block, plan: &Plan) -> Option<usize> {
+pub(super) fn coverage(b: &Block, plan: &Plan) -> Option<usize> {
     let c = &b.cell;
     let margin = P(4, 3);
     let size = c.size + margin + margin;
