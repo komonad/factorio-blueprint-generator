@@ -58,14 +58,15 @@ pub(super) fn tap(b: &mut Board, p: P, k: &str, d: u8) -> Answer<P> {
 /// needs just as much clearance as an occupied tile.
 pub(super) fn rise(b: &mut Board, from: P, top: i32, k: &str, d: u8) -> Answer<()> {
     let len = if d == N { from.1 - top } else { top - from.1 } + 1;
-    track(b, from, len, k, d)
+    lay(b, from, len, k, d, true)
 }
 
 pub(super) fn track(b: &mut Board, from: P, len: i32, k: &str, d: u8) -> Answer<()> {
-    if len <= 0 {
-        return Ok(());
-    }
-    let route = path(b, from, len, d).ok_or_else(|| {
+    lay(b, from, len, k, d, false)
+}
+
+fn lay(b: &mut Board, from: P, len: i32, k: &str, d: u8, reserve: bool) -> Answer<()> {
+    let route = segments(b, from, len, d, reserve).ok_or_else(|| {
         format!(
             "分拣带从 {from:?} 无法穿到 {:?} · {k}",
             from.step(d, len - 1)
@@ -73,24 +74,36 @@ pub(super) fn track(b: &mut Board, from: P, len: i32, k: &str, d: u8) -> Answer<
     })?;
     draw(b, &route, k, d)
 }
+
 pub(super) fn draw(b: &mut Board, route: &[(P, P)], k: &str, d: u8) -> Answer<()> {
     for &(a, z) in route {
         if a == z {
             b.belt(a, d)?;
         } else {
             b.underground(a, z, d, 1)?;
-            b.tag(z, k);
         }
-        b.tag(a, k)
+        if !k.is_empty() {
+            b.tag(a, k);
+            if a != z {
+                b.tag(z, k);
+            }
+        }
     }
     Ok(())
 }
 
 pub(super) fn path(b: &Board, from: P, len: i32, d: u8) -> Option<Vec<(P, P)>> {
+    segments(b, from, len, d, false)
+}
+
+/// A riser is routed before the transverse feeds. Keeping a necessary
+/// tunnel underground frees adjacent mouths for those crossings.
+fn segments(b: &Board, from: P, len: i32, d: u8, reserve: bool) -> Option<Vec<(P, P)>> {
     if len <= 0 {
         return Some(Vec::new());
     }
-    let reach = BeltTier::by_layer(1).unwrap().reach();
+    let tier = BeltTier::by_layer(1).unwrap();
+    let reach = tier.reach();
     let mut next = vec![None; len as usize + 1];
     next[len as usize] = Some(len);
     let at = |i| from.step(d, i);
@@ -108,12 +121,21 @@ pub(super) fn path(b: &Board, from: P, len: i32, d: u8) -> Option<Vec<(P, P)>> {
         }
         if next[i as usize + 1].is_some() {
             next[i as usize] = Some(i + 1);
-        } else {
-            for z in (i + 2..=(i + reach).min(len - 1)).rev() {
-                if clear(at(z)) && next[z as usize + 1].is_some() {
-                    next[i as usize] = Some(z + 1);
-                    break;
-                }
+            if !reserve {
+                continue;
+            }
+        }
+        for z in (i + 2..=(i + reach).min(len - 1)).rev() {
+            if clear(at(z))
+                && next[z as usize + 1].is_some()
+                && (i + 1..z).any(|j| b.occ.contains_key(&at(j)))
+                && !(i + 1..z).any(|j| {
+                    b.get(at(j))
+                        .is_some_and(|e| e.name == tier.underground && e.d == d)
+                })
+            {
+                next[i as usize] = Some(z + 1);
+                break;
             }
         }
     }
@@ -206,7 +228,13 @@ struct Intake {
 }
 
 impl Intake {
-    fn schedule(slots: &[i32], m: i32, start: i32, inlet: i32, splits: &[(usize, usize)]) -> Self {
+    fn schedule(
+        slots: &[i32],
+        m: i32,
+        stage: &[i32],
+        inlet: i32,
+        splits: &[(usize, usize)],
+    ) -> Self {
         let n = slots.len() as i32;
         let lo = slots[0];
         let mut free = vec![1; (slots[slots.len() - 1] - lo + 1) as usize];
@@ -230,7 +258,7 @@ impl Intake {
             candidate.steps.push((x, step));
             candidate.width = candidate.width.max(x + 1);
         };
-        let arrive = |i| start + (2 * i + 1) * n / (2 * m);
+        let arrive = |i| stage[((2 * i + 1) * n / (2 * m)) as usize];
         for i in 0..m {
             if arrive(i) < inlet + i {
                 add(Step::Bend(inlet + i, arrive(i)));
@@ -242,16 +270,17 @@ impl Intake {
             }
         }
         for &(_, i) in splits {
-            add(Step::Split(start + i as i32));
+            debug_assert_eq!(stage[i + 1], stage[i] + 1);
+            add(Step::Split(stage[i]));
         }
-        for i in 0..n {
-            if slots[i as usize] < start + i {
-                add(Step::Bend(start + i, slots[i as usize]));
+        for (&a, &z) in stage.iter().zip(slots) {
+            if z < a {
+                add(Step::Bend(a, z));
             }
         }
-        for i in (0..n).rev() {
-            if slots[i as usize] > start + i {
-                add(Step::Bend(start + i, slots[i as usize]));
+        for (&a, &z) in stage.iter().zip(slots).rev() {
+            if z > a {
+                add(Step::Bend(a, z));
             }
         }
         candidate
@@ -266,12 +295,41 @@ impl Intake {
         splits.sort_unstable();
         let mut best = None;
         let mut key = (i32::MAX, i32::MAX);
+        let mut together = vec![false; slots.len()];
+        for &(_, i) in &splits {
+            together[i] = true;
+        }
+        let mut spans = vec![];
+        let mut lo = 0;
+        for (i, linked) in together.into_iter().enumerate() {
+            if !linked {
+                spans.push(lo..i + 1);
+                lo = i + 1;
+            }
+        }
         for start in slots[0]..=slots[slots.len() - 1] + 1 - n {
-            for inlet in start..=start + n - m {
-                let trial = Self::schedule(slots, m, start, inlet, &splits);
-                if (trial.width, trial.distance) < key {
-                    key = (trial.width, trial.distance);
-                    best = Some(trial);
+            let rows = (start..start + n).collect::<Vec<_>>();
+            let mut placed = rows.clone();
+            // Components separated by a zero transfer have independent
+            // splitters. Slide each group inside its own destination span.
+            for span in &spans {
+                let a = span.start;
+                let z = span.end - 1;
+                let anchor = rows[a].clamp(slots[a], slots[z] - (z - a) as i32);
+                for (j, row) in placed[span.clone()].iter_mut().enumerate() {
+                    *row = anchor + j as i32;
+                }
+            }
+            for stage in [Some(&rows), (placed != rows).then_some(&placed)]
+                .into_iter()
+                .flatten()
+            {
+                for inlet in start..=start + n - m {
+                    let trial = Self::schedule(slots, m, stage, inlet, &splits);
+                    if (trial.width, trial.distance) < key {
+                        key = (trial.width, trial.distance);
+                        best = Some(trial);
+                    }
                 }
             }
         }
@@ -394,5 +452,48 @@ fn contiguous_intakes_reach_each_spaced_draw() -> Answer<()> {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn early_collectors_leave_crossing_space_only_over_real_obstacles() -> Answer<()> {
+    let mut b = Board::default();
+    b.belt(P(0, 0), E)?;
+    rise(&mut b, P(0, 3), -4, "stone", N)?;
+    assert_eq!(b.tunnels.len(), 1);
+    assert_eq!((b.tunnels[0].a, b.tunnels[0].b), (P(0, 3), P(0, -4)));
+    track(&mut b, P(-4, 1), 9, "scrap", E)?;
+    assert_eq!(b.tunnels.len(), 1);
+    assert_eq!(b.get(P(0, 1)).unwrap().d, E);
+    b.check_belt_spans()?;
+    let mut empty = Board::default();
+    empty.reserved.insert(P(2, 3));
+    assert!(path(&empty, P(0, 3), 5, E).is_none());
+    empty.underground(P(1, 1), P(3, 1), E, 1)?;
+    assert!(path(&empty, P(0, 1), 5, E).is_none());
+    Ok(())
+}
+
+#[test]
+fn disjoint_splitters_can_follow_their_own_outlets() -> Answer<()> {
+    let slots = [0, 1, 2, 3, 11, 12, 13, 14];
+    let best = Intake::best(&slots, 6)?;
+    let mut splits = allocation(slots.len(), 6)?;
+    splits.sort_unstable();
+    let mut compact = i32::MAX;
+    for start in 0..=7 {
+        let rows = (start..start + 8).collect::<Vec<_>>();
+        for inlet in start..=start + 2 {
+            compact = compact.min(Intake::schedule(&slots, 6, &rows, inlet, &splits).width);
+        }
+    }
+    assert!(best.width < compact);
+    assert_eq!(
+        best.steps
+            .iter()
+            .filter(|(_, op)| matches!(op, Step::Split(_)))
+            .count(),
+        splits.len()
+    );
     Ok(())
 }

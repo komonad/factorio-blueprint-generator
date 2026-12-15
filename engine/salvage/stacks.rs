@@ -46,6 +46,53 @@ pub(super) fn bias(op: &Process) -> Value {
     selectors(&names).into_iter().next().unwrap()
 }
 
+/// Place a beacon row through the common service interval of successive
+/// machines. A machine tile can be three tiles beyond the beacon footprint.
+pub(super) fn support(b: &mut Board, op: &Process, count: usize) -> Answer<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    let mut machines = b
+        .entities
+        .iter()
+        .filter(|e| e.recipe == op.recipe)
+        .peekable();
+    let first = machines.peek().ok_or("回收列缺少工作面")?;
+    let left = first.pos.0 - first.size.0 / 2;
+    let mut faces = machines
+        .map(|e| {
+            let top = e.pos.1 - e.size.1 / 2;
+            (top, top + e.size.1 - 1)
+        })
+        .collect::<Vec<_>>();
+    faces.sort_unstable();
+    let cols = (0..count)
+        .map(|i| left - 1 + 3 * i as i32)
+        .collect::<Vec<_>>();
+    let mut open = faces.as_slice();
+    while let Some(&(top, bottom)) = open.first() {
+        let (n, y) = (top - 4..=bottom + 4)
+            .filter(|&y| {
+                cols.iter().all(|&x| {
+                    square(P(x, y), 3).all(|p| !b.occ.contains_key(&p) && !b.reserved.contains(&p))
+                })
+            })
+            .map(|y| (open.partition_point(|&(a, _)| a <= y + 4), y))
+            .min_by_key(|&(n, y)| (std::cmp::Reverse(n), (2 * y - top - open[n - 1].1).abs(), y))
+            .ok_or("回收机工作面没有可用插件塔位置")?;
+        for &x in &cols {
+            b.beacon(P(x, y))?;
+        }
+        open = &open[n..];
+    }
+    Ok(())
+}
+
+pub(super) struct Discharge {
+    pub end: P,
+    pub crossings: Vec<(P, i32)>,
+}
+
 pub(super) fn discharge(
     b: &mut Board,
     base: P,
@@ -53,9 +100,13 @@ pub(super) fn discharge(
     feed: &str,
     beacons: usize,
     routing: Option<&Map<usize>>,
-) -> Answer<P> {
-    east(b, base.1, base.0, base.0 + 5, feed)?;
+) -> Answer<Discharge> {
+    let mut crossings = Vec::new();
     let contacts = super::production::pickups(op, beacons, 3).count;
+    // Keeping the pickups at the leading edge minimizes the inlet and
+    // leaves adjacent empty cells for a through belt to emerge and dive.
+    let first = 2;
+    east(b, base.1, base.0, base.0 + first + contacts, feed)?;
     let circuits = selectors(routing.unwrap_or(&owners(op)));
     // Reserve half the slots for in-flight ingredients, stochastic outputs
     // and partially filled stacks when a downstream belt stops.
@@ -81,15 +132,12 @@ pub(super) fn discharge(
         let chute = q + P(2, -1);
         let bin = b.add("steel-chest", chute, N, json!({}))?;
         let mut prev = bin;
-        for x in (5 - contacts..=4).rev() {
+        for x in (first..first + contacts).rev() {
             let p = base + P(x, s);
             let pickup = b.add(BULK, p, d, gate.clone())?;
             b.wire(prev, pickup, 1);
             prev = pickup;
             b.tag(p, feed);
-        }
-        for i in 0..beacons {
-            b.beacon(base + P(1 + i as i32 * 3, 5 * s))?;
         }
         for k in op.outputs.keys() {
             b.tag(chute, k);
@@ -108,7 +156,16 @@ pub(super) fn discharge(
                 dir,
                 json!({"use_filters":true,"control_behavior":{"circuit_set_filters":true}}),
             )?;
-            let at = base + P([5, 1, 7][i], s);
+            let at = if i == 2 {
+                base + P(7, s)
+            } else {
+                // Fill the short edge of the machine before using the feed face.
+                (1..=3)
+                    .map(|offset| base + P(first - 1, offset * s))
+                    .chain((first + contacts..6).rev().map(|x| base + P(x, s)))
+                    .find(|p| b.get(*p).is_none() && !b.reserved.contains(p))
+                    .ok_or("分拣信号没有空闲的接线位置")?
+            };
             let bias = b.add("constant-combinator", at, N, circuits[i].clone())?;
             if let Some(choices) = routing {
                 for (k, _) in choices.iter().filter(|(_, n)| **n == i) {
@@ -121,7 +178,13 @@ pub(super) fn discharge(
         let edge = chute + P(0, 2 * s);
         let split = routing.is_some();
         let end = if split { 13 } else { 8 };
-        east(b, edge.1, edge.0, base.0 + end, "")?;
+        if split {
+            b.belt(edge, E)?;
+            let from = edge + P(1, 0);
+            crossings.push((from, base.0 + end - from.0));
+        } else {
+            east(b, edge.1, edge.0, base.0 + end, "")?;
+        }
         for i in 1..=(edge.1 - base.1).abs() {
             b.belt(base + P(end, s * i), d)?;
         }
@@ -137,10 +200,16 @@ pub(super) fn discharge(
         b.underground(base + P(7, 0), base + P(10, 0), E, 1)?;
         b.belt(base + P(8, 0), E)?;
         east(b, base.1, base.0 + 12, base.0 + SPLIT_END, "")?;
-        Ok(base + P(SPLIT_END, 0))
+        Ok(Discharge {
+            end: base + P(SPLIT_END, 0),
+            crossings,
+        })
     } else {
         b.belt(base + P(6, -1), S)?;
         east(b, base.1, base.0 + 6, base.0 + 9, "")?;
-        Ok(base + P(9, 0))
+        Ok(Discharge {
+            end: base + P(9, 0),
+            crossings,
+        })
     }
 }

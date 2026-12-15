@@ -27,6 +27,8 @@ struct Approach {
 }
 
 fn approach(b: &Board, lane: P, at: P, start: i32) -> Option<Approach> {
+    let mut best = None;
+    let mut fewest = usize::MAX;
     for x in (start..=at.0).rev() {
         let Some(turn) = path(b, P(x, lane.1), lane.1 - at.1, N) else {
             continue;
@@ -38,15 +40,23 @@ fn approach(b: &Board, lane: P, at: P, start: i32) -> Option<Approach> {
             continue;
         }
         if let Some(across) = path(b, lane, x - lane.0, E) {
-            return Some(Approach {
+            let count = turn.iter().filter(|(a, z)| a != z).count();
+            if count >= fewest {
+                continue;
+            }
+            fewest = count;
+            best = Some(Approach {
                 x,
                 y: lane.1,
                 across,
                 turn,
             });
+            if count == 0 {
+                break;
+            }
         }
     }
-    None
+    best
 }
 
 impl Rack {
@@ -64,6 +74,7 @@ impl Rack {
                 // Beyond the last reserved edge, a tunnel exit and a
                 // ground turn give the same access as any wider gap.
                 let mut selected = None;
+                let mut best = (i32::MAX, i64::MAX, usize::MAX);
                 let mut conflict = 0;
                 for next in free..=free + 2 {
                     let mut trial = rack.board.clone();
@@ -89,8 +100,23 @@ impl Rack {
                         };
                         paths.push(a);
                     }
-                    if paths.len() == last.len() {
+                    if paths.len() != last.len() {
+                        continue;
+                    }
+                    // Each skipped offset closes a crossing for every later bank.
+                    // With identical access, prefer the turn with fewer tunnels.
+                    let mut score = (0, 0, 0);
+                    for (i, p) in paths.iter().enumerate() {
+                        let n = p.y - i as i32 * pitch - last[i] - 1;
+                        score.0 = score.0.max(n);
+                        score.1 += i64::from(n);
+                        score.2 += p.turn.iter().filter(|(a, b)| a != b).count();
+                    }
+                    if score < best {
+                        best = score;
                         selected = Some((next, trial, paths));
+                    }
+                    if best == (0, 0, 0) {
                         break;
                     }
                 }
@@ -133,8 +159,29 @@ fn turns_keep_both_lanes_before_a_crossing() -> Answer<()> {
     let a = approach(&b, P(-1, 4), P(2, 0), 1).unwrap();
     assert_eq!(a.x, 1);
     let a = approach(&b, P(-1, 5), P(2, 0), 1).unwrap();
+    assert_eq!(a.x, 1);
+    let a = approach(&b, P(-1, 5), P(2, 0), 2).unwrap();
     assert_eq!(a.x, 2);
     assert_eq!(a.turn[0], (P(2, 5), P(2, 5)));
     assert_ne!(a.turn[1].0, a.turn[1].1);
     Ok(())
+}
+
+#[test]
+fn an_early_turn_leaves_room_for_later_inlets() -> Answer<()> {
+    let mut blocks = [Block::default(), Block::default(), Block::default()];
+    for block in &mut blocks {
+        block.board.belt(P(0, 0), E)?;
+    }
+    blocks[0]
+        .board
+        .add("steel-chest", P(1, 1), N, serde_json::json!({}))?;
+    blocks[1]
+        .board
+        .add("steel-chest", P(0, 2), N, serde_json::json!({}))?;
+    let rack = Rack::pack(&blocks, &[0, 1, 2], 1, 5, "scrap")?;
+    assert_eq!(rack.slots.len(), 3);
+    assert!(rack.slots.windows(2).all(|p| p[0] < p[1]));
+    assert!(rack.slots[2] < 5);
+    rack.board.check_belt_spans()
 }

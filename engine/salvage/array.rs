@@ -62,6 +62,9 @@ impl<'a> Plant<'a> {
         }
         let mut bounds = Board::default();
         super::stacks::discharge(&mut bounds, P(0, 0), net.root, net.feed, beacons, None)?;
+        let (lower, upper) = bounds.bounds();
+        let body = upper.1 - lower.1;
+        super::stacks::support(&mut bounds, net.root, beacons)?;
         let (lo, hi) = bounds.bounds();
         let choices = super::shape::rank(job, &net, graph, total as i32, banks as i32, hi - lo);
         let index = crate::search::branch_index(trial) % choices.len();
@@ -166,13 +169,20 @@ impl<'a> Plant<'a> {
         let order = (0..active.len()).collect::<Vec<_>>();
         // A separate unobstructed track per remaining inlet supplies a
         // physical bound on row pitch when no underground passage fits.
-        for pitch in physical.max(banks)..=physical + banks - 1 {
+        for pitch in body.max(plant.sinks.height()).max(banks)..=physical + banks - 1 {
             plant.pitch = pitch;
-            plant.blocks = active
+            plant.blocks = match active
                 .iter()
                 .zip(&splits)
                 .map(|(group, split)| plant.bank(group, split.as_ref(), N))
-                .collect::<Answer<_>>()?;
+                .collect::<Answer<_>>()
+            {
+                Ok(blocks) => blocks,
+                Err(e) => {
+                    err = e;
+                    continue;
+                }
+            };
             match Rack::pack(&plant.blocks, &order, rows, pitch, plant.net.feed) {
                 Ok(rack) => {
                     plant.rack = rack;
@@ -227,10 +237,11 @@ impl<'a> Plant<'a> {
         let mut output = Map::<P>::new();
         if let Some(c) = split {
             let mut last: Option<P> = None;
+            let mut crossings = Vec::new();
             let high = net.branches[c.target].0;
             for row in (0..self.rows).rev() {
                 let base = start.step(d ^ 2, row * self.pitch);
-                let end = super::stacks::discharge(
+                let discharge = super::stacks::discharge(
                     b,
                     base,
                     net.root,
@@ -238,7 +249,8 @@ impl<'a> Plant<'a> {
                     self.beacons,
                     Some(&c.owners),
                 )?;
-                self.sinks.place(b, end, &c.waste, true)?;
+                crossings.extend(discharge.crossings);
+                self.sinks.place(b, discharge.end, &c.waste, true)?;
                 let turn = base + P(9, 0);
                 b.belt(turn, d)?;
                 b.underground(turn.step(d, 1), turn.step(d, 6), d, 1)?;
@@ -279,10 +291,16 @@ impl<'a> Plant<'a> {
                 }
                 last = Some(join);
             }
-            let y = start.1 - sign * 12;
-            rise(b, start + P(10, -8 * sign), y + sign, "", d)?;
-            let mut x = start.0 + 11;
-            east(b, y, start.0 + 10, x, "")?;
+            // Lay the waste runs once the vertical collectors have claimed
+            // their ground turns and mouths.
+            for (from, length) in crossings {
+                super::junction::track(b, from, length, "", E)?;
+            }
+            let mut header = Board::default();
+            let mut ports = Map::<P>::new();
+            let join = last.ok_or("回收列缺少汇流端口")?;
+            let mut x = join.0 + 1;
+            header.belt(P(join.0, 0), E)?;
             for k in c.direct.iter().map(String::as_str).chain(
                 group
                     .iter()
@@ -291,20 +309,22 @@ impl<'a> Plant<'a> {
                     .map(|&i| net.branches[i].0),
             ) {
                 if c.protect.contains(k) && net.factory.inputs_s.contains_key(k) {
-                    output.insert(k.to_string(), tap(b, P(x, y), k, d)?);
+                    ports.insert(k.to_string(), tap(&mut header, P(x, 0), k, d)?);
                     x += 4;
                 } else {
-                    east(b, y, x, x + 1, "")?;
-                    output.insert(k.to_string(), collect(b, P(x, y), k, d)?);
+                    header.belt(P(x, 0), E)?;
+                    ports.insert(k.to_string(), collect(&mut header, P(x, 0), k, d)?);
                     x += 1;
                 }
             }
-            self.sinks.place(b, P(x, y), &c.residue, true)?;
+            self.sinks.place(&mut header, P(x, 0), &c.residue, true)?;
+            let by = packing::stack(b, &header, join, d)?;
+            output.extend(ports.into_iter().map(|(k, p)| (k, p + by)));
         } else {
             for row in (0..self.rows).rev() {
                 let base = start.step(d ^ 2, row * self.pitch);
                 let mut pos =
-                    super::stacks::discharge(b, base, net.root, net.feed, self.beacons, None)?;
+                    super::stacks::discharge(b, base, net.root, net.feed, self.beacons, None)?.end;
                 east(b, base.1, pos.0, pos.0 + 1, "")?;
                 pos.0 += 1;
                 for k in net
@@ -323,6 +343,7 @@ impl<'a> Plant<'a> {
                 self.sinks.place(b, pos, &self.first, true)?;
             }
         }
+        super::stacks::support(b, net.root, self.beacons)?;
         unit.exits = output;
         unit.seal();
         for &i in group {

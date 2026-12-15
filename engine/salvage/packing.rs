@@ -48,6 +48,29 @@ impl Block {
     }
 }
 
+/// The incoming strip starts at y = 0. Its nearest disjoint translation is
+/// determined by the two silhouettes in columns occupied by both strips.
+pub(super) fn stack(b: &mut Board, header: &Board, join: P, d: u8) -> Answer<P> {
+    let sign = if d == N { -1 } else { 1 };
+    let mut edge = std::collections::BTreeMap::<i32, i32>::new();
+    for &P(x, y) in b.occ.keys().chain(&b.reserved) {
+        let v = y * sign;
+        edge.entry(x)
+            .and_modify(|old| *old = (*old).max(v))
+            .or_insert(v);
+    }
+    let delta = header
+        .occ
+        .keys()
+        .chain(&header.reserved)
+        .filter_map(|&P(x, y)| edge.get(&x).map(|v| v - y * sign + 1))
+        .fold(join.1 * sign + 1, i32::max);
+    let by = P(0, delta * sign);
+    rise(b, join.step(d, 1), by.1 - sign, "", d)?;
+    b.append(header, by)?;
+    Ok(by)
+}
+
 /// Endpoints are the last existing feed tile and the first existing pickup tile.
 /// Turns need ground belts, so only the open intervals can contain a tunnel.
 fn connect(b: &mut Board, p: P, q: P, d: u8, k: &str) -> Answer<()> {
@@ -166,4 +189,25 @@ pub(super) fn place(here: &mut Block, choices: [Block; 2], k: &str, d: u8) -> An
         return Ok(());
     }
     Err(format!("二次回收支路没有可连接的放置位置 · {k}"))
+}
+
+#[test]
+fn strips_interlock_until_their_facing_columns_touch() -> Answer<()> {
+    for (d, sign) in [(N, -1), (S, 1)] {
+        let mut body = Board::default();
+        body.belt(P(0, 0), d)?;
+        body.add("steel-chest", P(1, 4 * sign), N, serde_json::json!({}))?;
+        let mut header = Board::default();
+        header.belt(P(0, 0), E)?;
+        header.add("steel-chest", P(1, -sign), N, serde_json::json!({}))?;
+        header.add("steel-chest", P(2, -3 * sign), N, serde_json::json!({}))?;
+        let by = stack(&mut body, &header, P(0, 0), d)?;
+        assert_eq!(by, P(0, 6 * sign));
+        assert!(body.get(P(1, 5 * sign)).is_some());
+        assert!(body.get(P(2, 3 * sign)).is_some());
+        for i in 1..6 {
+            assert_eq!(body.get(P(0, i * sign)).unwrap().d, d);
+        }
+    }
+    Ok(())
 }

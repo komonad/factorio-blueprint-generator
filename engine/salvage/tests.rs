@@ -202,3 +202,42 @@ fn equal_import_plans_reduce_solid_transfers_before_machine_count() {
     }
     assert!(transfers(&closed) < transfers(&exported));
 }
+
+#[test]
+fn adjacent_recycler_pairs_share_a_beacon_row() {
+    use crate::board::{Board, BEACON, P};
+    let job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    let plan = solve(&job).unwrap();
+    let net = production::Network::new(&plan).unwrap();
+    job.quality.build(job.modules, || {
+        for count in [0, 2] {
+            let mut board = Board::default();
+            for y in [-6, 6] {
+                stacks::discharge(&mut board, P(17, y), net.root, net.feed, count, None).unwrap();
+            }
+            stacks::support(&mut board, net.root, count).unwrap();
+            let beacons = board
+                .entities
+                .iter()
+                .filter(|e| e.name == BEACON)
+                .map(|e| e.pos)
+                .collect::<Vec<_>>();
+            assert_eq!(beacons.len(), count * 3);
+            for machine in board
+                .entities
+                .iter()
+                .filter(|e| e.recipe == net.root.recipe)
+            {
+                let actual = beacons
+                    .iter()
+                    .filter(|&&p| {
+                        machine
+                            .tiles()
+                            .any(|q| (q.0 - p.0).abs() <= 4 && (q.1 - p.1).abs() <= 4)
+                    })
+                    .count();
+                assert_eq!(actual, count);
+            }
+        }
+    });
+}
