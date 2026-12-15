@@ -19,6 +19,9 @@ pub(crate) enum Refinement {
         index: usize,
     },
     Align,
+    Slide {
+        distance: u64,
+    },
     Crop {
         crop: [u64; 4],
         trim: u64,
@@ -154,6 +157,13 @@ impl Refinement {
             }
         }
         match parent {
+            Some((area, Self::Slide { distance }))
+                if candidate.metrics["area"].as_u64()? < area =>
+            {
+                return Some(Self::Slide {
+                    distance: *distance,
+                });
+            }
             None if gap > 1 => {
                 // Narrower channels increase the cost of routing around a reserved pad.
                 let price = replay["allocation"]["price"]
@@ -190,6 +200,16 @@ impl Refinement {
     }
 
     pub(crate) fn sibling(&self) -> Option<Self> {
+        // Repacking changes strip membership. A translation along the
+        // separation graph retains the incumbent's membership and order.
+        if let Self::Contract { gap, .. } = self {
+            return Some(Self::Slide { distance: gap + 1 });
+        }
+        if let Self::Slide { distance } = self {
+            return (*distance > 1).then_some(Self::Slide {
+                distance: distance / 2,
+            });
+        }
         let Self::Reflow { choices, index } = self else {
             return None;
         };
@@ -204,6 +224,15 @@ impl Refinement {
             Self::Contract { gap, trim, price } => {
                 proposal.floor.insert("gap".into(), json!(gap));
                 (trim, price)
+            }
+            Self::Slide { distance } => {
+                let trim = proposal
+                    .floor
+                    .get("trim")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                proposal.floor.insert("trim".into(), json!(trim + distance));
+                return;
             }
             Self::Align => {
                 proposal.floor.insert("align_rows".into(), json!(true));
@@ -300,6 +329,31 @@ mod tests {
         assert_eq!(job.equipment, before.equipment);
         assert_eq!(job.design, before.design);
         assert_eq!(before.floor["gap"], 6);
+    }
+
+    #[test]
+    fn translation_retains_the_incumbent_strip_geometry_and_reservations() {
+        let cfg = Job::parse(
+            r#"{"spm":600,"floor":{"gap":5,"trim":3,"seed":42,"crop":[0,1,2,0]},
+                "allocation":{"price":520}}"#,
+        )
+        .unwrap();
+        let mut movement = Refinement::Contract {
+            gap: 4,
+            trim: 1,
+            price: 416.,
+        };
+        for distance in [5, 2, 1] {
+            movement = movement.sibling().unwrap();
+            let mut proposal = cfg.clone();
+            movement.apply(&mut proposal);
+            assert_eq!(proposal.floor.remove("trim").unwrap(), 3 + distance);
+            let mut floor = cfg.floor.clone();
+            floor.remove("trim");
+            assert_eq!(proposal.floor, floor);
+            assert_eq!(proposal.allocation, cfg.allocation);
+        }
+        assert!(movement.sibling().is_none());
     }
 
     #[test]

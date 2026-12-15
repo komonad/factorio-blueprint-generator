@@ -89,7 +89,14 @@ pub(super) fn evaluate(
             .ok()
             .is_none_or(|s| s.metrics["area"].as_u64().is_none_or(|v| v >= p.area))
     }) {
-        if let Some(movement) = p.movement.sibling() {
+        // Preserve a descendant which can still bring an oversized outline
+        // inside its limits. Otherwise explore a sibling of the failed move.
+        if let Some(movement) = p.movement.sibling().filter(|_| {
+            !matches!(
+                next.as_ref().map(|n| &n.movement),
+                Some(Refinement::Crop { .. })
+            )
+        }) {
             next = Some(Pending {
                 movement,
                 replay: p.replay.clone(),
