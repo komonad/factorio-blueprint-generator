@@ -1,0 +1,19 @@
+{
+  "surface": "nauvis",
+  "per_min": {
+    "processing-unit": 14400,
+    "low-density-structure": 14400,
+    "rocket-fuel": 14400
+  },
+  "constraints": {
+    "construction": "connected",
+    "minimum_input_belts": true,
+    "max_interface_width": 62
+  },
+  "objective": "area",
+  "keep": 1,
+  "seed": 12345,
+  "attempts": 32,
+  "warmup": 960,
+  "seconds": 240
+}

@@ -74,12 +74,17 @@ pub(super) fn solids(job: &Job, plan: &Plan, operations: &[usize]) -> Answer<Vec
                 Err(format!("{k} 的固体供料需要反馈回路"))
             };
         }
-        let i = provider(plan, k).ok_or_else(|| format!("{k} 需要分配多个来源"))?;
         marks.insert(k.into(), false);
-        let op = &plan.processes[i];
-        for (name, _) in &job.rules().recipes[&op.recipe].inputs {
-            if op.inputs.contains_key(name) {
-                visit(job, plan, name, marks, result)?;
+        let mut sources = providers(plan, k).peekable();
+        if sources.peek().is_none() {
+            return Err(format!("{k} 缺少生产工序"));
+        }
+        for i in sources {
+            let op = &plan.processes[i];
+            for (name, _) in &job.rules().recipes[&op.recipe].inputs {
+                if op.inputs.contains_key(name) {
+                    visit(job, plan, name, marks, result)?;
+                }
             }
         }
         marks.insert(k.into(), true);

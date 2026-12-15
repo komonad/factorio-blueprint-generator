@@ -1,5 +1,5 @@
 //! Resolve each consumer pin to a producer at the rate that pin must carry.
-//! Topological order applies to the selected single-source solid feeds only.
+//! The dependency order includes the inputs of every selected solid producer.
 use super::*;
 use crate::plan::Job;
 use std::collections::{BTreeMap, VecDeque};
@@ -366,6 +366,82 @@ impl Builder {
         ports.iter().map(|&p| self.g.sink(p).rate).sum()
     }
 
+    /// Whole consumer lanes are assigned first. Only a residual lane at
+    /// a recipe boundary needs a physical join between production lines.
+    fn allocate_sources(
+        &mut self,
+        plan: &Plan,
+        item: &str,
+        requests: Vec<Endpoint>,
+        trial: usize,
+    ) -> Answer<Vec<(usize, Vec<Endpoint>)>> {
+        let mut sources = providers(plan, item)
+            .map(|i| {
+                let op = &plan.processes[i];
+                (i, op.runs_s * op.outputs[item])
+            })
+            .collect::<Vec<_>>();
+        if let [(i, _)] = sources.as_slice() {
+            return Ok(vec![(*i, requests)]);
+        }
+        if sources.is_empty()
+            || (self.sum(&requests) - sources.iter().map(|s| s.1).sum::<f64>()).abs() > EPS
+        {
+            return Err(format!("{item} 各生产工序的供给与消耗不平衡"));
+        }
+        let capacity = data().belt_rate(item) * 0.5;
+        let mut pending = Vec::new();
+        for request in requests {
+            let rate = self.g.sink(request).rate;
+            let double = self.g.blocks[request.owner].full.contains(&request.port);
+            self.divide(
+                request,
+                if double || rate > capacity + EPS {
+                    2
+                } else {
+                    1
+                },
+                &mut pending,
+            )?;
+        }
+        sources.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if trial % 2 == 1 {
+            sources.reverse();
+        }
+        let mut allocations = Vec::new();
+        for (i, mut budget) in sources {
+            let mut assigned = Vec::new();
+            while budget > EPS {
+                let Some((index, &sink)) = pending.iter().enumerate().min_by(|(_, &a), (_, &b)| {
+                    let x = budget - self.g.sink(a).rate;
+                    let y = budget - self.g.sink(b).rate;
+                    (x < -EPS)
+                        .cmp(&(y < -EPS))
+                        .then_with(|| x.abs().total_cmp(&y.abs()))
+                }) else {
+                    return Err(format!("{item} 生产工序有未分配的产量"));
+                };
+                pending.swap_remove(index);
+                let q = self.g.sink(sink).rate;
+                if q <= budget + EPS {
+                    assigned.push(sink);
+                    budget -= q;
+                } else {
+                    let owner = self.add(junction(item, &[budget, q - budget], false)?, false);
+                    self.g.edges.push((Endpoint { owner, port: 0 }, sink));
+                    assigned.push(Endpoint { owner, port: 0 });
+                    pending.push(Endpoint { owner, port: 1 });
+                    budget = 0.;
+                }
+            }
+            allocations.push((i, assigned));
+        }
+        if !pending.is_empty() {
+            return Err(format!("{item} 仍有支路未分配生产工序"));
+        }
+        Ok(allocations)
+    }
+
     fn divide(&mut self, dst: Endpoint, n: usize, ports: &mut Vec<Endpoint>) -> Answer<()> {
         if n == 1 {
             ports.push(dst);
@@ -627,19 +703,20 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
         let Some(requests) = b.pending.remove(&k) else {
             continue;
         };
-        let step = provider(plan, &k).ok_or_else(|| format!("{k} 缺少唯一生产者"))?;
-        let limit = policy.lane.min(data().belt_rate(&k) * 0.5);
-        let mut supplier = Supply {
-            plan,
-            policy: &policy,
-            item: &k,
-            step,
-            trial,
-            probe: probe.filter(|p| p.applies(&policy, step)),
-            limit,
-            rows: BTreeMap::new(),
-        };
-        supplier.supply(&mut b, requests)?;
+        for (step, requests) in b.allocate_sources(plan, &k, requests, trial)? {
+            let limit = policy.lane.min(data().belt_rate(&k) * 0.5);
+            let mut supplier = Supply {
+                plan,
+                policy: &policy,
+                item: &k,
+                step,
+                trial,
+                probe: probe.filter(|p| p.applies(&policy, step)),
+                limit,
+                rows: BTreeMap::new(),
+            };
+            supplier.supply(&mut b, requests)?;
+        }
     }
     b.external(&policy)?;
     b.g.audit(plan)?;
@@ -681,6 +758,28 @@ mod tests {
         assert_eq!(p.for_item(&job, "chemical-science-pack").unwrap().bridge, 8);
         job.design.get_mut("choices").unwrap()[0][2] = json!(-1);
         assert!(p.for_item(&job, "utility-science-pack").is_err());
+    }
+
+    #[test]
+    fn multiple_recipes_supply_their_planned_shares() {
+        let job = Job::parse(include_str!("../../examples/rocket-supplies.json")).unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        let sources: Vec<_> = providers(&plan, "solid-fuel").collect();
+        assert_eq!(sources.len(), 2);
+        for trial in 0..2 {
+            let g = lower(&job, &plan, trial).unwrap();
+            for &step in &sources {
+                let actual: f64 = g
+                    .blocks
+                    .iter()
+                    .flat_map(|b| &b.cell.services)
+                    .filter(|s| s.step == step)
+                    .map(|s| s.required)
+                    .sum();
+                assert!((actual - plan.processes[step].runs_s).abs() < EPS);
+            }
+            assert_eq!(g.blocks.iter().filter(|b| b.kind == "goal").count(), 3);
+        }
     }
 
     #[test]

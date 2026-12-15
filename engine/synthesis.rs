@@ -142,17 +142,20 @@ impl Block {
     }
 }
 
+fn providers<'a>(plan: &'a Plan, item: &'a str) -> impl Iterator<Item = usize> + 'a {
+    plan.processes
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, r)| r.outputs.contains_key(item).then_some(i))
+}
+
 /// A raw input and a local producer for the same solid are distinct suppliers.
 fn provider(plan: &Plan, item: &str) -> Option<usize> {
     if plan.inputs_s.contains_key(item) {
         return None;
     }
-    let mut rows = plan
-        .processes
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.outputs.contains_key(item));
-    let i = rows.next()?.0;
+    let mut rows = providers(plan, item);
+    let i = rows.next()?;
     rows.next().is_none().then_some(i)
 }
 
