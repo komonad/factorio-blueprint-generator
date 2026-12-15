@@ -1,0 +1,20 @@
+{
+  "surface": "fulgora",
+  "per_min": {"electromagnetic-science-pack": 28800},
+  "raw": ["scrap", "heavy-oil"],
+  "planner": "auto",
+  "objective": "inputs",
+  "levels": {"scrap-recycling": 10},
+  "expected": true,
+  "byproducts": true,
+  "recycle_overflow": true,
+  "design": {"towers": 5, "shared": true},
+  "floor": {"aisle": 5},
+  "allocation": {"margin": 0.035},
+  "effort": "first",
+  "attempts": 1,
+  "keep": 1,
+  "activity": false,
+  "arm_activity": false,
+  "surface_activity": false
+}

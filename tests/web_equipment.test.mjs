@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   equipmentError,
   equipmentSummary,
+  machineLabel,
   readDomain,
   readModule,
   researchLevels,
@@ -37,6 +38,13 @@ const row = {
   ],
   chosen: { machine: "electromagnetic-plant", prod: 4 },
 };
+
+test("active equipment remains visible without editable alternatives", () => {
+  const fixed = { machines: [], chosen: { machine: "recycler", prod: 0, speed: 4 } };
+  assert.equal(machineLabel({}, fixed, String), "recycler · 产能 0 / 速度 4");
+  assert.equal(machineLabel({}, { ...fixed, chosen: null }, String), "当前计划未使用");
+  assert.equal(machineLabel({}, row, String), "electromagnetic-plant · 产能 4 / 速度 1");
+});
 
 test("an explicit domain preserves zero and multiple choices without changing other recipes", () => {
   const config = {

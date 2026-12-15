@@ -8,6 +8,7 @@ const defaults = {
   utilization: 1,
   byproducts: false,
   expected: false,
+  recycle_overflow: false,
 };
 
 export function plannerTitle(config) {
@@ -31,6 +32,14 @@ function table(head, rows) {
 
 function updatePlannerFields() {
   $("utilization").disabled = $("planner").value === "fixed";
+  const recover = $("recycle_overflow").checked;
+  for (const key of ["byproducts", "expected"]) {
+    const field = $(key);
+    if (field.disabled === recover) continue;
+    if (recover) field.defaultChecked = field.checked;
+    field.checked = recover || field.defaultChecked;
+    field.disabled = recover;
+  }
 }
 
 function fillSingle(cfg, label) {
@@ -42,8 +51,10 @@ function fillSingle(cfg, label) {
       .join("、");
   for (const [k, d] of Object.entries(defaults)) {
     const value = cfg[k] ?? d;
-    if (typeof d === "boolean") $(k).checked = value;
-    else
+    if (typeof d === "boolean") {
+      $(k).disabled = false;
+      $(k).checked = value;
+    } else
       $(k).value =
         k === "utilization"
           ? Number((100 * value).toPrecision(12))
@@ -79,6 +90,20 @@ function singleConfig(current) {
   return config;
 }
 
+export function surplusLines({ summary, recycle_s = {} }, label) {
+  const surplus = Object.entries(summary.surplus_s).filter(([k]) => !Object.hasOwn(recycle_s, k));
+  const lines = [];
+  for (const [title, entries] of [
+    ["每分钟送往回收机", Object.entries(recycle_s)],
+    ["每分钟剩余", surplus],
+  ]) {
+    if (!entries.length) continue;
+    const rates = entries.map(([k, v]) => label(k) + " × " + displayRate(v * 60));
+    lines.push(title + " " + rates.join("、"));
+  }
+  return lines;
+}
+
 function renderSingle(block, plan, label) {
   const { summary: s, solver, lower_bound } = plan;
   const counts = solver.counts;
@@ -109,17 +134,7 @@ function renderSingle(block, plan, label) {
     counts?.[key] ?? op.minimum_machines,
   ]);
   block.append(table(["配方", "设备", "产能 / 速度插件", "合成 / 秒", "台数"], operations));
-  if (Object.keys(s.surplus_s).length)
-    block.append(
-      element(
-        "p",
-        "plan-note",
-        "每分钟剩余 " +
-          Object.entries(s.surplus_s)
-            .map(([k, v]) => label(k) + " × " + displayRate(v * 60))
-            .join("、"),
-      ),
-    );
+  for (const line of surplusLines(plan, label)) block.append(element("p", "plan-note", line));
 }
 
 function renderNetwork(block, report, label, onSite) {
@@ -289,6 +304,7 @@ export function configurePlanner({ engine, data, label, pick, read, apply, openS
       event.target.scrollIntoView({ block: "nearest" });
   });
   $("planner").onchange = updatePlannerFields;
+  $("recycle_overflow").onchange = updatePlannerFields;
   dialog.addEventListener("close", stop);
   compute.onclick = () => solve(false);
   primary.onclick = () => {

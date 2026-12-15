@@ -294,10 +294,18 @@ impl Catalog {
     pub fn display(&self) -> Value {
         let mut items = Map::<Map<Vec<String>>>::new();
         for (name, r) in &self.recipes {
+            // Ingredients of probabilistic recipes are valid external inputs.
+            // Only a supported production route adds a target surface.
+            if r.hidden || r.parameter {
+                continue;
+            }
+            for (k, _) in &r.inputs {
+                items.entry(k.clone()).or_default();
+            }
             if !r.deterministic() {
                 continue;
             }
-            for (k, _) in r.inputs.iter().chain(&r.outputs) {
+            for (k, _) in &r.outputs {
                 items.entry(k.clone()).or_default();
             }
             if r.outputs.iter().filter(|(k, _)| !self.is_fluid(k)).count() > 1 {

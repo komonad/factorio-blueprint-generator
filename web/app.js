@@ -52,7 +52,15 @@ let toastTimer;
 
 function label(key) {
   const name = items.get(key)?.label;
-  return (name && name !== key ? name : data?.labels?.[key]) || key;
+  const translated = name && name !== key ? name : data?.labels?.[key];
+  if (translated) return translated;
+  const suffix = "-recycling";
+  if (typeof key === "string" && key.endsWith(suffix)) {
+    const input = key.slice(0, -suffix.length);
+    const material = items.get(input)?.label || data?.labels?.[input];
+    if (material && material !== input) return material + "回收";
+  }
+  return key;
 }
 const rateValue = (n) =>
   Number.isFinite(n) ? Number((n / (perSecond ? 60 : 1)).toPrecision(12)) : "";

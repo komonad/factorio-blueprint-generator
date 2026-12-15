@@ -46,6 +46,11 @@ const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
         Some("在五条钨矿带和一条煤带的供给下，比较直插和传送带供料的占地。"),
     ),
     (
+        "fulgora-scrap",
+        "电磁科技包",
+        Some("只输入废料和重油。按 10 级废料回收科技计算随机产出，分拣后将余料送回回收机。"),
+    ),
+    (
         "cryogenic",
         "低温科技包",
         Some("回用氟酮，每座供热塔预装两组固体燃料，升温后由厂内补给。"),
@@ -196,6 +201,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gallery_inputs_are_available_in_the_editor() {
+        let catalog: Value = serde_json::from_str(&fbg_core::catalog()).unwrap();
+        let items = catalog["items"].as_array().unwrap();
+        for &(id, _, _) in EXAMPLES {
+            let job = config(id).unwrap();
+            if let Some(raw) = job["raw"].as_array() {
+                for name in raw {
+                    assert!(
+                        items.iter().any(|item| item["name"] == *name),
+                        "{id} · {name}"
+                    );
+                }
+            }
+        }
+        let scrap = items.iter().find(|item| item["name"] == "scrap").unwrap();
+        assert_eq!(scrap["surfaces"], json!([]));
+    }
+
+    #[test]
+    fn scrap_recovery_keeps_only_requested_exports() {
+        let job = config("fulgora-scrap").unwrap();
+        let report = fbg_core::plan(&job.to_string()).unwrap();
+        let plan: Value = serde_json::from_str(&report).unwrap();
+        let inputs = plan["inputs_s"].as_object().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert!(inputs.contains_key("scrap") && inputs.contains_key("heavy-oil"));
+        assert_eq!(
+            plan["outputs_s"],
+            json!({"electromagnetic-science-pack": 480.0})
+        );
+        assert!(!plan["recycle_s"].as_object().unwrap().is_empty());
+        assert_eq!(plan["layout_limitations"], json!([]));
+    }
+
+    #[test]
     fn gallery_preserves_the_default_and_documentation_links() {
         let (visible, linked): (Vec<_>, Vec<_>) = EXAMPLES
             .iter()
@@ -211,6 +251,7 @@ mod tests {
                 "circuits-normal",
                 "rocket-supplies",
                 "planet-vulcanus",
+                "fulgora-scrap",
                 "cryogenic"
             ]
         );

@@ -182,14 +182,19 @@ export function setInserters(config, names) {
   else config.inserters = names.slice();
 }
 
-function machineLabel(config, recipe, machine, chosen, label) {
-  const name = label(machine.machine);
-  if (!machine.slots) return machine.fuel ? name + " · " + label(machine.fuel) : name;
+export function machineLabel(config, { recipe, machines, chosen }, label) {
+  if (!chosen) return "当前计划未使用";
+  const machine = machines.find((m) => m.machine === chosen.machine);
+  const name = label(chosen.machine);
+  if (!machine?.slots && !chosen.prod && !chosen.speed)
+    return machine?.fuel ? name + " · " + label(machine.fuel) : name;
   const speed =
     config.machine_modules === false
       ? 0
-      : (chosen.speed ?? config.speed_modules?.[recipe] ?? machine.slots - chosen.prod);
-  const empty = machine.slots - chosen.prod - speed;
+      : (chosen.speed ??
+        config.speed_modules?.[recipe] ??
+        (machine ? machine.slots - chosen.prod : 0));
+  const empty = machine ? machine.slots - chosen.prod - speed : 0;
   return name + " · 产能 " + chosen.prod + " / 速度 " + speed + (empty ? " / 空 " + empty : "");
 }
 
@@ -204,12 +209,11 @@ function checkbox(label, caption, checked) {
 }
 
 function recipeControl(config, row, label, changed) {
-  const { recipe, machines, chosen } = row;
+  const { recipe, machines } = row;
   const box = element("details", "recipe-setting");
   box.dataset.recipe = recipe;
   const title = element("summary");
-  const machine = machines.find((m) => m.machine === chosen?.machine);
-  const result = machine ? machineLabel(config, recipe, machine, chosen, label) : "当前计划未使用";
+  const result = machineLabel(config, row, label);
   const status = element("small");
   const updateStatus = () => {
     const custom = bound(config, recipe);
@@ -221,6 +225,11 @@ function recipeControl(config, row, label, changed) {
   name.title = recipe;
   title.append(name, element("span", "recipe-choice", result), status, icon("angle"));
   const options = element("div", "recipe-domains");
+  if (!machines.length && !bound(config, recipe)) {
+    options.append(element("small", "", "此工序没有可切换的设备或插件配置。"));
+    box.append(title, options);
+    return box;
+  }
   const selected = readDomain(config, row);
   const header = element("div", "machine-line");
   const reset = button("恢复" + label(recipe) + "的自动选择", null, "自动选择");
