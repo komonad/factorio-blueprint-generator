@@ -134,7 +134,9 @@ fn two_rows(product: &str, raw: [&str; 2]) -> Result<Vec<Value>> {
         let start = a.outputs[0].pin.p.step(E, 1);
         let end = z.outputs[0].pin.p;
         line(&mut a.board, start, P(end.0, start.1), E)?;
-        a.board.belt(P(end.0, start.1), N)?;
+        if end.1 != start.1 {
+            a.board.belt(P(end.0, start.1), N)?;
+        }
         a.board.belt(end, E)?;
         a.outputs[0].pin = z.outputs[0].pin;
     }

@@ -113,3 +113,56 @@ fn successive_repairs_restore_the_earlier_priority_and_only_the_deficient_ports(
     assert_eq!(rebuilt.tunnels.len(), base.tunnels.len() + 2);
     assert!(repair(&mut base, &last, &feedback).unwrap().is_none());
 }
+
+#[test]
+fn occupied_machine_face_keeps_a_buffer_on_the_discharge_lane() -> Answer<()> {
+    for d in [E, N, S, W] {
+        let drop = P(10, 10);
+        let toward = (d + 3) % 4;
+        for tunnel in [true, false] {
+            let mut b = Board::default();
+            let first = drop.step(d, -3);
+            if tunnel {
+                b.underground(first, drop, d, 1)?;
+            } else {
+                for i in 0..=3 {
+                    b.belt(first.step(d, i), d)?;
+                }
+            }
+            b.add(STACK, drop.step(toward, 1), toward, json!({}))?;
+            let socket = drop.step(d, -2).step(toward, 1);
+            b.pipe(socket, "water")?;
+            let pin = Pin::new(drop, d);
+            assert!(Tail::find(&b, pin).is_none());
+            let t = Tail::outside(&b, pin).unwrap();
+            let end = t.spill(&mut b, "iron-plate")?;
+            assert_eq!(b.tunnels.len(), 1);
+            let path = &b.tunnels[0];
+            assert_eq!(path.a, if tunnel { first } else { drop.step(d, -1) });
+            assert_eq!(path.b, drop.step(d, 1));
+            assert_eq!(b.get(socket).unwrap().name, "pipe");
+            assert_eq!(b.get(drop).unwrap().d, toward ^ 2);
+            assert_eq!(b.get(end.p.step(toward, -1)).unwrap().d, toward);
+            assert_eq!(b.get(end.p).unwrap().d, d);
+            assert_eq!(b.get(path.b).unwrap().attrs["type"], "output");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn discharge_respects_tunnel_reach_and_reserved_contacts() -> Answer<()> {
+    let mut b = Board::default();
+    let drop = P(12, 10);
+    b.add(STACK, drop.step(N, 1), N, json!({}))?;
+    let pin = Pin::new(drop, E);
+    let reach = BeltTier::by_layer(1).unwrap().reach();
+    b.underground(drop.step(W, reach), drop, E, 1)?;
+    assert!(Tail::outside(&b, pin).is_none());
+    let mut b = Board::default();
+    b.add(STACK, drop.step(N, 1), N, json!({}))?;
+    b.underground(drop.step(W, reach - 1), drop, E, 1)?;
+    b.reserved.insert(drop.step(S, 1));
+    assert!(Tail::outside(&b, pin).is_none());
+    Ok(())
+}

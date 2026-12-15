@@ -29,6 +29,114 @@ impl Tail {
         }
     }
 
+    // When a pipe or a second pickup occupies the machine face, take the
+    // through lane under the last drop. The spur approaches the same lane
+    // from its outside edge and can wait for a gap independently of the hand.
+    fn outside(b: &Board, pin: Pin) -> Option<Self> {
+        let forward = pin.d;
+        let toward = [(forward + 1) % 4, (forward + 3) % 4]
+            .into_iter()
+            .find(|&d| {
+                b.get(pin.p.step(d, 1))
+                    .is_some_and(|e| e.name.ends_with("inserter") && e.d == d)
+            })?;
+        let t = Self {
+            drop: pin.p,
+            forward,
+            toward,
+        };
+        let tier = BeltTier::by_layer(1)?;
+        let end = b.get(t.drop)?;
+        if end.name == tier.underground {
+            if !b.tunnels.iter().any(|u| {
+                u.b == t.drop
+                    && u.d == t.forward
+                    && u.layer == 1
+                    && u.a.distance(u.b) < tier.reach()
+            }) {
+                return None;
+            }
+        } else if !(-2..=0).all(|x| {
+            b.get(t.point(x, 0)).is_some_and(|e| {
+                e.name == TURBO && e.d == t.forward && e.attrs.get("control_behavior").is_none()
+            })
+        }) {
+            return None;
+        }
+        let free = |p| b.get(p).is_none() && !b.reserved.contains(&p);
+        if !(0..=2).all(|x| free(t.point(x, -1)))
+            || !(1..=3).all(|x| free(t.point(x, 0)))
+            || b.tunnels.iter().any(|u| {
+                u.layer == 1 && u.d % 2 == t.forward % 2 && u.inside().any(|p| p == t.drop)
+            })
+        {
+            return None;
+        }
+        Some(t)
+    }
+
+    fn spill(self, b: &mut Board, k: &str) -> Answer<Pin> {
+        let exit = self.point(1, 0);
+        if let Some(u) = b
+            .tunnels
+            .iter_mut()
+            .find(|u| u.b == self.drop && u.layer == 1 && u.d == self.forward)
+        {
+            u.b = exit;
+            let idx = b.occ.remove(&self.drop).unwrap();
+            b.entities[idx].pos = exit;
+            b.occ.insert(exit, idx);
+            b.belt(self.drop, self.toward ^ 2)?;
+            b.tag(self.drop, k);
+        } else {
+            let inlet = self.point(-1, 0);
+            b.remove_unwired(&[inlet].into_iter().collect());
+            b.underground(inlet, exit, self.forward, 1)?;
+            b.tag(inlet, k);
+            b.tag(exit, k);
+            let j = b.occ[&self.drop];
+            b.entities[j].d = self.toward ^ 2;
+        }
+        let end = self.point(2, 0);
+        b.belt(end, self.forward)?;
+        b.tag(end, k);
+        for x in 0..=2 {
+            let p = self.point(x, -1);
+            b.belt(p, if x == 2 { self.toward } else { self.forward })?;
+            b.tag(p, k);
+        }
+        Ok(Pin::new(end, self.forward))
+    }
+
+    fn inside(self, b: &mut Board, item: &str) -> Answer<Pin> {
+        let t = self;
+        let target = Pin::new(t.point(2, 1), t.forward);
+        let old = [-2, -1, 0].map(|x| t.point(x, 0));
+        b.remove_unwired(&old.into_iter().collect());
+        b.belt(old[0], t.toward)?;
+        b.belt(t.point(-2, 1), t.forward)?;
+        b.underground(t.point(-1, 1), t.point(1, 1), t.forward, 1)?;
+        b.reserved.insert(t.point(-1, 0));
+        b.belt(target.p, t.forward)?;
+        for x in 0..=2 {
+            b.belt(t.point(x, 0), if x == 2 { t.toward } else { t.forward })?;
+        }
+        for (x, y) in [
+            (-2, 0),
+            (-2, 1),
+            (-1, 1),
+            (1, 1),
+            (2, 1),
+            (0, 0),
+            (1, 0),
+            (2, 0),
+        ] {
+            b.tag(t.point(x, y), item);
+        }
+
+        Ok(target)
+    }
+
     fn find(b: &Board, pin: Pin) -> Option<Self> {
         let forward = pin.d;
         for toward in [(forward + 1) % 4, (forward + 3) % 4] {
@@ -96,43 +204,16 @@ pub(crate) fn stage(g: &mut crate::synthesis::Graph, job: &Job, plan: &Plan) -> 
             continue;
         }
         let b = &mut block.cell.board;
-        let Some(t) = Tail::find(b, flow.pin) else {
+        let t = if let Some(t) = Tail::find(b, flow.pin).filter(|t| b.get(t.point(3, 1)).is_none())
+        {
+            flow.pin = t.inside(b, &flow.name)?;
+            t
+        } else if let Some(t) = Tail::outside(b, flow.pin) {
+            flow.pin = t.spill(b, &flow.name)?;
+            t
+        } else {
             continue;
         };
-        if t.forward != E || t.toward != N {
-            continue;
-        }
-        let target = Pin::new(t.point(2, 1), t.forward);
-        if b.get(target.next()).is_some() {
-            continue;
-        }
-        let old = [-2, -1, 0].map(|x| t.point(x, 0));
-        b.entities.retain(|e| !old.contains(&e.pos));
-        b.occ.clear();
-        for (i, e) in b.entities.iter().enumerate() {
-            b.occ.extend(e.tiles().map(|p| (p, i)));
-        }
-        b.belt(old[0], t.toward)?;
-        b.belt(t.point(-2, 1), t.forward)?;
-        b.underground(t.point(-1, 1), t.point(1, 1), t.forward, 1)?;
-        b.reserved.insert(t.point(-1, 0));
-        b.belt(target.p, t.forward)?;
-        for x in 0..=2 {
-            b.belt(t.point(x, 0), if x == 2 { t.toward } else { t.forward })?;
-        }
-        for (x, y) in [
-            (-2, 0),
-            (-2, 1),
-            (-1, 1),
-            (1, 1),
-            (2, 1),
-            (0, 0),
-            (1, 0),
-            (2, 0),
-        ] {
-            b.tag(t.point(x, y), &flow.name);
-        }
-        flow.pin = target;
         let q = t.point(0, 1);
         block.details["buffer"] = serde_json::json!([q.0, q.1]);
         let (lo, hi) = b.bounds();
