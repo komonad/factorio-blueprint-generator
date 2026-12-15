@@ -55,6 +55,7 @@ pub(super) fn discharge(
     routing: Option<&Map<usize>>,
 ) -> Answer<P> {
     east(b, base.1, base.0, base.0 + 5, feed)?;
+    let contacts = super::production::pickups(op, beacons, 3).count;
     let circuits = selectors(routing.unwrap_or(&owners(op)));
     // Reserve half the slots for in-flight ingredients, stochastic outputs
     // and partially filled stacks when a downstream belt stops.
@@ -80,7 +81,7 @@ pub(super) fn discharge(
         let chute = q + P(2, -1);
         let bin = b.add("steel-chest", chute, N, json!({}))?;
         let mut prev = bin;
-        for x in (2..=4).rev() {
+        for x in (5 - contacts..=4).rev() {
             let p = base + P(x, s);
             let pickup = b.add(BULK, p, d, gate.clone())?;
             b.wire(prev, pickup, 1);

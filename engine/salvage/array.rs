@@ -47,14 +47,8 @@ impl<'a> Plant<'a> {
         let total = (net.root.runs_s / capacity).ceil().max(1.);
         let mut banks = 1.;
         let mut returns = Vec::new();
-        for (feed, op) in &net.branches {
-            let supply = crate::catalog::data().belt_rate(feed);
-            let hands = 2. * crate::inserters::throughput(STACK, "extract");
-            let rate = (2. * op.capacity(0))
-                .min(4. * crate::inserters::throughput(BULK, "feed"))
-                .min(supply)
-                .min(hands)
-                .min(hands.min(supply) / op.outputs.values().sum::<f64>());
+        for (_, op) in &net.branches {
+            let rate = super::production::branch_rate(op);
             banks = f64::max(
                 banks,
                 (op.runs_s / (rate * job.utilization.min(0.93))).ceil(),
@@ -414,12 +408,13 @@ impl<'a> Plant<'a> {
 }
 
 fn pair(b: &mut Board, base: P, op: &Process, k: &str) -> Answer<P> {
-    east(b, base.1, base.0, base.0 + 3, k)?;
+    let contacts = super::production::pickups(op, 0, 2).count;
+    east(b, base.1, base.0, base.0 + 1 + contacts, k)?;
     for side in [-1, 1] {
         let d = if side < 0 { S } else { N };
         let at = base + P(3, if side < 0 { -2 } else { 3 });
         b.machine(op, at, E)?;
-        for x in 1..=2 {
+        for x in 1..=contacts {
             let p = base + P(x, side);
             b.add(BULK, p, d, json!({}))?;
             b.tag(p, k);

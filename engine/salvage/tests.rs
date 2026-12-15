@@ -146,15 +146,39 @@ fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
                 _ => assert_eq!(i, bin + 1),
             }
         }
-        assert_eq!(inlets, 3);
+        assert_eq!(inlets, 2);
         assert_eq!(owned, op.outputs.keys().cloned().collect());
     }
-    assert_eq!(seen.len(), 14);
+    assert_eq!(seen.len(), 12);
     assert!(board
         .entities
         .iter()
         .filter(|e| e.name == "recycler")
         .all(|e| e.serialized(0).get("recipe").is_none()));
+}
+
+#[test]
+fn pickup_capacity_tracks_beacon_load_and_available_positions() {
+    let job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    let plan = solve(&job).unwrap();
+    let net = production::Network::new(&plan).unwrap();
+    job.quality.build(job.modules, || {
+        let low = production::pickups(net.root, 0, 3);
+        let high = production::pickups(net.root, 2, 3);
+        let limited = production::pickups(net.root, 2, 1);
+        assert_eq!((low.count, high.count), (1, 2));
+        assert_eq!(low.rate, net.root.capacity(0) * 2.);
+        assert_eq!(high.rate, net.root.capacity(2) * 2.);
+        assert!(limited.rate < high.rate);
+        assert_eq!(
+            limited.rate,
+            2. * crate::inserters::throughput(crate::board::BULK, "feed")
+        );
+        for (_, op) in &net.branches {
+            let rate = production::branch_rate(op);
+            assert!(rate > 0. && rate <= production::pickups(op, 0, 2).rate);
+        }
+    })
 }
 
 #[test]
