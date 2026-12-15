@@ -142,7 +142,13 @@ impl Refinement {
         let floor = &replay["floor"];
         let gap = floor["gap"].as_u64()?;
         let trim = floor["trim"].as_u64()?;
-        if matches!(parent, Some((_, Self::Contract { .. }))) {
+        // Changing the pitch of horizontal rows cannot remove an overhanging strip.
+        let oversized = base.max_interface.is_some_and(|cap| {
+            candidate.metrics["interface_width"]
+                .as_i64()
+                .is_some_and(|n| n > i64::from(cap))
+        });
+        if !oversized && matches!(parent, Some((_, Self::Contract { .. }))) {
             if let Some(change) = rows() {
                 return Some(change);
             }
@@ -294,6 +300,46 @@ mod tests {
         assert_eq!(job.equipment, before.equipment);
         assert_eq!(job.design, before.design);
         assert_eq!(before.floor["gap"], 6);
+    }
+
+    #[test]
+    fn a_contracted_floor_above_its_interface_limit_trims_the_edge_first() {
+        let base = Job::parse(
+            r#"{"spm":14400,"objective":"area","constraints":{"max_interface_width":60}}"#,
+        )
+        .unwrap();
+        let plan = crate::plan::for_layout(&base).unwrap();
+        let mut b = Board::default();
+        b.belt(P(0, 0), E).unwrap();
+        b.beacon(P(5, 59)).unwrap();
+        let mut candidate = Candidate {
+            b,
+            metrics: json!({"area":11000,"interface_width":61}),
+            heating: serde_json::Value::Null,
+            trial: 1,
+            rounds: 1,
+            loads: serde_json::Value::Null,
+            replay: json!({"floor":{"gap":3,"trim":2,"crop":[0,0,3,0]}}),
+        };
+        let parent = Refinement::Contract {
+            gap: 3,
+            trim: 2,
+            price: 100.,
+        };
+        let proposal = |c: &Candidate| {
+            Refinement::next(&base, &plan, c, Some((12000, &parent)), || {
+                Some(Refinement::Align)
+            })
+        };
+        assert!(matches!(
+            proposal(&candidate),
+            Some(Refinement::Crop {
+                crop: [0, 1, 3, 0],
+                ..
+            })
+        ));
+        candidate.metrics["interface_width"] = json!(60);
+        assert!(matches!(proposal(&candidate), Some(Refinement::Align)));
     }
 
     #[test]

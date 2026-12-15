@@ -34,6 +34,12 @@ impl Limits {
     }
 }
 
+/// A draft inside the requested bounds takes precedence over proposals
+/// that still depend on trimming an unoccupied perimeter after routing.
+pub(super) fn fits(job: &Job, size: P) -> bool {
+    Limits::new(job).excess(size) == P(0, 0)
+}
+
 fn body(mut job: Job, plan: &Plan, graph: &Graph, trial: usize) -> Option<Draft> {
     let limits = Limits::new(&job);
     let border = job.floor.get("border")?.as_i64()? as i32;
@@ -117,6 +123,19 @@ mod tests {
         assert_eq!(limits.excess(P(16, 9)), P(0, 0));
         assert_eq!(limits.excess(P(17, 11)), P(1, 2));
         assert_eq!(limits.excess(P(17, 8)), P(0, 0));
+    }
+
+    #[test]
+    fn outline_requires_the_area_and_both_dimensions() {
+        let job = Job::parse(
+            r#"{"spm":600,"constraints":{"max_area":42,"max_depth":8,"max_interface_width":7}}"#,
+        )
+        .unwrap();
+        assert!(fits(&job, P(8, 7)));
+        assert!(fits(&job, P(10, 5)));
+        assert!(!fits(&job, P(9, 7)));
+        assert!(!fits(&job, P(7, 8)));
+        assert!(!fits(&job, P(11, 4)));
     }
 
     #[test]

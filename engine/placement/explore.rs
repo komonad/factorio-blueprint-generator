@@ -289,7 +289,11 @@ pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
         (Some(a), Ok(b)) => {
             let key = |(cfg, graph, p): &Draft| {
                 let score = screen::score(cfg, demand, graph, p, trial).unwrap_or(f64::INFINITY);
-                (!screen::feasible(cfg, p), score)
+                (
+                    !screen::feasible(cfg, p),
+                    !envelope::fits(cfg, p.size),
+                    score,
+                )
             };
             if key(&a) <= key(&b) {
                 Ok(a)
