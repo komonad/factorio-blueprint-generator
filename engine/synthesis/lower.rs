@@ -377,6 +377,7 @@ impl Builder {
         item: &str,
         requests: Vec<Endpoint>,
         trial: usize,
+        inputs: Inputs,
     ) -> Answer<Vec<(usize, Vec<Endpoint>)>> {
         let mut sources = providers(plan, item)
             .map(|i| {
@@ -410,7 +411,14 @@ impl Builder {
                 &mut pending,
             )?;
         }
-        sources.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let recovered = inputs == Inputs::Recovered;
+        // Assign whole draws to recovery outlets first. Local producers absorb
+        // the residual demand at a shared input.
+        sources.sort_by(|a, b| {
+            (recovered && a.0.is_some())
+                .cmp(&(recovered && b.0.is_some()))
+                .then_with(|| a.1.total_cmp(&b.1))
+        });
         if trial % 2 == 1 {
             sources.reverse();
         }
@@ -703,12 +711,18 @@ pub(crate) fn can_contact(job: &Job, plan: &Plan, trial: usize) -> bool {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inputs {
+    External,
+    Recovered,
+}
+
 pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
-    build(job, plan, trial, true)
+    build(job, plan, trial, Inputs::External)
 }
 
 pub(crate) fn unfed(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
-    build(job, plan, trial, false)
+    build(job, plan, trial, Inputs::Recovered)
 }
 
 /// A belt fed entirely by recovered stock can land at its consumer.
@@ -758,7 +772,7 @@ fn collapse_supply_joins(graph: &mut Graph) {
     });
 }
 
-fn build(job: &Job, plan: &Plan, trial: usize, pack_inputs: bool) -> Answer<Graph> {
+fn build(job: &Job, plan: &Plan, trial: usize, inputs: Inputs) -> Answer<Graph> {
     let policy = Policy::new(job, trial)?;
     let ops = order::processes(job, plan);
     let order = order::solids(job, plan, &ops)?;
@@ -772,7 +786,7 @@ fn build(job: &Job, plan: &Plan, trial: usize, pack_inputs: bool) -> Answer<Grap
         let Some(requests) = b.pending.remove(&k) else {
             continue;
         };
-        for (step, requests) in b.allocate_sources(plan, &k, requests, trial)? {
+        for (step, requests) in b.allocate_sources(plan, &k, requests, trial, inputs)? {
             let limit = policy.lane.min(data().belt_rate(&k) * 0.5);
             let mut supplier = Supply {
                 plan,
@@ -787,7 +801,7 @@ fn build(job: &Job, plan: &Plan, trial: usize, pack_inputs: bool) -> Answer<Grap
             supplier.supply(&mut b, requests)?;
         }
     }
-    if pack_inputs {
+    if inputs == Inputs::External {
         b.external(&policy)?;
     } else {
         b.g.external.extend(b.pending.into_values().flatten());
@@ -822,7 +836,7 @@ pub(crate) fn paired_rows(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Va
             .ok_or("生产单元设置需要数组".into());
     }
     let policy = Policy::new(job, trial)?;
-    let graph = lower(job, plan, trial)?;
+    let graph = unfed(job, plan, trial)?;
     paired_edits(plan, &policy, &graph)
 }
 
@@ -1245,6 +1259,39 @@ mod tests {
                 .sum();
             assert!((produced - plan.processes[step].runs_s).abs() < EPS);
         }
+    }
+
+    #[test]
+    fn recovered_stock_and_local_producers_can_exchange_the_residual_draw() -> Answer<()> {
+        let job = Job::parse(
+            &json!({
+                "planner":"auto", "objective":"inputs",
+                "per_min":{"iron-gear-wheel":7200},
+                "raw":["iron-ore","iron-plate"],
+                "recipes":{"iron-plate":"iron-plate"},
+                "input_limits_s":{"iron-plate":97},
+                "input_prices":{"iron-ore":10,"iron-plate":1}
+            })
+            .to_string(),
+        )?;
+        let plan = crate::plan::for_layout(&job)?;
+        assert!((plan.inputs_s["iron-plate"] - 97.).abs() < EPS);
+        for trial in 0..2 {
+            let graph = unfed(&job, &plan, trial)?;
+            let recovered = graph
+                .external
+                .iter()
+                .filter(|&&p| graph.sink(p).name == "iron-plate")
+                .copied()
+                .collect::<Vec<_>>();
+            let mixed = recovered
+                .iter()
+                .find(|p| graph.blocks[p.owner].details["provider"].is_u64())
+                .unwrap();
+            assert_eq!(mixed.port, trial);
+            assert!((recovered.iter().map(|&p| graph.sink(p).rate).sum::<f64>() - 97.).abs() < EPS);
+        }
+        Ok(())
     }
 
     #[test]
