@@ -195,6 +195,15 @@ const MAXIMIZE: &[&str] = &[
     "across_rows",
 ];
 
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    First,
+    Balanced,
+    Deep,
+    Continuous,
+}
+
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Job {
@@ -231,6 +240,7 @@ pub struct Job {
     pub max_entities: Option<usize>,
     pub max_cost: Option<f64>,
     pub attempts: Option<usize>,
+    pub effort: Option<Effort>,
     pub byproducts: bool,
     pub recycle: Vec<String>,
     pub expected: bool,

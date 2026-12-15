@@ -63,15 +63,29 @@ pub fn inspect(blueprint: &str) -> Answer<String> {
 
 pub fn generate(config: &str) -> Answer<String> {
     let mut task = search::Search::new(config)?;
-    while task.n < task.steps {
-        task.step();
-    }
+    task.run_serial()?;
     task.finish()
 }
 
-/// Evaluate a fixed trial budget with at most `threads` native workers.
-/// Each branch keeps its own refinement history. Worker count and completion
-/// order leave the final trial ranking unchanged.
+/// Native search observers run on the coordinator. Setting the stop flag
+/// drains all issued trials before ranking the accepted candidates.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct SearchControl<'a> {
+    pub progress: Option<&'a mut dyn FnMut(serde_json::Value)>,
+    pub stop: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SearchControl<'_> {
+    fn stopped(&self) -> bool {
+        self.stop
+            .is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// Run at most `threads` native workers. A fixed-length search ranks the
+/// same trials regardless of worker completion order.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn generate_parallel(config: &str, threads: usize) -> Answer<String> {
     generate_with_progress(config, threads, None)
@@ -85,8 +99,25 @@ pub fn generate_with_progress(
     threads: usize,
     progress: Option<&mut dyn FnMut(serde_json::Value)>,
 ) -> Answer<String> {
+    generate_controlled(
+        config,
+        threads,
+        SearchControl {
+            progress,
+            stop: None,
+        },
+    )
+}
+
+/// Run until a stopping condition, a hard budget, or a stop signal.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn generate_controlled(
+    config: &str,
+    threads: usize,
+    control: SearchControl<'_>,
+) -> Answer<String> {
     let mut task = search::Search::new(config)?;
-    task.run(threads, progress)?;
+    task.run(threads, control)?;
     task.finish()
 }
 

@@ -84,7 +84,7 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
   fbg prototypes -o DIR [--fresh]
   fbg recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]
   fbg plan [FILE] [--target ITEM=RATE ...] [--planner fixed|auto|milp] [--objective NAME]
-  fbg generate [FILE] [--attempts N] [--threads N] [--progress] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
+  fbg generate [FILE] [--effort LEVEL] [--attempts N] [--threads N] [--progress] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
   fbg network FILE [--generate] [--verify] [-o DIR]
   fbg inspect BLUEPRINT                 Substation and beacon geometry
   fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR]
@@ -104,6 +104,9 @@ pub const HELP: &str = r#"Factorio Blueprint Generator
 Use - for standard input. Unless -o is given, output goes to standard output.
 Use fbg help COMMAND for examples. A generated directory includes replay.json
 when the selected search trial supplies reproducible stage settings.
+Search effort accepts first, balanced, deep or continuous. With an effort
+level, --attempts N limits the total work. On its own it runs exactly N trials.
+In continuous mode, Ctrl+C drains active trials and saves the current result.
 Generate uses one search thread by default. --threads N keeps the same total
 trial budget and ranking order. --progress writes a JSON record per completed
 trial to standard error. Game verification runs one candidate at a time.
@@ -239,7 +242,12 @@ fn accepts(op: &str, key: &str) -> bool {
         "prototypes" => key == "fresh",
         "recipes" => QUERY.contains(&key),
         "plan" => PLAN.contains(&key),
-        "generate" => PLAN.contains(&key) || MEASUREMENT.contains(&key) || FEEDBACK.contains(&key),
+        "generate" => {
+            key == "effort"
+                || PLAN.contains(&key)
+                || MEASUREMENT.contains(&key)
+                || FEEDBACK.contains(&key)
+        }
         "network" | "verify-network" => NETWORK.contains(&key) || MEASUREMENT.contains(&key),
         "coverage" => MATRIX.contains(&key) || MEASUREMENT.contains(&key),
         "benchmark" => ARRAY.contains(&key) || MEASUREMENT.contains(&key),
@@ -434,8 +442,8 @@ impl Args {
                         .filter(|n| n.is_finite())
                         .ok_or_else(|| format!("{flag} 需要有限数值"))?),
                     "game" | "surface" | "planner" | "objective" | "oil" | "discharge"
-                    | "query" | "produces" | "uses" | "orbit" | "job" | "id" | "label"
-                    | "catalog" => json!(v),
+                    | "effort" | "query" | "produces" | "uses" | "orbit" | "job" | "id"
+                    | "label" | "catalog" => json!(v),
                     k if RANK_INPUT.contains(&k) => json!(v),
                     _ => json!(number(&v, flag)?),
                 }
@@ -542,6 +550,12 @@ impl Args {
         }
         if self.config.get("spm").is_some() {
             fields.remove("per_min");
+        }
+        if self.op == "generate"
+            && self.config.get("effort").is_some()
+            && self.config.get("attempts").is_none()
+        {
+            fields.remove("attempts");
         }
         if self.config.get("objective").is_some() && self.op == "generate" {
             fields.remove("optimize");

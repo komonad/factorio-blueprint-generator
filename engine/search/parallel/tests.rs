@@ -465,8 +465,8 @@ fn native_threads_preserve_all_verified_candidate_choices_and_quality() {
     for config in [formulas(6), low.to_string(), BASIC.to_string()] {
         let mut one = Search::new(&config).unwrap();
         let mut many = Search::new(&config).unwrap();
-        one.run(1, None).unwrap();
-        many.run(4, None).unwrap();
+        one.run(1, Default::default()).unwrap();
+        many.run(4, Default::default()).unwrap();
         assert_eq!(one.n, many.n);
         assert_eq!(one.errors, many.errors);
         assert_eq!(one.solved, many.solved);
@@ -492,9 +492,9 @@ fn parallel_search_replays_real_contractions() {
     let mut serial = Search::new(config).unwrap();
     serial.step();
     assert!(!serial.pending.is_empty());
-    serial.run(1, None).unwrap();
+    serial.run(1, Default::default()).unwrap();
     let mut parallel = Search::new(config).unwrap();
-    parallel.run(3, None).unwrap();
+    parallel.run(3, Default::default()).unwrap();
     assert_eq!(serial.errors, parallel.errors);
     assert_eq!(serial.solved, parallel.solved);
     assert_eq!(serial.finish().unwrap(), parallel.finish().unwrap());

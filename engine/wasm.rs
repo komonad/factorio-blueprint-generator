@@ -96,6 +96,22 @@ fn dispatch(op: u32) -> Result<String, String> {
                     )
                 })
             }
+            15 => {
+                #[derive(serde::Deserialize)]
+                struct Resume {
+                    effort: crate::plan::Effort,
+                }
+                let next: Resume = serde_json::from_str(config).map_err(|_| "请指定求解强度")?;
+                RUN.with(|run| {
+                    let mut state = run.borrow_mut();
+                    let (job, queue) = state.as_mut().ok_or("没有正在运行的任务")?;
+                    if queue.busy() {
+                        return Err("并行任务尚未合入，无法继续优化".into());
+                    }
+                    job.resume(next.effort);
+                    Ok(json!({"step":job.n,"steps":job.steps,"effort":next.effort}).to_string())
+                })
+            }
             // The coordinator owns the frontier. Compute workers only read
             // the job and the explicit dependency carried by each message.
             12..=14 => RUN.with(|run| {

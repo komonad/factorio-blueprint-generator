@@ -94,10 +94,28 @@ pub fn generate_verified_with_progress(
     threads: usize,
     progress: Option<&mut dyn FnMut(Value)>,
 ) -> Result<Value> {
+    generate_verified_controlled(
+        config,
+        options,
+        threads,
+        crate::SearchControl {
+            progress,
+            stop: None,
+        },
+    )
+}
+
+/// A stop signal closes placement and starts verification of the retained pool.
+pub fn generate_verified_controlled(
+    config: &Value,
+    options: &Value,
+    threads: usize,
+    control: crate::SearchControl<'_>,
+) -> Result<Value> {
     let policy = Policy::parse(config, options)?;
     let source = config.to_string();
     let mut search = search::Search::new(&source)?;
-    search.run(threads, progress)?;
+    search.run(threads, control)?;
     select(
         policy,
         || search.take_best(),

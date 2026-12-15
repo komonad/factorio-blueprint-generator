@@ -57,9 +57,23 @@ fn design(args: &Args) -> Result<u8> {
     let progress = args
         .progress
         .then_some(&mut report as &mut dyn FnMut(Value));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if config["effort"] == "continuous" {
+        let signal = stop.clone();
+        ctrlc::set_handler(move || {
+            if signal.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                std::process::exit(130);
+            }
+        })
+        .map_err(|e| format!("无法监听停止信号 · {e}"))?;
+    }
+    let control = fbg_core::SearchControl {
+        progress,
+        stop: Some(&stop),
+    };
     let (layout, validation) = if args.verify {
         let mut result =
-            validation::generate_verified_with_progress(&config, &options, threads, progress)?;
+            validation::generate_verified_controlled(&config, &options, threads, control)?;
         let fields = result.as_object_mut().ok_or("缺少候选验收记录")?;
         let mut layout = fields.remove("layout").ok_or("缺少候选布局")?;
         let report = fields.remove("measurement").ok_or("缺少候选实测")?;
@@ -68,10 +82,10 @@ fn design(args: &Args) -> Result<u8> {
         (layout, Some((report, settings)))
     } else {
         (
-            files::parse(&fbg_core::generate_with_progress(
+            files::parse(&fbg_core::generate_controlled(
                 &config.to_string(),
                 threads,
-                progress,
+                control,
             )?)?,
             None,
         )

@@ -44,6 +44,10 @@ pub(super) fn evaluate(
         let mut metrics = v.metrics.clone();
         if let Some(obj) = metrics.as_object_mut() {
             obj.retain(|_, v| v.is_number());
+            obj.insert(
+                "balanced".into(),
+                serde_json::json!(crate::report::score(&v.metrics, "balanced")?),
+            );
         }
         let score = Score {
             #[cfg(any(target_arch = "wasm32", test))]
@@ -109,7 +113,7 @@ impl Queue {
             return Err(format!("最多允许 {MAX_THREADS} 个并发任务"));
         }
         let mut tasks = Vec::with_capacity(slots);
-        if search.n >= search.steps || slots == 0 {
+        if search.n >= search.steps || slots == 0 || search.convergence.reason().is_some() {
             return Ok(tasks);
         }
         let frontier = self.frontier.get_or_insert_with(|| Frontier::new(search));
@@ -199,8 +203,18 @@ impl Search {
     pub(crate) fn run(
         &mut self,
         threads: usize,
-        mut progress: Option<&mut dyn FnMut(serde_json::Value)>,
+        mut control: crate::SearchControl<'_>,
     ) -> Answer<()> {
+        self.check_termination(control.stop.is_some())?;
+        loop {
+            self.run_batch(threads, &mut control)?;
+            if control.stopped() || !self.advance_batch()? {
+                return Ok(());
+            }
+        }
+    }
+
+    fn run_batch(&mut self, threads: usize, control: &mut crate::SearchControl<'_>) -> Answer<()> {
         use std::sync::{mpsc, Mutex};
         use std::thread;
         if !(1..=MAX_THREADS).contains(&threads) {
@@ -208,9 +222,9 @@ impl Search {
         }
         let count = threads.min(self.parallelism()).min(self.steps - self.n);
         if count <= 1 {
-            while self.n < self.steps {
+            while self.n < self.steps && self.convergence.reason().is_none() && !control.stopped() {
                 self.step();
-                if let Some(report) = &mut progress {
+                if let Some(report) = &mut control.progress {
                     report(self.summary());
                 }
             }
@@ -248,13 +262,22 @@ impl Search {
             drop(answers);
             let mut queue = Queue::default();
             while !queue.done(self) {
-                for task in queue.issue(self, count - queue.running.len())? {
+                let stopped = control.stopped();
+                if (stopped || self.convergence.reason().is_some()) && queue.running.is_empty() {
+                    break;
+                }
+                let slots = if stopped {
+                    0
+                } else {
+                    count - queue.running.len()
+                };
+                for task in queue.issue(self, slots)? {
                     send.send(task).map_err(|_| "没有可用的搜索线程")?;
                 }
                 let (id, trial, result) = receive.recv().map_err(|_| "工作线程未返回搜索结果")?;
                 let (outcome, candidate) = result?;
                 queue.receive(self, id, trial, outcome, candidate)?;
-                if let Some(report) = &mut progress {
+                if let Some(report) = &mut control.progress {
                     report(self.summary());
                 }
             }

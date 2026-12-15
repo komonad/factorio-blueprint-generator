@@ -8,6 +8,7 @@ use crate::{cell, fabric, floor, heat, plan, power, report};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod effort;
 mod parallel;
 mod schedule;
 mod telemetry;
@@ -413,6 +414,7 @@ pub struct Search {
     errors: Vec<(usize, String)>,
     last_error: Option<String>,
     telemetry: telemetry::Telemetry,
+    convergence: effort::Convergence,
 }
 
 impl Search {
@@ -441,9 +443,9 @@ impl Search {
             errors: Vec::new(),
             last_error: None,
             telemetry: telemetry::Telemetry::default(),
+            convergence: effort::Convergence::default(),
         })
     }
-    #[cfg(any(target_arch = "wasm32", test))]
     pub fn extend(&mut self, more: usize) -> Answer<()> {
         if more == 0 {
             return Err("追加轮数应为正整数".into());
@@ -481,7 +483,7 @@ impl Search {
     }
 
     pub fn step(&mut self) {
-        if self.n < self.steps {
+        if self.n < self.steps && self.convergence.reason().is_none() {
             let parent = self.predecessor(self.n).and_then(|p| self.pending.get(&p));
             let (outcome, candidate) = parallel::evaluate(&self.job, &self.plans, self.n, parent);
             self.accept(self.n, outcome, candidate);
@@ -493,7 +495,7 @@ impl Search {
             .predecessor(trial)
             .and_then(|p| self.pending.remove(&p))
             .is_some();
-        self.telemetry.record(refined, &outcome.result);
+        let sample = self.telemetry.record(refined, &outcome.result);
         if let Some(parent) = outcome.next {
             self.pending.insert(trial, parent);
         }
@@ -523,6 +525,7 @@ impl Search {
             }
         }
         self.n += 1;
+        self.observe(sample);
     }
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn progress(&mut self) -> Answer<Value> {
@@ -545,6 +548,28 @@ impl Search {
             }
         }
         Ok(self.summary())
+    }
+
+    fn check_termination(&self, can_stop: bool) -> Answer<()> {
+        if self.job.effort == Some(plan::Effort::Continuous)
+            && self.job.attempts.is_none()
+            && !can_stop
+        {
+            return Err("持续搜索需要可中断的会话、停止信号或 attempts 上限".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn run_serial(&mut self) -> Answer<()> {
+        self.check_termination(false)?;
+        loop {
+            while self.n < self.steps && self.convergence.reason().is_none() {
+                self.step();
+            }
+            if !self.advance_batch()? {
+                return Ok(());
+            }
+        }
     }
 
     pub fn finish(&mut self) -> Answer<String> {
@@ -606,12 +631,7 @@ impl Search {
     }
 }
 
-// Apply the same tolerances and Pareto filter to alternatives within a trial.
-fn select_metrics(job: &Job, metrics: &[&Value]) -> Answer<Option<usize>> {
-    if metrics.is_empty() {
-        return Ok(None);
-    }
-    let mut eligible: Vec<usize> = (0..metrics.len()).collect();
+fn ranking(job: &Job) -> Answer<Vec<(&str, f64)>> {
     let mut keys = Vec::new();
     for spec in &job.optimize {
         let (k, tolerance) = if let Some(k) = spec.as_str() {
@@ -642,6 +662,16 @@ fn select_metrics(job: &Job, metrics: &[&Value]) -> Answer<Option<usize>> {
         ("cost", 0.),
         ("underground", 0.),
     ]);
+    Ok(keys)
+}
+
+// Apply the same tolerances and Pareto filter to alternatives within a trial.
+fn select_metrics(job: &Job, metrics: &[&Value]) -> Answer<Option<usize>> {
+    if metrics.is_empty() {
+        return Ok(None);
+    }
+    let mut eligible: Vec<usize> = (0..metrics.len()).collect();
+    let keys = ranking(job)?;
     for (name, tol) in keys {
         if name == "occupancy" || name == "used_fraction" {
             // Extra hardware alone can raise the occupied fraction on the same floor.

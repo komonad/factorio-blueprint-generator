@@ -1,7 +1,7 @@
 //! Aggregate completed trials at the coordinator. A worker only returns a
 //! compact geometry signature and numeric scores, even for very large layouts.
 
-use super::{select_metrics, Score, Search};
+use super::{effort::Observation, select_metrics, Score, Search};
 use crate::board::Board;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -36,21 +36,29 @@ pub(super) struct Telemetry {
     layouts: HashSet<u64>,
     refining: usize,
     improvements: usize,
-    last_improvement: Option<usize>,
-    winner: Option<usize>,
+    pub(super) last_improvement: Option<usize>,
+    pub(super) winner: Option<usize>,
     failures: BTreeMap<String, usize>,
 }
 
 impl Telemetry {
-    pub(super) fn record(&mut self, refined: bool, result: &Result<Score, String>) {
+    pub(super) fn record(&mut self, refined: bool, result: &Result<Score, String>) -> Observation {
         self.refining += usize::from(refined);
         match result {
             Ok(score) => {
-                self.layouts.insert(score.fingerprint);
+                if self.layouts.insert(score.fingerprint) {
+                    Observation::New
+                } else {
+                    Observation::Repeat
+                }
             }
             Err(e) => {
                 let reason = group(e);
-                *self.failures.entry(reason).or_default() += 1;
+                let count = self.failures.entry(reason).or_default();
+                *count += 1;
+                Observation::Failure {
+                    new_cause: *count == 1,
+                }
             }
         }
     }
@@ -114,7 +122,10 @@ impl Search {
             "unique":t.layouts.len(),"improvements":t.improvements,
             "last_improvement":t.last_improvement,
             "exploring":self.n - t.refining,"refining":t.refining,
-            "reason":self.last_error,"failures":t.common_failures()
+            "reason":self.last_error,"failures":t.common_failures(),
+            "stop_reason":self.convergence.reason(),"effort":self.job.effort,
+            "window":self.convergence.window(),"recent_gain":self.convergence.primary_gain(),
+            "stagnant":self.convergence.stagnant()
         })
     }
 }

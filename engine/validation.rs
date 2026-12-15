@@ -21,7 +21,8 @@ pub(crate) mod delivery;
 pub use coverage::{coverage, coverage_csv};
 mod feedback;
 pub use feedback::{
-    generate_verified, generate_verified_parallel, generate_verified_with_progress,
+    generate_verified, generate_verified_controlled, generate_verified_parallel,
+    generate_verified_with_progress,
 };
 mod fixtures;
 pub use fixtures::microbenchmark;

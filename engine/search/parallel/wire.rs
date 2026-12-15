@@ -43,8 +43,12 @@ fn encode(v: &impl Serialize) -> Answer<String> {
 }
 
 impl Queue {
+    pub(crate) fn busy(&self) -> bool {
+        !self.running.is_empty()
+    }
+
     pub(crate) fn idle(&self) -> bool {
-        self.running.is_empty() && self.frontier.is_none()
+        !self.busy() && self.frontier.is_none()
     }
 
     pub(crate) fn worker(&mut self, search: &Search, request: &str) -> Answer<String> {
