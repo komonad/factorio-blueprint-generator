@@ -156,3 +156,25 @@ fn bin_gates_only_the_inlets_and_each_outlet_owns_distinct_items() {
         .filter(|e| e.name == "recycler")
         .all(|e| e.serialized(0).get("recipe").is_none()));
 }
+
+#[test]
+fn equal_import_plans_reduce_solid_transfers_before_machine_count() {
+    let mut job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    let closed = solve(&job).unwrap();
+    job.recycle_overflow = false;
+    job.byproducts = true;
+    let exported = solve(&job).unwrap();
+    let transfers = |p: &crate::plan::Plan| {
+        let db = crate::catalog::data();
+        p.processes
+            .iter()
+            .flat_map(|op| op.inputs.iter().map(move |(k, q)| (k, q * op.runs_s)))
+            .filter(|(k, _)| !db.is_fluid(k))
+            .map(|(k, q)| q / db.belt_rate(k))
+            .sum::<f64>()
+    };
+    for (input, q) in &exported.inputs_s {
+        assert!((q - closed.inputs_s[input]).abs() < 1e-6);
+    }
+    assert!(transfers(&closed) < transfers(&exported));
+}

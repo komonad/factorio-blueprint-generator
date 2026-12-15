@@ -469,7 +469,21 @@ impl Scope<'_> {
             for variant in self.variants(recipe, automatic, objective) {
                 let capacity = variant.speed * decimal(self.job.utilization);
                 let cost = if objective == "inputs" && !integer {
-                    scalar(&capacity.recip())
+                    let machines = scalar(&capacity.recip());
+                    if self.job.recycle_overflow {
+                        // Mixed recovery plans with equal imports can have very
+                        // different internal transfer loads and split counts.
+                        let transfers = variant
+                            .setup
+                            .inputs
+                            .iter()
+                            .filter(|(k, _)| !self.db.is_fluid(k))
+                            .map(|(k, q)| scalar(q) / self.db.belt_rate(k))
+                            .sum::<f64>();
+                        transfers + 1e-6 * machines
+                    } else {
+                        machines
+                    }
                 } else {
                     1e-6
                 };
