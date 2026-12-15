@@ -536,6 +536,65 @@ impl Board {
         }
         (lo, hi)
     }
+    /// Rotate about the origin. Tile centers sit on half-integers. The
+    /// anchor of an even-height footprint lies on a horizontal grid line.
+    pub(crate) fn clockwise(&mut self) {
+        let tile = |P(x, y): P| P(-y - 1, x);
+        let right = |d: u8| (d + 1) % 4;
+        for e in &mut self.entities {
+            e.pos = P(-e.pos.1 - e.size.1 % 2, e.pos.0);
+            e.size = P(e.size.1, e.size.0);
+            e.d = right(e.d);
+        }
+        self.occ = std::mem::take(&mut self.occ)
+            .into_iter()
+            .map(|(p, i)| (tile(p), i))
+            .collect();
+        for set in [&mut self.reserved, &mut self.heat_clearance] {
+            *set = std::mem::take(set).into_iter().map(tile).collect();
+        }
+        for p in &mut self.power_reserve {
+            *p = tile(*p);
+        }
+        for (used, slots) in &mut self.hands {
+            for p in used.iter_mut().chain(slots) {
+                *p = tile(*p)
+            }
+        }
+        for p in self
+            .pipes
+            .values_mut()
+            .chain(self.terminals.values_mut())
+            .flatten()
+        {
+            *p = tile(*p);
+        }
+        for (p, d, _) in &mut self.faces {
+            *p = tile(*p);
+            *d = right(*d);
+        }
+        self.openings = std::mem::take(&mut self.openings)
+            .into_iter()
+            .map(|(p, k)| (tile(p), k))
+            .collect();
+        for tail in &mut self.tails {
+            tail.drop = tile(tail.drop);
+            tail.forward = right(tail.forward);
+            tail.toward = right(tail.toward);
+        }
+        for t in &mut self.tunnels {
+            t.a = tile(t.a);
+            t.b = tile(t.b);
+            t.d = right(t.d);
+        }
+        for (p, _, _) in &mut self.ports {
+            *p = tile(*p)
+        }
+        self.feeder_load = std::mem::take(&mut self.feeder_load)
+            .into_iter()
+            .map(|(p, q)| (tile(p), q))
+            .collect();
+    }
     pub fn append(&mut self, other: &Self, offset: P) -> Answer<()> {
         let base = self.entities.len();
         for e in &other.entities {
@@ -755,6 +814,31 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_preserves_footprints_and_tunnel_mouths() -> Answer<()> {
+        let mut b = Board::default();
+        b.underground(P(0, 2), P(5, 2), E, 1)?;
+        b.add("turbo-splitter", P(2, 2), E, json!({}))?;
+        b.add("recycler", P(4, 4), N, json!({}))?;
+        b.pipe(P(2, 6), "water")?;
+        b.reserved.insert(P(-4, 6));
+        let initial = b.clone();
+        for _ in 0..4 {
+            b.clockwise();
+            b.check_belt_spans()?;
+            for (i, e) in b.entities.iter().enumerate() {
+                assert!(e.tiles().all(|p| b.occ.get(&p) == Some(&i)));
+            }
+        }
+        assert_eq!(b.occ, initial.occ);
+        assert_eq!(b.reserved, initial.reserved);
+        assert_eq!(b.pipes, initial.pipes);
+        for (e, old) in b.entities.iter().zip(initial.entities) {
+            assert_eq!((e.pos, e.d, e.size), (old.pos, old.d, old.size));
+        }
+        Ok(())
+    }
 
     #[test]
     fn physical_mouth_pairs_must_match_the_planned_path() -> Answer<()> {
