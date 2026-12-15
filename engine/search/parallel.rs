@@ -76,17 +76,9 @@ struct Frontier {
 
 impl Frontier {
     fn new(search: &Search) -> Self {
-        // With only adaptive plans the first branch cycle holds every root.
-        // Later trials become ready on receipt of their direct predecessor.
-        let limit = if search.dependent.iter().all(|&b| b) {
-            let stride = search.branches.saturating_mul(search.plans.len());
-            search.steps.min(search.n.saturating_add(stride))
-        } else {
-            search.steps
-        };
         Self {
             start: search.n,
-            roots: search.n..limit,
+            roots: search.n..search.steps,
             ready: Default::default(),
         }
     }
@@ -152,11 +144,7 @@ impl Queue {
         let frontier = self.frontier.as_mut().ok_or("搜索分支未初始化")?;
         self.running.remove(&id);
         search.accept(trial, outcome, candidate);
-        if let Some(next) = search
-            .stride(trial)
-            .and_then(|s| trial.checked_add(s))
-            .filter(|&n| n < search.steps)
-        {
+        if let Some(next) = search.successor(trial).filter(|&n| n < search.steps) {
             frontier.ready.insert(next);
         }
         if search.n == search.steps {
@@ -186,15 +174,14 @@ impl Search {
             return 1;
         }
         let plans = self.plans.len();
-        let may_expand = !self.job.equipment.is_empty() && plans == self.steps;
-        if self.job.attempts.is_none() && (may_expand || self.dependent.contains(&false)) {
+        if self.job.attempts.is_none() {
             return MAX_THREADS;
         }
         let mut slots = 0_usize;
         for (i, &adaptive) in self.dependent.iter().enumerate() {
             let rounds = self.steps / plans + usize::from(i < self.steps % plans);
             let independent = if adaptive {
-                rounds.min(self.branches)
+                super::schedule::capacity(rounds)
             } else {
                 rounds
             };

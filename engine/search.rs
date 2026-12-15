@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 mod parallel;
+mod schedule;
 mod telemetry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use parallel::Queue;
@@ -406,7 +407,6 @@ pub struct Search {
     pub steps: usize,
     passes: Vec<Score>,
     pending: BTreeMap<usize, Pending>,
-    branches: usize,
     dependent: Vec<bool>,
     cached: Option<Candidate>,
     solved: usize,
@@ -427,15 +427,6 @@ impl Search {
             }
         }
         check_limits(&job, &plans, steps)?;
-        // A fresh placement can contract once and then crop one boundary.
-        // Short searches preserve that full chain. Longer searches interleave
-        // independent roots, with the same branch count on every machine.
-        let roots = if steps <= 3 {
-            1
-        } else {
-            steps.div_ceil(3).max(4)
-        };
-        let branches = roots.div_ceil(plans.len());
         let dependent = plans.iter().map(|p| Refinement::enabled(&job, p)).collect();
         Ok(Self {
             job,
@@ -444,7 +435,6 @@ impl Search {
             steps,
             passes: Vec::new(),
             pending: BTreeMap::new(),
-            branches,
             dependent,
             cached: None,
             solved: 0,
@@ -488,15 +478,6 @@ impl Search {
         let mut result = reproduce(&self.job, plan, round, &saved.replay)?;
         result.trial = trial;
         Ok(result)
-    }
-
-    fn stride(&self, trial: usize) -> Option<usize> {
-        let count = self.plans.len();
-        self.dependent[trial % count].then_some(self.branches.saturating_mul(count))
-    }
-
-    fn predecessor(&self, trial: usize) -> Option<usize> {
-        trial.checked_sub(self.stride(trial)?)
     }
 
     pub fn step(&mut self) {
