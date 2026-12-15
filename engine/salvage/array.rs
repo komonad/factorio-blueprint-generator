@@ -24,6 +24,7 @@ pub(super) struct Plant<'a> {
     returns: Vec<Rates>,
     blocks: Vec<Block>,
     pub rack: Rack,
+    pub draw_limits: Map<std::ops::RangeInclusive<f64>>,
     sinks: Sinks,
 }
 
@@ -123,7 +124,13 @@ impl<'a> Plant<'a> {
             })
             .collect::<Vec<_>>();
         needed.sort_by_key(|&(n, k, _)| (std::cmp::Reverse(n), k));
+        let mut draw_limits = Map::new();
         for (n, k, q) in needed {
+            let available = first[k] * rows as f64 * utilization;
+            draw_limits.insert(
+                k.clone(),
+                super::distribution::draw_limits(q / n as f64, available),
+            );
             let mut choices = (0..target.len()).collect::<Vec<_>>();
             choices.sort_by(|&i, &j| {
                 let flow = |id: usize| target[id].keys().map(|key| first[key]).sum::<f64>();
@@ -138,6 +145,9 @@ impl<'a> Plant<'a> {
             .zip(&target)
             .map(|(group, draw)| Split::plan(&net, &first, group, rows, draw, utilization))
             .collect::<Vec<_>>();
+        if splits.iter().any(Option::is_none) {
+            draw_limits.clear();
+        }
         let mut sinks = Sinks::default();
         for (group, split) in active.iter().zip(&mut splits) {
             if let Some(c) = split {
@@ -165,6 +175,7 @@ impl<'a> Plant<'a> {
             sinks,
             blocks: Vec::new(),
             rack: Rack::default(),
+            draw_limits,
         };
         let physical = (hi.1 - lo.1).max(plant.sinks.height());
         let mut err = String::new();
@@ -243,7 +254,7 @@ impl<'a> Plant<'a> {
         }
         false
     }
-    pub fn sources(&self, clearance: i32) -> crate::placement::Sources {
+    pub fn sources(&self) -> crate::placement::Sources {
         let (lo, hi) = self.rack.board.bounds();
         let mut outlets = crate::placement::Sources {
             size: P(self.rack.width, hi.1 - lo.1 + 1),
@@ -254,7 +265,7 @@ impl<'a> Plant<'a> {
                 item.clone(),
                 points
                     .iter()
-                    .map(|p| Pin::new(P(p.0 - self.rack.width - 1, clearance), N))
+                    .map(|p| Pin::new(P(p.0 - self.rack.width - 1, p.1 - lo.1 + 1), N))
                     .collect(),
             );
         }

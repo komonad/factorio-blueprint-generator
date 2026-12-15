@@ -68,6 +68,24 @@ fn captured(rate: f64, hand: usize, service: f64) -> f64 {
     (taken * service / hand as f64).clamp(0., rate)
 }
 
+/// A residue line can absorb every unclaimed product down to this draw.
+const MIN_DRAW: f64 = 0.9;
+
+fn hand_limit(available: f64) -> f64 {
+    captured(
+        available,
+        crate::inserters::hand_capacity(STACK) / 4,
+        crate::inserters::throughput(STACK, "extract"),
+    )
+}
+
+pub(super) fn draw_limits(nominal: f64, available: f64) -> std::ops::RangeInclusive<f64> {
+    let limit = hand_limit(available);
+    // An overloaded hand gets a filtered belt tap at this collector.
+    let max = if limit < nominal { available } else { limit };
+    nominal * MIN_DRAW..=max
+}
+
 pub(super) struct Split {
     pub protect: std::collections::BTreeSet<String>,
     pub direct: Vec<String>,
@@ -108,14 +126,14 @@ impl Split {
             load[category] += q;
             let take = draw.get(k).copied().unwrap_or(0.);
             if category == 2 {
-                residue.insert(k.clone(), (q * rows as f64 - take * 0.9).max(q * 0.10));
+                residue.insert(k.clone(), (q * rows as f64 - take * MIN_DRAW).max(q * 0.10));
             } else {
                 let take = if category == 0 {
                     take / f64::from(rows)
                 } else {
                     0.
                 };
-                waste.insert(k.clone(), (q - take * 0.9).max(q * 0.25));
+                waste.insert(k.clone(), (q - take * MIN_DRAW).max(q * 0.25));
             }
         }
         let hand = crate::inserters::throughput(STACK, "extract");
@@ -130,7 +148,7 @@ impl Split {
             .iter()
             .filter(|(k, need)| {
                 let available = first[*k] * rows as f64 * utilization;
-                captured(available, crate::inserters::hand_capacity(STACK) / 4, hand) < **need
+                hand_limit(available) < **need
             })
             .map(|(k, _)| k.clone())
             .collect();

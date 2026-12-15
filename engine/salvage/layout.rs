@@ -1,10 +1,6 @@
 //! The recovery floor and manufacturing cells share one routing and power graph.
 
-use super::{
-    array::Plant,
-    junction::{feed, rise},
-    production::Network,
-};
+use super::{array::Plant, junction::feed, production::Network};
 use crate::{
     board::*,
     catalog::data,
@@ -45,9 +41,9 @@ fn assemble(
     let producers = graph.blocks.len();
     let mut placed = demand.clone();
     plant.processors(&mut graph, &mut placed.inputs_s)?;
-    let clearance = job.floor.get("aisle").and_then(Value::as_i64).unwrap_or(5) as i32;
-    let mut p = crate::placement::open(job, &placed, &mut graph, trial, plant.sources(clearance))?;
-    let height = p.size.1 + clearance + 2;
+    let mut p = crate::placement::open(job, &placed, &mut graph, trial, plant.sources())?;
+    let top = 2;
+    let height = p.size.1 + top;
     let mut b = Board::default();
     plant.arrange(&graph, &p.offsets, p.size.0 - plant.rack.width - 1);
     let rack = &plant.rack;
@@ -58,7 +54,7 @@ fn assemble(
     b.append(&rack.board, shift)?;
     let right = (start + rack.width + 1).max(p.size.0);
     let size = crate::power::guard::powered_extent(&b, P(right, b.bounds().1 .1.max(height)), job)?;
-    let by = P(size.0 - p.size.0, 2);
+    let by = P(size.0 - p.size.0, top);
     b.append(&p.b, by)?;
     for offset in &mut p.offsets {
         *offset = *offset + by;
@@ -67,7 +63,10 @@ fn assemble(
         link.from = link.from.shift(by);
         link.to = link.to.shift(by);
     }
-    let mut bus = Bus::default();
+    let mut bus = Bus {
+        draw_limits: plant.draw_limits.clone(),
+        ..Bus::default()
+    };
     for &z in &graph.external {
         bus.add(graph.sink(z).clone(), p.offsets[z.owner], false)
     }
@@ -81,9 +80,7 @@ fn assemble(
             .ok_or_else(|| format!("缺少 {k} 的消耗端"))?;
         let q = sinks.iter().map(|v| v.rate).sum::<f64>() / points.len() as f64;
         for &pos in points {
-            let pin = pos + shift;
-            rise(&mut b, pin.step(N, 1), height, k, N)?;
-            bus.add(Flow::new(k, q, P(pin.0, height), N), P(0, 0), true);
+            bus.add(Flow::new(k, q, pos, N), shift, true);
         }
     }
     let routes = flow::distributed(bus, &mut b, size, &p.links)?;
