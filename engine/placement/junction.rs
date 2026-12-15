@@ -51,6 +51,31 @@ fn shapes(fork: bool, pivot: bool) -> Vec<Shape> {
     choices
 }
 
+fn input_side(shape: &Shape, first: usize) -> &'static str {
+    let to_first = shape.inputs[first].p - shape.inputs[1 - first].p;
+    if P::default().step((shape.d + 1) % 4, 1) == to_first {
+        "right"
+    } else {
+        "left"
+    }
+}
+
+fn mergers(pivot: bool) -> Vec<Shape> {
+    shapes(true, pivot)
+        .into_iter()
+        .map(|mut s| {
+            std::mem::swap(&mut s.inputs, &mut s.outputs);
+            let outlet = s.outputs[0];
+            s.blocked = s
+                .inputs
+                .iter()
+                .find(|pin| pin.p != outlet.p)
+                .map(|pin| pin.next());
+            s
+        })
+        .collect()
+}
+
 fn median(pts: &[Pin]) -> P {
     let mid = |mut values: Vec<i32>| {
         values.sort_unstable();
@@ -298,12 +323,21 @@ pub(super) fn place(
     }
     let mut order = t.nodes.clone();
     order.sort_by_key(|&id| t.g.blocks[id].kind != "join");
-    let choices = [shapes(false, f.pivot), shapes(true, f.pivot)];
+    let choices = [
+        shapes(false, f.pivot),
+        shapes(true, f.pivot),
+        mergers(f.pivot),
+    ];
     for id in order {
         let block = &t.g.blocks[id];
         let fork = block.kind == "fork";
         let targets = neighbors[id].targets(cells, offsets, &pending);
-        let patterns = &choices[usize::from(fork)];
+        let priority = block.details["provider"].as_u64();
+        let patterns = &choices[if priority.is_some() {
+            2
+        } else {
+            usize::from(fork)
+        }];
         let space = Space {
             size,
             busy: &guard,
@@ -320,9 +354,12 @@ pub(super) fn place(
             return Err(format!("分合流单元 {id} 的端口数量无效"));
         }
         c.board = Board::default();
-        if fork {
+        if fork || priority.is_some() {
             let P(u, v) = shape.body[1];
             let mut attrs = json!({});
+            if let Some(first) = priority {
+                attrs["input_priority"] = json!(input_side(shape, first as usize));
+            }
             if let Some(filter) = block.details["filter"].as_str() {
                 attrs["output_priority"] = json!(if P::default().step((shape.d + 1) % 4, 1)
                     == shape.body[1]
@@ -359,4 +396,18 @@ pub(super) fn place(
         pending[id] = false;
     }
     Ok(())
+}
+
+#[test]
+fn rotated_mergers_reserve_the_unused_exit_and_keep_provider_order() {
+    for merger in mergers(true) {
+        let open = merger.outputs[0].next();
+        let blocked = merger.blocked.unwrap();
+        assert_ne!(open, blocked);
+        for (i, pin) in merger.inputs.iter().enumerate() {
+            assert!([open, blocked].contains(&pin.next()));
+            let right = pin.p.step((merger.d + 1) % 4, 1) == merger.inputs[1 - i].p;
+            assert_eq!(input_side(&merger, i), if right { "left" } else { "right" });
+        }
+    }
 }

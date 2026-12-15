@@ -433,7 +433,11 @@ impl Builder {
                     assigned.push(sink);
                     budget -= q;
                 } else {
-                    let owner = self.add(junction(item, &[budget, q - budget], false)?, false);
+                    let mut mix = junction(item, &[budget, q - budget], false)?;
+                    // Successive side loads can select just one incoming lane.
+                    // Pool the two providers before a shared single-lane draw.
+                    mix.details["provider"] = json!(usize::from(budget < q - budget));
+                    let owner = self.add(mix, false);
                     self.g.edges.push((Endpoint { owner, port: 0 }, sink));
                     assigned.push(Endpoint { owner, port: 0 });
                     pending.push(Endpoint { owner, port: 1 });
@@ -1223,6 +1227,14 @@ mod tests {
                 .map(|f| f.rate)
                 .sum();
             assert!((imported - 40.).abs() < EPS);
+            let mixed = g
+                .blocks
+                .iter()
+                .find(|b| b.details["provider"].is_u64())
+                .unwrap();
+            assert_eq!(mixed.kind, "join");
+            let i = mixed.details["provider"].as_u64().unwrap() as usize;
+            assert!(mixed.cell.inputs[i].rate >= mixed.cell.inputs[1 - i].rate);
             let step = providers(&plan, "iron-plate").next().unwrap();
             let produced: f64 = g
                 .blocks
