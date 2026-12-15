@@ -3,7 +3,7 @@
 use super::*;
 use crate::geometry::fluid_sockets;
 
-fn outlets(b: &Board) -> BTreeMap<P, u8> {
+pub(super) fn outlets(b: &Board) -> BTreeMap<P, u8> {
     let mut faces = BTreeMap::new();
     let mut tip = |p: P, from: u8| *faces.entry(p).or_insert(0) |= 1 << ((from + 2) % 4);
     for &(p, d, _) in &b.faces {
@@ -42,7 +42,7 @@ fn outlets(b: &Board) -> BTreeMap<P, u8> {
     faces
 }
 
-fn joins(e: &Entity, side: u8) -> bool {
+pub(super) fn joins(e: &Entity, side: u8) -> bool {
     match e.name.as_str() {
         "pipe" | FLUID => true,
         END => e.d == side,
@@ -51,8 +51,7 @@ fn joins(e: &Entity, side: u8) -> bool {
     }
 }
 
-pub(super) fn paths(b: &Board, pairs: &BTreeMap<P, P>) -> Vec<Vec<P>> {
-    let pins = outlets(b);
+pub(super) fn paths(b: &Board, pairs: &BTreeMap<P, P>, pins: &BTreeMap<P, u8>) -> Vec<Vec<P>> {
     let fixed: BTreeSet<_> = b.wires.iter().flat_map(|w| [w[0], w[2]]).collect();
     let mut nodes = BTreeMap::new();
     for (id, e) in b.entities.iter().enumerate() {

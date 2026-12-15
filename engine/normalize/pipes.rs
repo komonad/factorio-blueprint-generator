@@ -7,6 +7,7 @@ use std::{
 };
 
 mod graph;
+mod reconnect;
 #[cfg(test)]
 mod tests;
 
@@ -204,11 +205,12 @@ impl Space {
     }
 }
 
-fn pass(b: &mut Board, budget: usize) -> bool {
+fn pass(b: &mut Board, budget: usize, job: &Job) -> bool {
     let Some(mut map) = Space::read(b) else {
         return false;
     };
-    let paths = graph::paths(b, &map.pairs);
+    let pins = graph::outlets(b);
+    let paths = graph::paths(b, &map.pairs, &pins);
     let mut edits = Vec::new();
     for path in &paths {
         offers(b, path, &map.pairs, &mut edits)
@@ -257,11 +259,16 @@ fn pass(b: &mut Board, budget: usize) -> bool {
         removed.extend(edit.path[1..edit.path.len() - 1].iter().copied());
     }
     if removed.is_empty() {
-        return false;
+        return reconnect::pass(b, budget, job, map, paths, &pins);
     }
     b.tunnels
         .retain(|t| t.layer != 3 || !touched.contains(&t.a));
     b.tunnels.extend(add);
+    refresh(b, &moved, &removed);
+    true
+}
+
+fn refresh(b: &mut Board, moved: &BTreeMap<P, P>, removed: &BTreeSet<P>) {
     for (p, _, _) in &mut b.ports {
         if let Some(&q) = moved.get(p) {
             *p = q
@@ -277,8 +284,7 @@ fn pass(b: &mut Board, budget: usize) -> bool {
             });
         }
     }
-    b.remove_unwired(&removed);
-    true
+    b.remove_unwired(removed);
 }
 
 pub(crate) fn compact(b: &mut Board, job: &Job) {
@@ -295,7 +301,8 @@ pub(crate) fn compact(b: &mut Board, job: &Job) {
         .and_then(|v| v.as_f64())
         .filter(|&v| v > 0.);
     // A shortened inlet can free an outer row. Reassess the occupancy
-    // budget on each smaller footprint. Every pass deletes at least one tile.
+    // budget on each smaller footprint. Every approved edit reduces the
+    // number of pipe pieces, tunnel pairs, occupied length, or bends.
     loop {
         let budget = floor.map_or(usize::MAX, |min| {
             let metrics = crate::report::body(b, &job.build_prices);
@@ -303,7 +310,7 @@ pub(crate) fn compact(b: &mut Board, job: &Job) {
             let area = metrics["area"].as_f64().unwrap();
             used.saturating_sub((min * area).ceil() as usize)
         });
-        if budget == 0 || !pass(b, budget) {
+        if budget == 0 || !pass(b, budget, job) {
             break;
         }
     }

@@ -210,3 +210,191 @@ fn high_draw_mouth_stays_on_its_heated_branch() -> Answer<()> {
     assert_eq!(b.get(P(7, 2)).unwrap().name, END);
     Ok(())
 }
+
+// The pipe along y=5 doubles back under the main supply. Moving its tee
+// to the right permits a short vertical run to the lower outlet.
+fn parallel(pumped: bool) -> Answer<Board> {
+    let mut b = Board::default();
+    b.port(P(0, 2), "water", false)?;
+    for x in 1..=12 {
+        if !pumped || !(5..=6).contains(&x) {
+            b.pipe(P(x, 2), "water")?;
+        }
+    }
+    if pumped {
+        let pump = b.add("pump", P(6, 2), E, json!({}))?;
+        let pole = b.add(POLE, P(6, 8), N, json!({}))?;
+        b.wire(pump, pole, 1);
+    }
+    for y in 3..=4 {
+        b.pipe(P(3, y), "water")?;
+    }
+    for x in 3..=12 {
+        b.pipe(P(x, 5), "water")?;
+    }
+    for y in [2, 5] {
+        b.port(P(13, y), "water", true)?;
+    }
+    Ok(b)
+}
+
+fn component(b: &Board, first: P) -> BTreeSet<P> {
+    let pairs = Space::read(b).unwrap().pairs;
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![first];
+    while let Some(p) = pending.pop() {
+        if !seen.insert(p) {
+            continue;
+        }
+        let e = b.get(p).unwrap();
+        if let Some(&q) = pairs.get(&p) {
+            pending.push(q);
+        }
+        for d in [N, E, S, W] {
+            let q = p.step(d, 1);
+            if graph::joins(e, d) && b.get(q).is_some_and(|v| graph::joins(v, (d + 2) % 4)) {
+                pending.push(q);
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_parallel_branch_can_reuse_a_trunk_up_to_its_last_tap() -> Answer<()> {
+    let mut b = parallel(false)?;
+    let ports = b.ports.clone();
+    check(&mut b);
+    assert_eq!(b.ports, ports);
+    assert!(b.get(P(3, 3)).is_none());
+    assert!(b.get(P(12, 3)).is_some());
+    let net = component(&b, P(0, 2));
+    assert!(net.contains(&P(13, 2)) && net.contains(&P(13, 5)));
+    assert_eq!(net.len(), 18);
+    Ok(())
+}
+
+#[test]
+fn an_identical_fluid_on_the_other_side_of_a_pump_is_a_different_domain() -> Answer<()> {
+    let mut b = parallel(true)?;
+    check(&mut b);
+    let net = component(&b, P(0, 2));
+    assert!(net.contains(&P(13, 5)) && net.contains(&P(4, 2)));
+    assert!(!net.contains(&P(7, 2)) && !net.contains(&P(13, 2)));
+    assert!(component(&b, P(7, 2)).contains(&P(13, 2)));
+    let [a, _, z, _] = b.wires[0];
+    assert_eq!(b.entities[a - 1].pos, P(6, 2));
+    assert_eq!(b.entities[z - 1].pos, P(6, 8));
+    Ok(())
+}
+
+#[test]
+fn heated_runs_keep_their_commissioned_touches() -> Answer<()> {
+    let mut b = parallel(false)?;
+    b.add(HEAT, P(4, 6), N, json!({}))?;
+    let old = b.pipes.clone();
+    check(&mut b);
+    assert_eq!(b.pipes, old);
+    let mut b = parallel(false)?;
+    b.heat_clearance.insert(P(10, 4));
+    check(&mut b);
+    assert_eq!(b.pipes, old);
+    Ok(())
+}
+
+#[test]
+fn exposed_belt_span_is_priced_and_reopened_without_changing_its_flow() -> Answer<()> {
+    for (layer, name) in [(1, TURBO), (7, EXPRESS)] {
+        let mut b = parallel(false)?;
+        b.underground(P(6, 3), P(6, 7), S, layer)?;
+        let mut costly = b.clone();
+        let mut job = Job::parse(r#"{"spm":60}"#)?;
+        job.build_prices.insert(name.into(), 100.);
+        compact(&mut costly, &job);
+        assert!(costly.tunnels.iter().any(|t| t.layer == layer));
+        check(&mut b);
+        assert!(!b.tunnels.iter().any(|t| t.layer == layer));
+        for y in 3..=7 {
+            let e = b.get(P(6, y)).unwrap();
+            assert_eq!(e.name, name);
+            assert_eq!(e.d, S);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_side_feed_prevents_opening_a_crossing_belt() -> Answer<()> {
+    let mut b = parallel(false)?;
+    b.underground(P(6, 3), P(6, 7), S, 1)?;
+    b.belt(P(5, 4), E)?;
+    check(&mut b);
+    let span = b.tunnels.iter().find(|t| t.layer == 1).unwrap();
+    assert!(span.inside().any(|p| b.occ.contains_key(&p)));
+    assert!(component(&b, P(0, 2)).contains(&P(13, 5)));
+    Ok(())
+}
+
+#[test]
+fn shifting_an_inlet_keeps_grouped_inputs_and_avoids_other_fluids() -> Answer<()> {
+    let mut b = Board::default();
+    b.port(P(0, 1), "water", false)?;
+    for x in 1..=4 {
+        b.pipe(P(x, 1), "water")?;
+    }
+    for y in 2..=5 {
+        b.pipe(P(4, y), "water")?;
+    }
+    for x in 5..=10 {
+        b.pipe(P(x, 5), "water")?;
+    }
+    b.port(P(11, 5), "water", true)?;
+    let mut grouped = b.clone();
+    grouped.port(P(0, 2), "water", false)?;
+    check(&mut grouped);
+    assert_eq!(grouped.ports[0].0, P(0, 1));
+    assert_eq!(grouped.ports[2].0, P(0, 2));
+    let mut adjacent = b.clone();
+    adjacent.port(P(0, 4), "crude-oil", false)?;
+    check(&mut adjacent);
+    let oil = component(&adjacent, P(0, 4));
+    assert_eq!(oil, BTreeSet::from([P(0, 4)]));
+    check(&mut b);
+    assert_eq!(b.ports[0].0, P(0, 5));
+    assert_eq!(b.ports[1].0, P(11, 5));
+    Ok(())
+}
+
+#[test]
+fn a_machine_between_two_possible_taps_keeps_its_fluid_socket() -> Answer<()> {
+    let mut b = parallel(false)?;
+    let contact = P(7, 5);
+    let s = crate::geometry::fluid_sockets("chemical-plant", "sulfur", N)?
+        .into_iter()
+        .find(|s| s.direction == N && s.fluid == "water")
+        .unwrap();
+    let center = contact - P(s.dx, s.dy);
+    let id = b.add("chemical-plant", center, N, json!({}))?;
+    b.entities[id].recipe = "sulfur".into();
+    check(&mut b);
+    assert_eq!(b.get(center).unwrap().recipe, "sulfur");
+    let net = component(&b, P(0, 2));
+    assert!(net.contains(&contact) && net.contains(&P(13, 5)));
+    assert!(graph::joins(b.get(contact).unwrap(), S));
+    Ok(())
+}
+
+#[test]
+fn wide_boards_preserve_the_original_pressure_envelope() -> Answer<()> {
+    let mut b = parallel(false)?;
+    b.add(POLE, P(crate::pipeline::LIMIT + 4, 12), N, json!({}))?;
+    let footprint = crate::report::metrics(&b)["area"].clone();
+    check(&mut b);
+    crate::pipeline::check(&b, crate::pipeline::LIMIT)?;
+    let net = component(&b, P(0, 2));
+    assert!(net
+        .iter()
+        .all(|p| (0..=13).contains(&p.0) && (2..=5).contains(&p.1)));
+    assert_eq!(crate::report::metrics(&b)["area"], footprint);
+    Ok(())
+}
