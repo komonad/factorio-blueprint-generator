@@ -78,12 +78,54 @@ struct Bank {
     stages: [Rates; 2],
 }
 
+// A plan evaluates many blends under one job. Each unit input has the
+// same alternating return coefficients across all those blends.
+struct Returns<'a> {
+    job: &'a Job,
+    units: crate::catalog::Map<[Rates; 2]>,
+}
+
+impl<'a> Returns<'a> {
+    fn new(job: &'a Job) -> Self {
+        Self {
+            job,
+            units: Default::default(),
+        }
+    }
+
+    fn bank(&mut self, rates: &Rates, stacked: bool) -> Answer<Bank> {
+        Bank::with_returns(rates, stacked, self)
+    }
+
+    fn add(&mut self, item: &str, amount: f64, stages: &mut [Rates; 2]) -> Answer<()> {
+        let unit = if let Some(v) = self.units.get(item) {
+            v
+        } else {
+            let mut base = [Rates::new(), Rates::new()];
+            expand(self.job, item, [1., 0.], &mut Vec::new(), &mut base)?;
+            self.units.entry(item.to_string()).or_insert(base)
+        };
+        for (stage, parts) in stages.iter_mut().zip(unit) {
+            for (name, q) in parts {
+                *stage.entry(name.clone()).or_default() += amount * q;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Bank {
+    #[cfg(test)]
     fn plan(rates: &Rates, job: &Job) -> Answer<Self> {
         Self::for_belt(rates, job, false)
     }
 
     fn for_belt(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
+        Returns::new(job).bank(rates, stacked)
+    }
+
+    fn with_returns(rates: &Rates, stacked: bool, cache: &mut Returns<'_>) -> Answer<Self> {
+        let job = cache.job;
         let db = job.rules();
         let machine = db.machines.get(RECYCLER).ok_or("当前规则没有回收机")?;
         if !job.inserters.contains(BULK) {
@@ -97,7 +139,7 @@ impl Bank {
         let mut occupied = 0.;
         let mut feeds = 0;
         for (item, &q) in rates.iter().filter(|(_, q)| **q > 0.) {
-            expand(job, item, [q, 0.], &mut Vec::new(), &mut stages)?;
+            cache.add(item, q, &mut stages)?;
             occupied += q / db.stack(item).min(4) as f64;
             feeds += 1;
         }
@@ -331,6 +373,33 @@ mod tests {
         assert_eq!(b["copper-cable"], 0.375);
         assert!((a["iron-plate"] - (2.5 + 0.25 * b["iron-plate"])).abs() < EPS);
         assert!((b["iron-plate"] - (7.625 + 0.25 * a["iron-plate"])).abs() < EPS);
+    }
+
+    #[test]
+    fn changing_a_blend_rescales_only_its_own_return_paths() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let mut cache = Returns::new(&job);
+        for (gears, boards) in [(10., 2.), (0., 4.25), (20., 0.), (10., 2.)] {
+            let rates = Rates::from([
+                ("iron-gear-wheel".into(), gears),
+                ("processing-unit".into(), boards),
+            ]);
+            let bank = cache.bank(&rates, true)?;
+            let mut expected = [Rates::new(), Rates::new()];
+            for (k, &rate) in &rates {
+                if rate > 0. {
+                    expand(&job, k, [rate, 0.], &mut Vec::new(), &mut expected)?;
+                }
+            }
+            for (stage, direct) in bank.stages.iter().zip(expected) {
+                assert_eq!(stage.len(), direct.len());
+                for (k, q) in direct {
+                    assert!((stage[&k] - q).abs() < EPS);
+                }
+            }
+        }
+        assert_eq!(cache.units.len(), 2);
+        Ok(())
     }
 
     #[test]
