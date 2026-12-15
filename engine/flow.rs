@@ -9,6 +9,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 mod inputs;
+mod sources;
 
 #[derive(Clone, Default)]
 pub struct Bus {
@@ -183,6 +184,7 @@ struct Hubs<'a> {
     links: Vec<Link>,
     clearance: bool,
     spread: bool,
+    distributed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -368,7 +370,15 @@ impl Hubs<'_> {
                 ships[i].start.p
             }
         };
-        groups.sort_by_key(|&i| (far(i).1, far(i).0));
+        let span = |axis: fn(P) -> i32| {
+            let x = groups.iter().map(|&i| axis(far(i)));
+            x.clone().max().unwrap() - x.min().unwrap()
+        };
+        if self.distributed && span(|p| p.0) > span(|p| p.1) {
+            groups.sort_by_key(|&i| far(i));
+        } else {
+            groups.sort_by_key(|&i| (far(i).1, far(i).0));
+        }
         let mut split = 1usize;
         let mut partial = 0.;
         let mut diff = f64::MAX;
@@ -429,10 +439,24 @@ pub fn connect(bus: Bus, b: &mut Board, size: P) -> Answer<Vec<Link>> {
 }
 
 pub(crate) fn connect_avoiding(
+    bus: Bus,
+    b: &mut Board,
+    size: P,
+    fixed: &[Link],
+) -> Answer<Vec<Link>> {
+    wire(bus, b, size, fixed, false)
+}
+
+pub(crate) fn distributed(bus: Bus, b: &mut Board, size: P, fixed: &[Link]) -> Answer<Vec<Link>> {
+    wire(bus, b, size, fixed, true)
+}
+
+fn wire(
     mut bus: Bus,
     b: &mut Board,
     size: P,
     fixed: &[Link],
+    distributed: bool,
 ) -> Answer<Vec<Link>> {
     let mut guard = fixed
         .iter()
@@ -489,7 +513,7 @@ pub(crate) fn connect_avoiding(
             }
         }
     }
-    let spread = bus.margin.is_some();
+    let spread = distributed || bus.margin.is_some();
     let clearance = spread || guard.len() >= 256;
     if clearance {
         for (map, sign) in [(&bus.sources, 2), (&bus.sinks, -2)] {
@@ -503,14 +527,33 @@ pub(crate) fn connect_avoiding(
         links: direct,
         clearance,
         spread,
+        distributed,
     };
-    for (k, sources) in &bus.sources {
+    if distributed {
+        for (k, sources) in &mut bus.sources {
+            if let Some(sinks) = bus.sinks.get(k) {
+                if sources::independent(sources, sinks) {
+                    continue;
+                }
+                *sources = hubs.gather(k, std::mem::take(sources), sinks)?;
+            }
+        }
+    }
+    for (k, sources) in &mut bus.sources {
         let sinks = bus
             .sinks
             .get(k)
             .ok_or_else(|| format!("{} 缺少接收端", label(k)))?;
-        let mut ships = allocate(k, sources, sinks, bus.margin)?;
-        for (group, fork) in [(sources, true), (sinks, false)] {
+        let balanced = if distributed && !sources::independent(sources, sinks) {
+            hubs.exchange(k, sources, sinks)?
+        } else {
+            None
+        };
+        let mut ships = match balanced {
+            Some(v) => v,
+            None => allocate(k, sources, sinks, bus.margin)?,
+        };
+        for (group, fork) in [(&*sources, true), (sinks, false)] {
             for (id, v) in group.iter().enumerate() {
                 let indexes = ships
                     .iter()
