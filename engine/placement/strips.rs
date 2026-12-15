@@ -264,7 +264,9 @@ pub(super) fn initial(
                 .min_by_key(|&n| {
                     let width =
                         (length + n as i64 - 1) / (n as i64) + i64::from(2 * f.border + 6 - f.gap);
-                    width.max(i64::from(base.0)) * (i64::from(base.1) + n as i64 * i64::from(pitch))
+                    let width = width.max(i64::from(base.0));
+                    let height = i64::from(base.1) + n as i64 * i64::from(pitch);
+                    (width.max(height) * height, width * height)
                 })
                 .unwrap_or(1)
         } else {
