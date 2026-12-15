@@ -64,7 +64,9 @@ pub(super) fn solids(job: &Job, plan: &Plan, operations: &[usize]) -> Answer<Vec
         marks: &mut BTreeMap<String, bool>,
         result: &mut Vec<String>,
     ) -> Answer<()> {
-        if data().is_fluid(k) || plan.inputs_s.contains_key(k) {
+        if data().is_fluid(k)
+            || (plan.inputs_s.contains_key(k) && providers(plan, k).next().is_none())
+        {
             return Ok(());
         }
         if let Some(&done) = marks.get(k) {
@@ -99,9 +101,6 @@ pub(super) fn solids(job: &Job, plan: &Plan, operations: &[usize]) -> Answer<Vec
             return Err(format!("{} 有多个固体输出", op.recipe));
         }
         if let Some((k, _)) = op.solid_output() {
-            if plan.inputs_s.contains_key(k) {
-                return Err(format!("{k} 同时存在外购和生产"));
-            }
             visit(job, plan, k, &mut marks, &mut result)?;
         }
     }

@@ -368,7 +368,7 @@ impl Builder {
     }
 
     /// Whole consumer lanes are assigned first. Only a residual lane at
-    /// a recipe boundary needs a physical join between production lines.
+    /// a supplier boundary needs a physical join between production lines.
     fn allocate_sources(
         &mut self,
         plan: &Plan,
@@ -379,10 +379,13 @@ impl Builder {
         let mut sources = providers(plan, item)
             .map(|i| {
                 let op = &plan.processes[i];
-                (i, op.runs_s * op.outputs[item])
+                (Some(i), op.runs_s * op.outputs[item])
             })
             .collect::<Vec<_>>();
-        if let [(i, _)] = sources.as_slice() {
+        if let Some(&rate) = plan.inputs_s.get(item) {
+            sources.push((None, rate));
+        }
+        if let [(Some(i), _)] = sources.as_slice() {
             return Ok(vec![(*i, requests)]);
         }
         if sources.is_empty()
@@ -435,7 +438,11 @@ impl Builder {
                     budget = 0.;
                 }
             }
-            allocations.push((i, assigned));
+            if let Some(step) = i {
+                allocations.push((step, assigned));
+            } else {
+                self.pending.insert(item.into(), assigned);
+            }
         }
         if !pending.is_empty() {
             return Err(format!("{item} 仍有支路未分配生产工序"));
@@ -941,6 +948,45 @@ mod tests {
                 assert!((actual - plan.processes[step].runs_s).abs() < EPS);
             }
             assert_eq!(g.blocks.iter().filter(|b| b.kind == "goal").count(), 3);
+        }
+    }
+
+    #[test]
+    fn imports_and_local_producers_share_consumer_lanes() {
+        let job = Job::parse(
+            &json!({
+                "planner": "auto",
+                "objective": "inputs",
+                "per_min": {"iron-gear-wheel": 7200},
+                "raw": ["iron-ore", "iron-plate"],
+                "recipes": {"iron-plate": "iron-plate"},
+                "input_limits_s": {"iron-plate": 40},
+                "input_prices": {"iron-ore": 10, "iron-plate": 1}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let plan = crate::plan::for_layout(&job).unwrap();
+        assert!((plan.inputs_s["iron-plate"] - 40.).abs() < EPS);
+        for trial in 0..2 {
+            let g = lower(&job, &plan, trial).unwrap();
+            let imported: f64 = g
+                .external
+                .iter()
+                .map(|&port| g.sink(port))
+                .filter(|f| f.name == "iron-plate")
+                .map(|f| f.rate)
+                .sum();
+            assert!((imported - 40.).abs() < EPS);
+            let step = providers(&plan, "iron-plate").next().unwrap();
+            let produced: f64 = g
+                .blocks
+                .iter()
+                .flat_map(|b| &b.cell.services)
+                .filter(|s| s.step == step)
+                .map(|s| s.required)
+                .sum();
+            assert!((produced - plan.processes[step].runs_s).abs() < EPS);
         }
     }
 
