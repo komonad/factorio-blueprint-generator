@@ -7,6 +7,7 @@
     "construction": "connected"
   },
   "objective": "area",
+  "optimize": ["area", "cost", "wiring"],
   "seed": 49,
   "attempts": 1,
   "keep": 1,
