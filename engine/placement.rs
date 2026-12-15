@@ -272,7 +272,59 @@ pub(crate) fn place(job: &Job, plan: &Plan, g: &Graph, trial: usize) -> Answer<P
 /// Place the graph and its boundary networks. Junction insertion and removal
 /// change block indices, so the returned offsets refer to the updated graph.
 /// Beacon allocation, grid reservation and routing consume this same snapshot.
+/// A strip order and its orientation are shared by all boundary choices.
+pub(crate) struct Outline {
+    size: P,
+    offsets: Vec<P>,
+    order: Vec<usize>,
+    minimum: i32,
+}
+
+impl Outline {
+    pub(crate) fn prepare(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Answer<Self> {
+        let f = Settings::new(job, plan, g, trial)?;
+        let initial = Topology::new(g)?;
+        let (size, mut offsets, order, minimum) = strips::initial(job, plan, &initial, &f)?;
+        if f.reverse {
+            orientation::choose(g, &order, &mut offsets, size.0)?;
+        }
+
+        Ok(Self {
+            size,
+            offsets,
+            order,
+            minimum,
+        })
+    }
+
+    pub(crate) fn margins(
+        &self,
+        job: &Job,
+        plan: &Plan,
+        g: &Graph,
+        trial: usize,
+    ) -> Answer<Vec<[i32; 4]>> {
+        let f = Settings::new(job, plan, g, trial)?;
+        let mut t = Topology::new(g)?;
+        t.shelves.clone_from(&self.order);
+        let (size, offsets) =
+            strips::finish(&t, &f, self.size, self.offsets.clone(), self.minimum)?;
+        Ok(contour::margins(&t, size, &offsets, self.minimum))
+    }
+}
+
 pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Answer<Placement> {
+    let frame = Outline::prepare(job, plan, g, trial)?;
+    mount(job, plan, g, trial, &frame)
+}
+
+pub(crate) fn mount(
+    job: &Job,
+    plan: &Plan,
+    g: &mut Graph,
+    trial: usize,
+    frame: &Outline,
+) -> Answer<Placement> {
     use crate::plan::EPS;
     use std::collections::BTreeMap;
     let f = Settings::new(job, plan, g, trial)?;
@@ -355,14 +407,10 @@ pub(crate) fn layout(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Ans
         optimize: matches!(&*residual, "optimize" | "optimize_all"),
     };
 
-    let initial = Topology::new(g)?;
-    let (size, mut offsets, order, minimum) = strips::initial(job, plan, &initial, &f)?;
-    if f.reverse {
-        orientation::choose(g, &order, &mut offsets, size.0)?;
-    }
     let mut t = Topology::new(g)?;
-    t.shelves = order;
-    let (mut size, mut offsets) = strips::finish(&t, &f, size, offsets, minimum)?;
+    t.shelves.clone_from(&frame.order);
+    let (mut size, mut offsets) =
+        strips::finish(&t, &f, frame.size, frame.offsets.clone(), frame.minimum)?;
     let mut b = Board::default();
     for &id in &t.shelves {
         append(&mut b, &g.blocks[id].cell.board, offsets[id])?;

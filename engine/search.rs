@@ -140,21 +140,52 @@ fn design_plan(job: &Job, plan: &Plan) -> Plan {
 fn compact(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let demand = design_plan(job, plan);
     let joint = !data().heating.contains(&plan.surface);
-    let proposal;
-    let (job, graph, p) = if crate::placement::explore::large(job, &demand) {
+    if crate::placement::explore::large(job, &demand) {
         let (settings, g, p) = crate::placement::explore::draft(job, &demand, trial)?;
-        proposal = settings;
-        (&proposal, g, p)
-    } else {
-        let mut graph = crate::synthesis::lower(job, &demand, trial)?;
-        let p = if joint {
-            crate::discharge::stage(&mut graph, job, &demand)?;
-            crate::placement::layout(job, &demand, &mut graph, trial)?
-        } else {
-            crate::placement::place(job, &demand, &graph, trial)?
-        };
-        (job, graph, p)
+        return complete(&settings, plan, trial, g, p, joint);
+    }
+    let mut graph = crate::synthesis::lower(job, &demand, trial)?;
+    if !joint {
+        let p = crate::placement::place(job, &demand, &graph, trial)?;
+        return complete(job, plan, trial, graph, p, joint);
+    }
+    crate::discharge::stage(&mut graph, job, &demand)?;
+    if job.floor.contains_key("crop") {
+        let p = crate::placement::layout(job, &demand, &mut graph, trial)?;
+        return complete(job, plan, trial, graph, p, joint);
+    }
+    let frame = crate::placement::Outline::prepare(job, &demand, &mut graph, trial)?;
+    let options = frame.margins(job, &demand, &graph, trial)?;
+    let solve = |crop, mut g| {
+        let mut proposal = job.clone();
+        proposal.floor.insert("crop".into(), json!(crop));
+        let p = crate::placement::mount(&proposal, &demand, &mut g, trial, &frame)?;
+        complete(&proposal, plan, trial, g, p, joint)
     };
+    let mut viable = Vec::new();
+    for crop in options {
+        if let Ok(candidate) = solve(crop, graph.clone()) {
+            if candidate.check(job, plan).is_ok() {
+                viable.push(candidate);
+                break;
+            }
+        }
+    }
+    let base = solve([0; 4], graph);
+    if let Some(candidate) = viable.pop() {
+        return choose(job, plan, base, Ok(candidate));
+    }
+    base
+}
+
+fn complete(
+    job: &Job,
+    plan: &Plan,
+    trial: usize,
+    graph: crate::synthesis::Graph,
+    p: crate::placement::Placement,
+    joint: bool,
+) -> Answer<Candidate> {
     let cells = graph.blocks.into_iter().map(|block| block.cell).collect();
     let draft = floor::Draft {
         b: p.b,

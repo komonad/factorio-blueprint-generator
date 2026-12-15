@@ -20,6 +20,42 @@ fn footprint(c: &Cell) -> impl Iterator<Item = P> + '_ {
         .chain(c.outputs.iter().map(|f| f.pin.next()))
 }
 
+/// Production slots include all occupied tiles, arm reservations and the
+/// first tile at every exposed feed. Outputs and junctions are movable.
+pub(super) fn margins(t: &Topology, size: P, offsets: &[P], minimum: i32) -> Vec<[i32; 4]> {
+    let mut room = [size.0, size.1, size.0, size.1];
+    for &id in &t.shelves {
+        for p in footprint(&t.g.blocks[id].cell) {
+            let P(x, y) = p + offsets[id];
+            for (d, clearance) in room
+                .iter_mut()
+                .zip([x - 1, y, size.0 - 2 - x, size.1 - 1 - y])
+            {
+                *d = (*d).min(clearance.max(0));
+            }
+        }
+    }
+    let mut options = Vec::new();
+    // The inlet may need both a turn and a splitter. Opposing output
+    // lanes share their last tile. Widen the approach if routing fails.
+    for allowance in [
+        [0, 0, 1, 0],
+        [2, 1, 1, 1],
+        [room[0], 1, 1, 1],
+        [room[0], room[1], 1, room[3]],
+    ] {
+        let mut cut = std::array::from_fn(|i| (room[i] - allowance[i]).max(0));
+        let excess = (cut[1] + cut[3] - (size.1 - minimum)).max(0);
+        let top = (excess / 2).max(excess - cut[3]).min(cut[1]);
+        cut[1] -= top;
+        cut[3] -= excess - top;
+        if cut != [0; 4] && !options.contains(&cut) {
+            options.push(cut);
+        }
+    }
+    options
+}
+
 fn include(profile: &mut Profile, axis: i32, point: i32) {
     let interval = profile.entry(axis).or_insert((point, point));
     interval.0 = interval.0.min(point);
