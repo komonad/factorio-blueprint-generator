@@ -15,10 +15,12 @@ fn separator(c: &Cycle<'_>, d: u8, flow: u8, side: i32) -> Answer<Piece> {
     let item = solid(c.split)?;
     attach(&mut board, c.split, P(0, 0), d, None, None)?;
     if c.split.beacons {
-        board.beacon(P(6 * side, 0))?;
+        board.beacon(P(reach_radius(dimensions(&c.split.machine, d).0) * side, 0))?;
     }
-    let row = P(0, 0).step(flow, -4);
-    for dx in [-2, 0, 2] {
+    let edge = contact(c.split) - 2;
+    let drops = [-edge, 0, edge];
+    let row = P(0, 0).step(flow, -contact(c.split));
+    for dx in drops {
         hand(
             &mut board,
             (row + P(dx, 0)).step(flow, 1),
@@ -28,8 +30,8 @@ fn separator(c: &Cycle<'_>, d: u8, flow: u8, side: i32) -> Answer<Piece> {
             false,
         )?;
     }
-    supply::span(&mut board, row, &[-2, 0, 2], 0)?;
-    let end = row + P(2, 0);
+    supply::span(&mut board, row, &drops, 0)?;
+    let end = row + P(edge, 0);
     board.belt(end, E)?;
     Ok(Piece {
         board,
@@ -148,10 +150,11 @@ fn fit(
 pub(super) fn fill(
     b: &mut Board,
     c: &Cycle<'_>,
-    f: &Frame,
+    l: &Layout,
     taps: &[Pin],
     trial: usize,
 ) -> Answer<Vec<Link>> {
+    let f = &l.f;
     let mut links = Vec::new();
     let mut guard = taps.iter().map(|pin| pin.before()).collect::<Vec<_>>();
     let mut loops = Vec::new();
@@ -181,8 +184,7 @@ pub(super) fn fill(
         } else {
             (P(2, f.mid + 1), P(f.supply, 2 * f.mid))
         };
-        let left = f.supply - 17;
-        let leads = [-1, 1].map(|side| Pin::new(f.at(left, s, REFINE + 8 * side), E));
+        let leads = [-1, 1].map(|side| l.feeder(s, side));
         guard.extend(leads.map(Pin::before));
         let mut order = [1, 0];
         if (trial / 8) % 2 == 1 {

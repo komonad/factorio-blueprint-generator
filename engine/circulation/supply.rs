@@ -211,11 +211,20 @@ fn join_output(b: &mut Board, inlet: P, recipe: &str, fluid: &str) -> Answer<()>
     Ok(())
 }
 
+pub(super) fn top_up(b: &mut Board, anchor: P, s: i32, fluid: &str) -> Answer<(P, P)> {
+    let center = anchor
+        .step(W, dimensions("storage-tank", N).0)
+        .step(forward(-s), 1);
+    regulator::install(b, center, E, s, fluid, Mode::TopUp, 5000)
+}
+
 pub(super) fn header(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32) -> Answer<()> {
+    header_at(b, c, f, s, f.offset - 9)
+}
+
+pub(super) fn header_at(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32, y: i32) -> Answer<()> {
     let p = |x, y| f.at(x, s, y);
-    let y = f.offset - 9;
-    let center = p(f.supply - 3, y - 1);
-    let (inlet, outlet) = regulator::install(b, center, E, s, c.back, Mode::TopUp, 5000)?;
+    let (inlet, outlet) = top_up(b, p(f.supply, y), s, c.back)?;
     join_output(b, inlet, &c.makeup.recipe, c.back)?;
     let mut i = outlet.0;
     b.pipe(p(i, y), c.back)?;

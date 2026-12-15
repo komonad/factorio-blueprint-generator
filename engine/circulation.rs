@@ -150,11 +150,16 @@ fn forward(s: i32) -> u8 {
         N
     }
 }
+fn reach_radius(side: i32) -> i32 {
+    side / 2 + 4
+}
+
 fn reach(b: &Board, pos: P, side: i32) -> usize {
     b.entities
         .iter()
         .filter(|e| {
-            e.name == BEACON && (pos.0 - e.pos.0).abs().max((pos.1 - e.pos.1).abs()) <= side / 2 + 4
+            e.name == BEACON
+                && (pos.0 - e.pos.0).abs().max((pos.1 - e.pos.1).abs()) <= reach_radius(side)
         })
         .count()
 }
@@ -203,8 +208,8 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     let (size, rounds) = if partitions > 1 && job.max_interface.is_some_and(|h| h < packed.1 - 2) {
         // Keep the independent supply panels in the search when shared
         // banks need more local heat or electrical clearance.
-        if trial % 4 != 3 && bundle::eligible(&panel, &frame, job.max_interface.unwrap()) {
-            bundle::place(&mut b, &panel, &frame, plan, trial)?
+        if let Some(result) = bundle::try_place(&mut b, &panel, &frame, plan, trial)? {
+            result
         } else {
             strip::place(&mut b, &panel, &frame, job, plan, trial)?
         }

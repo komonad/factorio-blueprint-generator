@@ -21,16 +21,33 @@ fn contact_capacity_tracks_each_furnace_row_and_half_load() -> Answer<()> {
         let plan = half_plan(&job)?;
         let c = Cycle::match_graph(&plan, &job).unwrap();
         let template = Frame::new(&c, 2, &job, 2)?;
-        assert!(eligible(&c, &template, job.max_interface.unwrap()));
-        assert!(!eligible(&c, &template, template.offset));
-        let f = dimensions(&c, &template)?;
+        assert!(eligible(&c, &template));
+        let candidates = section::layouts(&c, &template)?;
+        assert!(candidates.len() >= 2);
+        let first = &candidates[0];
+        let f = &first.f;
+        assert!(candidates.iter().any(|other| other.f.supply != f.supply));
+        for shape in &candidates {
+            let mut occupied = Board::default();
+            for sign in [-1, 1] {
+                let pin = bank(&mut occupied, &c, shape, sign, 2)?;
+                assert!(occupied.get(pin.before()).is_none());
+            }
+            assert!(occupied
+                .faces
+                .iter()
+                .all(|(p, d, _)| occupied.get(p.step(*d, 1)).is_none_or(|e| e.name != BEACON)));
+        }
         columns.push(f.count);
         let mut board = Board::default();
-        bank(&mut board, &c, &f, 1, 2)?;
-        for y in [REFINE - 5, REFINE + 5] {
+        bank(&mut board, &c, first, 1, 2)?;
+        for y in [
+            first.refine - first.furnace_offset,
+            first.refine + first.furnace_offset,
+        ] {
             let available = (0..f.furnaces)
                 .map(|i| {
-                    let center = P(f.supply + 4 * i, f.mid + y);
+                    let center = P(f.supply + first.furnace_pitch * i, f.mid + y);
                     let e = board.get(center).unwrap();
                     assert_eq!(e.recipe, c.smelt.recipe);
                     c.smelt.capacity(reach(&board, center, e.size.0))
@@ -47,6 +64,20 @@ fn contact_capacity_tracks_each_furnace_row_and_half_load() -> Answer<()> {
         *q = json!(q.as_u64().unwrap() * 3 / 4);
     }
     assert!(columns[1] < columns[0]);
+    Ok(())
+}
+
+#[test]
+fn infeasible_shared_section_leaves_the_board_free_for_independent_rows() -> Answer<()> {
+    let mut job = Job::parse(CONFIG)?;
+    job.max_interface = Some(1);
+    let plan = crate::plan::for_layout(&job)?;
+    let half = half_plan(&job)?;
+    let c = Cycle::match_graph(&half, &job).unwrap();
+    let template = Frame::new(&c, 2, &job, 2)?;
+    let mut board = Board::default();
+    assert_eq!(try_place(&mut board, &c, &template, &plan, 2)?, None);
+    assert!(board.entities.is_empty());
     Ok(())
 }
 

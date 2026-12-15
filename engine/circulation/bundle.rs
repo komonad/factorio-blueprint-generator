@@ -7,79 +7,20 @@ use crate::fabric::Link;
 use std::collections::BTreeSet;
 
 mod packing;
+mod section;
+use section::{contact, Layout};
 #[cfg(test)]
 mod tests;
 
-// A bank spans two facing five-tile machines with a one-tile service aisle.
-// Distances are measured from the fuel line.
-const PITCH: i32 = 6;
-const INNER: i32 = 2 * PITCH;
-const REFINE: i32 = INNER + 4;
-const FUEL_START: i32 = start::WIDTH + 8;
-const FIRST_HEATER: i32 = FUEL_START + 2 + 5 + 4;
-const MAKEUP: i32 = FIRST_HEATER + 7;
-const FURNACE: i32 = MAKEUP + 10;
-
-pub(super) fn eligible(c: &Cycle<'_>, f: &Frame, edge: i32) -> bool {
-    let side = 2 * (INNER + 2 * PITCH + 9) + 1;
+fn eligible(c: &Cycle<'_>, f: &Frame) -> bool {
     f.panels == 2
-        && edge >= side
         && [c.product, c.cooling, c.refining, c.smelt, c.makeup]
             .iter()
             .all(|op| op.beacons)
-        && c.refining.runs_s <= c.refining.capacity(7) + EPS
-        && c.makeup.runs_s <= c.makeup.capacity(4) + EPS
 }
 
-// Relative to the first furnace column and the shared beacon row. The
-// last beacon leaves a tile clear beside the vertical return manifold.
-fn mounts(n: i32) -> impl Iterator<Item = P> {
-    [-6, 0, 6]
-        .into_iter()
-        .flat_map(|dx| [-6, 6].map(|dy| P(dx - 10, dy)))
-        .chain([P(-4, 0)])
-        .chain((0..4 * n - 2).step_by(3).map(|dx| P(dx, 0)))
-}
-
-fn furnaces(c: &Cycle<'_>, upper: i32) -> Answer<i32> {
-    let need = c.smelt.runs_s / 2. * 1.05;
-    for n in 2..=upper {
-        let mut capacity = 0.;
-        for i in 0..n {
-            let hits = mounts(n)
-                .filter(|&P(x, y)| (x - 4 * i).abs() <= 5 && (y - 5).abs() <= 5)
-                .count();
-            capacity += c.smelt.capacity(hits);
-        }
-        if capacity + EPS >= need {
-            return Ok(n);
-        }
-    }
-    Err("共用插件塔的冶炼排无法覆盖所需产量".into())
-}
-
-fn dimensions(c: &Cycle<'_>, template: &Frame) -> Answer<Frame> {
-    let mut f = template.clone();
-    f.spread_headers = true;
-    let p = c.product;
-    let loss = if f.buffered {
-        p.capacity(5) - p.capacity(4)
-    } else {
-        0.
-    };
-    // Mirrored outlets run in pairs. The side buffer replaces one beacon
-    // touching the terminal producer.
-    let pairs = ((p.runs_s * 0.5 + loss - EPS) / (2. * p.capacity(5))).ceil() as i32;
-    f.count = 2 * pairs.max(1);
-    f.mid = INNER + 2 * PITCH + 10;
-    f.supply = FURNACE;
-    f.furnaces = furnaces(c, template.furnaces)?;
-    f.first = f.supply + 4 * f.furnaces + PITCH;
-    f.last = f.first + PITCH * (f.count + 1);
-    Ok(f)
-}
-
-fn heaters(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> {
+fn heaters(b: &mut Board, c: &Cycle<'_>, l: &Layout, trial: usize) -> Answer<()> {
+    let f = &l.f;
     let k = c.combustible;
     let cap = data().belt_rate(k);
     let rate = c.fuel.runs_s * c.fuel.outputs[k];
@@ -87,32 +28,51 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> 
         return Err("供热公用带流量超出带宽".into());
     }
     let mut stops = BTreeSet::new();
-    let end = f.last - 8;
-    for s in [-1, 1] {
-        let at = FUEL_START + 2 + 5 * i32::from(s < 0);
-        attach(b, c.fuel, f.at(at, s, 4), E, Some(c.exhaust), None)?;
-        for dx in [-2, 2] {
+    let end = f.last - 2 * dimensions("recycler", E).0;
+    let arm = contact(c.fuel) - 2;
+    for (s, at) in [-1, 1].into_iter().zip(l.donor) {
+        attach(
+            b,
+            c.fuel,
+            f.at(at, s, contact(c.fuel)),
+            E,
+            Some(c.exhaust),
+            None,
+        )?;
+        for dx in [-arm, arm] {
             hand(b, f.at(at + dx, s, 1), forward(s), k, true, false)?;
             stops.insert(at + dx);
         }
     }
-    let mut tower = |col, sign| -> Answer<()> {
-        crate::heat::self_fueled::install(b, f.at(col, sign, 3), forward(-sign), 0, k, 0)?;
+    let heater = dimensions(TOWER, N);
+    let pitch = l.product_pitch;
+    let mut tower = |target: i32, sign: i32| -> Answer<()> {
+        let (col, center) = (target - pitch / 2..=target + pitch / 2)
+            .filter(|&x| x > l.start && x < end && !stops.contains(&x))
+            .map(|x| (x, f.at(x, sign, heater.1 / 2 + 2)))
+            .filter(|&(x, p)| {
+                tiles(p, heater)
+                    .chain([f.at(x, sign, 1)])
+                    .all(|q| b.get(q).is_none())
+            })
+            .min_by_key(|&(x, _)| (x.abs_diff(target), x))
+            .ok_or("供热塔缺少邻接燃料带的空位")?;
+        crate::heat::self_fueled::install(b, center, forward(-sign), 0, k, 0)?;
         stops.insert(col);
         Ok(())
     };
-    tower(FIRST_HEATER, 1)?;
-    tower(FIRST_HEATER + 1, -1)?;
-    // Alternating single and paired taps stay between the return mouths.
-    // Snap the heater pitch to the two-machine repeat of the pipe header.
-    let first = MAKEUP + 2 * PITCH;
-    let run = end - PITCH - first;
-    let intervals = ((run + 3 * PITCH - 1) / (3 * PITCH)).max(1);
-    let base = f.first - 9;
+    tower(l.first_heat, 1)?;
+    tower(l.first_heat + 1, -1)?;
+    // Alternate single and paired taps between the return mouths.
+    let first = l.makeup + 2 * pitch;
+    let run = end - pitch - first;
+    let intervals = ((run + 3 * pitch - 1) / (3 * pitch)).max(1);
+    let port = contact(c.cooling) - 1;
+    let base = f.first - pitch - port;
     for j in 0..=intervals {
         let target = first + run * j / intervals;
-        let col = if target >= base - 3 {
-            base + (target - base + PITCH) / (2 * PITCH) * (2 * PITCH)
+        let col = if target >= base - port {
+            base + (target - base + pitch) / (2 * pitch) * (2 * pitch)
         } else {
             target
         };
@@ -122,7 +82,8 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> 
             tower(col + 1, -sign)?;
         }
     }
-    stops.extend([MAKEUP - 2, MAKEUP + 2, FUEL_START, end]);
+    let pickup = contact(c.makeup) - 2;
+    stops.extend([l.makeup - pickup, l.makeup + pickup, l.start, end]);
     supply::span(
         b,
         P(0, f.mid),
@@ -135,58 +96,77 @@ fn heaters(b: &mut Board, c: &Cycle<'_>, f: &Frame, trial: usize) -> Answer<()> 
     start::bridge(b, f.mid)
 }
 
-fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32, trial: usize) -> Answer<Pin> {
+fn bank(b: &mut Board, c: &Cycle<'_>, l: &Layout, s: i32, trial: usize) -> Answer<Pin> {
+    let f = &l.f;
     let p = |x, y| f.at(x, s, y);
-    let x = MAKEUP;
-    let a = INNER - 4;
-    let m = REFINE;
+    let x = l.makeup;
+    let m = l.refine;
     let k = solid(c.refining)?;
 
     let inlet = feed(c.refining)?;
     let toward = forward(-s);
     let away = forward(s);
 
-    attach(b, c.makeup, p(x, 4), E, None, Some(c.back))?;
-    hand(b, p(x + 2 * s, 1), toward, c.combustible, false, false)?;
-    hand(b, p(x, 7), away, k, false, false)?;
-    b.beacon(p(x + 6, 2))?;
+    let fuel = contact(c.makeup);
+    let outlet = contact(c.refining);
+    attach(b, c.makeup, p(x, fuel), E, None, Some(c.back))?;
+    hand(
+        b,
+        p(x + (fuel - 2) * s, 1),
+        toward,
+        c.combustible,
+        false,
+        false,
+    )?;
+    hand(b, p(x, 2 * fuel - 1), away, k, false, false)?;
+    b.beacon(p(
+        x + reach_radius(dimensions(&c.makeup.machine, E).0),
+        dimensions(BEACON, N).1 / 2 + 1,
+    ))?;
     attach(b, c.refining, p(x, m), E, None, None)?;
-    hand(b, p(x, m - 3), away, k, false, false)?;
-    b.underground(p(x, m - 4), p(x, 8), toward, 1)?;
-    hand(b, p(x - 3, m), W, inlet, false, false)?;
-    let tap = p(x - 4, m);
+    hand(b, p(x, m - outlet + 1), away, k, false, false)?;
+    b.underground(p(x, m - outlet), p(x, 2 * fuel), toward, 1)?;
+    hand(b, p(x - outlet + 1, m), W, inlet, false, false)?;
+    let tap = p(x - outlet, m);
     b.belt(tap, if s < 0 { S } else { E })?;
-    for P(dx, dy) in mounts(f.furnaces) {
-        b.beacon(p(f.supply + dx, m + dy))?;
+    for &P(col, dy) in &l.mounts {
+        b.beacon(p(col, dy))?;
     }
     // Each furnace row supplies a different product lane. The outer row
     // turns past the shared return before entering the loading belt.
     for side in [-1, 1] {
-        let line = m + 8 * side;
-        let furnace = m + 5 * side;
-        let track = m + 2 * side;
+        let line = m + l.feed_offset * side;
+        let furnace = m + l.furnace_offset * side;
+        let track = furnace - contact(c.smelt) * side;
         let inside = forward(-side * s);
         let outside = forward(side * s);
-        let bend = x - 7;
-        hand(b, p(x + 3, track), W, k, true, false)?;
-        b.underground(p(x + 4, track), p(f.supply - 2, track), E, 1)?;
+        let bend = l.feeder(s, side).p.0;
+        hand(b, p(x + outlet - 1, track), W, k, true, false)?;
+        b.underground(p(x + outlet, track), p(f.supply - 2, track), E, 1)?;
         b.belt(p(f.supply - 1, track), E)?;
         b.belt(p(bend, line), E)?;
         let mut stops = vec![bend + 1];
         for j in 0..f.furnaces {
-            let col = f.supply + 4 * j;
+            let col = f.supply + l.furnace_pitch * j;
             b.machine(c.smelt, p(col, furnace), N)?;
-            hand(b, p(col, furnace - 2 * side), inside, k, false, false)?;
             hand(
                 b,
-                p(col, furnace + 2 * side),
+                p(col, furnace - (contact(c.smelt) - 1) * side),
+                inside,
+                k,
+                false,
+                false,
+            )?;
+            hand(
+                b,
+                p(col, furnace + (contact(c.smelt) - 1) * side),
                 inside,
                 solid(c.smelt)?,
                 true,
                 false,
             )?;
             if j > 0 {
-                b.underground(p(col - 3, track), p(col, track), E, 1)?;
+                b.underground(p(col + 1 - l.furnace_pitch, track), p(col, track), E, 1)?;
             } else {
                 b.belt(p(col, track), E)?;
             }
@@ -196,49 +176,58 @@ fn bank(b: &mut Board, c: &Cycle<'_>, f: &Frame, s: i32, trial: usize) -> Answer
             stops.push(col);
         }
         if side < 0 {
-            stops.push(f.first + 6);
+            stops.push(f.first + l.product_pitch);
             supply::span(b, p(0, line), &stops, trial)?;
         } else {
-            let corner = f.first - 8;
+            let corner = l.trunk - dimensions(BEACON, N).0 / 2 - 1;
+            let offset = l.inner + 2 * l.product_pitch + contact(c.product) - line;
             stops.push(corner);
             supply::span(b, p(0, line), &stops, trial)?;
             b.belt(p(corner, line), outside)?;
-            b.underground(p(corner, line + 1), p(corner, line + 3), outside, 1)?;
-            b.belt(p(corner, line + 4), E)?;
-            b.underground(p(corner + 1, line + 4), p(corner + 10, line + 4), E, 1)?;
-            for i in corner + 11..f.first + 6 {
-                b.belt(p(i, line + 4), E)?;
+            b.underground(
+                p(corner, line + 1),
+                p(corner, line + offset - 1),
+                outside,
+                1,
+            )?;
+            b.belt(p(corner, line + offset), E)?;
+            let exit = f.first + contact(c.cooling) - 2;
+            b.underground(p(corner + 1, line + offset), p(exit, line + offset), E, 1)?;
+            for i in exit + 1..f.first + l.product_pitch {
+                b.belt(p(i, line + offset), E)?;
             }
         }
     }
     // The makeup pump faces the near bank, with a second hot return
     // dropping through the aisle beside the furnace beacons.
-    let mut q = f.clone();
-    q.offset = a + 7;
-    supply::header(b, c, &q, s)?;
-    let trunk = f.first - 6;
-    for dy in [0, 12, 24] {
-        let z = a - 2 + dy;
-        b.pipe(p(trunk, z), c.back)?;
-        if dy < 24 {
-            tube(b, p(trunk, z + 1), p(trunk, z + 11), away, c.back)?;
-        }
+    let near = l.inner - l.product_pitch;
+    let far = l.inner + 3 * l.product_pitch;
+    supply::header_at(b, c, f, s, near)?;
+    let trunk = l.trunk;
+    b.pipe(p(trunk, near), c.back)?;
+    let mut row = near;
+    while row < far {
+        let next = (row + 2 * l.product_pitch).min(far);
+        tube(b, p(trunk, row + 1), p(trunk, next - 1), away, c.back)?;
+        row = next;
+        b.pipe(p(trunk, row), c.back)?;
     }
-    for i in trunk + 1..f.first - 3 {
-        b.pipe(p(i, a + 22), c.back)?;
+    for i in trunk + 1..f.first - contact(c.cooling) + 1 {
+        b.pipe(p(i, far), c.back)?;
     }
     Ok(Pin::new(tap, E))
 }
 
-fn ports(b: &mut Board, c: &Cycle<'_>, f: &Frame, plan: &Plan) -> Answer<()> {
+fn ports(b: &mut Board, c: &Cycle<'_>, l: &Layout, plan: &Plan) -> Answer<()> {
+    let f = &l.f;
     for item in plan.inputs_s.keys() {
         if b.ports.iter().any(|(_, name, _)| name == item) {
             continue;
         }
         let y = if c.makeup.inputs.contains_key(item) {
-            f.mid + REFINE
+            f.mid + l.refine
         } else if c.refining.inputs.contains_key(item) {
-            f.mid - REFINE - 4
+            f.mid - l.refine - contact(c.refining)
         } else {
             return Err(format!("供料区缺少 {item} 的接入口"));
         };
@@ -247,27 +236,34 @@ fn ports(b: &mut Board, c: &Cycle<'_>, f: &Frame, plan: &Plan) -> Answer<()> {
     Ok(())
 }
 
-pub(super) fn place(
+pub(super) fn try_place(
     b: &mut Board,
     c: &Cycle<'_>,
     template: &Frame,
     plan: &Plan,
     trial: usize,
-) -> Answer<(P, usize)> {
-    let f = dimensions(c, template)?;
+) -> Answer<Option<(P, usize)>> {
+    if trial % 4 == 3 || !eligible(c, template) {
+        return Ok(None);
+    }
+    let Ok(candidates) = section::layouts(c, template) else {
+        return Ok(None);
+    };
+    let l = &candidates[trial / 4 % candidates.len()];
+    let f = &l.f;
     let size = f.size();
     start::reserve(b, f.mid, c.job)?;
     let mut taps = Vec::new();
     for s in [-1, 1] {
-        strip::fold::product(b, c, &f, INNER, s)?;
-        taps.push(bank(b, c, &f, s, trial)?);
+        strip::fold::product(b, c, f, l.inner, s)?;
+        taps.push(bank(b, c, l, s, trial)?);
     }
-    heaters(b, c, &f, trial)?;
+    heaters(b, c, l, trial)?;
     let raw = feed(c.refining)?;
-    let origin = P(0, f.mid - REFINE);
+    let origin = P(0, f.mid - l.refine);
     b.port(origin, raw, false)?;
     let mut from = Pin::new(origin, E);
-    let mut links = packing::fill(b, c, &f, &taps, trial)?;
+    let mut links = packing::fill(b, c, l, &taps, trial)?;
     let per_tap = c.refining.runs_s * c.refining.inputs[raw];
     for (j, to) in taps.into_iter().enumerate() {
         links.push(Link {
@@ -278,15 +274,15 @@ pub(super) fn place(
         });
         from = Pin::new(to.p, S);
     }
-    ports(b, c, &f, plan)?;
+    ports(b, c, l, plan)?;
     // Both coolant headers are already routed and balanced per bank. Their
     // taps stay outside the search for the remaining external supplies.
     let hot = b.pipes.remove(c.back).ok_or("未找到回流总管")?;
     let cold = b.pipes.remove(c.flow).ok_or("未找到冷却总管")?;
-    b.reserved.extend(rect(P(f.first - 5, 0), size));
+    b.reserved.extend(rect(P(l.trunk + 1, 0), size));
     let rounds = crate::heat::negotiate_headers(b, size, &links, c.job, trial)?;
     b.pipes.insert(c.back.into(), hot);
     b.pipes.insert(c.flow.into(), cold);
     b.reserved.clear();
-    Ok((size, rounds))
+    Ok(Some((size, rounds)))
 }
