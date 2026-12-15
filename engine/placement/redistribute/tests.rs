@@ -122,6 +122,7 @@ fn splitter_tree_updates_intermediate_rates_and_producer_work() {
         blocks,
         edges,
         external: Vec::new(),
+        supply: vec![],
     };
     let offsets = [
         P(0, 0),

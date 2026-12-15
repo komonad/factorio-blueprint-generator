@@ -23,58 +23,68 @@ pub(super) fn east(b: &mut Board, y: i32, x: i32, end: i32, k: &str) -> Answer<(
 
 pub(super) fn turn(b: &mut Board, x: i32, from: i32, to: i32, k: &str) -> Answer<()> {
     let d = if from > to { N } else { S };
-    for i in 0..=(from - to).abs() {
-        let p = P(x, from).step(d, i);
-        if crate::catalog::data().is_fluid(k) {
-            b.pipe(p, k)?;
-            continue;
-        }
-        b.belt(p, if p.1 == to { E } else { d })?;
-        b.tag(p, k);
-    }
+    track(b, P(x, from), (from - to).abs(), k, d)?;
+    let at = P(x, to);
+    b.belt(at, E)?;
+    b.tag(at, k);
     Ok(())
 }
 
 /// A blocked branch returns to the mixed stream. Only the selected output
 /// of the last splitter can discharge, so the branch cannot leak into a riser.
-pub(super) fn tap(b: &mut Board, p: P, k: &str) -> Answer<P> {
+pub(super) fn tap(b: &mut Board, p: P, k: &str, d: u8) -> Answer<P> {
+    let (out, through) = if d == N {
+        ("left", "right")
+    } else {
+        ("right", "left")
+    };
+    let far = p.step(d, 2);
+    let edge = p + P(0, i32::from(d == S));
     b.add(
         SPLITTER,
-        p,
+        edge,
         E,
-        json!({"output_priority":"left","filter":{"name":k,"quality":"normal","comparator":"="}}),
+        json!({"output_priority":out,"filter":{"name":k,"quality":"normal","comparator":"="}}),
     )?;
-    b.tag(p, k);
-    b.add(SPLITTER, p + P(1, -1), E, json!({"output_priority":"left"}))?;
-    b.tag(p + P(1, -1), k);
+    b.tag(edge, k);
+    let branch = edge.step(d, 1) + P(1, 0);
+    b.add(SPLITTER, branch, E, json!({"output_priority":out}))?;
+    b.tag(branch, k);
     b.belt(p + P(1, 0), E)?;
-    b.add(SPLITTER, p + P(2, 0), E, json!({"output_priority":"right"}))?;
+    b.add(
+        SPLITTER,
+        edge + P(2, 0),
+        E,
+        json!({"output_priority":through}),
+    )?;
     b.belt(p + P(3, 0), E)?;
-    b.belt(p + P(2, -2), N)?;
-    b.tag(p + P(2, -2), k);
-    let join = p + P(3, -3);
-    b.add(SPLITTER, join, N, json!({"output_priority":"right"}))?;
-    b.tag(join, k);
-    Ok(join)
+    b.belt(far + P(2, 0), d)?;
+    b.tag(far + P(2, 0), k);
+    Ok(far + P(2, 0))
 }
 
-/// Traverse a column northwards. A splitter port that points into this column
+/// Traverse a column along the collection direction. A splitter port that points into this column
 /// needs just as much clearance as an occupied tile.
-pub(super) fn rise(b: &mut Board, from: P, top: i32, k: &str) -> Answer<()> {
-    let x = from.0;
-    let len = from.1 - top + 1;
+pub(super) fn rise(b: &mut Board, from: P, top: i32, k: &str, d: u8) -> Answer<()> {
+    let len = if d == N { from.1 - top } else { top - from.1 } + 1;
+    track(b, from, len, k, d)
+}
+
+pub(super) fn track(b: &mut Board, from: P, len: i32, k: &str, d: u8) -> Answer<()> {
     if len <= 0 {
         return Ok(());
     }
     let reach = BeltTier::by_layer(1).unwrap().reach();
     let mut next = vec![None; len as usize + 1];
     next[len as usize] = Some(len);
-    let at = |i| P(x, from.1 - i);
+    let at = |i| from.step(d, i);
     let clear = |p: P| {
         b.get(p).is_none()
-            && !b
-                .get(p - P(1, 0))
-                .is_some_and(|e| e.name == SPLITTER && e.d == E)
+            && !b.reserved.contains(&p)
+            && !(0..4).any(|side| {
+                b.get(p.step(side, -1))
+                    .is_some_and(|e| e.name == SPLITTER && e.d == side && side != d)
+            })
     };
     for i in (0..len).rev() {
         if !clear(at(i)) {
@@ -94,11 +104,11 @@ pub(super) fn rise(b: &mut Board, from: P, top: i32, k: &str) -> Answer<()> {
     let mut i = 0;
     while i < len {
         let end = next[i as usize]
-            .ok_or_else(|| format!("分拣列 {x} 无法从 {} 穿到 {top} · {k}", from.1))?;
+            .ok_or_else(|| format!("分拣带从 {from:?} 无法穿到 {:?} · {k}", at(len - 1)))?;
         if end == i + 1 {
-            b.belt(at(i), N)?;
+            b.belt(at(i), d)?;
         } else {
-            b.underground(at(i), at(end - 1), N, 1)?;
+            b.underground(at(i), at(end - 1), d, 1)?;
             b.tag(at(end - 1), k);
         }
         b.tag(at(i), k);
@@ -107,69 +117,12 @@ pub(super) fn rise(b: &mut Board, from: P, top: i32, k: &str) -> Answer<()> {
     Ok(())
 }
 
-/// Monotone parallel tracks share a bend column when their vertical
-/// intervals are disjoint. Intersecting turns preserve their track order.
-fn bends(lines: &[(i32, i32, &str)]) -> Vec<Option<i32>> {
-    let mut columns = vec![None; lines.len()];
-    for (i, &(a, z, _)) in lines.iter().enumerate() {
-        if a > z {
-            columns[i] = Some(
-                (0..i)
-                    .filter(|&j| lines[j].0 >= z)
-                    .filter_map(|j| columns[j])
-                    .max()
-                    .map_or(0, |c| c + 1),
-            );
-        }
-    }
-    for (i, &(a, z, _)) in lines.iter().enumerate().rev() {
-        if a < z {
-            columns[i] = Some(
-                (i + 1..lines.len())
-                    .filter(|&j| lines[j].0 <= z)
-                    .filter_map(|j| columns[j])
-                    .max()
-                    .map_or(0, |c| c + 1),
-            );
-        }
-    }
-    columns
-}
-
-pub(super) fn span(lines: &[(i32, i32, &str)]) -> i32 {
-    bends(lines)
-        .into_iter()
-        .flatten()
-        .max()
-        .map_or(0, |i| i + 1)
-}
-
-pub(super) fn spread(b: &mut Board, x: i32, end: i32, lines: &[(i32, i32, &str)]) -> Answer<()> {
-    if !lines.windows(2).all(|v| v[0].0 < v[1].0 && v[0].1 < v[1].1) {
-        return Err("并行供料线顺序冲突".into());
-    }
-    let bends = bends(lines);
-    for (i, &(a, z, k)) in lines.iter().enumerate() {
-        if let Some(col) = bends[i].map(|v| x + v) {
-            if col >= end {
-                return Err("供料转角超出过渡区".into());
-            }
-            east(b, a, x, col, k)?;
-            turn(b, col, a, z, k)?;
-            east(b, z, col + 1, end, k)?;
-        } else {
-            east(b, a, x, end, k)?
-        }
-    }
-    Ok(())
-}
-
 /// Both hands unload onto one through belt. The underground passage exposes
 /// both end tiles for drops while the mixed stream crosses between them.
-pub(super) fn collect(b: &mut Board, p: P, k: &str) -> Answer<P> {
-    let inlet = p + P(0, 2);
-    let outlet = p - P(0, 2);
-    b.underground(inlet, outlet, N, 1)?;
+pub(super) fn collect(b: &mut Board, p: P, k: &str, d: u8) -> Answer<P> {
+    let inlet = p.step(d ^ 2, 2);
+    let outlet = p.step(d, 2);
+    b.underground(inlet, outlet, d, 1)?;
     b.tag(inlet, k);
     b.tag(outlet, k);
     for d in [N, S] {
@@ -223,40 +176,136 @@ fn allocation(n: usize, m: usize) -> Answer<Vec<(usize, usize)>> {
     Ok(steps)
 }
 
-pub(super) fn distribute(b: &mut Board, p: P, n: i32, m: i32, k: &str) -> Answer<i32> {
-    if m < 1 || m > n {
-        return Err("回收供料端口数与生产列不匹配".into());
-    }
-    let schedule = allocation(n as usize, m as usize)?;
-    let layers = schedule
-        .iter()
-        .map(|&(t, _)| t + 1)
-        .max()
-        .unwrap_or_default();
-    let mut active = vec![false; n as usize];
-    for i in 0..m {
-        active[((2 * i + 1) * n / (2 * m)) as usize] = true
-    }
-    for t in 0..layers {
-        let mut used = vec![false; n as usize];
-        for &(_, j) in schedule.iter().filter(|&&(t0, _)| t0 == t) {
-            let at = p + P(t as i32, j as i32 + 1);
-            b.add(SPLITTER, at, E, json!({}))?;
-            b.tag(at, k);
-            for i in [j, j + 1] {
-                used[i] = true;
-                active[i] = true;
+// A bend occupies every row between its endpoints. Splitters depend only
+// on their two rows, so unrelated branches can turn before the last split.
+#[derive(Clone, Copy)]
+enum Step {
+    Bend(i32, i32),
+    Split(i32),
+}
+
+struct Intake {
+    inlet: i32,
+    steps: Vec<(i32, Step)>,
+    width: i32,
+    distance: i32,
+}
+
+impl Intake {
+    fn schedule(slots: &[i32], m: i32, start: i32, inlet: i32, splits: &[(usize, usize)]) -> Self {
+        let n = slots.len() as i32;
+        let lo = slots[0];
+        let mut free = vec![1; (slots[slots.len() - 1] - lo + 1) as usize];
+        let mut candidate = Self {
+            inlet,
+            steps: vec![],
+            width: 1,
+            distance: 0,
+        };
+        let mut add = |step| {
+            let (a, z) = match step {
+                Step::Bend(a, z) => {
+                    candidate.distance += (a - z).abs();
+                    (a.min(z), a.max(z))
+                }
+                Step::Split(a) => (a, a + 1),
+            };
+            let rows = &mut free[(a - lo) as usize..=(z - lo) as usize];
+            let x = *rows.iter().max().unwrap();
+            rows.fill(x + 1);
+            candidate.steps.push((x, step));
+            candidate.width = candidate.width.max(x + 1);
+        };
+        let arrive = |i| start + (2 * i + 1) * n / (2 * m);
+        for i in 0..m {
+            if arrive(i) < inlet + i {
+                add(Step::Bend(inlet + i, arrive(i)));
             }
         }
-        for (i, &loaded) in active.iter().enumerate() {
-            if loaded && !used[i] {
-                let at = p + P(t as i32, i as i32);
-                b.belt(at, E)?;
-                b.tag(at, k);
+        for i in (0..m).rev() {
+            if arrive(i) > inlet + i {
+                add(Step::Bend(inlet + i, arrive(i)));
+            }
+        }
+        for &(_, i) in splits {
+            add(Step::Split(start + i as i32));
+        }
+        for i in 0..n {
+            if slots[i as usize] < start + i {
+                add(Step::Bend(start + i, slots[i as usize]));
+            }
+        }
+        for i in (0..n).rev() {
+            if slots[i as usize] > start + i {
+                add(Step::Bend(start + i, slots[i as usize]));
+            }
+        }
+        candidate
+    }
+
+    fn best(slots: &[i32], m: i32) -> Answer<Self> {
+        let n = slots.len() as i32;
+        if m < 1 || m > n || slots.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("回收供料端口与生产列不匹配".into());
+        }
+        let mut splits = allocation(n as usize, m as usize)?;
+        splits.sort_unstable();
+        let mut best = None;
+        let mut key = (i32::MAX, i32::MAX);
+        for start in slots[0]..=slots[slots.len() - 1] + 1 - n {
+            for inlet in start..=start + n - m {
+                let trial = Self::schedule(slots, m, start, inlet, &splits);
+                if (trial.width, trial.distance) < key {
+                    key = (trial.width, trial.distance);
+                    best = Some(trial);
+                }
+            }
+        }
+        best.ok_or("回收供料位置不足".into())
+    }
+}
+
+pub(super) fn feed(b: &mut Board, slots: &[i32], m: i32, k: &str, amount: f64) -> Answer<i32> {
+    let plan = Intake::best(slots, m)?;
+    let mut active = std::collections::BTreeMap::new();
+    for y in plan.inlet..plan.inlet + m {
+        let p = P(0, y);
+        b.port(p, k, false)?;
+        b.feeder_load.insert(p, amount / f64::from(m));
+        active.insert(y, 1);
+    }
+    for (x, step) in plan.steps {
+        match step {
+            Step::Bend(a, z) => {
+                let begin = active.remove(&a).ok_or("弯道缺少上游物料")?;
+                east(b, a, begin, x, k)?;
+                let d = if z < a { N } else { S };
+                for i in 0..(a - z).abs() {
+                    let p = P(x, a).step(d, i);
+                    b.belt(p, d)?;
+                    b.tag(p, k);
+                }
+                east(b, z, x, x + 1, k)?;
+                if active.insert(z, x + 1).is_some() {
+                    return Err("转弯后供料线重叠".into());
+                }
+            }
+            Step::Split(a) => {
+                for row in a..=a + 1 {
+                    if let Some(begin) = active.insert(row, x + 1) {
+                        east(b, row, begin, x, k)?;
+                    }
+                }
+                let p = P(x, a + 1);
+                b.add(SPLITTER, p, E, json!({}))?;
+                b.tag(p, k);
             }
         }
     }
-    Ok(layers as i32)
+    for &y in slots {
+        east(b, y, active[&y], plan.width, k)?;
+    }
+    Ok(plan.width + 1)
 }
 
 #[test]
@@ -292,4 +341,23 @@ fn prefix_transfers_supply_uniform_draws() {
             assert_eq!(cargo, vec![m as i64; n]);
         }
     }
+}
+
+#[test]
+fn contiguous_intakes_reach_each_spaced_draw() -> Answer<()> {
+    for n in 1..=20 {
+        let slots = (0..n).map(|i| 2 * i + 4 * (i / 3)).collect::<Vec<_>>();
+        for m in 1..=n {
+            let mut b = Board::default();
+            let width = feed(&mut b, &slots, m, "scrap", f64::from(m) * 213.)?;
+            assert_eq!(b.feeder_load.len(), m as usize);
+            let first = *b.feeder_load.keys().min().unwrap();
+            assert!((0..m).all(|i| b.feeder_load[&P(0, first.1 + i)] == 213.));
+            assert_eq!(b.bounds().1 .0, width - 1);
+            for &y in &slots {
+                assert_eq!(b.get(P(width - 2, y)).unwrap().d, E);
+            }
+        }
+    }
+    Ok(())
 }

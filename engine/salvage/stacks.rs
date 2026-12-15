@@ -39,6 +39,11 @@ fn selectors(owners: &Map<usize>) -> [Value; 3] {
     })
 }
 
+pub(super) fn bias(op: &Process) -> Value {
+    let names = op.outputs.keys().map(|k| (k.clone(), 0)).collect();
+    selectors(&names).into_iter().next().unwrap()
+}
+
 pub(super) fn discharge(
     b: &mut Board,
     base: P,
@@ -128,8 +133,6 @@ pub(super) fn discharge(
         b.belt(base + P(6, 0), E)?;
         b.underground(base + P(7, 0), base + P(10, 0), E, 1)?;
         b.belt(base + P(8, 0), E)?;
-        b.belt(base + P(9, 0), N)?;
-        b.underground(base + P(9, -1), base + P(9, -6), N, 1)?;
         east(b, base.1, base.0 + 11, base.0 + 14, "")?;
         Ok(base + P(14, 0))
     } else {

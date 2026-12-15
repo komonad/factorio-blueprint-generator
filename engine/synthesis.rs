@@ -23,7 +23,7 @@ mod rows;
 mod sharing;
 mod upstream;
 
-pub(crate) use lower::{can_contact, lower, paired_rows, row_moves};
+pub(crate) use lower::{can_contact, lower, paired_rows, row_moves, unfed};
 
 #[derive(Clone)]
 struct Policy {
@@ -173,7 +173,10 @@ pub(crate) struct Endpoint {
 pub(crate) struct Graph {
     pub blocks: Vec<Block>,
     pub edges: Vec<(Endpoint, Endpoint)>,
+    /// Consumers whose supplier is assigned after spatial placement.
     pub external: Vec<Endpoint>,
+    /// Local production available to the shared distribution network.
+    pub supply: Vec<Endpoint>,
 }
 
 impl Graph {
@@ -195,12 +198,26 @@ impl Graph {
                 return Err(format!("{} 与 {} 的端口不守恒 {a:?} {z:?}", x.name, y.name));
             }
         }
+        for &e in &self.supply {
+            let f = self.source(e);
+            if !src.insert(e) {
+                return Err(format!("{} 的供给口重复 {e:?}", f.name));
+            }
+            *external.entry(f.name.clone()).or_default() -= f.rate;
+        }
         for &e in &self.external {
             let f = self.sink(e);
-            if !dst.insert(e) || !plan.inputs_s.contains_key(&f.name) {
+            if !dst.insert(e)
+                || !(plan.inputs_s.contains_key(&f.name) || external.contains_key(&f.name))
+            {
                 return Err(format!("外购入口无效 {e:?}"));
             }
             *external.entry(f.name.clone()).or_default() += f.rate;
+        }
+        for (k, &rate) in &external {
+            if (rate - plan.inputs_s.get(k).copied().unwrap_or_default()).abs() > EPS {
+                return Err(format!("{k} 的分配净需求与计划不符"));
+            }
         }
         for (owner, b) in self.blocks.iter().enumerate() {
             let complete = |n, set: &BTreeSet<Endpoint>| {

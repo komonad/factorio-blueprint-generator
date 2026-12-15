@@ -392,6 +392,22 @@ fn preferred_lane(g: &Graph, origin: Endpoint) -> Option<bool> {
     side
 }
 
+pub(super) fn internal(g: &Graph, offsets: &[P]) -> Vec<Link> {
+    g.edges
+        .iter()
+        .map(|&(a, z)| {
+            let src = g.source(a);
+            let dst = g.sink(z);
+            Link {
+                from: src.pin.shift(offsets[a.owner]),
+                to: dst.pin.shift(offsets[z.owner]),
+                item: src.name.clone(),
+                rate: src.rate,
+            }
+        })
+        .collect::<Vec<_>>()
+}
+
 pub(super) fn connect(
     g: &Graph,
     plan: &Plan,
@@ -406,20 +422,7 @@ pub(super) fn connect(
         weight,
         ..
     } = policy;
-    let mut links = g
-        .edges
-        .iter()
-        .map(|&(a, z)| {
-            let src = g.source(a);
-            let dst = g.sink(z);
-            Link {
-                from: src.pin.shift(offsets[a.owner]),
-                to: dst.pin.shift(offsets[z.owner]),
-                item: src.name.clone(),
-                rate: src.rate,
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut links = internal(g, offsets);
     let mut items = BTreeMap::<String, Vec<Endpoint>>::new();
     for &p in &g.external {
         items.entry(g.sink(p).name.clone()).or_default().push(p);

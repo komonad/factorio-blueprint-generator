@@ -48,6 +48,7 @@ pub(crate) struct Floor {
     pub movable: Vec<Vec<usize>>,
     pub spines: f64,
     pub banks: Vec<Vec<usize>>,
+    pub supplies: Vec<super::supply::Transport>,
 }
 
 // A bounding box gives the same value for a concentrated bus and scattered taps.
@@ -167,6 +168,9 @@ impl Floor {
                 }
                 wire += v * n.weight;
             }
+        }
+        for bank in &mut self.supplies {
+            wire += bank.score(&self.pos);
         }
         for (j, f) in self.fluids.iter().enumerate() {
             let (mut l, mut r, mut u, mut v) = (10000, -10000, 10000, -10000);

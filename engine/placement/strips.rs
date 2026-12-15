@@ -258,9 +258,20 @@ pub(super) fn initial(
     };
     let mut rows = f.rows;
     if rows == 0 {
-        rows = (length as f64 / (f.aspect * pitch as f64))
-            .sqrt()
-            .round_ties_even() as usize;
+        rows = if f.supplies.size.0 > 0 {
+            let base = f.supplies.size;
+            (1..=t.shelves.len())
+                .min_by_key(|&n| {
+                    let width =
+                        (length + n as i64 - 1) / (n as i64) + i64::from(2 * f.border + 6 - f.gap);
+                    width.max(i64::from(base.0)) * (i64::from(base.1) + n as i64 * i64::from(pitch))
+                })
+                .unwrap_or(1)
+        } else {
+            (length as f64 / (f.aspect * pitch as f64))
+                .sqrt()
+                .round_ties_even() as usize
+        };
         if let Some(h) = job.max_interface {
             rows = rows.min(((h - 2 * f.border + f.aisle) / pitch).max(1) as usize);
         }
@@ -280,8 +291,11 @@ pub(super) fn initial(
             "本轮预排 {rows} 行，行距 {pitch} 格，超过预排预算 {DRAFT_TILES} 格。"
         ));
     }
-    let inlet_height = g.external.len() as i32
-        + 2 * plan.inputs_s.keys().filter(|k| data().is_fluid(k)).count() as i32
+    let inlet_height = if f.supplies.ports.is_empty() {
+        g.external.len() as i32
+    } else {
+        0
+    } + 2 * plan.inputs_s.keys().filter(|k| data().is_fluid(k)).count() as i32
         + 1;
     let min_height = inlet_height.max(t.goals.len() as i32 * 4 + 4).max(5);
     let pitch = t
@@ -292,7 +306,9 @@ pub(super) fn initial(
         .unwrap()
         + f.aisle;
     let natural_length: i64 = t.shelves.iter().map(|&i| i64::from(weights[i])).sum();
-    let rank_rows = if f.rows > 0 {
+    let rank_rows = if f.supplies.size.0 > 0 {
+        rows
+    } else if f.rows > 0 {
         f.rows.min(t.shelves.len())
     } else {
         (natural_length as f64 / (f.aspect * f64::from(pitch)))

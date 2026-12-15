@@ -92,6 +92,23 @@ pub(super) fn improve(
         ..Default::default()
     };
     let mut arms = BTreeMap::<(&str, u64), Vec<usize>>::new();
+    let mut supplied = BTreeMap::<&str, super::supply::Transport>::new();
+    for &a in &g.supply {
+        let flow = g.source(a);
+        supplied
+            .entry(&flow.name)
+            .or_insert_with(|| {
+                super::supply::Transport::new(
+                    settings.supplies.pins(&flow.name, size),
+                    settings.belt_weight,
+                )
+            })
+            .add(
+                a.owner,
+                flow.pin.p,
+                -flow.rate / data().belt_rate(&flow.name),
+            );
+    }
     let mut banks = BTreeMap::<&str, Vec<usize>>::new();
     let mut goals = BTreeMap::<usize, Vec<(usize, i32)>>::new();
     for &id in t.goals.iter().chain(&t.nodes) {
@@ -139,6 +156,17 @@ pub(super) fn improve(
             }
             Origin::External(e) => {
                 let flow = g.sink(e);
+                let pins = settings.supplies.pins(&flow.name, size);
+                if !pins.is_empty() || supplied.contains_key(flow.name.as_str()) {
+                    let load = flow.rate * path.share / data().belt_rate(&flow.name);
+                    supplied
+                        .entry(&flow.name)
+                        .or_insert_with(|| {
+                            super::supply::Transport::new(pins, settings.belt_weight)
+                        })
+                        .add(z.owner, sink.p, load);
+                    continue;
+                }
                 banks.entry(&flow.name).or_default().push(id);
                 let weight = 0.75
                     + settings.locality * 0.5
@@ -170,6 +198,7 @@ pub(super) fn improve(
     }
     model.movable = arms.into_values().filter(|v| v.len() > 1).collect();
     model.banks = banks.into_values().collect();
+    model.supplies = supplied.into_values().collect();
     model.movable.sort_by_key(|v| v[0]);
     model.banks.sort_by_key(|v| v[0]);
     let mut fluids = BTreeMap::<&str, Vec<(usize, i32, i32)>>::new();

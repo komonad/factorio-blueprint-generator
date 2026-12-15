@@ -25,7 +25,7 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     check_grid_bound(std::slice::from_ref(plan))?;
     let mut result = crate::inserters::supply(plan, || {
         if job.recycle_overflow {
-            crate::salvage::synthesize(job, plan, trial, assemble)
+            crate::salvage::synthesize(job, plan, variant(job, trial)?)
         } else if crate::placement::regions::use_regions(job, plan, trial) {
             crate::placement::regions::build(job, plan, trial, assemble)
         } else {
@@ -46,15 +46,19 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     Ok(result)
 }
 
-fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
-    let trial = trial
+fn variant(job: &Job, trial: usize) -> Answer<usize> {
+    trial
         .checked_add(
             job.floor
                 .get("variant")
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as usize,
         )
-        .ok_or("布局序号超出范围")?;
+        .ok_or_else(|| "布局序号超出范围".into())
+}
+
+fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
+    let trial = variant(job, trial)?;
     if !plan.recycle_s.is_empty() {
         return crate::circulation::synthesize(job, plan, trial);
     }
@@ -231,7 +235,7 @@ fn complete(
     Ok(candidate)
 }
 
-fn finish(
+pub(crate) fn finish(
     job: &Job,
     plan: &Plan,
     trial: usize,

@@ -700,6 +700,61 @@ pub(crate) fn can_contact(job: &Job, plan: &Plan, trial: usize) -> bool {
 }
 
 pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
+    build(job, plan, trial, true)
+}
+
+pub(crate) fn unfed(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
+    build(job, plan, trial, false)
+}
+
+/// A belt fed entirely by recovered stock can land at its consumer.
+/// Keeping lane joins in the placement graph makes them independent
+/// destinations and hides the actual transport distance from placement.
+fn collapse_supply_joins(graph: &mut Graph) {
+    let mut external: BTreeSet<_> = graph.external.iter().copied().collect();
+    let mut remove = BTreeSet::new();
+    // Edges run from new upstream blocks to earlier consumers.
+    for &(src, dst) in graph.edges.iter().rev() {
+        let owner = src.owner;
+        let block = &graph.blocks[owner];
+        if block.kind == "join"
+            && block.cell.outputs.len() == 1
+            && (0..block.cell.inputs.len()).all(|port| external.contains(&Endpoint { owner, port }))
+        {
+            external.insert(dst);
+            remove.insert(owner);
+        }
+    }
+    if remove.is_empty() {
+        return;
+    }
+    let mut remap = Vec::with_capacity(graph.blocks.len());
+    let mut n = 0;
+    graph.blocks.retain(|_| {
+        let keep = !remove.contains(&remap.len());
+        remap.push(n);
+        n += usize::from(keep);
+        keep
+    });
+    graph.external = external
+        .into_iter()
+        .filter(|p| !remove.contains(&p.owner))
+        .map(|p| Endpoint {
+            owner: remap[p.owner],
+            port: p.port,
+        })
+        .collect();
+    graph.edges.retain_mut(|(a, z)| {
+        if remove.contains(&a.owner) {
+            return false;
+        }
+        a.owner = remap[a.owner];
+        z.owner = remap[z.owner];
+        true
+    });
+}
+
+fn build(job: &Job, plan: &Plan, trial: usize, pack_inputs: bool) -> Answer<Graph> {
     let policy = Policy::new(job, trial)?;
     let ops = order::processes(job, plan);
     let order = order::solids(job, plan, &ops)?;
@@ -728,7 +783,12 @@ pub(crate) fn lower(job: &Job, plan: &Plan, trial: usize) -> Answer<Graph> {
             supplier.supply(&mut b, requests)?;
         }
     }
-    b.external(&policy)?;
+    if pack_inputs {
+        b.external(&policy)?;
+    } else {
+        b.g.external.extend(b.pending.into_values().flatten());
+        collapse_supply_joins(&mut b.g);
+    }
     b.g.audit(plan)?;
     Ok(b.g)
 }

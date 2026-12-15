@@ -25,6 +25,8 @@ mod ports;
 mod redistribute;
 pub(crate) mod regions;
 mod strips;
+mod supply;
+pub(crate) use supply::Sources;
 #[cfg(test)]
 mod tests;
 mod topology;
@@ -40,6 +42,7 @@ pub(crate) struct Placement {
 }
 
 struct Settings {
+    supplies: Sources,
     rows: usize,
     gap: i32,
     aisle: i32,
@@ -97,6 +100,7 @@ impl Settings {
             [4, 3, 2, 5, 6][trial % 5]
         };
         let floor = Self {
+            supplies: Sources::default(),
             rows: setting(job, "rows", 0)?,
             gap: setting(job, "gap", gap)?,
             aisle: setting(job, "aisle", if crowded { 5 } else { 4 })?,
@@ -281,8 +285,12 @@ pub(crate) struct Outline {
 impl Outline {
     pub(crate) fn prepare(job: &Job, plan: &Plan, g: &mut Graph, trial: usize) -> Answer<Self> {
         let f = Settings::new(job, plan, g, trial)?;
+        Self::frame(job, plan, g, &f)
+    }
+
+    fn frame(job: &Job, plan: &Plan, g: &mut Graph, f: &Settings) -> Answer<Self> {
         let initial = Topology::new(g)?;
-        let (size, mut offsets, order, minimum) = strips::initial(job, plan, &initial, &f)?;
+        let (size, mut offsets, order, minimum) = strips::initial(job, plan, &initial, f)?;
         if f.reverse {
             orientation::choose(g, &order, &mut offsets, size.0)?;
         }
@@ -323,9 +331,35 @@ pub(crate) fn mount(
     trial: usize,
     frame: &Outline,
 ) -> Answer<Placement> {
+    let f = Settings::new(job, plan, g, trial)?;
+    mount_cells(job, plan, g, frame, f)
+}
+
+/// Leave external pins available for supplies distributed through the floor.
+pub(crate) fn open(
+    job: &Job,
+    plan: &Plan,
+    g: &mut Graph,
+    trial: usize,
+    supplies: Sources,
+) -> Answer<Placement> {
+    let mut f = Settings::new(job, plan, g, trial)?;
+    f.supplies = supplies;
+    f.intake = setting(job, "intake", 0.)?;
+    let frame = Outline::frame(job, plan, g, &f)?;
+    mount_cells(job, plan, g, &frame, f)
+}
+
+fn mount_cells(
+    job: &Job,
+    plan: &Plan,
+    g: &mut Graph,
+    frame: &Outline,
+    f: Settings,
+) -> Answer<Placement> {
     use crate::plan::EPS;
     use std::collections::BTreeMap;
-    let f = Settings::new(job, plan, g, trial)?;
+    let edge_inputs = f.supplies.ports.is_empty();
     let through = setting(job, "through", serde_json::Value::Bool(false))?;
     if !through.is_boolean() && through != "full" {
         return Err("floor.through 需要布尔值或 full".into());
@@ -453,7 +487,7 @@ pub(crate) fn mount(
         }
     }
     g.audit(plan)?;
-    let frontage = setting(job, "frontage", false)?;
+    let frontage = edge_inputs && setting(job, "frontage", false)?;
     if frontage {
         banks::reserve_frontage(g, &mut b, &mut size, &mut offsets, inlet_policy)?;
     }
@@ -496,7 +530,11 @@ pub(crate) fn mount(
             }
         }
     }
-    let links = banks::connect(g, plan, &mut b, size, &offsets, inlet_policy)?;
+    let links = if edge_inputs {
+        banks::connect(g, plan, &mut b, size, &offsets, inlet_policy)?
+    } else {
+        banks::internal(g, &offsets)
+    };
     for p in approaches {
         b.reserved.remove(&p);
     }

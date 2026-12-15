@@ -1,9 +1,10 @@
 //! Parallel recycler pairs eject onto opposite lanes. Commodity collectors
-//! run across the pairs and rise to a common set of eastbound buses.
+//! expose product pins toward their consumers.
 
 use super::{
     junction::{collect, east, rise, tap},
     overflow,
+    packing::{self, Block},
     production::Network,
 };
 use crate::{
@@ -53,7 +54,25 @@ impl Sinks {
     }
 }
 
+/// Estimate missed stacks while one hand returns and its partner fills.
+/// A mixed belt carries bursts. With Poisson arrivals N in one swing
+/// the exposed loss is E[max(N - hand, 0)] stacks per swing.
+fn captured(rate: f64, hand: usize, service: f64) -> f64 {
+    if rate <= 0. || hand == 0 || service <= 0. {
+        return 0.;
+    }
+    let mean = rate * hand as f64 / service;
+    let mut probability = (-mean).exp();
+    let mut taken = hand as f64;
+    for n in 0..hand {
+        taken -= (hand - n) as f64 * probability;
+        probability *= mean / (n + 1) as f64;
+    }
+    (taken * service / hand as f64).clamp(0., rate)
+}
+
 struct Split {
+    protect: std::collections::BTreeSet<String>,
     direct: Vec<String>,
     owners: Map<usize>,
     target: usize,
@@ -67,6 +86,7 @@ impl Split {
         group: &[usize],
         rows: i32,
         draw: &Rates,
+        utilization: f64,
     ) -> Option<Self> {
         let target = group.iter().copied().max_by(|&i, &j| {
             net.branches[i]
@@ -109,7 +129,16 @@ impl Split {
         {
             return None;
         }
+        let protect = draw
+            .iter()
+            .filter(|(k, need)| {
+                let available = first[*k] * rows as f64 * utilization;
+                captured(available, crate::inserters::hand_capacity(STACK) / 4, hand) < **need
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
         Some(Self {
+            protect,
             direct: net
                 .direct
                 .iter()
@@ -128,12 +157,14 @@ pub(super) struct Plant<'a> {
     pub net: Network<'a>,
     pub rows: i32,
     pub banks: i32,
+    pub faces: i32,
     pub beacons: usize,
     first: Rates,
     returns: Vec<Rates>,
-    active: Vec<Vec<usize>>,
-    widths: Vec<i32>,
-    splits: Vec<Option<Split>>,
+    blocks: Vec<Block>,
+    offsets: Vec<i32>,
+    width: i32,
+    heads: [i32; 2],
     sinks: Sinks,
 }
 
@@ -230,124 +261,163 @@ impl<'a> Plant<'a> {
         let splits = active
             .iter()
             .zip(&target)
-            .map(|(group, draw)| Split::plan(&net, &first, group, rows, draw))
+            .map(|(group, draw)| Split::plan(&net, &first, group, rows, draw, capacity / take))
             .collect::<Vec<_>>();
         let mut sinks = Sinks::default();
-        let mut widths = Vec::new();
         for (group, split) in active.iter().zip(&splits) {
-            let (end, mut width) = if let Some(c) = split {
-                let end = 11 + 2 * (c.direct.len() + group.len() - 1) as i32;
-                (
-                    end,
-                    (14 + sinks.size(&c.waste, job, true)?.0)
-                        .max(end + sinks.size(&c.residue, job, true)?.0),
-                )
+            if let Some(c) = split {
+                sinks.size(&c.waste, job, true)?;
+                sinks.size(&c.residue, job, true)?;
             } else {
-                let end = 10 + 2 * (net.direct.len() + group.len()) as i32;
-                (end, end + sinks.size(&first, job, true)?.0)
-            };
-            let mut last = end + 6;
-            for &i in group {
-                let op = net.branches[i].1;
-                let used = op
-                    .outputs
-                    .keys()
-                    .filter(|k| net.factory.inputs_s.contains_key(*k))
-                    .count() as i32;
-                last += used * 4;
-                let extra = if op.outputs.len() > 1 {
-                    sinks.size(&returns[i], job, false)?.0
-                } else {
-                    0
-                };
-                width = width.max(last + extra);
+                sinks.size(&first, job, true)?;
             }
-            widths.push(width + 1);
+            for &i in group {
+                if net.branches[i].1.outputs.len() > 1 {
+                    sinks.size(&returns[i], job, true)?;
+                }
+            }
         }
-        Ok(Self {
+        let mut plant = Self {
             net,
             rows,
             banks,
+            faces: 1,
             beacons,
             first,
             returns,
-            active,
-            widths,
-            splits,
             sinks,
-        })
+            blocks: Vec::new(),
+            offsets: Vec::new(),
+            width: 0,
+            heads: [0; 2],
+        };
+        let mut far = [0; 2];
+        for (i, (group, split)) in active.iter().zip(&splits).enumerate() {
+            let face = i % plant.faces as usize;
+            let d = if face == 0 { N } else { S };
+            let block = plant.bank(group, split.as_ref(), d)?;
+            let x = far[face];
+            far[face] = x + block.board.bounds().1 .0 + 1;
+            plant.width = plant.width.max(far[face]);
+            plant.heads[face] = plant.heads[face].max(block.depth(d) + 3);
+            plant.offsets.push(x);
+            plant.blocks.push(block);
+        }
+        Ok(plant)
     }
-    pub fn pitch(&self) -> i32 {
-        self.banks + 15
+    fn columns(&self) -> i32 {
+        (self.banks + self.faces - 1) / self.faces
     }
+    fn pitch(&self) -> i32 {
+        self.columns() + 10
+    }
+    pub fn sources(&self, clearance: i32) -> crate::placement::Sources {
+        let mut outlets = crate::placement::Sources {
+            size: P(
+                self.width,
+                self.heads.iter().sum::<i32>() + self.faces * self.pitch() * self.rows,
+            ),
+            ..Default::default()
+        };
+        for (i, block) in self.blocks.iter().enumerate() {
+            let (_, _, dir) = self.origin(i as i32 % self.faces, 0);
+            let y = if dir == N { clearance } else { -clearance - 1 };
+            for (item, p) in &block.exits {
+                let x = p.0 + self.offsets[i] - self.width - 1;
+                outlets
+                    .ports
+                    .entry(item.clone())
+                    .or_default()
+                    .push(Pin::new(P(x, y), dir));
+            }
+        }
+        outlets
+    }
+
     pub fn total_width(&self) -> i32 {
-        self.widths.iter().sum()
+        self.width
     }
-    pub fn head(&self) -> i32 {
-        self.active
-            .iter()
-            .zip(&self.splits)
-            .map(|(x, s)| x.len() as i32 * 12 + if s.is_some() { 13 } else { 0 })
-            .max()
-            .unwrap_or_default()
-            + 7
+    pub fn top(&self) -> i32 {
+        if self.faces == 1 {
+            0
+        } else {
+            self.pitch() * (self.rows - 1) + self.columns() + 7 + self.heads[1]
+        }
     }
-    pub fn positions(&self, first_y: i32) -> Vec<i32> {
-        (0..self.rows)
-            .flat_map(|row| {
-                (0..self.banks)
-                    .map(move |i| first_y + row * self.pitch() + if i == 0 { 0 } else { 7 + i })
-            })
-            .collect()
+    fn origin(&self, face: i32, height: i32) -> (i32, i32, u8) {
+        if face == 0 {
+            (self.top() + height + self.heads[0], 1, N)
+        } else {
+            (self.top() - self.heads[1], -1, S)
+        }
     }
-    pub fn build(&self, b: &mut Board, start: P) -> Answer<Map<Vec<P>>> {
-        let mut ports = Map::<Vec<P>>::new();
-        for row in 0..self.rows {
-            let y = start.1 + row * self.pitch();
-            for i in 1..self.banks {
-                let col = start.0 + self.widths[..i as usize].iter().sum::<i32>();
-                east(b, y + 7 + i, start.0, col, self.net.feed)?;
-                let start_turn = P(col, y + 7 + i);
-                b.belt(start_turn, N)?;
-                b.tag(start_turn, self.net.feed);
-                for row in (y + 8..y + 7 + i).rev() {
-                    let p = P(col, row);
-                    b.belt(p, N)?;
-                    b.tag(p, self.net.feed);
-                }
-                let a = P(col, y + 7);
-                let z = P(col, y + 1);
-                b.underground(a, z, N, 1)?;
-                b.tag(a, self.net.feed);
-                b.tag(z, self.net.feed);
+    pub fn positions(&self, height: i32) -> Vec<i32> {
+        let mut slots = Vec::new();
+        for i in 0..self.banks {
+            let (line, s, _) = self.origin(i % self.faces, height);
+            let col = i / self.faces;
+            for row in 0..self.rows {
+                slots.push(line + s * (row * self.pitch() + if col == 0 { 0 } else { 5 + col }));
+            }
+        }
+        slots.sort();
+        slots
+    }
+    pub fn build(&self, b: &mut Board, x: i32, height: i32) -> Answer<Map<Vec<P>>> {
+        let mut ports = Map::new();
+        for i in 0..self.banks {
+            let (line, _, _) = self.origin(i % self.faces, height);
+            let block = &self.blocks[i as usize];
+            let at = P(x + self.offsets[i as usize], line);
+            b.append(&block.board, at)?;
+            for (k, &p) in &block.exits {
+                ports.entry(k.clone()).or_insert_with(Vec::new).push(p + at);
             }
         }
         for i in 0..self.banks {
-            self.bank(
-                b,
-                start + P(self.widths[..i as usize].iter().sum::<i32>(), 0),
-                &self.active[i as usize],
-                self.splits[i as usize].as_ref(),
-                &mut ports,
-            )?;
+            let face = i % self.faces;
+            let (line, s, _) = self.origin(face, height);
+            let col = i / self.faces;
+            let end = x + self.offsets[i as usize];
+            if col == 0 {
+                for row in 0..self.rows {
+                    east(b, line + s * row * self.pitch(), x - 1, end, self.net.feed)?;
+                }
+                continue;
+            }
+            for row in 0..self.rows {
+                let y = line + s * row * self.pitch();
+                let turn = y + s * (5 + col);
+                let target = P(end - 1, y);
+                let tail = target - P(1, 0);
+                if let Some(&idx) = b.occ.get(&tail) {
+                    let belt = &b.entities[idx];
+                    if belt.name == TURBO && belt.d == E {
+                        b.entities[idx].d = N;
+                        b.reserved.remove(&target);
+                    }
+                }
+                super::junction::track(b, P(x - 1, turn), end - x, self.net.feed, E)?;
+                super::junction::turn(b, end - 1, turn, y, self.net.feed)?;
+            }
+        }
+        for points in ports.values_mut() {
+            points.sort()
         }
         Ok(ports)
     }
-    fn bank(
-        &self,
-        b: &mut Board,
-        start: P,
-        group: &[usize],
-        split: Option<&Split>,
-        ports: &mut Map<Vec<P>>,
-    ) -> Answer<()> {
+    fn bank(&self, group: &[usize], split: Option<&Split>, d: u8) -> Answer<Block> {
+        let mut unit = Block::default();
+        let b = &mut unit.board;
+        let start = P(0, 0);
         let net = &self.net;
+        let sign = if d == N { 1 } else { -1 };
         let mut output = Map::<P>::new();
-        let (entry, lift) = if let Some(c) = split {
-            let mut last = None;
+        if let Some(c) = split {
+            let mut last: Option<P> = None;
             let high = net.branches[c.target].0;
             for row in (0..self.rows).rev() {
-                let base = start + P(0, row * self.pitch());
+                let base = start.step(d ^ 2, row * self.pitch());
                 let end = super::stacks::discharge(
                     b,
                     base,
@@ -357,29 +427,31 @@ impl<'a> Plant<'a> {
                     Some(&c.owners),
                 )?;
                 self.sinks.place(b, end, &c.waste, true)?;
+                let turn = base + P(9, 0);
+                b.belt(turn, d)?;
+                b.underground(turn.step(d, 1), turn.step(d, 6), d, 1)?;
                 let q = base + P(12, 0);
-                let pin = collect(b, q, high)?;
+                let pin = collect(b, q, high, d)?;
                 if let Some(lo) = output.insert(high.into(), pin) {
-                    rise(b, lo - P(0, 1), pin.1 + 5, high)?
+                    rise(b, lo.step(d, 1), pin.1 + sign * 5, high, d)?
                 }
-                let join = base + P(10, -7);
+                let join = base + P(10, -7 * sign);
                 if let Some(low) = last {
-                    rise(b, low - P(0, 1), base.1 + 6, "")?;
-                    b.underground(base + P(10, 5), base + P(10, -6), N, 1)?;
+                    rise(b, low.step(d, 1), join.1 + sign, "", d)?;
                     b.add(
                         super::junction::SPLITTER,
                         join,
-                        N,
-                        json!({"output_priority":"right"}),
+                        d,
+                        json!({"output_priority":if d==N{"right"}else{"left"}}),
                     )?;
                 } else {
                     b.belt(join - P(1, 0), E)?;
-                    b.belt(join, N)?;
+                    b.belt(join, d)?;
                 }
                 last = Some(join);
             }
-            let y = start.1 - 13;
-            rise(b, start + P(10, -8), y + 1, "")?;
+            let y = start.1 - sign * 13;
+            rise(b, start + P(10, -8 * sign), y + sign, "", d)?;
             let mut x = start.0 + 11;
             east(b, y, start.0 + 10, x, "")?;
             for k in c.direct.iter().map(String::as_str).chain(
@@ -389,15 +461,19 @@ impl<'a> Plant<'a> {
                     .filter(|&&i| i != c.target)
                     .map(|&i| net.branches[i].0),
             ) {
-                east(b, y, x, x + 2, "")?;
-                output.insert(k.to_string(), collect(b, P(x, y), k)?);
-                x += 2;
+                if c.protect.contains(k) && net.factory.inputs_s.contains_key(k) {
+                    output.insert(k.to_string(), tap(b, P(x, y), k, d)?);
+                    x += 4;
+                } else {
+                    east(b, y, x, x + 2, "")?;
+                    output.insert(k.to_string(), collect(b, P(x, y), k, d)?);
+                    x += 2;
+                }
             }
             self.sinks.place(b, P(x, y), &c.residue, true)?;
-            (x, 13)
         } else {
             for row in (0..self.rows).rev() {
-                let base = start + P(0, row * self.pitch());
+                let base = start.step(d ^ 2, row * self.pitch());
                 let mut pos =
                     super::stacks::discharge(b, base, net.root, net.feed, self.beacons, None)?;
                 east(b, base.1, pos.0, pos.0 + 1, "")?;
@@ -409,75 +485,139 @@ impl<'a> Plant<'a> {
                     .chain(group.iter().rev().map(|&i| net.branches[i].0))
                 {
                     east(b, base.1, pos.0, pos.0 + 2, "")?;
-                    let pin = collect(b, pos, k)?;
+                    let pin = collect(b, pos, k, d)?;
                     if let Some(lower) = output.insert(k.into(), pin) {
-                        rise(b, lower - P(0, 1), pin.1 + 5, k)?;
+                        rise(b, lower.step(d, 1), pin.1 + sign * 5, k, d)?;
                     }
                     pos.0 += 2;
                 }
                 self.sinks.place(b, pos, &self.first, true)?;
             }
-            (
-                start.0 + 10 + 2 * (net.direct.len() + group.len()) as i32,
-                0,
-            )
-        };
-        let mut first = entry + 6;
-        for (j, &i) in group.iter().enumerate() {
-            let (k, op) = net.branches[i];
-            let pin = output
-                .remove(k)
-                .ok_or_else(|| format!("缺少回收原料 {k}"))?;
-            let y = start.1 - lift - 12 * (j as i32 + 1);
-            rise(b, pin - P(0, 1), y + 1, k)?;
-            east(b, y, pin.0, entry, k)?;
-            let pos = pair(b, P(entry, y), op, k, 0)?;
-            east(b, y, pos.0, first, "")?;
-            for product in op
-                .outputs
-                .keys()
-                .filter(|k| net.factory.inputs_s.contains_key(*k))
-            {
-                let join = if op.outputs.len() == 1 {
-                    east(b, y, first, first + 3, product)?;
-                    let q = P(first + 3, y);
-                    b.belt(q, N)?;
-                    b.tag(q, product);
-                    q
-                } else {
-                    tap(b, P(first, y), product)?
-                };
-                output.insert(product.clone(), join);
-                first += 4;
-            }
-            if op.outputs.len() > 1 {
-                self.sinks.place(b, P(first, y), &self.returns[i], false)?;
-            }
         }
-        for (k, p) in output {
-            ports.entry(k).or_default().push(p);
+        unit.exits = output;
+        unit.seal();
+        for &i in group {
+            if split.is_some_and(|s| s.target != i) {
+                continue;
+            }
+            let forward = self.branch(i, d)?;
+            let mut back = self.branch(i, d ^ 2)?;
+            back.reverse();
+            packing::place(&mut unit, [forward, back], net.branches[i].0, d)?;
+        }
+        Ok(unit)
+    }
+
+    pub fn processors(
+        &self,
+        graph: &mut crate::synthesis::Graph,
+        inputs: &mut Rates,
+    ) -> Answer<()> {
+        use crate::synthesis::{Block as ProcessBlock, Endpoint};
+        for (i, &(k, op)) in self.net.branches.iter().enumerate() {
+            let n = self
+                .blocks
+                .iter()
+                .filter(|b| b.exits.contains_key(k))
+                .count();
+            if n == 0 {
+                continue;
+            }
+            inputs.insert(k.into(), op.runs_s);
+            for item in op.outputs.keys() {
+                inputs.remove(item);
+            }
+            for _ in 0..n {
+                let mut block = ProcessBlock::new("recovery", 0);
+                let branch = self.branch(i, N)?;
+                block.cell.board = branch.board;
+                block.inlet(k, op.runs_s / n as f64, Pin::new(P(0, 0), E), false);
+                for (product, p) in branch.exits {
+                    block.outlet(
+                        &product,
+                        self.net.factory.inputs_s[&product] / n as f64,
+                        Pin::new(p, N),
+                    );
+                }
+                let owner = graph.blocks.len();
+                graph
+                    .supply
+                    .extend((0..block.cell.outputs.len()).map(|port| Endpoint { owner, port }));
+                graph.blocks.push(block.finish()?);
+                graph.external.push(Endpoint { owner, port: 0 });
+            }
         }
         Ok(())
     }
+
+    fn branch(&self, i: usize, d: u8) -> Answer<Block> {
+        let (k, op) = self.net.branches[i];
+        let mut unit = Block::default();
+        let b = &mut unit.board;
+        let mut to = pair(b, P(0, 0), op, k)?;
+        for product in op
+            .outputs
+            .keys()
+            .filter(|k| self.net.factory.inputs_s.contains_key(*k))
+        {
+            let pin = if op.outputs.len() == 1 {
+                b.belt(to, d)?;
+                b.tag(to, product);
+                to
+            } else {
+                tap(b, to, product, d)?
+            };
+            unit.exits.insert(product.clone(), pin);
+            to.0 += 4;
+        }
+        if op.outputs.len() > 1 {
+            self.sinks.place(b, to, &self.returns[i], true)?;
+        }
+        unit.seal();
+        Ok(unit)
+    }
 }
 
-fn pair(b: &mut Board, base: P, op: &Process, k: &str, beacons: usize) -> Answer<P> {
+fn pair(b: &mut Board, base: P, op: &Process, k: &str) -> Answer<P> {
     east(b, base.1, base.0, base.0 + 3, k)?;
     for side in [-1, 1] {
         let d = if side < 0 { S } else { N };
-        b.machine(op, base + P(3, if side < 0 { -2 } else { 3 }), E)?;
+        let at = base + P(3, if side < 0 { -2 } else { 3 });
+        b.machine(op, at, E)?;
         for x in 1..=2 {
             let p = base + P(x, side);
             b.add(BULK, p, d, json!({}))?;
             b.tag(p, k);
         }
-        for j in 0..beacons {
-            b.beacon(base + P(2 + j as i32 * 3, side * if j == 2 { 6 } else { 5 }))?;
+        let chute = at + P(2, -1);
+        let bin = b.add("steel-chest", chute, N, json!({}))?;
+        let tip = chute + P(1, 0);
+        if op.outputs.len() == 1 {
+            b.add(STACK, tip, W, json!({}))?;
+        } else {
+            let bias = b.add(
+                "constant-combinator",
+                tip - P(0, side),
+                N,
+                super::stacks::bias(op),
+            )?;
+            let arm = b.add(
+                STACK,
+                tip,
+                W,
+                json!({"use_filters":true,"control_behavior":{"circuit_set_filters":true}}),
+            )?;
+            b.wire(bin, arm, 1);
+            b.wire(bias, arm, 2);
         }
-        for i in 1..=if side < 0 { 3 } else { 2 } {
-            b.belt(base + P(5, side * i), d)?;
+        for product in op.outputs.keys() {
+            b.tag(chute, product);
+            b.tag(tip, product);
+        }
+        for i in 1..=(chute.1 - base.1).abs() {
+            b.belt(base + P(7, side * i), d)?;
         }
     }
-    b.belt(base + P(5, 0), E)?;
-    Ok(base + P(6, 0))
+    b.belt(base + P(7, 0), E)?;
+    Ok(base + P(8, 0))
 }
