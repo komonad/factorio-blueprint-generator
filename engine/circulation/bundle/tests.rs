@@ -195,10 +195,12 @@ fn narrow_recovery_keeps_both_heated_outputs_and_building_coverage() -> Answer<(
     let b = &candidate.b;
     assert_eq!(candidate.heating["self_fueled"], true);
     let heating = &candidate.heating;
-    assert_eq!(heating["networks"], 3);
+    assert_eq!(heating["networks"], 1);
     let burners = heating["ignition"].as_array().unwrap();
     assert_eq!(heating["seed"], 100 * burners.len());
-    assert!(burners.iter().all(|p| p["count"] == 100));
+    assert!(burners
+        .iter()
+        .all(|p| p["count"] == 100 && p["network"] == 0));
     assert!(heating["watts"].as_f64().unwrap() < heating["capacity_watts"].as_f64().unwrap());
     #[cfg(not(target_arch = "wasm32"))]
     assert_eq!(&crate::heat::self_fueled::inspect(b)?, heating);

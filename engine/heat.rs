@@ -33,7 +33,7 @@ pub(crate) mod self_fueled;
 mod tree;
 pub(crate) use battery::{profile, spacing, Spacing};
 pub(crate) use compact::startup;
-pub(crate) use crossings::Crossings;
+pub(crate) use crossings::{compact as compact_belts, Crossings};
 pub(crate) use seams::{append_shared, can_overlap};
 use tree::Grid;
 
@@ -360,6 +360,7 @@ fn route_contacts(
         }
         if ready {
             next.open_spans()?;
+            compact_belts(&mut next)?;
             if compact_tree {
                 if distributed {
                     forest::refine(&mut next, b, size)?;

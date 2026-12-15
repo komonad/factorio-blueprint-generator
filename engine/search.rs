@@ -301,6 +301,7 @@ fn finish(
     }
     if !cold {
         crate::normalize::pipes::compact(b, job);
+        heat::compact_belts(b)?;
     }
     if size.0.max(size.1) > crate::pipeline::LIMIT {
         crate::pipeline::check(b, crate::pipeline::LIMIT)?;

@@ -15,6 +15,14 @@ enum Site {
     Contact,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    Cross,
+    Compact,
+}
+
+type Path = Vec<(usize, usize)>;
+
 struct Line {
     first: P,
     belt: BeltTier,
@@ -69,12 +77,17 @@ impl Line {
     }
 
     /// Favor existing mouths, then minimize pair count and surface deletions.
-    fn plan(
+    fn plan(&self, cuts: &BTreeSet<P>, exposed: &BTreeSet<P>, pads: &BTreeSet<P>) -> Option<Path> {
+        self.route(cuts, exposed, pads, Goal::Cross)
+    }
+
+    fn route(
         &self,
         cuts: &BTreeSet<P>,
         exposed: &BTreeSet<P>,
         pads: &BTreeSet<P>,
-    ) -> Option<Vec<(usize, usize)>> {
+        goal: Goal,
+    ) -> Option<Path> {
         let reach = self.belt.reach() as usize;
         let n = self.sites.len();
         let free = |i: usize| match self.sites[i] {
@@ -89,19 +102,28 @@ impl Line {
             if !free(i) {
                 continue;
             }
-            best[i] =
-                best[i + 1].map(|(new, pairs, hidden, _)| (new + emerge(i), pairs, hidden, i));
+            // The first two costs minimize new surface tiles and tunnel count.
+            // For a fixed pair count a compact run needs the fewest ground belts.
+            best[i] = best[i + 1].map(|(new, pairs, cost, _)| {
+                (
+                    new + emerge(i),
+                    pairs,
+                    cost + usize::from(goal == Goal::Compact),
+                    i,
+                )
+            });
             let mut removed = 0;
+            let mut crossing = false;
             for j in i + 2..n.min(i + reach + 1) {
                 match self.sites[j - 1] {
                     Site::Contact => break,
                     Site::Belt if exposed.contains(&self.at(j - 1)) => break,
-                    Site::Belt => removed += 1,
-                    Site::Hidden | Site::Vacant(_) => {}
+                    Site::Belt => removed += usize::from(goal == Goal::Cross),
+                    Site::Hidden | Site::Vacant(_) => crossing = true,
                 }
-                if free(j) {
-                    if let Some((new, pairs, hidden, _)) = best[j + 1] {
-                        let value = (new + emerge(i) + emerge(j), pairs + 1, hidden + removed, j);
+                if free(j) && (goal == Goal::Cross || crossing) {
+                    if let Some((new, pairs, cost, _)) = best[j + 1] {
+                        let value = (new + emerge(i) + emerge(j), pairs + 1, cost + removed, j);
                         if best[i].is_none_or(|old| value < old) {
                             best[i] = Some(value);
                         }
@@ -219,10 +241,11 @@ impl Crossings {
             }
             parts.insert(p, (p, e.d, layer));
         }
+        let continues = |p, d, layer| parts.get(&p).is_some_and(|&(_, k, l)| (d, layer) == (k, l));
         let mut follows = BTreeSet::new();
         for &(end, d, layer) in parts.values() {
             let q = end.step(d, 1);
-            if parts.get(&q).is_some_and(|&(_, k, l)| (d, layer) == (k, l)) {
+            if continues(q, d, layer) {
                 follows.insert(q);
             }
         }
@@ -255,7 +278,7 @@ impl Crossings {
                     sites.push(site(end));
                 }
                 p = end.step(d, 1);
-                if !follows.contains(&p) {
+                if !continues(p, d, layer) {
                     break;
                 }
             }
@@ -351,9 +374,6 @@ impl Crossings {
         tree: &BTreeSet<P>,
         exposed: &BTreeSet<P>,
     ) -> Answer<()> {
-        let mut replaced = BTreeSet::new();
-        let mut removed = BTreeSet::new();
-        let mut new = Vec::new();
         let paths = self
             .selected(tree)
             .into_iter()
@@ -363,6 +383,13 @@ impl Crossings {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or("地下带无法同时避开预留位置并保持配对")?;
+        Self::install_paths(b, paths)
+    }
+
+    fn install_paths(b: &mut Board, paths: Vec<(&Line, Path)>) -> Answer<()> {
+        let mut replaced = BTreeSet::new();
+        let mut removed = BTreeSet::new();
+        let mut new = Vec::new();
         for (line, path) in paths {
             let belt = line.belt;
             for (i, site) in line.sites.iter().enumerate() {
@@ -413,6 +440,46 @@ impl Crossings {
     }
 }
 
+/// Lengthen or merge existing crossings along each directed run. Maintain a
+/// surface witness for each crossing, even when two runs pass under each other.
+pub(crate) fn compact(b: &mut Board) -> Answer<()> {
+    if b.tunnels.iter().all(|t| t.layer == 3) {
+        return Ok(());
+    }
+    let pins = b
+        .tails
+        .iter()
+        .flat_map(|t| t.channel().chain([t.drop]))
+        .collect();
+    let options = Crossings::new(b, &pins);
+    let mut exposed = BTreeSet::new();
+    for t in b.tunnels.iter().filter(|t| t.layer != 3) {
+        let mut blockers = t.inside().filter(|p| b.occ.contains_key(p));
+        if let Some(p) = blockers.next() {
+            if options.allows(p) && blockers.all(|q| options.allows(q)) {
+                exposed.insert(p);
+            }
+        }
+    }
+    let none = BTreeSet::new();
+    let mut paths = Vec::new();
+    for line in &options.lines {
+        if !line.sites.contains(&Site::Hidden) {
+            continue;
+        }
+        let path = line
+            .route(&none, &exposed, &none, Goal::Compact)
+            .ok_or("地下带缺少可行的配对")?;
+        if path
+            .iter()
+            .any(|&(i, j)| i < j && line.sites[i + 1..j].contains(&Site::Belt))
+        {
+            paths.push((line, path));
+        }
+    }
+    Crossings::install_paths(b, paths)
+}
+
 pub(super) fn remove(b: &mut Board, removed: &BTreeSet<P>) {
     b.remove_unwired(removed);
 }
@@ -438,6 +505,121 @@ pub(super) fn open(b: &mut Board) -> Answer<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn required_crossings_use_the_full_span_of_each_tier() -> Answer<()> {
+        for layer in [1, 4, 5, 7] {
+            let tier = BeltTier::by_layer(layer).unwrap();
+            let reach = tier.reach();
+            for d in [N, E, S, W] {
+                let p = |i| P(0, 0).step(d, i);
+                let mut b = Board::default();
+                b.underground(p(1), p(3), d, layer)?;
+                b.add(HEAT, p(2), N, json!({}))?;
+                for i in (0..1).chain(4..=reach) {
+                    b.add(tier.ground, p(i), d, json!({}))?;
+                    b.tag(p(i), "iron-ore");
+                }
+                compact(&mut b)?;
+                let t = &b.tunnels[0];
+                assert_eq!((t.a, t.b, t.d, t.layer), (p(0), p(reach), d, layer));
+                assert_eq!(b.entities.len(), 3);
+                for i in [0, reach] {
+                    assert_eq!(b.get(p(i)).unwrap().cargo, ["iron-ore"]);
+                }
+                compact(&mut b)?;
+                assert_eq!(b.entities.len(), 3);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn consecutive_crossings_share_a_tunnel_until_a_contact_intervenes() -> Answer<()> {
+        let mut b = Board::default();
+        for x in [0, 5] {
+            b.underground(P(x, 0), P(x + 2, 0), E, 1)?;
+            b.add(HEAT, P(x + 1, 0), N, json!({}))?;
+        }
+        for x in [3, 4] {
+            b.belt(P(x, 0), E)?;
+        }
+        let mut merging = b.clone();
+        compact(&mut merging)?;
+        assert_eq!(merging.tunnels.len(), 1);
+        assert_eq!(
+            (merging.tunnels[0].a, merging.tunnels[0].b),
+            (P(0, 0), P(7, 0))
+        );
+        assert_eq!(merging.entities.len(), 4);
+        b.add("long-handed-inserter", P(3, 2), N, json!({}))?;
+        compact(&mut b)?;
+        assert!(b.get(P(3, 0)).is_some());
+        assert_eq!(b.tunnels.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn surface_runs_remain_open_and_preserve_sensors_and_turns() -> Answer<()> {
+        let mut b = Board::default();
+        for x in 0..12 {
+            b.belt(P(x, 0), E)?;
+        }
+        b.underground(P(12, 0), P(14, 0), E, 1)?;
+        b.add(HEAT, P(13, 0), N, json!({}))?;
+        let sensor = b.occ[&P(10, 0)];
+        b.entities[sensor].attrs = json!({"control_behavior":{"circuit_read_hand_contents":true}});
+        let pole = b.add("medium-electric-pole", P(10, 2), N, json!({}))?;
+        b.wire(sensor, pole, 1);
+        b.belt(P(15, 0), N)?;
+        compact(&mut b)?;
+        assert_eq!(b.tunnels.len(), 1);
+        assert_eq!(b.tunnels[0].a, P(11, 0));
+        assert_eq!(b.entities[b.wires[0][0] - 1].pos, P(10, 0));
+        assert_eq!(b.get(P(15, 0)).unwrap().d, N);
+        for x in 0..=10 {
+            assert_eq!(b.get(P(x, 0)).unwrap().name, TURBO);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opposing_runs_inside_another_tier_do_not_share_endpoints() -> Answer<()> {
+        let mut b = Board::default();
+        b.belt(P(0, 0), E)?;
+        b.underground(P(1, 0), P(7, 0), E, 1)?;
+        for x in [2, 3] {
+            b.add(EXPRESS, P(x, 0), W, json!({}))?;
+        }
+        b.underground(P(-5, -2), P(-5, 0), S, 1)?;
+        b.add(HEAT, P(-5, -1), N, json!({}))?;
+        compact(&mut b)?;
+        assert_eq!(b.get(P(-5, 0)).unwrap().name, "turbo-underground-belt");
+        assert_eq!(b.get(P(2, 0)).unwrap().name, EXPRESS);
+        assert_eq!(b.tunnels.len(), 2);
+        for t in &b.tunnels {
+            assert_eq!(t.a.step(t.d, t.a.distance(t.b)), t.b);
+            assert!(t.inside().any(|p| b.occ.contains_key(&p)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn crossing_another_run_keeps_a_surface_obstruction() -> Answer<()> {
+        let mut b = Board::default();
+        b.underground(P(0, 0), P(2, 0), E, 1)?;
+        b.add(HEAT, P(1, 0), N, json!({}))?;
+        for x in 3..=6 {
+            b.belt(P(x, 0), E)?;
+        }
+        b.underground(P(4, -2), P(4, 2), S, 1)?;
+        compact(&mut b)?;
+        assert!(b.get(P(4, 0)).is_some());
+        let n = b.entities.len();
+        b.open_spans()?;
+        assert_eq!(n, b.entities.len());
+        Ok(())
+    }
+
     #[test]
     fn reachable_intervals_match_individual_cut_plans() {
         let mut line = Line {
