@@ -7,9 +7,11 @@ use crate::inserters::{hand_capacity, throughput};
 use crate::linear::{decimal, scalar};
 use serde_json::json;
 
+#[derive(Clone)]
 struct Loop {
     fresh: Rates,
     pickups: i32,
+    exported: f64,
     pocket: bool,
     recipe: String,
     output: String,
@@ -22,7 +24,7 @@ struct Loop {
 
 pub(super) struct Layout {
     bank: Bank,
-    stage: Option<Loop>,
+    stages: Vec<Loop>,
 }
 
 fn setup(job: &Job, key: &str, tool: &str, rate: f64) -> Option<(usize, f64)> {
@@ -92,12 +94,7 @@ impl Loop {
             let Some(back) = db.recipes.get(&reverse) else {
                 continue;
             };
-            if back.outputs.is_empty()
-                || back
-                    .outputs
-                    .iter()
-                    .any(|(out, _)| !op.inputs.iter().any(|(k, _)| k == out))
-            {
+            if back.outputs.is_empty() {
                 continue;
             }
             let reverse_tools = db.options(back, site);
@@ -131,6 +128,44 @@ impl Loop {
                     continue;
                 }
                 let product = scalar(&op.output(output, *made, &bonus(name, tool)));
+                if stacked && product > EPS {
+                    // A product may travel to the terminal mixed recyclers, including
+                    // products whose reverse recipe returns the product itself.
+                    let inputs = op.inputs.iter().cloned().collect::<Rates>();
+                    let swings: f64 = inputs
+                        .iter()
+                        .map(|(k, n)| n / (swing * db.stack(k).min(4) as f64).min(single))
+                        .sum();
+                    let supply = inputs
+                        .iter()
+                        .map(|(k, n)| rates[k] / n)
+                        .fold(f64::INFINITY, f64::min);
+                    let limit = (2. / swings).min(throughput(BULK, "extract") / product);
+                    let rate = supply.min(limit) * duty;
+                    if let Some((assembly, forming)) =
+                        setup(job, name, tool, rate).filter(|_| rate > EPS)
+                    {
+                        loops.push(Self {
+                            fresh: inputs.into_iter().map(|(k, n)| (k, n * rate)).collect(),
+                            pickups: 2,
+                            exported: rate * product,
+                            pocket: false,
+                            recipe: name.clone(),
+                            output: output.clone(),
+                            reverse: reverse.clone(),
+                            machine: tool.into(),
+                            assembly,
+                            recovery: 0,
+                            capacity: forming.min(limit) / rate,
+                        });
+                    }
+                }
+                if reclaim
+                    .keys()
+                    .any(|k| !op.inputs.iter().any(|(input, _)| k == input))
+                {
+                    continue;
+                }
                 // Net feed excludes everything carried back from the return
                 // chest. Every product still traverses the recycler.
                 let mut fresh = Rates::new();
@@ -182,6 +217,7 @@ impl Loop {
                 loops.push(Self {
                     fresh,
                     pickups,
+                    exported: 0.,
                     pocket: mixed && job.beacons,
                     recipe: name.clone(),
                     output: output.clone(),
@@ -196,7 +232,40 @@ impl Loop {
         loops
     }
 
+    fn returns_to_belt(&self) -> bool {
+        self.exported > 0.
+    }
+
+    fn width(&self) -> i32 {
+        if self.returns_to_belt() {
+            5
+        } else {
+            self.pickups + 4
+        }
+    }
+
     fn build(&self, b: &mut Board, p: P) -> Answer<()> {
+        if self.returns_to_belt() {
+            let attrs = if self.assembly == 0 {
+                json!({})
+            } else {
+                json!({"items":modules(0,self.assembly,4)})
+            };
+            let mut machine = Entity::new(&self.machine, p + P(2, 2), N, attrs);
+            machine.recipe = self.recipe.clone();
+            machine.cargo.push(self.output.clone());
+            b.insert(machine)?;
+            for x in 1..=2 {
+                let arm = p + P(x, 0);
+                b.add(BULK, arm, N, json!({}))?;
+                for input in self.fresh.keys() {
+                    b.tag(arm, input);
+                }
+            }
+            b.add(BULK, p + P(3, 0), S, json!({}))?;
+            b.tag(p + P(3, 0), &self.output);
+            return Ok(());
+        }
         let shift = self.pickups - 2;
         let q = p + P(shift, 0);
         for (tool, recipe, pos, slots) in [
@@ -249,110 +318,165 @@ impl Loop {
 }
 
 impl Layout {
+    fn pocket(&self) -> bool {
+        self.stages.last().is_some_and(|s| !s.returns_to_belt())
+            && self.bank.pairs % 2 == 1
+            && self.bank.gaps == 0
+    }
+
     fn offset(&self) -> i32 {
-        self.stage.as_ref().map_or(0, |stage| {
-            stage.pickups
-                + if self.bank.pairs % 2 == 1 && self.bank.gaps == 0 {
-                    2
-                } else {
-                    4
-                }
-        })
+        self.stages.iter().map(Loop::width).sum::<i32>() - 2 * i32::from(self.pocket())
     }
 
     pub(super) fn size(&self) -> P {
         self.bank.size() + P(self.offset(), 0)
     }
 
-    // Each pair or compression loop has two machines. A gated pair wires
-    // its two chests and each belt hand in a chain.
     fn score(&self) -> (usize, usize, i32, usize, usize) {
         let n = self.bank.pairs as usize;
         let arms = self.bank.arms as usize;
-        let unit = usize::from(self.stage.is_some());
-        let extra = self.stage.as_ref().map_or(0, |s| s.assembly + s.recovery);
-        let hands = self.stage.as_ref().map_or(0, |s| s.pickups as usize);
-        let wires = self
-            .stage
-            .as_ref()
-            .map_or(0, |s| if s.fresh.len() > 1 { hands } else { 0 });
-        (
-            n + unit,
-            n * (arms + 1) + wires,
-            self.size().0,
-            n * (arms + 2) + 2 * unit + hands,
-            n * self.bank.slots.iter().sum::<usize>() + extra,
-        )
+        let mut machines = 2 * n;
+        let mut hands = n * (arms + 2);
+        let mut wires = n * (arms + 1);
+        let mut modules = n * self.bank.slots.iter().sum::<usize>();
+        for unit in &self.stages {
+            machines += 1 + usize::from(!unit.returns_to_belt());
+            hands += unit.pickups as usize + 1 + usize::from(!unit.returns_to_belt());
+            if !unit.returns_to_belt() && unit.fresh.len() > 1 {
+                wires += unit.pickups as usize;
+            }
+            modules += unit.assembly + unit.recovery;
+        }
+        (machines, wires, self.size().0, hands, modules)
+    }
+
+    fn margin(&self) -> f64 {
+        self.stages
+            .iter()
+            .map(|s| s.capacity)
+            .fold(f64::INFINITY, f64::min)
     }
 
     pub(super) fn plan(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
         let mut best = Self {
-            bank: Bank::plan(rates, job)?,
-            stage: None,
+            bank: Bank::for_belt(rates, job, stacked)?,
+            stages: Vec::new(),
         };
-        if rates.len() < 2 || best.bank.pairs < 2 {
+        if best.bank.pairs < 2 {
             return Ok(best);
         }
         let width = best.size().0;
-        for stage in Loop::candidates(rates, job, stacked) {
-            let mut rest = rates.clone();
-            for (k, q) in &stage.fresh {
-                *rest.get_mut(k).unwrap() -= q;
-            }
-            rest.retain(|_, q| *q > EPS);
-            let Ok(bank) = Bank::plan(&rest, job) else {
-                continue;
-            };
-            let candidate = Self {
-                bank,
-                stage: Some(stage),
-            };
-            let score = candidate.score();
-            let limit = |v: &Self| v.stage.as_ref().map_or(f64::INFINITY, |s| s.capacity);
-            if candidate.size().0 <= width
-                && (score < best.score()
-                    || score == best.score() && limit(&candidate) > limit(&best))
-            {
-                best = candidate;
-            }
-        }
+        let mut choices = Loop::candidates(rates, job, stacked);
+        // An enclosed loop can share two columns with a final unpaired recycler.
+        choices.sort_by_key(|s| (!s.returns_to_belt(), s.pickups));
+        best.explore(job, rates, &choices, &mut Vec::new(), width, stacked);
         Ok(best)
     }
 
+    // Only independent fresh feeds can run concurrently without a metering circuit.
+    // Subtract net uptake and carry any exported product into the next stage.
+    fn explore(
+        &mut self,
+        job: &Job,
+        rates: &Rates,
+        choices: &[Loop],
+        path: &mut Vec<Loop>,
+        width: i32,
+        stacked: bool,
+    ) {
+        for (i, unit) in choices.iter().enumerate() {
+            if path
+                .iter()
+                .any(|s| s.fresh.keys().any(|k| unit.fresh.contains_key(k)))
+            {
+                continue;
+            }
+            let cost = path
+                .iter()
+                .chain(std::iter::once(unit))
+                .map(Loop::width)
+                .sum::<i32>();
+            if cost + super::PITCH - 2 > width {
+                continue;
+            }
+            let mut rest = rates.clone();
+            for (k, q) in &unit.fresh {
+                *rest.get_mut(k).unwrap() -= q;
+            }
+            if unit.returns_to_belt() {
+                *rest.entry(unit.output.clone()).or_default() += unit.exported;
+            }
+            rest.retain(|_, q| *q > EPS);
+            let packed = stacked && !unit.returns_to_belt();
+            let Ok(bank) = Bank::for_belt(&rest, job, packed) else {
+                continue;
+            };
+            path.push(unit.clone());
+            let candidate = Self {
+                bank,
+                stages: path.clone(),
+            };
+            if candidate.size().0 <= width
+                && (candidate.score() < self.score()
+                    || candidate.score() == self.score() && candidate.margin() > self.margin())
+            {
+                *self = candidate;
+            }
+            if cost + 2 * super::PITCH - 2 <= width {
+                self.explore(job, &rest, &choices[i + 1..], path, width, packed);
+            }
+            path.pop();
+        }
+    }
+
     pub(super) fn build(&self, b: &mut Board, start: P, rates: &Rates) -> Answer<()> {
-        let stage = self.stage.is_some();
-        let mut belt = |x, y, d| -> Answer<()> {
-            let p = start + P(x, y);
-            b.belt(p, d)?;
-            for (k, &q) in rates {
-                if q > 0. {
-                    b.tag(p, k);
+        let mut feed = rates.clone();
+        let mut x = 0;
+        for (index, unit) in self.stages.iter().enumerate() {
+            let p = start + P(x, 0);
+            let corner = if unit.returns_to_belt() {
+                4
+            } else {
+                unit.pickups + 1
+            };
+            let width = if index + 1 == self.stages.len() {
+                self.offset() - x
+            } else {
+                unit.width()
+            };
+            for (at, d) in std::iter::once((p, N))
+                .chain((0..=corner).map(|i| (p + P(i, -1), if i == corner { S } else { E })))
+                .chain((corner..width).map(|i| (p + P(i, 0), E)))
+            {
+                b.belt(at, d)?;
+                for k in feed.keys() {
+                    b.tag(at, k);
+                }
+                if unit.returns_to_belt() && at.0 >= p.0 + 3 {
+                    b.tag(at, &unit.output);
                 }
             }
-            Ok(())
-        };
-        let corner = self.stage.as_ref().map_or(0, |unit| unit.pickups + 1);
-        if stage {
-            belt(0, 0, N)?;
-            for x in 0..=corner {
-                belt(x, -1, if x == corner { S } else { E })?;
-            }
-        }
-        for x in corner..self.size().0 {
-            belt(x, 0, E)?;
-        }
-        if let Some(unit) = &self.stage {
-            unit.build(b, start)?;
+            unit.build(b, p)?;
             if unit.pocket {
-                b.beacon(start + P(self.offset() - 2, -3))?;
+                b.beacon(p + P(width - 2, -3))?;
+            }
+            if unit.returns_to_belt() {
+                feed.insert(unit.output.clone(), unit.exported);
+            }
+            x += width;
+        }
+        for x in self.offset()..self.size().0 {
+            b.belt(start + P(x, 0), E)?;
+            for k in feed.keys() {
+                b.tag(start + P(x, 0), k);
             }
         }
         // The unpaired bank occupies the top side above the return chest.
         self.bank.towers(b, start + P(self.offset(), 0))?;
-        let odd = i32::from(stage && self.bank.pairs % 2 == 1 && self.bank.gaps == 0);
+        let odd = i32::from(self.pocket());
         for i in 0..self.bank.pairs {
             let x = self.offset() + self.bank.column((i + odd) / 2);
-            self.bank.pair(b, start + P(x, 0), i % 2 == 0, rates)?;
+            self.bank.pair(b, start + P(x, 0), i % 2 == 0, &feed)?;
         }
         Ok(())
     }
@@ -399,11 +523,10 @@ mod tests {
     fn mixed_loop_returns_displace_fresh_feed_and_block_only_matching_pickups() -> Answer<()> {
         let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
         let rates = blended_feed();
-        let direct = Bank::plan(&rates, &job)?;
-        let layout = Layout::plan(&rates, &job, true)?;
-        assert!(layout.size().0 < direct.size().0);
-        let stage = layout.stage.as_ref().unwrap();
-        assert_eq!(stage.recipe, "recycler");
+        let stage = Loop::candidates(&rates, &job, true)
+            .into_iter()
+            .find(|s| s.recipe == "recycler" && !s.returns_to_belt())
+            .unwrap();
         assert_eq!(stage.fresh.len(), 4);
         let cycles = stage.fresh["iron-gear-wheel"] / 30.;
         for (k, amount) in [
@@ -415,8 +538,16 @@ mod tests {
         }
         let mut board = Board::default();
         let p = P(-11, -17);
-        let size = super::super::stacked_build(&mut board, p, &rates, &job)?;
-        assert_eq!(size, super::super::stacked_size(&rates, &job)?);
+        let mut rest = rates.clone();
+        for (k, q) in &stage.fresh {
+            *rest.get_mut(k).unwrap() -= q;
+        }
+        let layout = Layout {
+            bank: Bank::for_belt(&rest, &job, true)?,
+            stages: vec![stage.clone()],
+        };
+        let size = layout.size();
+        layout.build(&mut board, p, &rates)?;
         assert!(board.occ.keys().all(|&q| {
             let offset = q - p;
             (0..size.0).contains(&offset.0) && offset.1.abs() <= size.1 / 2
@@ -437,6 +568,25 @@ mod tests {
     }
 
     #[test]
+    fn self_returning_products_rejoin_the_mixed_belt() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let rates = blended_feed();
+        let routes = Loop::candidates(&rates, &job, true);
+        let unit = routes.into_iter().find(|s| s.recipe == "landfill").unwrap();
+        assert!(unit.returns_to_belt());
+        assert!((unit.exported * 50. - unit.fresh["stone"]).abs() < EPS);
+        let mut rest = rates;
+        *rest.get_mut("stone").unwrap() -= unit.fresh["stone"];
+        rest.insert(unit.output.clone(), unit.exported);
+        let bank = Bank::plan(&rest, &job)?;
+        assert!((bank.stages[0]["landfill"] - unit.exported / (1. - 0.25_f64.powi(2))).abs() < EPS);
+        let mut board = Board::default();
+        unit.build(&mut board, P(0, 0))?;
+        assert_eq!(board.get(P(3, 0)).unwrap().d, S);
+        Ok(())
+    }
+
+    #[test]
     fn single_ingredient_loop_fits_inside_the_mixed_bank() -> Answer<()> {
         let job = Job::parse(r#"{"surface":"fulgora","beacons":false}"#)?;
         let r = &data().recipes["scrap-recycling"];
@@ -447,7 +597,7 @@ mod tests {
             .collect::<Rates>();
         let direct = Bank::plan(&rates, &job)?;
         let layout = Layout::plan(&rates, &job, false)?;
-        let stage = layout.stage.as_ref().unwrap();
+        let stage = layout.stages.first().unwrap();
         assert!(stage.fresh.contains_key("steel-plate"));
         assert_eq!(stage.recipe, "steel-chest");
         assert_eq!((stage.assembly, stage.recovery), (0, 0));
@@ -475,23 +625,28 @@ mod tests {
         job.machine_modules = false;
         let mut rates = Rates::from([("iron-plate".into(), 10.), ("solid-fuel".into(), 3.)]);
         let layout = Layout::plan(&rates, &job, false)?;
-        let stage = layout.stage.as_ref().unwrap();
+        let stage = layout.stages.first().unwrap();
         assert!(stage.fresh.contains_key("iron-plate"));
         assert_eq!(stage.recipe, "iron-chest");
         job.buildings
             .insert("iron-chest".into(), "assembling-machine-2".into());
         assert_eq!(
-            Layout::plan(&rates, &job, false)?.stage.unwrap().machine,
+            Layout::plan(&rates, &job, false)?
+                .stages
+                .first()
+                .unwrap()
+                .machine,
             "assembling-machine-2"
         );
         job.recipes
             .insert("iron-chest".into(), "another-source".into());
         assert!(Layout::plan(&rates, &job, false)?
-            .stage
+            .stages
+            .first()
             .is_none_or(|u| u.recipe != "iron-chest"));
         job.recipes.clear();
         rates.insert("iron-plate".into(), 80.);
-        assert!(Layout::plan(&rates, &job, false)?.stage.is_none());
+        assert!(Layout::plan(&rates, &job, false)?.stages.is_empty());
         Ok(())
     }
 }
