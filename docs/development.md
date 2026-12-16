@@ -52,6 +52,19 @@ cargo test --locked --release --lib width_constrained_search_preserves_and_repla
 
 `machine_equivalents` 是可行的分数设备数，`lower_bound` 来自同一工序集合的对偶可行解。`gap` 为两者的差。这个结果不含设备取整、库存、分拣、搬运、随机余量或启动时序，不能直接用作蓝图面积或设备清单。
 
+## 双机回收的几何搜索
+
+同一条 `recovery-study` 命令的 `pair_placements` 列出两台回收机与一条直进料带的相对位置。第一台面向可取料边。每个出料点可以直接落进另一台，也可以落进钢箱，再由一只短臂送到另一台。选定第一台的出料方向、传递方式和第二台的接收格后，第二台的中心唯一确定。反向连接和占地冲突可以逐格检查，无需预设搜索矩形。
+
+以传送带为第 0 行，`depth_from_belt` 含取料臂，不含带本身。方向 0 到 3 依次为北、东、南、西。`chest_transfer_directions` 给出从箱子到接收机的方向，空值表示直送。28 种可行位置中有 5 种双向直送、4 种单向经过箱子、19 种双向经过箱子。单品自回收支路比较双向直送的占地和障碍。混料回路保留两个可测库存的箱子，按取料臂数量和排距选择窄列。单箱位置只用于研究。
+
+```sh
+cargo test --locked --lib recovery::pairs
+cargo test --locked --lib validation::tests::recycler_pair_geometry -- --ignored --exact
+```
+
+第一项用独立的平移遍历核对搜索范围。第二项在游戏里核对实际出料格，每个位置做两份独立实验，每份只向一个方向补充固体燃料，检查另一台是否完成回收。这能证明每个方向可传料。混料持续运行还要检查两台同时堵塞和各个箱子的库存变化。
+
 ## 回放和交付校验
 
 [安装命令行](getting-started.md)后，先生成一次，再用输出目录中的回放文件重建选中的候选。固定原型数据和程序版本，检查两份 `blueprint.txt` 是否相同。

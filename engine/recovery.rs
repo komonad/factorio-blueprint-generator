@@ -11,6 +11,12 @@ use serde_json::{json, Value};
 const RECYCLER: &str = "recycler";
 const SPLITTER: &str = "turbo-splitter";
 
+pub(crate) mod pairs;
+
+pub(crate) fn ejection(center: P, d: u8) -> P {
+    center + [P(-1, -3), P(2, -1), P(0, 2), P(-3, 0)][d as usize]
+}
+
 struct Conversion {
     product: &'static str,
     yield_each: f64,
@@ -117,6 +123,7 @@ impl Frame {
     fn right(self) -> bool {
         self.across == (self.d + 1) % 4
     }
+    #[cfg(test)]
     fn machine(self, b: &mut Board, offset: i32, slots: usize) -> Answer<()> {
         let a = self.at(offset, 2);
         let z = self.at(offset + 3, 3);
@@ -136,7 +143,7 @@ impl Frame {
         b.add(RECYCLER, center, d, attrs)?;
         Ok(())
     }
-    fn inlet(self, b: &mut Board, item: &str, rate: f64) -> Answer<()> {
+    fn inlet(self, b: &mut Board, item: &str, rate: f64) -> Answer<i32> {
         if !(rate > 0. && rate.is_finite()) {
             return Err("回收流量必须是有限正数".into());
         }
@@ -153,8 +160,61 @@ impl Frame {
             b.tag(belt, item);
             b.tag(arm, item);
         }
-        Ok(())
+        Ok(hands)
     }
+}
+
+/// Align every reachable section of the first recycler with the feed.
+/// Even-sized centers rotate about tile corners, while hands rotate about
+/// tile centers. Translating opposite footprint corners handles both.
+fn loop_options(
+    b: &Board,
+    feeds: impl IntoIterator<Item = (Frame, Board)>,
+    hands: i32,
+    slots: (usize, usize),
+) -> Answer<Vec<Board>> {
+    let (lo, hi) = b.bounds();
+    let mut fits = Vec::new();
+    for (frame, feed) in feeds {
+        let sign = if frame.right() { 1 } else { -1 };
+        let rotation = frame.across ^ 2;
+        for pair in pairs::catalog().iter().filter(|p| p.transfer == [None; 2]) {
+            for offset in 0..=pair.face - hands {
+                let first = pair.left + offset + if sign < 0 { hands - 1 } else { 0 };
+                let at = |x, y| frame.at((x - first) * sign, y);
+                let mut unit = feed.clone();
+                for (&(P(x, y), d), n) in pair.machines.iter().zip([slots.0, slots.1]) {
+                    let P(w, h) = dimensions(RECYCLER, d);
+                    let a = at(x - w / 2, y - h / 2);
+                    let z = at(x + w / 2 - 1, y + h / 2 - 1);
+                    let center = P((a.0 + z.0 + 1) / 2, (a.1 + z.1 + 1) / 2);
+                    let attrs = if n == 0 {
+                        json!({})
+                    } else {
+                        json!({"items":modules(0,n,4)})
+                    };
+                    unit.add(RECYCLER, center, (d + rotation) % 4, attrs)?;
+                }
+                if unit
+                    .occ
+                    .keys()
+                    .any(|p| b.occ.contains_key(p) || b.reserved.contains(p))
+                {
+                    continue;
+                }
+                let (a, z) = unit.bounds();
+                let w = z.0.max(hi.0) - a.0.min(lo.0);
+                let h = z.1.max(hi.1) - a.1.min(lo.1);
+                let score = (i64::from(w) * i64::from(h), (z - a).area(), offset);
+                fits.push((score, unit));
+            }
+        }
+    }
+    if fits.is_empty() {
+        return Err("回收单元缺少无冲突的双向直送位置".into());
+    }
+    fits.sort_by_key(|v| v.0);
+    Ok(fits.into_iter().map(|(_, unit)| unit).collect())
 }
 
 fn join(b: &mut Board, unit: &Board) -> Answer<()> {
@@ -172,14 +232,14 @@ fn join(b: &mut Board, unit: &Board) -> Answer<()> {
 /// Only the first recycler receives fresh items, so its four intake tiles
 /// bound the number of parallel hands even on a wider producer.
 pub(crate) fn direct(
-    b: &mut Board,
+    b: &Board,
     producer: P,
     face: u8,
     along: u8,
     item: &str,
     rate: f64,
     job: &Job,
-) -> Answer<()> {
+) -> Answer<Vec<Board>> {
     if face >= 4 || along >= 4 || (along + face).is_multiple_of(2) {
         return Err("直插回收机必须与供料方向垂直".into());
     }
@@ -205,33 +265,36 @@ pub(crate) fn direct(
     if arms > 4.min(width) {
         return Err("直插回收机缺少送料臂位置".into());
     }
-    let (first, second) = conversion.loop_slots(rate)?;
-    let edge = donor
-        .tiles()
-        .filter(|p| {
-            b.get(p.step(face, 1))
-                .is_none_or(|other| other.pos != producer)
-        })
-        .min_by_key(|p| p.distance(producer))
-        .ok_or("缺少回收机直插边")?;
     let side = if (along + 1) % 4 == face { 1 } else { -1 };
-    let frame = Frame::new(edge.step(along, -1), along, side)?;
-    let mut local = Board::default();
-    for j in 0..arms {
-        let arm = frame.at((4 - arms) / 2 + j, 1);
-        if b.get(arm.step(face, -1)).is_none_or(|e| e.pos != producer) {
-            return Err("直插臂偏离生产设备".into());
+    let mut feeds = Vec::new();
+    for start in donor.tiles() {
+        let frame = Frame::new(start, along, side)?;
+        if !(0..arms).all(|x| {
+            b.get(frame.at(x, 0)).is_some_and(|e| e.pos == producer)
+                && b.get(frame.at(x, 1)).is_none()
+        }) {
+            continue;
         }
-        local.add(BULK, arm, (face + 2) % 4, json!({}))?;
-        local.tag(arm, item);
+        let mut local = Board::default();
+        for x in 0..arms {
+            let arm = frame.at(x, 1);
+            local.add(BULK, arm, face ^ 2, json!({}))?;
+            local.tag(arm, item);
+        }
+        feeds.push((frame, local));
     }
-    frame.machine(&mut local, 0, first)?;
-    frame.machine(&mut local, 4, second)?;
-    join(b, &local)
+    loop_options(b, feeds, arms, conversion.loop_slots(rate)?)?
+        .into_iter()
+        .map(|unit| {
+            let mut full = b.clone();
+            join(&mut full, &unit)?;
+            Ok(full)
+        })
+        .collect()
 }
 
 /// Start at the first free belt tile. Offset +1 extends to the right of
-/// travel, -1 to the left. The opposing pair spans eight by four tiles.
+/// travel, -1 to the left.
 pub(crate) fn absorb(
     b: &mut Board,
     start: P,
@@ -241,17 +304,31 @@ pub(crate) fn absorb(
     rate: f64,
     job: &Job,
 ) -> Answer<()> {
-    let frame = Frame::new(start, d, side)?;
+    belt_loop(
+        b,
+        Board::default(),
+        Frame::new(start, d, side)?,
+        item,
+        rate,
+        job,
+    )
+}
+
+fn belt_loop(
+    b: &mut Board,
+    mut local: Board,
+    frame: Frame,
+    item: &str,
+    rate: f64,
+    job: &Job,
+) -> Answer<()> {
     let c = Conversion::read(item, job)?;
     if c.product != item {
         return Err(format!("回收 {item} 会返回 {}，需要独立出口", c.product));
     }
-    let mut local = Board::default();
-    frame.inlet(&mut local, item, rate)?;
-    let (first, second) = c.loop_slots(rate)?;
-    frame.machine(&mut local, 0, first)?;
-    frame.machine(&mut local, 4, second)?;
-    join(b, &local)
+    let hands = frame.inlet(&mut local, item, rate)?;
+    let options = loop_options(b, [(frame, local)], hands, c.loop_slots(rate)?)?;
+    join(b, &options[0])
 }
 
 /// Put the original route on the priority output. The returned pin is the
@@ -272,8 +349,14 @@ pub(crate) fn install(
     let priority = if frame.right() { "left" } else { "right" };
     local.add(SPLITTER, anchor, d, json!({"output_priority":priority}))?;
     local.tag(anchor, item);
-    absorb(&mut local, frame.at(1, 1), d, side, item, rate, job)?;
-    join(b, &local)?;
+    belt_loop(
+        b,
+        local,
+        Frame::new(frame.at(1, 1), d, side)?,
+        item,
+        rate,
+        job,
+    )?;
     Ok(Pin::new(start, d))
 }
 
@@ -314,13 +397,7 @@ pub(crate) fn probes(b: &Board) -> Vec<Value> {
     b.entities.iter().filter(|e|e.name==RECYCLER).map(|machine|{
         let arms = b.entities.iter().filter(|e| e.name.ends_with("inserter")
             && machine.tiles().any(|p| p == e.pos.step(e.d,-1))).map(|e|e.center()).collect::<Vec<_>>();
-        let p = machine.pos;
-        let target = match machine.d {
-            0 => p + P(-1,-3),
-            1 => p + P(2,-1),
-            2 => p + P(0,2),
-            _ => p + P(-3,0),
-        };
+        let target = ejection(machine.pos, machine.d);
         json!({"machine":machine.center(),"arms":arms,"drop":[target.0,target.1],"heat_w":data().heat_watts[RECYCLER]})
     }).collect()
 }

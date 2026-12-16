@@ -12,11 +12,18 @@ type Feed = Vec<(String, u64)>;
 /// Size alternatives within a single job and build only selected return circuits.
 #[derive(Default)]
 pub(super) struct Sinks {
+    pitch: i32,
     sizes: std::collections::BTreeMap<Feed, Answer<P>>,
     modules: std::collections::BTreeMap<Feed, (Board, P)>,
 }
 
 impl Sinks {
+    pub fn with_pitch(pitch: i32) -> Self {
+        Self {
+            pitch,
+            ..Default::default()
+        }
+    }
     pub fn height(&self) -> i32 {
         self.modules.values().map(|(_, v)| v.1).max().unwrap_or(0)
     }
@@ -29,7 +36,7 @@ impl Sinks {
     fn size(&mut self, rates: &Rates, job: &Job) -> Answer<P> {
         self.sizes
             .entry(Self::key(rates))
-            .or_insert_with(|| overflow::stacked_size(rates, job))
+            .or_insert_with(|| overflow::stacked_fit(rates, job, self.pitch))
             .clone()
     }
     pub fn prepare(&mut self, rates: &Rates, job: &Job) -> Answer<()> {
@@ -37,7 +44,7 @@ impl Sinks {
             self.modules.entry(Self::key(rates))
         {
             let mut unit = Board::default();
-            let size = overflow::stacked_build(&mut unit, P(0, 0), rates, job)?;
+            let size = overflow::stacked_build(&mut unit, P(0, 0), rates, job, self.pitch)?;
             entry.insert((unit, size));
         }
         Ok(())

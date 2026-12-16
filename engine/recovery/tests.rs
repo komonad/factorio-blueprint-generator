@@ -24,7 +24,7 @@ fn loop_scales_consumption_capacity_and_heat() {
     ] {
         let mut b = Board::default();
         absorb(&mut b, P(0, 0), E, 1, "solid-fuel", rate, &job).unwrap();
-        assert_eq!(b.bounds(), (P(0, 0), P(8, 4)));
+        assert_eq!(b.bounds(), (P(0, 0), P(2, 10)));
         assert_eq!(b.entities.len(), 2 + 2 * arms);
         assert_eq!(slots(&b), modules);
         let heat: f64 = b.entities.iter().map(|e| data().heat_watts[&e.name]).sum();
@@ -116,7 +116,7 @@ fn priority_is_on_the_through_lane() {
 fn unsupported_streams_and_overlap_leave_the_board_unchanged() {
     let job = Job::parse("{}").unwrap();
     let mut b = Board::default();
-    b.belt(P(6, 2), E).unwrap();
+    b.belt(P(0, 2), E).unwrap();
     for (item, q) in [
         ("solid-fuel", 0.),
         ("solid-fuel", 121.),
@@ -132,4 +132,19 @@ fn unsupported_streams_and_overlap_leave_the_board_unchanged() {
     assert!(recover(&mut b, P(0, 0), E, 1, "rocket-fuel", 8.1).is_err());
     assert!(recover(&mut b, P(0, 0), E, 1, "solid-fuel", 30.).is_err());
     assert!(install(&mut b, P(0, 0), E, 0, "solid-fuel", 5., &job).is_err());
+}
+
+#[test]
+fn direct_loop_uses_the_available_side_of_an_obstacle() -> Answer<()> {
+    let job = Job::parse("{}")?;
+    for (block, size) in [(P(0, 4), P(8, 4)), (P(6, 2), P(2, 10))] {
+        let mut b = Board::default();
+        b.reserved.insert(block);
+        absorb(&mut b, P(0, 0), E, 1, "solid-fuel", 120., &job)?;
+        assert!(!b.occ.contains_key(&block));
+        let (lo, hi) = b.bounds();
+        assert_eq!(hi - lo, size);
+        assert_eq!(probes(&b).len(), 2);
+    }
+    Ok(())
 }

@@ -41,6 +41,34 @@ fn gleba_freshness_experiment() -> Result<()> {
 }
 
 #[test]
+#[ignore = "verifies both transfer directions of every recycler pair in Factorio"]
+fn recycler_pair_geometry() -> Result<()> {
+    let poses = crate::recovery::pairs::catalog()
+        .iter()
+        .map(|p| p.report())
+        .collect::<Vec<_>>();
+    let lab = Lab::new("pair-geometry")?;
+    let raw = lab.benchmark(
+        include_str!("lua/pair_geometry.lua"),
+        &json!(poses),
+        3601,
+        true,
+    )?;
+    let rows = raw.as_array().ok_or("missing transfer records")?;
+    assert_eq!(rows.len(), poses.len() * 2);
+    for (index, row) in rows.iter().enumerate() {
+        assert_eq!(row["pose"], index / 2 + 1);
+        assert_eq!(row["seed"], index % 2 + 1);
+        assert!(
+            row["received"].as_u64().unwrap() > 0,
+            "{row} {:?}",
+            poses[index / 2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "runs a two-minute Factorio experiment on 144 recycler pairs"]
 fn recycler_pair_experiment() -> Result<()> {
     let lab = Lab::new("recycler-pairs")?;

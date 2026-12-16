@@ -39,15 +39,61 @@ fn separator(c: &Cycle<'_>, d: u8, flow: u8, side: i32) -> Answer<Piece> {
     })
 }
 
-fn loopback(c: &Cycle<'_>, d: u8, face: u8, along: u8) -> Answer<Piece> {
+fn loopbacks(c: &Cycle<'_>, d: u8, face: u8, centered: bool) -> Answer<Vec<Piece>> {
     let mut board = Board::default();
     attach(&mut board, c.fuel, P(0, 0), d, Some(c.exhaust), None)?;
     let rate = c.fuel.runs_s * c.fuel.outputs[c.combustible] / 2.;
-    crate::recovery::direct(&mut board, P(0, 0), face, along, c.combustible, rate, c.job)?;
-    Ok(Piece {
-        board,
-        output: None,
-    })
+    let mut units = crate::recovery::direct(
+        &board,
+        P(0, 0),
+        face,
+        (face + 3) % 4,
+        c.combustible,
+        rate,
+        c.job,
+    )?;
+    if centered {
+        // One centered attachment per lateral direction gives each fluid
+        // interface a turn before sliding individual hands along the edge.
+        let mut compact = Vec::new();
+        for along in [(face + 1) % 4, (face + 3) % 4] {
+            let axis = |p: P| match along {
+                N => -p.1,
+                E => p.0,
+                S => p.1,
+                _ => -p.0,
+            };
+            let best = units
+                .iter()
+                .filter_map(|b| {
+                    let a = b.entities.iter().find(|e| e.name == "recycler")?;
+                    if a.d != along {
+                        return None;
+                    }
+                    let mut offset = 0;
+                    let mut count = 0;
+                    for hand in b.entities.iter().filter(|e| e.name == BULK) {
+                        offset += 2 * axis(hand.pos);
+                        count += 1;
+                    }
+                    let center = axis(P(2 * a.pos.0 - 1, 2 * a.pos.1 - 1));
+                    let delta = count * center - offset;
+                    Some(((offset.abs(), offset < 0, delta.abs(), delta < 0), b))
+                })
+                .min_by_key(|v| v.0);
+            if let Some((_, b)) = best {
+                compact.push(b.clone());
+            }
+        }
+        units = compact;
+    }
+    Ok(units
+        .into_iter()
+        .map(|board| Piece {
+            board,
+            output: None,
+        })
+        .collect())
 }
 
 fn clearance(b: &Board) -> impl Iterator<Item = P> + '_ {
@@ -91,6 +137,7 @@ fn fit(
     to: Option<Pin>,
     rank: usize,
     guard: &mut Vec<P>,
+    excluded: &mut BTreeSet<P>,
 ) -> Answer<Option<Pin>> {
     let (lo, hi) = clip;
     let size = hi - lo;
@@ -125,6 +172,9 @@ fn fit(
             .fold(P(0, 0), |a, b| P(a.0.max(b.0), a.1.max(b.1)));
         footprint.sort_by_key(|p| p.distance(P(0, 0)));
         for target in rect(lo - low, hi - high) {
+            if to.is_none() && excluded.contains(&target) {
+                continue;
+            }
             if footprint
                 .iter()
                 .any(|&p| busy[(target + p - lo).index(size.0)])
@@ -140,6 +190,9 @@ fn fit(
         }
     }
     let (_, id, target) = best.pop().ok_or("供料区缺少可用的生产单元位置")?;
+    if to.is_none() {
+        excluded.insert(target);
+    }
     let part = &pieces[id];
     b.append(&part.board, target)?;
     let output = part.output.map(|t| t.shift(target));
@@ -153,19 +206,19 @@ pub(super) fn fill(
     l: &Layout,
     taps: &[Pin],
     trial: usize,
+    excluded: &mut BTreeSet<P>,
 ) -> Answer<Vec<Link>> {
     let f = &l.f;
     let mut links = Vec::new();
     let mut guard = taps.iter().map(|pin| pin.before()).collect::<Vec<_>>();
+    let centered = excluded.is_empty() && trial.is_multiple_of(2);
     let mut loops = Vec::new();
     let mut error = String::new();
     for d in 0..4 {
         for face in 0..4 {
-            for along in [(face + 1) % 4, (face + 3) % 4] {
-                match loopback(c, d, face, along) {
-                    Ok(unit) => loops.push(unit),
-                    Err(e) => error = e,
-                }
+            match loopbacks(c, d, face, centered) {
+                Ok(units) => loops.extend(units),
+                Err(e) => error = e,
             }
         }
     }
@@ -207,7 +260,7 @@ pub(super) fn fill(
             } else {
                 2 * (trial % 2)
             };
-            let from = fit(b, &parts, clip, Some(to), feeder_rank, &mut guard)?
+            let from = fit(b, &parts, clip, Some(to), feeder_rank, &mut guard, excluded)?
                 .ok_or("分解单元缺少固体输出")?;
             links.push(Link {
                 from,
@@ -216,7 +269,7 @@ pub(super) fn fill(
                 rate,
             });
         }
-        fit(b, &loops, clip, None, loop_rank, &mut guard)?;
+        fit(b, &loops, clip, None, loop_rank, &mut guard, excluded)?;
     }
     Ok(links)
 }

@@ -279,10 +279,53 @@ pub(super) fn try_place(
     let raw = feed(c.refining)?;
     let origin = P(0, f.mid - l.refine);
     b.port(origin, raw, false)?;
+    // A failed header route rules out another attempt with the same fuel
+    // machine anchors. Every retry starts before placing the supply pieces.
+    let mut excluded = BTreeSet::new();
+    let mut first = None;
+    for retry in 0..4 {
+        let mut candidate = b.clone();
+        match connect(
+            &mut candidate,
+            c,
+            l,
+            plan,
+            trial.wrapping_add(retry),
+            &taps,
+            &mut excluded,
+        ) {
+            Ok(rounds) => {
+                *b = candidate;
+                return Ok(Some((size, rounds)));
+            }
+            Err(reason) => {
+                first.get_or_insert(reason);
+                if excluded.is_empty() && retry > 0 {
+                    break;
+                }
+            }
+        }
+    }
+    Err(first.unwrap())
+}
+
+fn connect(
+    b: &mut Board,
+    c: &Cycle<'_>,
+    l: &Layout,
+    plan: &Plan,
+    trial: usize,
+    taps: &[Pin],
+    excluded: &mut BTreeSet<P>,
+) -> Answer<usize> {
+    let f = &l.f;
+    let size = f.size();
+    let raw = feed(c.refining)?;
+    let origin = P(0, f.mid - l.refine);
     let mut from = Pin::new(origin, E);
-    let mut links = packing::fill(b, c, l, &taps, trial)?;
+    let mut links = packing::fill(b, c, l, taps, trial, excluded)?;
     let per_tap = c.refining.runs_s * c.refining.inputs[raw];
-    for (j, to) in taps.into_iter().enumerate() {
+    for (j, &to) in taps.iter().enumerate() {
         links.push(Link {
             from,
             to,
@@ -301,5 +344,5 @@ pub(super) fn try_place(
     b.pipes.insert(c.back.into(), hot);
     b.pipes.insert(c.flow.into(), cold);
     b.reserved.clear();
-    Ok(Some((size, rounds)))
+    Ok(rounds)
 }

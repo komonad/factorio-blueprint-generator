@@ -372,7 +372,12 @@ impl Layout {
     }
 
     pub(super) fn plan(rates: &Rates, job: &Job, stacked: bool) -> Answer<Self> {
+        Self::fit(rates, job, stacked, 0)
+    }
+
+    pub(super) fn fit(rates: &Rates, job: &Job, stacked: bool, pitch: i32) -> Answer<Self> {
         let mut profiles = super::Returns::new(job);
+        profiles.depth = profiles.depth.max((pitch - 1) / 2);
         let mut best = Self {
             bank: profiles.bank(rates, stacked)?,
             stages: Vec::new(),
@@ -418,7 +423,8 @@ impl Layout {
                 .chain(std::iter::once(unit))
                 .map(Loop::width)
                 .sum::<i32>();
-            if cost + super::PITCH - 2 > width {
+            let minimum = super::buffered(1, profiles.depth).size.0;
+            if cost + minimum - 2 > width {
                 continue;
             }
             let mut rest = rates.clone();
@@ -451,7 +457,10 @@ impl Layout {
             {
                 *self = candidate;
             }
-            if cost + 2 * super::PITCH - 2 <= width {
+            if choices[i + 1..]
+                .iter()
+                .any(|next| cost + next.width() + minimum - 2 <= width)
+            {
                 self.explore(profiles, &rest, &choices[i + 1..], path, width, stacked);
             }
             path.pop();
@@ -494,7 +503,15 @@ impl Layout {
             }
             x += width;
         }
-        for x in self.offset()..self.size().0 {
+        let odd = i32::from(self.pocket());
+        let end = (0..self.bank.pairs)
+            .flat_map(|i| {
+                let base = self.offset() + self.bank.column((i + odd) / 2);
+                self.bank.pickups(i % 2 == 0).map(move |x| base + x)
+            })
+            .max()
+            .ok_or("回收单元缺少取料位置")?;
+        for x in self.offset()..=end {
             b.belt(start + P(x, 0), E)?;
             for k in feed.keys() {
                 b.tag(start + P(x, 0), k);
@@ -502,7 +519,6 @@ impl Layout {
         }
         // The unpaired bank occupies the top side above the return chest.
         self.bank.towers(b, start + P(self.offset(), 0))?;
-        let odd = i32::from(self.pocket());
         for i in 0..self.bank.pairs {
             let x = self.offset() + self.bank.column((i + odd) / 2);
             self.bank.pair(b, start + P(x, 0), i % 2 == 0, &feed)?;
@@ -538,7 +554,7 @@ mod tests {
             .iter()
             .all(|u| u.fresh.len() == 1));
         let mut board = Board::default();
-        let size = super::super::stacked_build(&mut board, P(0, 0), &rates, &job)?;
+        let size = super::super::stacked_build(&mut board, P(0, 0), &rates, &job, 0)?;
         assert_eq!(size, super::super::stacked_size(&rates, &job)?);
         let variants = Loop::candidates(&rates, &job, true);
         for name in ["recycler", "roboport", "centrifuge"] {

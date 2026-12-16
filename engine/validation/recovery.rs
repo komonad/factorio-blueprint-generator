@@ -2,7 +2,7 @@
 //! Chest meters follow every outgoing arm and include both inventories.
 
 use super::{integer, num, rows, text, Result};
-use crate::board::{Board, E, N, P, S};
+use crate::board::{Board, P};
 use crate::catalog::{data, Map, Rates};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,12 +82,7 @@ pub(super) fn bind(b: &Board, recovery: &Value) -> Result<Value> {
     let mut meters = BTreeSet::new();
     for e in b.entities.iter().filter(|e| e.name == "recycler") {
         let p = e.pos;
-        let drop = p + match e.d {
-            N => P(-1, -3),
-            E => P(2, -1),
-            S => P(0, 2),
-            _ => P(-3, 0),
-        };
+        let drop = crate::recovery::ejection(p, e.d);
         let target = b
             .get(drop)
             .ok_or_else(|| format!("回收机缺少出料落点 · {drop:?}"))?;
@@ -360,7 +355,7 @@ impl<'a> Meter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{BULK, W};
+    use crate::board::{BULK, E, N, S, W};
 
     fn pair() -> Result<(Board, Value)> {
         let mut b = Board::default();

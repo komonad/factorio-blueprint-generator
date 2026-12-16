@@ -1,4 +1,4 @@
-//! Two staggered recyclers pass material through chests. A mixed return can
+//! Two recyclers pass material through chests. A mixed return can
 //! wait in a chest while the other furnace finishes a different ingredient.
 
 use crate::board::{modules, Board, BULK, E, N, P, S, W};
@@ -6,6 +6,10 @@ use crate::catalog::Rates;
 use crate::inserters::{hand_capacity, throughput};
 use crate::linear::{decimal, scalar};
 use crate::plan::{Answer, Job, EPS};
+use crate::recovery::{
+    ejection,
+    pairs::{catalog, Pair},
+};
 use serde_json::json;
 
 mod compression;
@@ -13,7 +17,41 @@ use compression::Layout;
 
 const RECYCLER: &str = "recycler";
 const BIN: &str = "steel-chest";
-const PITCH: i32 = 5;
+// A beacon between two columns must reach both recyclers on each side.
+const BEACON_COLUMN: i32 = 5;
+
+fn buffered(arms: i32, depth: i32) -> &'static Pair {
+    catalog()
+        .iter()
+        .find(|p| p.transfer.iter().all(Option::is_some) && p.face >= arms && p.size.1 <= depth)
+        .expect("a buffered four-hand face fits at depth five")
+}
+
+/// Only a narrower pair can justify increasing the distance between belts.
+/// Keep one branch at the beacon spacing even if the rack has spare depth.
+pub(super) fn pitch_for_branch(minimum: i32, branch: usize) -> i32 {
+    let mut pitches = vec![2 * BEACON_COLUMN + 1];
+    let mut width = buffered(1, BEACON_COLUMN).size.0;
+    for pair in catalog()
+        .iter()
+        .rev()
+        .filter(|p| p.transfer.iter().all(Option::is_some))
+    {
+        if pair.size.0 >= width {
+            continue;
+        }
+        width = pair.size.0;
+        let depth = buffered(1, pair.size.1).size.1;
+        let pitch = 2 * depth + 1;
+        if !pitches.contains(&pitch) {
+            pitches.push(pitch);
+        }
+    }
+    pitches.sort_unstable();
+    let free = pitches.partition_point(|&v| v <= minimum).saturating_sub(1);
+    pitches.swap(0, free);
+    pitches[branch % pitches.len()]
+}
 
 /// Input rates at each machine, including every return across the two chests.
 fn expand(
@@ -71,6 +109,7 @@ fn expand(
 }
 
 struct Bank {
+    pose: &'static Pair,
     pairs: i32,
     arms: i32,
     gaps: i32,
@@ -87,6 +126,7 @@ fn adjacent_stacks(rates: &Rates, total: f64) -> f64 {
 // A plan evaluates many blends under one job. Each unit input has the
 // same alternating return coefficients across all those blends.
 struct Returns<'a> {
+    depth: i32,
     job: &'a Job,
     units: crate::catalog::Map<[Rates; 2]>,
 }
@@ -94,6 +134,7 @@ struct Returns<'a> {
 impl<'a> Returns<'a> {
     fn new(job: &'a Job) -> Self {
         Self {
+            depth: BEACON_COLUMN,
             job,
             units: Default::default(),
         }
@@ -251,7 +292,7 @@ impl Bank {
             transport = transport.max((total + transferred) / (direct * job.utilization.min(0.95)));
         }
         let pairs = transport.max(load[0]).max(load[1]);
-        if !pairs.is_finite() || pairs > (i32::MAX / PITCH) as f64 {
+        if !pairs.is_finite() || pairs > (i32::MAX / BEACON_COLUMN) as f64 {
             return Err("余料回收规模超出布局坐标范围".into());
         }
         let mut pairs = (pairs.ceil() as i32).max(1);
@@ -289,7 +330,13 @@ impl Bank {
         }
         // Reserve additional pickup positions for gaps on a running belt.
         let arms = (total / pairs as f64 / sparse).ceil().min(4.) as i32;
+        let depth = if gaps == 0 {
+            cache.depth
+        } else {
+            BEACON_COLUMN
+        };
         Ok(Self {
+            pose: buffered(arms, depth),
             pairs,
             arms,
             gaps,
@@ -299,11 +346,14 @@ impl Bank {
     }
 
     fn width(pairs: i32, gaps: i32) -> i32 {
-        PITCH * ((pairs + 1) / 2) + 3 * gaps
+        BEACON_COLUMN * ((pairs + 1) / 2) + 3 * gaps
     }
 
     fn size(&self) -> P {
-        P(Self::width(self.pairs, self.gaps), 11)
+        P(
+            self.pose.size.0 * ((self.pairs + 1) / 2) + 3 * self.gaps,
+            2 * self.pose.size.1 + 1,
+        )
     }
 
     fn towers(&self, b: &mut Board, base: P) -> Answer<()> {
@@ -311,7 +361,7 @@ impl Bank {
             let x = if self.pairs == 2 {
                 1
             } else {
-                PITCH + 1 + (2 * PITCH + 3) * i
+                BEACON_COLUMN + 1 + (2 * BEACON_COLUMN + 3) * i
             };
             for y in [-2, 2] {
                 b.beacon(base + P(x, y))?;
@@ -326,23 +376,36 @@ impl Bank {
         } else {
             ((n + 1) / 2).min(self.gaps)
         };
-        PITCH * n + 3 * gaps
+        self.pose.size.0 * n + 3 * gaps
+    }
+
+    fn pickups(&self, upper: bool) -> impl Iterator<Item = i32> + '_ {
+        let pose = self.pose;
+        (0..self.arms).map(move |i| {
+            let x = pose.left + (pose.face - 1) * i / (self.arms - 1).max(1);
+            if upper {
+                pose.size.0 - 1 - x
+            } else {
+                x
+            }
+        })
     }
 
     fn pair(&self, b: &mut Board, base: P, upper: bool, feed: &Rates) -> Answer<()> {
         // A half turn preserves the left-side ejection point. An even-sized
         // machine has an integer center, a single tile a half-integer center.
-        let tile = |x: i32, y: i32| base + if upper { P(4 - x, -y) } else { P(x, y) };
         let turn = |d| if upper { d ^ 2 } else { d };
         let mut bins = [0; 2];
-        for (i, (x, y, d, bin, arm, pick)) in [
-            (2, 3, E, tile(4, 2), tile(4, 3), N),
-            (3, 5, W, tile(0, 5), tile(0, 4), S),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let p = base + if upper { P(5 - x, 1 - y) } else { P(x, y) };
+        for (i, &(P(x, y), d)) in self.pose.machines.iter().enumerate() {
+            let p = base
+                + if upper {
+                    P(self.pose.size.0 - x, 1 - y)
+                } else {
+                    P(x, y)
+                };
+            let bin = ejection(p, turn(d));
+            let dir = turn(self.pose.transfer[i].ok_or("混料回收需要缓存箱")?);
+            let arm = bin.step(dir, 1);
             let attrs = if self.slots[i] == 0 {
                 json!({})
             } else {
@@ -350,7 +413,7 @@ impl Bank {
             };
             b.add(RECYCLER, p, turn(d), attrs)?;
             bins[i] = b.add(BIN, bin, N, json!({}))?;
-            b.add(BULK, arm, turn(pick), json!({}))?;
+            b.add(BULK, arm, dir ^ 2, json!({}))?;
             for (k, &q) in &self.stages[1 - i] {
                 if i == 1 && q <= feed.get(k).copied().unwrap_or(0.) {
                     continue;
@@ -366,8 +429,8 @@ impl Bank {
             "comparator":"<","constant":80
         }}});
         let mut prev = bins[1];
-        for x in pickup_positions(self.arms) {
-            let arm = tile(x, 1);
+        for x in self.pickups(upper) {
+            let arm = base + P(x, if upper { -1 } else { 1 });
             let id = b.add(BULK, arm, turn(N), gate.clone())?;
             b.wire(prev, id, 1);
             prev = id;
@@ -382,12 +445,6 @@ impl Bank {
     }
 }
 
-// Spread pickups across the four-tile face so a missed stack can reach a
-// second arm after it has finished swinging.
-fn pickup_positions(arms: i32) -> impl Iterator<Item = i32> {
-    (0..arms).map(move |i| 3 * i / (arms - 1).max(1))
-}
-
 #[cfg(test)]
 pub(crate) fn size(rates: &Rates, job: &Job) -> Answer<P> {
     Ok(Layout::plan(rates, job, false)?.size())
@@ -398,19 +455,36 @@ pub(crate) fn stacked_size(rates: &Rates, job: &Job) -> Answer<P> {
     Ok(Layout::plan(rates, job, true)?.size())
 }
 
-pub(crate) fn stacked_build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
-    install(b, start, rates, job, true)
+pub(super) fn stacked_fit(rates: &Rates, job: &Job, pitch: i32) -> Answer<P> {
+    Ok(Layout::fit(rates, job, true, pitch)?.size())
+}
+
+pub(super) fn stacked_build(
+    b: &mut Board,
+    start: P,
+    rates: &Rates,
+    job: &Job,
+    pitch: i32,
+) -> Answer<P> {
+    install(b, start, rates, job, true, pitch)
 }
 
 /// The first free tile of the eastbound belt lies on the center row.
 /// An odd last pair sits above the belt so its arm reaches the end tile.
 #[cfg(test)]
 pub(crate) fn build(b: &mut Board, start: P, rates: &Rates, job: &Job) -> Answer<P> {
-    install(b, start, rates, job, false)
+    install(b, start, rates, job, false, 0)
 }
 
-fn install(b: &mut Board, start: P, rates: &Rates, job: &Job, stacked: bool) -> Answer<P> {
-    let layout = Layout::plan(rates, job, stacked)?;
+fn install(
+    b: &mut Board,
+    start: P,
+    rates: &Rates,
+    job: &Job,
+    stacked: bool,
+    pitch: i32,
+) -> Answer<P> {
+    let layout = Layout::fit(rates, job, stacked, pitch)?;
     let size = layout.size();
     let mut local = Board::default();
     job.quality
@@ -569,7 +643,7 @@ mod tests {
             let mut at_end = false;
             for e in &board.entities {
                 if e.name == RECYCLER {
-                    let bin = e.pos + if e.d == E { P(2, -1) } else { P(-3, 0) };
+                    let bin = ejection(e.pos, e.d);
                     assert_eq!(board.get(bin).unwrap().name, BIN);
                 } else if e.name == BULK {
                     let from = e.pos.step(e.d, 1);
@@ -582,6 +656,47 @@ mod tests {
             }
             assert!(at_end);
         }
+    }
+
+    #[test]
+    fn narrowed_pairs_keep_the_last_pickup_and_both_return_arms() -> Answer<()> {
+        let job = Job::parse(r#"{"surface":"fulgora"}"#)?;
+        let start = P(17, 5);
+        let rates = Rates::from([("steel-plate".into(), 1.)]);
+        let mut widths = Vec::new();
+        for (branch, pitch) in [11, 13, 23].into_iter().enumerate() {
+            assert_eq!(pitch_for_branch(11, branch), pitch);
+            let mut b = Board::default();
+            let size = stacked_build(&mut b, start, &rates, &job, pitch)?;
+            assert_eq!(size, stacked_fit(&rates, &job, pitch)?);
+            widths.push(size.0);
+            assert!(size.1 <= pitch);
+            let mut last_belt = 0;
+            let mut last_pickup = 0;
+            let mut returns = 0;
+            for e in &b.entities {
+                if e.name == RECYCLER {
+                    assert_eq!(b.get(ejection(e.pos, e.d)).unwrap().name, BIN);
+                } else if e.name == BULK {
+                    let from = e.pos.step(e.d, 1);
+                    assert_eq!(b.get(e.pos.step(e.d, -1)).unwrap().name, RECYCLER);
+                    if b.get(from).unwrap().name == BIN {
+                        returns += 1;
+                    } else {
+                        last_pickup = last_pickup.max(from.0);
+                    }
+                } else if e.pos.1 == start.1 {
+                    last_belt = last_belt.max(e.pos.0);
+                }
+            }
+            assert_eq!(returns, 2);
+            assert_eq!(last_belt, last_pickup);
+            for &[a, _, z, _] in &b.wires {
+                assert!(b.entities[a - 1].pos.square(b.entities[z - 1].pos) <= 9 * 9);
+            }
+        }
+        assert_eq!(widths, [5, 4, 2]);
+        Ok(())
     }
 
     #[test]

@@ -226,7 +226,11 @@ pub fn recovery_study(config: &str) -> Answer<Value> {
         result["depth"] = json!(depth);
         studies.push(result);
     }
-    Ok(json!({"surface":plan.surface,"surplus_s":feed,"studies":studies}))
+    let pairs = crate::recovery::pairs::catalog();
+    Ok(
+        json!({"surface":plan.surface,"surplus_s":feed,"studies":studies,
+        "pair_placements":pairs.iter().map(|p| p.report()).collect::<Vec<_>>()}),
+    )
 }
 
 #[cfg(test)]

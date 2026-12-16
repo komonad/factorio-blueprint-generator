@@ -69,7 +69,8 @@ impl<'a> Plant<'a> {
         super::stacks::support(&mut bounds, net.root, beacons)?;
         let (lo, hi) = bounds.bounds();
         let choices = super::shape::rank(job, &net, graph, total as i32, banks as i32, hi - lo);
-        let index = crate::search::branch_index(trial) % choices.len();
+        let branch = crate::search::branch_index(trial);
+        let index = branch % choices.len();
         let (banks, rows) = choices[index];
         let first = products(net.root, take);
         let per_bank = net.bank_capacity(take, rows, banks);
@@ -156,7 +157,8 @@ impl<'a> Plant<'a> {
         if splits.iter().any(Option::is_none) {
             draw_limits.clear();
         }
-        let mut sinks = Sinks::default();
+        let pitch = super::overflow::pitch_for_branch(body.max(banks), branch / choices.len());
+        let mut sinks = Sinks::with_pitch(pitch);
         for (group, split) in active.iter().zip(&mut splits) {
             if let Some(c) = split {
                 let taps = c.direct.iter().filter(|k| c.protect.contains(*k)).count();

@@ -91,22 +91,25 @@ fn direct_recycling_rotates_and_rejects_incompatible_flows_atomically() -> Answe
     producer.machine(c.fuel, origin, N)?;
     for face in [N, E, S, W] {
         for along in [(face + 1) % 4, (face + 3) % 4] {
-            let mut b = producer.clone();
-            crate::recovery::direct(&mut b, origin, face, along, c.combustible, 100., &job)?;
-            let arms = b
-                .entities
-                .iter()
-                .filter(|e| e.name == BULK)
-                .collect::<Vec<_>>();
-            assert_eq!(arms.len(), 2);
-            for e in arms {
-                assert_eq!(b.get(e.pos.step(e.d, 1)).unwrap().pos, origin);
-                assert_eq!(b.get(e.pos.step(e.d, -1)).unwrap().name, "recycler");
+            let options =
+                crate::recovery::direct(&producer, origin, face, along, c.combustible, 100., &job)?;
+            assert!(options.len() > 1);
+            for b in options {
+                let arms = b
+                    .entities
+                    .iter()
+                    .filter(|e| e.name == BULK)
+                    .collect::<Vec<_>>();
+                assert_eq!(arms.len(), 2);
+                for e in arms {
+                    assert_eq!(b.get(e.pos.step(e.d, 1)).unwrap().pos, origin);
+                    assert_eq!(b.get(e.pos.step(e.d, -1)).unwrap().name, "recycler");
+                }
+                assert_eq!(
+                    b.entities.iter().filter(|e| e.name == "recycler").count(),
+                    2
+                );
             }
-            assert_eq!(
-                b.entities.iter().filter(|e| e.name == "recycler").count(),
-                2
-            );
         }
     }
     for (along, item, qty) in [
@@ -115,7 +118,7 @@ fn direct_recycling_rotates_and_rejects_incompatible_flows_atomically() -> Answe
         (E, c.combustible, f64::NAN),
         (E, c.combustible, 1000.),
     ] {
-        assert!(crate::recovery::direct(&mut producer, origin, N, along, item, qty, &job).is_err());
+        assert!(crate::recovery::direct(&producer, origin, N, along, item, qty, &job).is_err());
         assert_eq!(producer.entities.len(), 1);
     }
     Ok(())
