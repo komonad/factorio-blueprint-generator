@@ -270,6 +270,16 @@ fn run(args: Args) -> Result<u8> {
             "version.txt",
             concat!("fbg ", env!("CARGO_PKG_VERSION")),
         )?,
+        "changelog" => {
+            if !args.paths.is_empty() {
+                return Err("changelog 无需输入文件".into());
+            }
+            files::plain(
+                &args,
+                "CHANGELOG.md",
+                include_str!("../CHANGELOG.md").trim_end(),
+            )?;
+        }
         "prototypes" => {
             let directory = files::directory(&args).ok_or("prototypes 需要 -o 指定输出目录")?;
             let summary = validation::export_prototypes(directory, args.runtime["fresh"] == true)?;

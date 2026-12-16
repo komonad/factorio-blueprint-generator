@@ -80,6 +80,7 @@ const ARMS: &[&str] = &["warmup", "seconds", "fresh", "job"];
 const RANK_INPUT: &[&str] = &["timing", "policy", "repetitions", "reference"];
 
 pub const HELP: &str = r#"Factorio Blueprint Generator
+  fbg --version | changelog
   fbg catalog | doctor | payload ITEM
   fbg prototypes -o DIR [--fresh]
   fbg recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]

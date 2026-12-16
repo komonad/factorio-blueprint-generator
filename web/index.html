@@ -2,6 +2,7 @@
 <html lang="zh-Hans">
   <head>
     <meta charset="utf-8" />
+    <meta name="generator" content="Factorio Blueprint Generator __FBG_VERSION__" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="color-scheme" content="light" />
     <meta
@@ -18,7 +19,14 @@
     <header class="masthead">
       <div class="brand">
         <img src="./favicon.svg" width="34" height="34" alt="" />
-        <div><strong>Factorio</strong> Blueprint Generator</div>
+        <div class="brand-copy">
+          <div><strong>Factorio</strong> Blueprint Generator</div>
+          <button type="button" id="releases" aria-haspopup="dialog" aria-controls="release-log"
+                  title="生成器版本与更新记录">
+            <span id="generator-version" data-version="__FBG_VERSION__">v__FBG_VERSION__</span>
+            <span>更新记录</span>
+          </button>
+        </div>
         <span id="version"></span>
       </div>
       <nav aria-label="项目操作">
@@ -870,6 +878,20 @@
         <h3>整组更新耗时</h3>
         <p id="timing-run"></p>
         <h3>数据适用范围</h3>
+      </div>
+    </dialog>
+
+    <dialog id="release-log" aria-labelledby="release-title">
+      <header>
+        <h2 id="release-title">版本与更新记录</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <div class="releases">
+        <div class="release-info">
+          <span>游戏数据 · 太空时代 __FBG_GAME__</span>
+          <!-- FBG_DOWNLOAD -->
+        </div>
+        <!-- FBG_RELEASE_LOG -->
       </div>
     </dialog>
 

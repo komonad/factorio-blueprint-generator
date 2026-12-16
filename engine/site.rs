@@ -7,6 +7,8 @@ use std::{fs, path::Path};
 
 #[path = "site/reference.rs"]
 mod reference;
+#[path = "site/release.rs"]
+mod release;
 
 const PAPER_URL: &str = "https://komonad.github.io/factorio-blueprint-generator/paper/";
 
@@ -33,7 +35,7 @@ const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
     (
         "iron-smelting",
         "钢炉炼铁 · 普通设备",
-        Some("普通品质钢炉每分钟交付 3,600 块铁板。两排炉子共用一条出料带，各占一侧车道。"),
+        Some("普通品质钢炉每分钟交付 3,600 块铁板。长短臂共用进出带，切换进矿堆叠可比较两排和四排布局。"),
     ),
     (
         "circuits-normal",
@@ -94,6 +96,7 @@ fn examples() -> Result<Value, Box<dyn Error>> {
 
 fn inline(
     dir: &Path,
+    index: &str,
     modules: &[String],
     wasm: &[u8],
     examples: Value,
@@ -126,7 +129,7 @@ fn inline(
         "data:image/svg+xml;base64,{}",
         BASE64.encode(read("favicon.svg")?.as_bytes())
     );
-    Ok(read("index.html")?
+    Ok(index
         .replace("./favicon.svg", &favicon)
         .replace(r#"<link rel="stylesheet" href="./equipment.css" />"#, "")
         .replace("./paper/", PAPER_URL)
@@ -156,8 +159,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => return Err("usage: fbg-web [--wasm FILE]".into()),
         }
     }
+    let history = release::history()?;
+    let catalog: Value = serde_json::from_str(&fbg_core::catalog())?;
+    let game = catalog["version"]
+        .as_str()
+        .ok_or("missing game data version")?;
     let wasm = fs::read(path)
         .map_err(|e| format!("build wasm32-unknown-unknown --lib --release first · {e}"))?;
+    let examples = examples()?;
     fs::create_dir_all(&site)?;
     let mut index = fs::read_to_string("web/index.html")?;
     for file in [
@@ -173,7 +182,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             index = index.replace(&format!("./paper/{file}"), &format!("{PAPER_URL}{file}"));
         }
     }
-    fs::write(site.join("index.html"), index)?;
     for name in ASSETS {
         fs::copy(Path::new("web").join(name), site.join(name))?;
     }
@@ -191,12 +199,36 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     modules.sort();
     fs::write(site.join("fbg.wasm"), &wasm)?;
-    let examples = examples()?;
     fs::write(site.join("examples.json"), serde_json::to_vec(&examples)?)?;
     fs::copy("examples/network.json", site.join("network.json"))?;
-    let doc = inline(&site, &modules, &wasm, examples)?;
+    let offline_index = release::page(&index, &history, game, None);
+    let doc = inline(&site, &offline_index, &modules, &wasm, examples)?;
     let filename = root.join("Factorio-Blueprint-Generator.html");
-    fs::write(&filename, doc)?;
+    fs::write(&filename, &doc)?;
+    let download = format!(
+        "Factorio-Blueprint-Generator-{}.html",
+        fbg_core::GENERATOR_VERSION
+    );
+    fs::write(site.join(&download), doc)?;
+    let page = release::page(&index, &history, game, Some(&download));
+    fs::write(site.join("index.html"), release::cache_keys(page, &modules))?;
+    for name in modules
+        .iter()
+        .map(|s| format!("{s}.js"))
+        .chain(["worker.js".to_owned()])
+    {
+        let path = site.join(name);
+        fs::write(
+            &path,
+            release::cache_keys(fs::read_to_string(&path)?, &modules),
+        )?;
+    }
+    use sha2::{Digest, Sha256};
+    let manifest = json!({"version":fbg_core::GENERATOR_VERSION,"game_version":game,"wasm_sha256":format!("{:x}",Sha256::digest(&wasm)),"offline":download,"releases":history});
+    fs::write(
+        site.join("version.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
     println!("{} · {}", site.display(), filename.display());
     Ok(())
 }

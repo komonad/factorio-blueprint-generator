@@ -17,6 +17,16 @@
 
 [求解流程](architecture.md)给出各阶段的输入、输出与限制。[配置速查](configuration.md)说明哪些参数能直接改变搜索空间。
 
+## 发布版本
+
+`Cargo.toml` 的 `package.version` 标识生成器。新增兼容功能递增次版本，兼容修正递增补丁版本，测试版使用 `-beta.N`。在 0.x 阶段，影响配置兼容性的变化随次版本发布并写明迁移方式。发布后的版本号对应固定的构建产物。
+
+1. 修改包版本，运行 `cargo metadata --offline --format-version 1` 同步 `Cargo.lock`。
+2. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部追加 `## 版本号 · YYYY-MM-DD`，按 `### 功能分组` 组织 `- ` 开头的单行纯文本条目。首条版本必须匹配包版本，每组至少一项。
+3. 按[网页构建步骤](web.md#本机构建与离线分发)编译 Wasm 和静态站点。运行 `node tools/check-web.mjs` 验证清单、引擎、示例、静态资源和离线包。
+
+网页读取的游戏数据版本为 `catalog.version`。生成器版本写入 `catalog.generator_version` 和 `layout.json` 的 `generator_version`。历史测量归档保留原始内容。
+
 ## 本地回归
 
 在仓库根目录使用带有 rustfmt 和 Clippy 的稳定版 Rust 工具链。下面的测试直接读取仓库内的数据，不需要安装游戏。网页绘图测试使用 Node.js 的内置测试运行器。

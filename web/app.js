@@ -129,6 +129,7 @@ function setupMenus() {
     });
   }
   $("help").onclick = () => showDialog("manual");
+  $("releases").onclick = () => showDialog("release-log");
   $("verification").onclick = () => showDialog(result?.value.evidence ? "evidence" : "manual");
   $("feedback").querySelector("button").onclick = () => feedback();
   $("expand").onclick = () => {
@@ -1428,6 +1429,10 @@ async function start() {
   try {
     engine = await import("./engine.js");
     data = await engine.catalog();
+    const version = $("generator-version").dataset.version;
+    if (version !== data.generator_version) {
+      throw new Error("网页与生成器版本不一致。请刷新页面，或重新下载完整的离线版。");
+    }
     for (const item of data.items) items.set(item.name, item);
     $("version").textContent = "太空时代 " + data.version;
     setupEditor();

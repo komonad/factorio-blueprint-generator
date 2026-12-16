@@ -39,6 +39,7 @@ jobs:
       - name: Check the web distribution
         run: |
           node --test tests/web_*.test.mjs
+          node tools/check-web.mjs
           for suffix in "" "-en"; do
             file="factorio-blueprint-generator${suffix}.pdf"
             pdf="dist/web/paper/$file"
