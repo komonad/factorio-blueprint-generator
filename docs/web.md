@@ -117,15 +117,14 @@
 
 点击网页标题下的版本号可查看各版新增功能、适用范围和已知限制。在线版提供同版本的单文件下载，文件名含生成器版本。离线打开也能查看更新记录。站点的 `version.json` 包含生成器版本、游戏数据版本、Wasm SHA-256、离线文件名和各版更新条目。生成器升级后可导入已有配置重新搜索，布局可能变化。
 
-## GitHub Pages 发布
+## 站点发布
 
-仓库包含[构建与发布工作流](../.github/workflows/pages.yml)。GitHub Free 支持公开仓库的 Pages 站点。请确认仓库已启用 GitHub Actions，并允许使用 GitHub 官方发布的操作。
+[Deploy Pages](../.github/workflows/pages.yml) 在每次推送后构建网页、计算模块和中英文论文，逐个核对 PDF 附件。推送到 `main` 时，`deploy` 和 `cloudflare` 并行发布同一份 `github-pages` 归档。其他分支只做构建和检查。
 
-1. 进入仓库的 **Settings → Pages**，在 **Build and deployment → Source** 选择 **GitHub Actions**。详见 [GitHub 的发布源设置](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)。
-2. 将代码推送到 `main`。如果工作流已在 `main` 上，打开 **Actions → Deploy GitHub Pages → Run workflow**，选择 `main` 手动运行。
-3. 在本次运行中打开 `deploy` 给出的站点链接。项目站点的默认地址是 `https://USER.github.io/REPO/`，其中 `USER` 为账号或组织名，`REPO` 为仓库名。按[蓝图生成与导入](#蓝图生成与导入)的步骤修改处理器的产量，再生成并下载蓝图串，即可检查部署结果。
+- **GitHub Pages** 在仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**，使用工作流的短期凭据。
+- **Cloudflare Pages** 仅在上游仓库发布。将 `cloudflare-pages` 环境限制为 `main` 分支，配置环境变量 `CLOUDFLARE_ACCOUNT_ID` 和环境密钥 `CLOUDFLARE_API_TOKEN`。令牌只需目标账户的 [Cloudflare Pages 编辑权限](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)，仅在上传步骤可用。
 
-每次推送时，GitHub Actions 从同一份提交编译中英文论文和网页，并逐个核对 PDF 附件。只有 `main` 会上传 `dist/web/` 并部署到 `github-pages` 环境。工作流使用 GitHub 提供的短期凭据，无需配置个人令牌或提交构建产物。脚本、Worker 和计算模块都使用相对路径，仓库改名后可沿用相同的构建设置。
+如果一个站点发布失败，在归档有效期内可以在 Actions 中单独重试失败的任务。归档过期后，在 **Actions → Deploy Pages → Run workflow** 选择 `main` 重新构建。
 
 ## 本机构建与离线分发
 
