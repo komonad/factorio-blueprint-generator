@@ -8,13 +8,11 @@
   "expected": true,
   "byproducts": true,
   "recycle_overflow": true,
-  "design": {"towers": 5, "shared": true},
   "constraints": {"construction": "connected"},
-  "floor": {"aisle": 3, "gap": 2, "border": 1},
-  "allocation": {"margin": 0.035},
-  "effort": "first",
+  "seed": 7,
+  "attempts": 1,
   "keep": 1,
-  "activity": false,
-  "arm_activity": false,
-  "surface_activity": false
+  "period": 1,
+  "warmup": 1800,
+  "seconds": 600
 }

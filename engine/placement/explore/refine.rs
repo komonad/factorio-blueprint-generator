@@ -9,6 +9,10 @@ use serde_json::json;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Refinement {
+    Reroute {
+        proposals: Vec<super::routes::Move>,
+        index: usize,
+    },
     Rows {
         counts: Vec<usize>,
     },
@@ -128,10 +132,14 @@ pub(super) fn repack(plan: &Plan, graph: &Graph, draft: &Draft, trial: usize) ->
 
 impl Refinement {
     pub(crate) fn enabled(base: &Job, plan: &Plan) -> bool {
-        (large(base, plan) || crate::pack::tracks::eligible(base, plan))
-            && ["area", "interface_width", "occupancy", "used_fraction"]
-                .iter()
-                .any(|k| prefers(base, k))
+        if !base.layout_search.is_empty() {
+            return false;
+        }
+        super::routes::enabled(base, plan)
+            || (large(base, plan) || crate::pack::tracks::eligible(base, plan))
+                && ["area", "interface_width", "occupancy", "used_fraction"]
+                    .iter()
+                    .any(|k| prefers(base, k))
     }
 
     pub(crate) fn next(
@@ -148,6 +156,13 @@ impl Refinement {
         let floor = &replay["floor"];
         if floor["contacts"] == true {
             return None;
+        }
+        if super::routes::enabled(base, plan) {
+            let proposals = super::routes::proposals(plan, candidate);
+            return (!proposals.is_empty()).then_some(Self::Reroute {
+                proposals,
+                index: 0,
+            });
         }
         if crate::pack::tracks::eligible(base, plan) && floor["row_counts"].is_array() {
             let counts = serde_json::from_value::<Vec<usize>>(floor["row_counts"].clone()).ok()?;
@@ -168,6 +183,11 @@ impl Refinement {
             }
         }
         match parent {
+            // Once the short side fits, squeeze the other axis without
+            // repartitioning the rows. A failed slide retries half the step.
+            Some((_, Self::Crop { .. })) if !oversized && gap > 0 => {
+                Some(Self::Slide { distance: gap })
+            }
             Some((area, Self::Slide { distance }))
                 if candidate.metrics["area"].as_u64()? < area =>
             {
@@ -211,6 +231,12 @@ impl Refinement {
     }
 
     pub(crate) fn sibling(&self) -> Option<Self> {
+        if let Self::Reroute { proposals, index } = self {
+            return (index + 1 < proposals.len()).then(|| Self::Reroute {
+                proposals: proposals.clone(),
+                index: index + 1,
+            });
+        }
         // Repacking changes strip membership. A translation along the
         // separation graph retains the incumbent's membership and order.
         if let Self::Contract { gap, .. } = self {
@@ -232,6 +258,10 @@ impl Refinement {
 
     pub(crate) fn apply(&self, proposal: &mut Job) {
         let (trim, price) = match self {
+            Self::Reroute { proposals, index } => {
+                proposals[*index].apply(proposal);
+                return;
+            }
             Self::Rows { counts } => {
                 proposal.floor.insert("row_counts".into(), json!(counts));
                 return;
@@ -407,8 +437,16 @@ mod tests {
                 ..
             })
         ));
+        let crop = proposal(&candidate).unwrap();
         candidate.metrics["interface_width"] = json!(60);
         assert!(matches!(proposal(&candidate), Some(Refinement::Align)));
+        let slide =
+            Refinement::next(&base, &plan, &candidate, Some((11000, &crop)), || None).unwrap();
+        assert!(matches!(slide, Refinement::Slide { distance: 3 }));
+        assert!(matches!(
+            slide.sibling(),
+            Some(Refinement::Slide { distance: 1 })
+        ));
     }
 
     #[test]

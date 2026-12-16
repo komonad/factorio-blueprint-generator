@@ -4,13 +4,25 @@
 
 Factorio Blueprint Generator 根据原料供应和目标产量生成《异星工厂》太空时代的工厂蓝图。求解器选择配方与设备，排布生产线，连接传送带、管道和电网。布局约束包括地块面积、进深和接口边长。优化目标包括面积、原料消耗和造价。
 
-[![每分钟各 14,400 个六色科技包的工厂。进深 275 格，接口边长 59 格。](docs/figures/science-compact.png)](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact)
+[![六色科技包联产，进深 255 格，接口宽 59 格](docs/examples/science-legendary.png)](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary)
 
-**六色科技包，每种 14,400 个/分**　[查看布局](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact) · [复制蓝图串](docs/figures/science-compact.txt) · [生成配置](examples/science-compact.json)
+**六色科技包，每种 14,400 个/分**　[查看布局](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary) · [蓝图串](docs/examples/science-legendary.txt) · [生成配置](examples/science-legendary.json)
+
+三份配置都从煤、石矿、原油、水、熔融铁和熔融铜开始，在厂内完成 38 道工序。每份蓝图在 Factorio 2.1.25 中预热 1,800 秒，再按目标速率取货 600 秒，六个出口各取到 144,000 个科技包。尺寸不计永续接口。
+
+| 布局 | 本体面积 | 增产科技与供电 | 求解配置 |
+| --- | ---: | --- | --- |
+| [255 × 59](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary) | 15,045 | 四项增产 10 级，传说变电站 | [种子 49，进深上限 255](examples/science-legendary.json) |
+| [222 × 71](https://komonad.github.io/factorio-blueprint-generator/?example=science-75-legendary) | 15,762 | 四项增产 10 级，传说变电站 | [种子 38，进深上限 222](examples/science-75-legendary.json) |
+| [216 × 75](https://komonad.github.io/factorio-blueprint-generator/?example=science-75) | 16,200 | 钢材 6 级，处理器和轻质结构各 1 级，塑料 0 级，普通变电站 | [种子 49，分排搜索](examples/science-75.json) |
+
+[![普通变电站与对照科技等级下的 216 × 75 六色工厂](docs/examples/science-75.png)](https://komonad.github.io/factorio-blueprint-generator/?example=science-75)
+
+更多联产示例包括[从铜铁板起步的红绿科技包](https://komonad.github.io/factorio-blueprint-generator/?example=science-pair)、[绿板、红板和蓝板](https://komonad.github.io/factorio-blueprint-generator/?example=circuit-bus)、[火箭零件三种原料](https://komonad.github.io/factorio-blueprint-generator/?example=rocket-supplies)和[废料制电磁科技包](https://komonad.github.io/factorio-blueprint-generator/?example=fulgora-scrap)。在网页中打开示例后，可以保留种子与固定轮数重新生成，也可以导出配置交给命令行。
 
 网页在浏览器内完成规划、布局和静态检查，可以查看机器负载、追踪物料、导出配置和蓝图。示例使用 [Editor Extensions](https://mods.factorio.com/mod/EditorExtensions) 的永续接口。接入基地时，左侧按标明的物料和带宽供料，右侧持续取走成品，并接入电网。测试电源可随图放置，也可由验证场景在图外提供。
 
-在“传送带”中选择全图可用的带型，再分别设置输入、输出的档位和堆叠。自动档使用允许的最快带型。见[配置字段和带宽表](docs/configuration.md#传送带与堆叠)。网页的“静态通过”表示蓝图满足已建模的约束，逐秒交付需要在游戏中验证。
+在“传送带”中选择全图可用的带型，再分别设置输入、输出的档位和堆叠。自动档使用允许的最快带型。见[配置字段和带宽表](docs/configuration.md#传送带与堆叠)。网页的“静态通过”表示蓝图满足已建模的约束，实际交付需要在游戏中验证。
 
 网页标题下的版本号可打开[功能更新记录](CHANGELOG.md)并下载对应的离线版。命令行使用 `fbg --version` 和 `fbg changelog`。反馈问题时请附上生成器版本、配置和布局文件，蓝图串里的游戏版本由游戏数据决定。
 
@@ -22,7 +34,7 @@ Factorio Blueprint Generator 根据原料供应和目标产量生成《异星工
 | 2. [求物料平衡](docs/production.md) | 指定工艺，或在可用配方与设备间选取组合。按净消耗、返还、增产和副产物计算每秒执行次数。 | `fbg plan` 给出供需、机器负荷及 `layout_limitations`。收支平衡的工艺仍可能缺少实体实现。 |
 | 3. [构造生产单元](engine/cell.rs) | 按单机速度、臂速和带宽拆分生产排。按适用条件尝试[相向生产排和共用带道](docs/configuration.md#相向生产排)、[直接传料与共享设备](engine/synthesis/lower.rs)、[回收分拣和余料处理](engine/salvage/layout.rs)。 | 每排机器的数量，每个端口的物料、方向和速率 |
 | 4. [放置与布线](docs/architecture.md) | 选择排布、相对朝向和出入口。为传送带、地下带、分流器、管道和插件塔分配空间，安装配电设施。按地表处理供热、防雷或平台配电。 | 按实际塔位和机械臂重新核算产能，检查占地、地下带配对和管线长度 |
-| 5. [搜索与筛选](engine/search.rs) | 剔除违反硬约束的方案，按优化目标比较可行候选。不同分支可以换设备、换排布，部分分支还能在已有解上收缩、重排和重新布线。 | 查看最佳轮次、不同布局数、改进次数和失败原因。增加轮数能尝试更多候选，无法保证持续改善或全局最优。 |
+| 5. [搜索与筛选](engine/search.rs) | 剔除违反硬约束的方案，按优化目标比较可行候选。多工序候选按实际带长找出连接成本高的中间物料，重试直插、拆排或换供料面，再布线和比较。大型厂区的搜索分支还可收缩和重排。 | 查看最佳轮次、不同布局数、改进次数和失败原因。增加轮数能尝试更多候选，无法保证持续改善或全局最优。 |
 | 6. [游戏试产](docs/measurement.md) | 本机导入蓝图，检查实体、供电和配方。预热后按指定周期测各个出口，检查物料、库存与交付缺口。 | `fbg validate` 测指定蓝图，`fbg generate --verify` 可依次试产候选。网页生成成功只表示通过静态检查。 |
 
 例如[电路板联产](examples/circuits-normal.json)每分钟对外交付 1,440 个集成电路和 720 个处理器。规划阶段还要加上制造处理器所消耗的集成电路。布局阶段要把这部分送到下游机器，剩下的才送到出口。试产时两个出口分别计量，不能用其中一个的超产抵扣另一个的缺口。
@@ -50,7 +62,7 @@ fbg validate output/compact --native --warmup 960 --seconds 120 --period 1 -o ou
 | 场景 | 覆盖的机制 | 测量记录 |
 | --- | --- | --- |
 | [钢炉炼铁](examples/iron-smelting.json) | 普通品质、长短臂跨带取放、地下带让出电杆位、矿煤分车道进料、两侧出料 | [四种带型实测](docs/measurement.md#钢炉带宽实测)。单层绿带进矿为 52 × 16，双层为 97 × 8。两张蓝图各连续 3,600 秒每秒交付 60 块。黄带和蓝带的多出口布局出现逐秒波动。 |
-| [新地星六色工厂](examples/science-compact.json) | 多产品联产、带道与管线、插件塔覆盖、受限入口和连通的机器人网络 | [进深 275 格、接口 59 格](docs/measurement.md#六色窄版复测)。在 Factorio 2.1.25 中分别测不限速和按需取货，均预热 960 秒，随后 120 秒每个出口各交付 28,800 个科技包。 |
+| [新地星六色工厂](examples/science-75.json) | 多产品联产、插件塔覆盖、受限入口和连通的机器人网络 | [216 × 75](https://komonad.github.io/factorio-blueprint-generator/?example=science-75)，预热 1,800 秒，随后 600 秒每个出口各取走 144,000 个科技包。 |
 | [四颗行星与太空平台](docs/figures/science-book.txt) | 祝融星冶金、雷神星防雷、句芒星农业、玄冥星供热、轨道平台生产 | [五地复测](docs/measurement.md#原生地表验收)覆盖单份和 32 份布局，每份的科技包出口连续 240 秒达到每秒 20 个的目标。 |
 | [雷神星废料整厂](examples/fulgora-scrap.json) | 从废料和重油生产电磁科技包，分拣随机产物、二次回收、处理混合余料 | [两次独立启动](docs/measurement.md#废料回收整厂验收)分别预热 740 秒和 3,600 秒。每次测 480 秒，两个出口合计每分钟 28,800 个。 |
 | [玄冥星低温工厂](examples/cryogenic.json) | 热管、点火库存、厂内制燃料、冷却液循环 | [供热与回流](docs/production.md#流体回收和供热)记录启动和稳态，供热塔的燃料单独计量。 |

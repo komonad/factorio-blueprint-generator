@@ -2,10 +2,18 @@
 
 每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `fbg plan examples/duo.json` 看供料量，再用 `fbg generate examples/duo.json -o output/duo` 离线生成蓝图。加上 `--verify` 可以在本机游戏里试产。安装步骤见[入门](../docs/getting-started.md)。
 
+网页示例采用公开种子和固定搜索轮数。点击“生成蓝图”从任务重新求解，结果中的 `search.replay` 仅用于诊断和单独重建候选。尺寸与定速取货数据见[网页说明](../docs/web.md#六色科技包示例)。
+
 ## 单厂生产
 
 | 配置 | 适合检查的内容 |
 | --- | --- |
+| [stone-smelting.json](stone-smelting.json) | 石炉、黄爪和黄带，每分钟 900 铁板 |
+| [green-circuits.json](green-circuits.json) | 二级组装机直插铜线，每分钟 600 绿板 |
+| [science-pair.json](science-pair.json) | 铜铁板输入，红绿科技包各 2,400 个/分 |
+| [circuit-bus.json](circuit-bus.json) | 同时外送绿板、红板和蓝板 |
+| [metallurgy.json](metallurgy.json) | 普通品质设备生产冶金科技包，与双满带方案比较 |
+| [iron-smelting-stacked.json](iron-smelting-stacked.json) | 与单层进矿对照，钢炉每分钟 3,600 铁板 |
 | [duo.json](duo.json) | 以红绿瓶各 7,200 个/分为例，跟着[求解流程](../docs/architecture.md)从配方看到实测 |
 | [science-legendary.json](science-legendary.json) | 传说品质，六色科技包各 14,400 个/分，增产科技 10 级，接口限宽 59 格 |
 | [science-normal.json](science-normal.json) | 普通品质，六色科技包各 1,440 个/分，按 87% 的计划负载分配设备，限制同种物料的入口带数 |
@@ -59,9 +67,11 @@
 
 | 配置 | 主要取舍 |
 | --- | --- |
-| [science-compact.json](science-compact.json) | 接口边最多 59 格，本体最多 16,384 格。要求最少固体入口和连通的机器人网络。[查看缩略图](../docs/figures/science-compact.png) · [蓝图串](../docs/figures/science-compact.txt) |
+| [science-compact.json](science-compact.json) | 接口边最多 59 格，本体最多 16,384 格。要求最少固体入口和连通的机器人网络 |
 | [science-61.json](science-61.json) | 接口边最多 61 格，以进深换取更短的接口。可[查看缩略图](../docs/figures/science-61.png)或[复制交换串](../docs/figures/science-61.txt) |
-| [science-narrow.json](science-narrow.json) | 接口边最多 70 格，限定最少输入带与连通的建造网络，在三轮搜索中按面积选图。可[查看缩略图](../docs/figures/science-narrow.png)或[复制交换串](../docs/figures/science-narrow.txt) |
+| [science-75.json](science-75.json) | [216 × 75](../docs/examples/science-75.png)，分排搜索，普通变电站 · [蓝图串](../docs/examples/science-75.txt) |
+| [science-75-legendary.json](science-75-legendary.json) | [222 × 71](../docs/examples/science-75-legendary.png)，四项增产 10 级 · [蓝图串](../docs/examples/science-75-legendary.txt) |
+| [science-narrow.json](science-narrow.json) | 接口限宽 70，种子 24，面积目标，最少输入带与连通的机器人网络 |
 | [science.json](science.json) | 先看面积，在接近的候选之间比较接口边长和物流 |
 | [slender.json](slender.json) | 接口边最多 78 格，铺 32 份测量更新耗时 |
 | [minimum.json](minimum.json) | 先找面积最小的候选，不限长宽比 |

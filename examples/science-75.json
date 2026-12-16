@@ -1,0 +1,33 @@
+{
+  "spm": 14400,
+  "constraints": {
+    "max_interface_width": 75,
+    "minimum_input_belts": true,
+    "construction": "connected"
+  },
+  "objective": "area",
+  "optimize": [
+    "area",
+    "cost",
+    "wiring"
+  ],
+  "seed": 49,
+  "attempts": 1,
+  "layout_search": {
+    "anneal": 39560,
+    "border": 5,
+    "trim": 23,
+    "crop": [0, 0, 4, 0],
+    "bend_price": 60
+  },
+  "keep": 1,
+  "warmup": 1800,
+  "seconds": 600,
+  "levels": {
+    "steel-plate": 6,
+    "processing-unit": 1,
+    "low-density-structure": 1,
+    "plastic-bar": 0
+  },
+  "period": 1
+}

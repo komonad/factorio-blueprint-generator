@@ -630,6 +630,12 @@ function savePreference(key, value) {
   }
 }
 
+export function drawExample(canvas, result, label) {
+  const plan = scene(result, label);
+  const frame = viewBox(canvas.width, canvas.height, plan, 1, [0, 0], true);
+  paint(canvas.getContext("2d"), frame, plan, fullPlan, null, true);
+}
+
 export function makePreview(root, label) {
   const canvas = root.querySelector("canvas");
   const tooltip = root.querySelector("#tooltip");

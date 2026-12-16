@@ -20,52 +20,18 @@ const ASSETS: &[&str] = &[
     "worker.js",
 ];
 
-// A link-only preview remains addressable by its stable documentation URL.
-const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
-    (
-        "science-legendary",
-        "六色科技包 · 传说设备",
-        Some("按 10 级增产科技计算各支路需求，在 59 格内安排三条煤带和九条石矿带。"),
-    ),
-    (
-        "science-normal",
-        "六色科技包 · 普通设备",
-        Some("按 87% 的计划负载分配设备，要求机器人网络连通。"),
-    ),
-    (
-        "iron-smelting",
-        "钢炉炼铁 · 普通设备",
-        Some("普通品质钢炉每分钟交付 3,600 块铁板。长短臂共用进出带，切换进矿堆叠可比较两排和四排布局。"),
-    ),
-    (
-        "circuits-normal",
-        "电路联产 · 普通设备",
-        Some("集成电路同时供应处理器和出口，按两路总需求分配设备。"),
-    ),
-    (
-        "rocket-supplies",
-        "火箭零件原料联产 · 新地星",
-        Some("处理器、轻质框架和火箭燃料各 14,400 件/分。按炼油产物的收支分配两种固体燃料配方。"),
-    ),
-    (
-        "planet-vulcanus",
-        "冶金科技包",
-        Some("在五条钨矿带和一条煤带的供给下，比较直插和传送带供料的占地。"),
-    ),
-    (
-        "fulgora-scrap",
-        "电磁科技包",
-        Some("只输入废料和重油。按 10 级废料回收科技计算随机产出，分拣后将余料送回回收机。"),
-    ),
-    (
-        "cryogenic",
-        "低温科技包",
-        Some("回用氟酮，每座供热塔预装两组固体燃料，升温后由厂内补给。"),
-    ),
-    ("science-compact", "六色科技包 · 59 格", None),
-    ("science-narrow", "六色科技包 · 70 格", None),
-    ("science-61", "六色科技包 · 61 格", None),
-];
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Example {
+    id: String,
+    title: String,
+    stage: Option<String>,
+    focus: Option<String>,
+}
+
+fn gallery() -> Result<Vec<Example>, serde_json::Error> {
+    serde_json::from_str(include_str!("../web/gallery.json"))
+}
 
 fn config(key: &str) -> Result<Value, Box<dyn Error>> {
     let mut config: Value =
@@ -79,15 +45,33 @@ fn config(key: &str) -> Result<Value, Box<dyn Error>> {
 }
 
 fn examples() -> Result<Value, Box<dyn Error>> {
+    use sha2::{Digest, Sha256};
     let mut items = Vec::new();
-    for &(id, title, focus) in EXAMPLES {
+    let records: Value = serde_json::from_str(include_str!("../web/measurements.json"))?;
+    for item in gallery()? {
+        let id = &item.id;
         let config = config(id)?;
-        let result: Value = serde_json::from_str(
+        let mut result: Value = serde_json::from_str(
             &fbg_core::generate(&config.to_string()).map_err(|e| format!("{id} · {e}"))?,
         )?;
+        if let Some(record) = records.get(id) {
+            let hash = format!(
+                "{:x}",
+                Sha256::digest(result["blueprint"].as_str().ok_or("missing blueprint")?)
+            );
+            if record["blueprint_sha256"] == hash && record["levels"] == result["levels"] {
+                result["measurement"] = record.clone();
+                result["verified"] = json!(true);
+            }
+        }
+        if result["measurement"].is_null() {
+            return Err(
+                format!("{id} · no matching game measurement for this search result").into(),
+            );
+        }
         items.push(json!({
-            "id": id, "title": title, "focus": focus.unwrap_or_default(), "hidden": focus.is_none(),
-            "config": config, "result": result
+            "id": id, "title": item.title, "focus": item.focus, "hidden": item.stage.is_none(),
+            "stage":item.stage, "config": config, "result": result
         }));
     }
     items.push(reference::entry()?);
@@ -241,7 +225,8 @@ mod tests {
     fn gallery_inputs_are_available_in_the_editor() {
         let catalog: Value = serde_json::from_str(&fbg_core::catalog()).unwrap();
         let items = catalog["items"].as_array().unwrap();
-        for &(id, _, _) in EXAMPLES {
+        for item in gallery().unwrap() {
+            let id = &item.id;
             let job = config(id).unwrap();
             if let Some(raw) = job["raw"].as_array() {
                 for name in raw {
@@ -274,29 +259,35 @@ mod tests {
 
     #[test]
     fn gallery_preserves_the_default_and_documentation_links() {
-        let (visible, linked): (Vec<_>, Vec<_>) = EXAMPLES
+        let examples = gallery().unwrap();
+        assert_eq!(examples[0].id, "science-legendary");
+        let stages = examples
             .iter()
-            .copied()
-            .partition(|(_, _, focus)| focus.is_some());
-        let visible: Vec<_> = visible.into_iter().map(|v| v.0).collect();
-        let linked: Vec<_> = linked.into_iter().map(|v| v.0).collect();
+            .filter_map(|v| v.stage.as_deref())
+            .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
-            visible,
-            [
-                "science-legendary",
-                "science-normal",
-                "iron-smelting",
-                "circuits-normal",
-                "rocket-supplies",
-                "planet-vulcanus",
-                "fulgora-scrap",
-                "cryogenic"
-            ]
+            stages,
+            ["前期", "中期", "中后期", "后期", "传说"]
+                .into_iter()
+                .collect()
         );
-        assert_eq!(linked, ["science-compact", "science-narrow", "science-61"]);
-        for &(id, _, _) in EXAMPLES {
+        for id in [
+            "science-compact",
+            "science-narrow",
+            "science-61",
+            "rocket-supplies",
+            "planet-vulcanus",
+        ] {
+            assert!(examples.iter().any(|item| item.id == id));
+        }
+        for item in gallery().unwrap() {
+            let id = &item.id;
             let job = config(id).unwrap();
             assert!(job["seed"].is_u64());
+            assert!(job["attempts"].as_u64().is_some_and(|n| n > 0), "{id}");
+            for key in ["effort", "design", "floor", "allocation", "replay"] {
+                assert!(job.get(key).is_none(), "{id} · {key}");
+            }
             assert!(job.get("warmup").is_none() && job.get("seconds").is_none());
         }
     }

@@ -260,6 +260,7 @@ pub struct Job {
     pub oil: String,
     pub discharge: String,
     pub design: Map<Value>,
+    pub layout_search: Map<Value>,
     pub floor: Map<Value>,
     pub beacon_passes: Vec<usize>,
     pub allocation: Map<Value>,
@@ -764,6 +765,24 @@ impl Job {
         ] {
             if let Some(k) = map.keys().find(|k| !allowed.contains(&k.as_str())) {
                 return Err(format!("未知布局设置 {k}"));
+            }
+        }
+        for (key, value) in &self.layout_search {
+            let whole = |low, high| value.as_u64().is_some_and(|n| (low..=high).contains(&n));
+            let ok = match key.as_str() {
+                "rows" => whole(1, 1024),
+                "seed" => whole(0, u32::MAX.into()),
+                "anneal" => whole(0, 10_000_000),
+                "border" | "gap" | "aisle" | "trim" => whole(0, 120_000),
+                "crop" => value.as_array().is_some_and(|v| {
+                    v.len() == 4 && v.iter().all(|x| x.as_u64().is_some_and(|n| n <= 120_000))
+                }),
+                "rebalance" => value.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)),
+                "bend_price" => whole(0, 1_000_000),
+                _ => return Err(format!("未知搜索参数 layout_search.{key}")),
+            };
+            if !ok {
+                return Err(format!("无效的搜索参数 layout_search.{key}"));
             }
         }
         if self

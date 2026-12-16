@@ -1,8 +1,9 @@
 {
   "spm": 14400,
+  "power": {"pole": "substation", "quality": "legendary"},
   "constraints": {
     "max_interface_width": 59,
-    "max_area": 16384,
+    "max_depth": 255,
     "minimum_input_belts": true,
     "construction": "connected"
   },
@@ -11,6 +12,7 @@
   "seed": 49,
   "attempts": 1,
   "keep": 1,
-  "warmup": 960,
-  "seconds": 240
+  "warmup": 1800,
+  "seconds": 600,
+  "period": 1
 }

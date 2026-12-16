@@ -25,6 +25,7 @@ pub(crate) fn check_grid(P(w, h): P) -> Answer<()> {
 
 pub(crate) mod access;
 mod flexible;
+pub(crate) mod lanes;
 pub(crate) use flexible::hand_pools;
 use flexible::Rules;
 
@@ -355,13 +356,20 @@ fn solve_once(
         names.push(k.clone());
     }
     let fluid_count = terminals.len();
+    let mut approaches = BTreeMap::<P, u8>::new();
+    for l in links {
+        *approaches.entry(l.to.p).or_default() |= 1 << l.to.d;
+    }
     for link in links {
         b.tag(link.from.p, &link.item);
         b.tag(link.to.p, &link.item);
         let (a, z) = (link.from, link.to);
-        let turns = rules.is_some_and(|r| r.turns)
-            && b.get(z.p)
-                .is_some_and(|e| e.name.ends_with("transport-belt") && e.d == z.d);
+        let trunk = b
+            .get(z.p)
+            .is_some_and(|e| e.name.ends_with("transport-belt") && e.d == z.d);
+        let others = approaches[&z.p] & !(1 << z.d);
+        let mask = z.arrivals;
+        let turns = mask != 0 || trunk && others == 0 && rules.is_some_and(|r| r.turns);
         if a.next() != z.p {
             for p in std::iter::once(a.next()).chain((!turns).then_some(z.before())) {
                 if !p.inside(size) || blocked.contains(&p.index(w)) {
@@ -380,7 +388,7 @@ fn solve_once(
             a.p.index(w),
             a.d,
             z.p.index(w),
-            z.d + 4 * u8::from(turns) + 8 * u8::from(express)
+            z.d + 4 * u8::from(turns) + 8 * u8::from(express) + 16 * mask
         )
         .unwrap();
         names.push(link.item.clone());

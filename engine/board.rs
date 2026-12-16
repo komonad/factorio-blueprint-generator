@@ -158,13 +158,18 @@ pub fn square(p: P, side: i32) -> impl Iterator<Item = P> {
 pub struct Pin {
     pub p: P,
     pub d: u8,
+    /// Optional bitset of entry headings with the same lane assignment.
+    pub arrivals: u8,
 }
 impl Pin {
     pub fn new(p: P, d: u8) -> Self {
-        Self { p, d }
+        Self { p, d, arrivals: 0 }
     }
     pub fn shift(self, delta: P) -> Self {
-        Self::new(self.p + delta, self.d)
+        Self {
+            p: self.p + delta,
+            ..self
+        }
     }
     pub fn next(self) -> P {
         self.p.step(self.d, 1)
@@ -749,7 +754,7 @@ impl Board {
             let mut blocked = false;
             for p in t.inside() {
                 if let Some(e) = self.get(p) {
-                    if e.name == belt.underground && e.d == t.d {
+                    if e.name == belt.underground && e.d % 2 == t.d % 2 {
                         return Err(format!("地下带被同级端点截断 {p:?}"));
                     }
                     blocked = true;
@@ -870,6 +875,15 @@ mod tests {
         for (e, old) in b.entities.iter().zip(initial.entities) {
             assert_eq!((e.pos, e.d, e.size), (old.pos, old.d, old.size));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn opposite_bores_on_one_axis_compete_for_the_same_tier() -> Answer<()> {
+        let mut b = Board::default();
+        b.underground(P(0, 0), P(6, 0), E, 7)?;
+        b.underground(P(7, 0), P(2, 0), W, 7)?;
+        assert!(b.check_belt_spans().is_err());
         Ok(())
     }
 

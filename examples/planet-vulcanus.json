@@ -10,11 +10,14 @@
     "molten-iron",
     "molten-copper"
   ],
-  "seed": 0,
+  "seed": 5,
+  "power": {"pole": "substation", "quality": "legendary"},
+  "utilization": 0.83,
   "objective": "area",
   "constraints": {"minimum_input_belts": true, "construction": "connected"},
-  "effort": "deep",
+  "attempts": 2,
+  "keep": 1,
   "period": 1,
-  "warmup": 600,
-  "seconds": 180
+  "warmup": 960,
+  "seconds": 240
 }

@@ -65,6 +65,8 @@ impl Policy {
                 })
                 .into(),
             direct: flag("direct", true),
+            contact: None,
+            row_limit: None,
             allow_spur: job.discharge != "straight",
             counter: job
                 .design
@@ -132,6 +134,14 @@ impl Policy {
                         })
                 };
                 match choice[1].as_str() {
+                    Some("contact") => {
+                        local.contact = Some(
+                            choice[2]
+                                .as_str()
+                                .ok_or_else(|| format!("{item} 的直插原料需要物品名"))?
+                                .to_owned(),
+                        )
+                    }
                     Some("recessed_feeds") => local.fan_layout.recessed = boolean()?,
                     Some("bridge") => {
                         local.bridge = amount(0, job.rules().beacon.profile.len() as u64)?
@@ -178,6 +188,14 @@ impl Policy {
                         local.direct = choice[2].as_bool().ok_or("直插选项应为布尔值")?
                     }
                     Some("feed_mode") => local.counter = choice[2] == "counter",
+                    Some("row_limit") => {
+                        local.row_limit = Some(
+                            choice[2]
+                                .as_f64()
+                                .filter(|v| *v > 0.)
+                                .ok_or("生产排负荷需要正数")?,
+                        );
+                    }
                     Some("pair") => {
                         local.grouped = choice[2].as_bool().ok_or("合并选项应为布尔值")?
                     }
@@ -497,6 +515,13 @@ impl Supply<'_> {
         self.rows
             .entry(q.to_bits())
             .or_insert_with(|| {
+                if let Some(feed) = self.policy.contact.as_deref() {
+                    if let Some(row) =
+                        coupled::select(self.plan, self.policy, self.step, self.item, q, feed)
+                    {
+                        return Some(row);
+                    }
+                }
                 if self.policy.direct
                     && self.policy.shared
                     && self.policy.side_ports
@@ -549,13 +574,17 @@ impl Supply<'_> {
         } else {
             self.limit
         };
+        let max = max.min(self.policy.row_limit.unwrap_or(max));
         if !full && q <= max + EPS && self.row(q).is_some() {
             ports.push(target);
             return Ok(());
         }
         let lanes = if full { 2 } else { 1 };
         let part = q / lanes as f64;
-        let mut hi = ((part / self.limit - EPS).ceil() as usize).max(1);
+        let mut hi = ((part / self.limit.min(max) - EPS).ceil() as usize).max(1);
+        if self.policy.row_limit.is_some() && hi > 1024 {
+            return Err(format!("{} 的生产排数超过上限", self.item));
+        }
         let mut lo = hi - 1;
         while self.row(part / hi as f64).is_none() {
             if part / (hi as f64) < 1. / 1024. {
@@ -790,7 +819,10 @@ fn build(job: &Job, plan: &Plan, trial: usize, inputs: Inputs) -> Answer<Graph> 
             continue;
         };
         for (step, requests) in b.allocate_sources(plan, &k, requests, trial, inputs)? {
-            let limit = policy.lane.min(data().belt_rate(&k) * 0.5);
+            let limit = policy
+                .lane
+                .min(data().belt_rate(&k) * 0.5)
+                .min(policy.row_limit.unwrap_or(policy.lane));
             let mut supplier = Supply {
                 plan,
                 policy: &policy,

@@ -1,0 +1,174 @@
+use super::*;
+
+fn fixture() -> Draft {
+    let mut b = Board::default();
+    let at = P(11, 5);
+    for x in 11..=13 {
+        b.belt(P(x, 5), E).unwrap();
+    }
+    b.port(P(14, 5), "iron-plate", true).unwrap();
+    let links = ["iron-plate", "copper-plate"]
+        .into_iter()
+        .zip([S, N])
+        .map(|(item, d)| {
+            let pos = if d == S { P(0, 2) } else { P(0, 8) };
+            b.port(pos, item, false).unwrap();
+            Link {
+                from: Pin::new(pos, E),
+                to: Pin::new(at, d),
+                item: item.into(),
+                rate: 5.,
+            }
+        })
+        .collect();
+    Draft {
+        b,
+        size: P(15, 11),
+        links,
+        offsets: vec![],
+    }
+}
+
+fn with_hands(sides: &[u8]) -> Draft {
+    let mut draft = fixture();
+    let b = &mut draft.b;
+    for x in 3..=6 {
+        b.belt(P(x, 5), E).unwrap();
+        b.tag(P(x, 5), "iron-plate");
+    }
+    for (i, &side) in sides.iter().enumerate() {
+        b.add(BULK, P(3 + i as i32, 5).step(side, 1), side, json!({}))
+            .unwrap();
+    }
+    draft.links[0].from = Pin::new(P(6, 5), E);
+    draft
+}
+
+#[test]
+fn mixed_row_accepts_an_interior_split_only_when_it_shortens_both_feeds_together() {
+    let mut b = Board::default();
+    let start = P(3, 6);
+    for x in 3..=23 {
+        b.belt(P(x, 6), E).unwrap();
+        if x % 4 == 0 {
+            b.add(BULK, P(x, 7), N, json!({})).unwrap();
+        }
+    }
+    let mut draft = Draft {
+        b,
+        size: P(28, 12),
+        links: Vec::new(),
+        offsets: Vec::new(),
+    };
+    for (item, x, d) in [("iron-plate", 12, S), ("copper-plate", 18, N)] {
+        let from = P(x, 1);
+        draft.b.belt(from, S).unwrap();
+        draft.links.push(Link {
+            from: Pin::new(from, S),
+            to: Pin::new(start, d),
+            item: item.into(),
+            rate: 3.,
+        });
+    }
+    let mut candidate = draft.clone();
+    let survey = Survey::new(&draft).unwrap();
+    let branch = survey.branch(start, [0, 1]).unwrap();
+    assert!(branch.install(&mut candidate));
+    let length = |d: &Draft| {
+        d.links
+            .iter()
+            .map(|l| l.from.next().distance(l.to.before()))
+            .sum::<i32>()
+    };
+    assert!(length(&candidate) + 3 < length(&draft));
+    assert_eq!(candidate.links[0].to.p, candidate.links[1].to.p);
+    assert_eq!(candidate.b.get(start).unwrap().d, W);
+    assert_eq!(candidate.b.get(P(23, 6)).unwrap().d, E);
+    assert_eq!(draft.b.get(start).unwrap().d, E);
+    for link in &mut draft.links {
+        link.from = Pin::new(link.to.before().step(link.to.d, -1), link.to.d);
+    }
+    assert!(Survey::new(&draft).unwrap().branch(start, [0, 1]).is_none());
+}
+
+#[test]
+fn low_rate_does_not_guarantee_a_spare_lane() {
+    for draft in [fixture(), with_hands(&[S, N]), with_hands(&[N])] {
+        assert!(alternatives(&draft, 0).iter().all(|v| v.links[0].to.d != E));
+    }
+    let mut over = with_hands(&[S]);
+    over.links[1].rate = 200.;
+    assert!(alternatives(&over, 0).is_empty());
+}
+
+#[test]
+fn a_single_lane_can_continue_through_a_perpendicular_merge() {
+    let mut draft = with_hands(&[S, S]);
+    let mut new = alternatives(&draft, 0)
+        .into_iter()
+        .find(|d| d.links[0].to.d == E)
+        .unwrap();
+    assert_eq!(new.links[1].to.d, N);
+    assert_eq!(new.links[0].to.arrivals, (1 << S) | (1 << E));
+    assert_eq!(new.links[1].to.arrivals, 0);
+    assert_eq!(draft.links[0].to.d, S);
+    route(&mut draft.b, draft.size, &draft.links, 5).unwrap();
+    route(&mut new.b, new.size, &new.links, 5).unwrap();
+    let m = crate::report::metrics(&new.b);
+    assert_eq!(m["inline_merges"], 1);
+    assert_eq!(m["opposed_merges"], 0);
+    assert!(m["belt_tiles"].as_u64() < crate::report::metrics(&draft.b)["belt_tiles"].as_u64());
+}
+
+#[test]
+fn a_side_tap_cannot_truncate_an_existing_underground_pair() {
+    let mut draft = fixture();
+    let tier = BeltTier::by_name(TURBO).unwrap();
+    let outer = Tunnel {
+        a: P(2, 5),
+        b: P(13, 5),
+        d: E,
+        layer: tier.layer,
+    };
+    draft.b.tunnels.push(outer);
+    let inner = Tunnel {
+        a: P(7, 5),
+        b: P(11, 5),
+        d: E,
+        layer: tier.layer,
+    };
+    assert!(bridge(&mut draft, 0, &inner).is_none());
+    assert_eq!(draft.b.tunnels.len(), 1);
+    assert!(draft.b.get(inner.a).is_none());
+    assert_eq!(draft.b.get(inner.b).unwrap().name, TURBO);
+}
+
+#[test]
+fn the_hood_selects_the_incoming_lane_in_each_orientation() {
+    for dir in DIRS {
+        let left = (dir + 3) % 4;
+        let right = (dir + 1) % 4;
+        assert_eq!(Lane::admitted(dir, left, true), Some(Lane::Right));
+        assert_eq!(Lane::admitted(dir, right, true), Some(Lane::Left));
+        assert_eq!(Lane::admitted(dir, left, false), Some(Lane::Left));
+        assert_eq!(Lane::admitted(dir, right, false), Some(Lane::Right));
+        assert_eq!(Lane::admitted(dir, dir, false), None);
+    }
+}
+
+#[test]
+fn a_filter_pair_crosses_real_equipment_and_keeps_the_two_inputs_separate() {
+    let mut draft = fixture();
+    draft.b.add("steel-chest", P(9, 5), N, json!({})).unwrap();
+    let mut candidate = alternatives(&draft, 0).pop().unwrap();
+    assert_eq!(candidate.b.tunnels.len(), 1);
+    assert!(candidate.b.tunnels[0].inside().any(|p| p == P(9, 5)));
+    route(&mut candidate.b, candidate.size, &candidate.links, 5).unwrap();
+    candidate.b.open_spans().unwrap();
+    candidate.b.check_belt_spans().unwrap();
+    let m = crate::report::metrics(&candidate.b);
+    assert_eq!(m["lane_filters"], 2);
+    assert_eq!(m["inline_merges"], 0);
+    assert!(draft.b.tunnels.is_empty());
+    assert_eq!(draft.b.get(P(11, 5)).unwrap().name, TURBO);
+}

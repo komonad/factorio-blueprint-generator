@@ -41,10 +41,35 @@ assert.deepEqual(bundle.network, JSON.parse(read("network.json")));
 const examples = JSON.parse(read("examples.json"));
 assert.deepEqual(bundle.examples, examples);
 assert.equal(new Set(examples.map((e) => e.id)).size, examples.length);
-for (const example of examples) {
-  if (example.id !== "compact") {
-    assert.equal(example.result.generator_version, version, example.id);
+function bounds(entities) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y, w, h] of entities) {
+    box[0] = Math.min(box[0], x - w / 2);
+    box[1] = Math.min(box[1], y - h / 2);
+    box[2] = Math.max(box[2], x + w / 2);
+    box[3] = Math.max(box[3], y + h / 2);
   }
+  return box;
+}
+for (const { id, result, config, evidence } of examples) {
+  if (evidence) continue;
+  assert.equal(result.generator_version, version, id);
+  assert.equal(result.search.attempts, config.attempts, id);
+  assert.ok(Number.isSafeInteger(config.seed) && config.attempts > 0 && !config.effort, id);
+  const digest = createHash("sha256").update(result.blueprint).digest("hex");
+  const record = result.measurement;
+  assert.equal(record?.blueprint_sha256, digest, id);
+  assert.deepEqual(record.levels, result.levels, id);
+  assert.equal(record.game, manifest.game_version, id);
+  assert.equal(record.mode, "demand", id);
+  assert.equal(record.products.length, Object.keys(result.outputs_s).length, id);
+  for (const { product, target, withdrawn } of record.products) {
+    assert.equal(result.outputs_s[product], target, id + " " + product);
+    assert.ok(Math.abs(withdrawn - target * record.window_s) < 1e-6, id + " " + product);
+  }
+  const plant = result.layout.entities.filter((e) => !e[5].startsWith("ee-"));
+  const body = plant.filter((e) => !e[5].endsWith("electric-pole") && e[5] !== "substation");
+  assert.deepEqual(bounds(plant), bounds(body), id + " · pole beyond production footprint");
 }
 
 const files = readdirSync(site);

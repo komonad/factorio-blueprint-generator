@@ -329,6 +329,13 @@
               </div>
             </div>
           </details>
+          <details id="layout-search">
+            <summary>分排搜索 <small id="layout-count"></small><i data-icon="angle"></i></summary>
+            <p>适用于多工序厂区。填写任一项后，每轮先生成生产组，再按指定参数排布和布线。留空的参数随种子和轮次生成。</p>
+            <div id="layout-fields" class="limits"></div>
+            <div class="crop-fields" id="layout-crop"></div>
+            <button type="button" id="layout-clear">恢复自动搜索</button>
+          </details>
         </fieldset>
         <div class="actions">
           <div id="feedback" role="alert" hidden>
@@ -832,6 +839,7 @@
         <h2 id="library-title">示例库</h2>
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
+      <div id="preset-stages" role="group" aria-label="按游戏阶段筛选"></div>
       <div id="presets"></div>
       <p id="preset-status" role="status" hidden></p>
     </dialog>
@@ -862,22 +870,23 @@
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
       <div class="explain">
-        <h3>逐秒交付</h3>
+        <h3 id="delivery-title">逐秒交付</h3>
         <p id="delivery-run"></p>
         <table>
           <thead>
             <tr>
               <th>产物</th>
               <th>目标 / 秒</th>
-              <th>最低 / 秒</th>
-              <th>平均 / 秒</th>
+              <th id="delivery-expected">最低 / 秒</th>
+              <th id="delivery-actual">平均 / 秒</th>
             </tr>
           </thead>
           <tbody id="delivery-data"></tbody>
         </table>
-        <h3>整组更新耗时</h3>
+        <h3 id="timing-title">整组更新耗时</h3>
         <p id="timing-run"></p>
         <h3>数据适用范围</h3>
+        <p>实测对应当前示例的蓝图串、增产研究和测试接口。测试在平整地表运行，供料充足，电网可用。调整配置后生成的新图需要单独验证。</p>
       </div>
     </dialog>
 
@@ -1003,7 +1012,10 @@
           行星工厂没有内置测试电源时，请接入外部电网。太空平台由地板配电，需另备发电设备。
         </p>
         <p>
-          从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。示例库中的逐秒交付和整组计时记录只对应论文归档的蓝图。
+          示例库按游戏进度分组。选择示例后，保留原配置、种子和固定轮数，点击生成即可重新求解。自动停止时，工作线程的完成顺序可能影响实际搜索轮数。点击“游戏实测”可查看定速取货记录，整组计时只对应论文归档。
+        </p>
+        <p>
+          从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。
         </p>
         <p>
           要用命令行实测同一张图，请从下载菜单选择“导出布局”。布局文件包含蓝图串、端口和目标速率，可直接交给

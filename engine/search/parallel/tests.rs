@@ -219,6 +219,7 @@ fn a_finished_branch_continues_before_other_roots_and_never_repeats_a_trial() {
 fn continuation_retains_each_branch_and_its_last_pending_move() {
     let mut cfg: Value =
         serde_json::from_str(include_str!("../../../examples/science-narrow.json")).unwrap();
+    cfg["attempts"] = json!(3);
     let mut search = Search::new(&cfg.to_string()).unwrap();
     assert_eq!(search.parallelism(), 1);
     assert_eq!(search.predecessor(1), Some(0));

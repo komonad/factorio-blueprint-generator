@@ -46,7 +46,14 @@ pub(super) fn evaluate(
         let mut v = if let Some(p) = parent {
             let mut proposal = resolve(job, &p.replay)?;
             p.movement.apply(&mut proposal);
-            attempt(&proposal, plan, 0)?
+            let repair = attempt(&proposal, plan, 0);
+            if matches!(p.movement, Refinement::Reroute { .. }) {
+                // Local resynthesis and the independent sample compete under
+                // the same constraints. A failed edit cannot consume the sample.
+                super::choose(job, plan, attempt(job, plan, trial / plans.len()), repair)?
+            } else {
+                repair?
+            }
         } else {
             attempt(job, plan, trial / plans.len())?
         };
@@ -56,8 +63,13 @@ pub(super) fn evaluate(
         if let Some(movement) =
             Refinement::next(job, plan, &v, source, || reflow(job, plan, &v.replay))
         {
+            let replay = if v.replay.is_null() {
+                super::replay_settings(job, plan, trial / plans.len(), true)?
+            } else {
+                v.replay.clone()
+            };
             next = Some(Pending {
-                replay: v.replay.clone(),
+                replay,
                 movement,
                 area: v.metrics["area"].as_u64().ok_or("候选缺少面积")?,
             });

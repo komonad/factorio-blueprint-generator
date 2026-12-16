@@ -8,6 +8,7 @@ use crate::flow::{self, Bus};
 use crate::plan::{Answer, Job, Plan, EPS};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone)]
 pub struct Draft {
     pub b: Board,
     pub size: P,

@@ -25,7 +25,17 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let job = &*job.for_surface(&plan.surface);
     check_grid_bound(std::slice::from_ref(plan))?;
     let mut result = crate::inserters::supply(plan, || {
-        if job.recycle_overflow {
+        if !job.layout_search.is_empty() && !job.floor.contains_key("variant") {
+            if job.recycle_overflow || !plan.recycle_s.is_empty() {
+                return Err("回流网络独立布置生产排，请清空分排搜索参数".into());
+            }
+            let demand = design_plan(job, plan);
+            let trial = variant(job, trial)?;
+            let (settings, graph, placement) =
+                crate::placement::explore::guided(job, &demand, trial)?;
+            let joint = !data().heating.contains(&plan.surface);
+            complete(&settings, plan, trial, graph, placement, joint)
+        } else if job.recycle_overflow {
             crate::salvage::synthesize(job, plan, variant(job, trial)?)
         } else if crate::placement::regions::use_regions(job, plan, trial) {
             crate::placement::regions::build(job, plan, trial, assemble)
@@ -274,6 +284,33 @@ pub(crate) fn finish(
     plan: &Plan,
     trial: usize,
     cells: Vec<cell::Cell>,
+    draft: floor::Draft,
+    joint: bool,
+) -> Answer<Candidate> {
+    let alternatives = if data().heating.contains(&plan.surface) {
+        vec![]
+    } else {
+        fabric::lanes::alternatives(&draft, trial)
+    };
+    let route = |draft| {
+        let candidate = routed(job, plan, trial, &cells, draft, joint)?;
+        candidate.b.check_belt_spans()?;
+        crate::pipeline::check(&candidate.b, crate::pipeline::LIMIT)?;
+        Ok(candidate)
+    };
+    let mut result = route(draft);
+    for alternative in alternatives {
+        let other = route(alternative);
+        result = choose(job, plan, result, other);
+    }
+    result
+}
+
+fn routed(
+    job: &Job,
+    plan: &Plan,
+    trial: usize,
+    cells: &[cell::Cell],
     mut draft: floor::Draft,
     joint: bool,
 ) -> Answer<Candidate> {
@@ -294,7 +331,7 @@ pub(crate) fn finish(
                 &draft.links,
                 job,
                 plan,
-                &cells,
+                cells,
                 &draft.offsets,
                 trial,
             )?
@@ -317,17 +354,17 @@ pub(crate) fn finish(
     }
     power::install(b, size, job, &plan.surface)?;
     if joint && !data().lightning.contains_key(&plan.surface) {
-        crate::towers::reserve(b, size, job, plan, &cells, &draft.offsets)?;
+        crate::towers::reserve(b, size, job, plan, cells, &draft.offsets)?;
     }
     crate::inserters::fit(b, plan);
     if !cold {
         crate::inserters::space(b, job.platform());
         if !data().lightning.contains_key(&plan.surface) {
-            crate::towers::balance(b, &cells, &draft.offsets, plan, job);
+            crate::towers::balance(b, cells, &draft.offsets, plan, job);
         }
         fabric::access::shorten(b, size, &job.build_prices);
     }
-    let (capacity, machines) = crate::towers::capacity(b, plan, &cells, &draft.offsets)?;
+    let (capacity, machines) = crate::towers::capacity(b, plan, cells, &draft.offsets)?;
     cell::limit_routed_inventory(b, plan, &machines);
     if let Some(op) = plan
         .processes
@@ -720,7 +757,10 @@ fn ranking(job: &Job) -> Answer<Vec<(&str, f64)>> {
         } else {
             return Err("优化顺序需要指标名或带相对容差的指标".into());
         };
-        keys.push((k, tolerance));
+        // The benchmark ranker adds tick_us after all replicas have run.
+        if k != "tick_us" {
+            keys.push((k, tolerance));
+        }
     }
     if keys.is_empty() {
         keys.push((job.objective.as_str(), 0.));
@@ -869,6 +909,47 @@ mod tests {
             assert_eq!(run.job.route_targets(), [false, true]);
             assert_eq!(run.best_index().unwrap(), Some(1));
         }
+    }
+
+    #[test]
+    fn routed_intermediate_reopens_machine_contacts_and_replays() {
+        let config = include_str!("../examples/green-circuits.json");
+        let run = |feedback: bool| {
+            let mut search = Search::new(config).unwrap();
+            if !feedback {
+                search.dependent.fill(false);
+            }
+            for _ in 0..search.steps {
+                search.step();
+            }
+            serde_json::from_str::<Value>(&search.finish().unwrap()).unwrap()
+        };
+        let independent = run(false);
+        let best = run(true);
+        let m = &best["metrics"];
+        for (key, limit) in [("area", 500), ("belt_tiles", 130), ("turns", 6)] {
+            let measured = m[key].as_u64().unwrap();
+            assert!(measured <= limit, "{key} = {measured}");
+            assert!(measured <= independent["metrics"][key].as_u64().unwrap());
+        }
+        assert_eq!(m["input_belts"], 2);
+        assert!(m["direct"].as_u64().unwrap() > 0);
+        assert!(m["arms"].as_u64().unwrap() <= 46);
+        let replay = &best["search"]["replay"];
+        assert!(replay["design"]["choices"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["electronic-circuit", "contact", "copper-cable"])));
+        let mut config = serde_json::from_str::<Value>(config).unwrap();
+        config
+            .as_object_mut()
+            .unwrap()
+            .extend(replay.as_object().unwrap().clone());
+        let mut single = Search::new(&config.to_string()).unwrap();
+        assert_eq!(single.steps, 1);
+        single.step();
+        let copy = serde_json::from_str::<Value>(&single.finish().unwrap()).unwrap();
+        assert!(best["blueprint"] == copy["blueprint"]);
     }
 
     #[test]

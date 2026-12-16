@@ -950,10 +950,10 @@ h1 svg.icon {
   }
 }
 
-:is(#options, #belts) {
+:is(#options, #belts, #layout-search) {
   border-top: 1px solid var(--line);
 }
-:is(#options, #belts) summary {
+:is(#options, #belts, #layout-search) summary {
   list-style: none;
   display: flex;
   gap: 8px;
@@ -962,14 +962,14 @@ h1 svg.icon {
   font-weight: 550;
   cursor: pointer;
 }
-:is(#options, #belts) summary::-webkit-details-marker {
+:is(#options, #belts, #layout-search) summary::-webkit-details-marker {
   display: none;
 }
-:is(#options, #belts) summary small {
+:is(#options, #belts, #layout-search) summary small {
   margin-left: auto;
   font-weight: 400;
 }
-:is(#options, #belts)[open] summary i {
+:is(#options, #belts, #layout-search)[open] summary i {
   transform: rotate(180deg);
 }
 #belts .belt-palette > div,
@@ -1028,6 +1028,20 @@ h1 svg.icon {
 }
 #belts .belt-count select {
   width: calc(50% - 6px);
+}
+#layout-search p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0 0 12px;
+}
+#layout-search .crop-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+#layout-clear {
+  margin: 12px 0;
 }
 .limits {
   display: grid;
@@ -1878,7 +1892,6 @@ dialog footer button {
 .search input {
   color: var(--text);
 }
-#presets,
 #choices {
   padding: 0 10px 12px;
 }
@@ -1892,8 +1905,7 @@ dialog footer button {
   color: var(--muted);
   text-align: center;
 }
-#choices button,
-#presets button {
+#choices button {
   width: 100%;
   justify-content: flex-start;
   padding: 8px 12px;
@@ -1908,47 +1920,148 @@ dialog footer button {
   color: var(--accent);
   margin-left: auto;
 }
-#choices button span,
-#presets button span {
+#choices button span {
   text-align: left;
   display: grid;
   min-width: 0;
 }
-#choices button span > *,
-#presets button span > * {
+#choices button span > * {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 #choices button > small {
   margin-left: auto;
 }
-#choices button strong,
-#presets button strong {
+#choices button strong {
   font-weight: 500;
 }
-#presets .example-focus {
-  color: var(--text);
-  margin-top: 3px;
-  font-weight: 400;
+#library {
+  width: min(930px, calc(100vw - 24px));
+  height: min(860px, 90dvh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#preset-stages {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 18px 14px;
+  border-bottom: 1px solid var(--line);
+}
+#preset-stages button {
+  min-height: 32px;
+  padding: 4px 12px;
+  color: var(--muted);
+}
+#preset-stages button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #edf2ff;
+}
+#presets {
+  flex: 1;
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 16px 18px 22px;
+  background: var(--base);
 }
 #presets > button {
-  gap: 16px;
-}
-#presets > button + button {
-  margin-top: 3px;
-}
-#presets > button > i {
   display: flex;
-  gap: 2px;
-  width: 23px;
+  flex-direction: column;
+  gap: 0;
+  align-items: stretch;
+  justify-content: start;
+  padding: 0;
+  height: auto;
+  text-align: left;
+  white-space: normal;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
 }
-#presets .swatch {
-  flex: 1;
-  height: 20px;
+#presets > button:hover,
+#presets > button[aria-current="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px #305de31a;
 }
-#presets > button svg {
-  margin-left: auto;
+#presets > button.example-wide {
+  grid-column: 1 / -1;
+}
+#presets canvas {
+  flex-shrink: 0;
+  width: 100%;
+  height: auto;
+  border-bottom: 1px solid var(--line);
+}
+#presets .example-content {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px 14px;
+}
+#presets .example-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#presets .example-meta b {
   color: var(--accent);
+  font-weight: 600;
+}
+#presets .example-meta small {
+  margin-left: auto;
+  font-size: inherit;
+  font-family: var(--numbers);
+}
+#presets .example-meta svg {
+  color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+#presets strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+#presets .example-content > small {
+  white-space: normal;
+  line-height: 1.5;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+}
+#presets .example-content > .example-focus {
+  color: var(--muted);
+}
+#presets .example-content > .example-tested {
+  margin-top: auto;
+  padding-top: 5px;
+  color: var(--success);
+  font-size: 12px;
+}
+@media (max-width: 730px) {
+  #presets {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
+  #preset-stages {
+    gap: 2px;
+    padding: 0 10px 10px;
+  }
+  #preset-stages button {
+    padding: 3px 8px;
+    font-size: 13px;
+  }
 }
 .explain {
   padding: 0 22px 22px;
@@ -2136,7 +2249,7 @@ noscript {
     margin-top: 10px;
     height: 40px;
   }
-  :is(#options, #belts) summary {
+  :is(#options, #belts, #layout-search) summary {
     min-height: 40px;
   }
   .actions {
@@ -2443,9 +2556,6 @@ noscript {
   }
   #flows {
     gap: 10px;
-  }
-  #presets > button {
-    gap: 8px;
   }
   .zoom {
     right: 50%;

@@ -419,6 +419,8 @@ impl Grid {
     fn belt(&mut self, start: usize, d: usize, finish: usize, end_d: usize) -> Option<Route> {
         self.driver = start + 1;
         let flex = end_d & 4 != 0;
+        // Bits 4..7 restrict flexible endpoints to lane-compatible headings.
+        let arrivals = end_d >> 4;
         let tiers = crate::inserters::tiers();
         let auxiliary = tiers.secondary();
         let express = end_d & 8 != 0 && auxiliary.is_some();
@@ -445,7 +447,10 @@ impl Grid {
             }
             let (p, dir) = (i / 4, i % 4);
             if (!flex && p == goal && dir == end_d)
-                || (flex && dir != (end_d ^ 2) && self.step(p, dir) == Some(finish))
+                || (flex
+                    && dir != (end_d ^ 2)
+                    && (arrivals == 0 || arrivals & (1 << dir) != 0)
+                    && self.step(p, dir) == Some(finish))
             {
                 let mut cur = i;
                 while cur != origin {
@@ -1910,6 +1915,25 @@ mod tests {
             }
             assert_eq!(queue.pop(), None);
         }
+    }
+
+    #[test]
+    fn lane_mask_rejects_an_open_approach_on_the_wrong_side() {
+        let mut g = Grid::new(9, 7, false);
+        let start = 3 * 9 + 1;
+        let finish = 3 * 9 + 7;
+        g.slots[finish].blocked = true;
+        let east = 1;
+        let south = 2;
+        let allowed = east | 4 | (16 << east) | (16 << south);
+        let path = g.belt(start, east, finish, allowed).unwrap();
+        assert_eq!(path.edges.last().unwrap().to, finish - 1);
+        g.slots[finish - 1].blocked = true;
+        let path = g.belt(start, east, finish, allowed).unwrap();
+        assert_eq!(path.edges.last().unwrap().to, finish - 9);
+        g.slots[finish - 9].blocked = true;
+        assert!(g.belt(start, east, finish, allowed).is_none());
+        assert!(g.belt(start, east, finish, east | 4).is_some());
     }
 
     #[test]

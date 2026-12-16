@@ -398,3 +398,39 @@ fn replay_distinguishes_shortfalls_from_changed_evidence() {
     report["control_sha256"] = json!(digest(b"different"));
     assert!(review(layouts, &report, &options).is_err());
 }
+
+#[test]
+#[ignore = "requires a local Factorio installation"]
+fn side_loading_underground_mouths_selects_exactly_one_lane() -> Result<()> {
+    let report =
+        Lab::new("lane-probe")?.benchmark(include_str!("lua/lanes.lua"), &json!({}), 4801, true)?;
+    let rows = report.as_array().unwrap();
+    assert_eq!(rows.len(), 36);
+    for row in rows {
+        let per_lane = match row["prefix"].as_str().unwrap() {
+            "" => 450,
+            "fast-" => 900,
+            "express-" => 1350,
+            "turbo-" => 1800,
+            _ => unreachable!(),
+        };
+        let north = row["direction"] == 0;
+        let entrance = row["kind"] == "input";
+        let both = row["source"] == "double";
+        let copper = north == entrance;
+        let mut output = [0; 4];
+        output[2 * usize::from(!north) + usize::from(copper)] = per_lane;
+        assert_eq!(row["a"], json!(output), "{row}");
+        assert_eq!(
+            row["b"],
+            json!([0, 0, if both { per_lane } else { 0 }, 0]),
+            "{row}"
+        );
+        let supply = [
+            i32::from(both || !copper) * per_lane,
+            i32::from(copper) * per_lane,
+        ];
+        assert_eq!(row["feed"], json!(supply), "{row}");
+    }
+    Ok(())
+}

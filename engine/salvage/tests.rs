@@ -212,6 +212,8 @@ fn secondary_recovery_gates_each_face_independently() {
 #[test]
 fn fluid_circuits_can_span_independent_product_lanes() {
     let mut job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    job.design.insert("towers".into(), json!(5));
+    job.design.insert("shared".into(), json!(true));
     let plan = solve(&job).unwrap();
     let net = production::Network::new(&plan).unwrap();
     job.raw = Some(net.factory.inputs_s.keys().cloned().collect());

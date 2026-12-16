@@ -12,8 +12,9 @@
   },
   "objective": "area",
   "keep": 1,
-  "seed": 12345,
-  "attempts": 32,
+  "seed": 22,
+  "attempts": 1,
+  "period": 1,
   "warmup": 960,
-  "seconds": 240
+  "seconds": 600
 }

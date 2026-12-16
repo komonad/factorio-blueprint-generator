@@ -4,9 +4,9 @@
   "constraints": {"minimum_input_belts": true, "construction": "connected"},
   "objective": "area",
   "seed": 49,
-  "effort": "balanced",
+  "attempts": 11,
   "keep": 1,
   "period": 1,
   "warmup": 960,
-  "seconds": 180
+  "seconds": 600
 }

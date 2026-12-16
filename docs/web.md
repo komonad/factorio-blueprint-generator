@@ -45,15 +45,18 @@
 
 ## 六色科技包示例
 
-[六色传说示例](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary)采用各项 10 级的增产科技。下表三份对照配置固定钢材增产 6 级、处理器和轻质框架增产各 1 级、塑料增产 0 级。每种科技包的目标均为每分钟 14,400 个。固体输入带数取下界，机器人网络保持连通。下表按接口侧可用宽度列出示例，尺寸不含两列永续接口。点击布局尺寸可打开交互预览。
+[六色传说示例](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary)采用各项 10 级的增产科技。下表四份对照配置固定钢材增产 6 级、处理器和轻质框架增产各 1 级、塑料增产 0 级。每种科技包的目标均为每分钟 14,400 个。固体输入带数取下界，机器人网络保持连通。下表按接口侧可用宽度列出示例，尺寸不含两列永续接口。点击布局尺寸可打开交互预览。
 
 | 接口侧上限 | 进深 × 宽度 | 配置文件 |
 | ---: | --- | --- |
-| 59 格 | [275 × 59](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact) | [science-compact.json](../examples/science-compact.json) |
+| 59 格 | [272 × 59](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact) | [science-compact.json](../examples/science-compact.json) |
 | 61 格 | [282 × 61](https://komonad.github.io/factorio-blueprint-generator/?example=science-61) | [science-61.json](../examples/science-61.json) |
-| 70 格 | [235 × 70](https://komonad.github.io/factorio-blueprint-generator/?example=science-narrow) | [science-narrow.json](../examples/science-narrow.json) |
+| 70 格 | [249 × 69](https://komonad.github.io/factorio-blueprint-generator/?example=science-narrow) | [science-narrow.json](../examples/science-narrow.json) |
+| 75 格 | [216 × 75](https://komonad.github.io/factorio-blueprint-generator/?example=science-75) | [science-75.json](../examples/science-75.json) |
 
-选择示例后，点击“生成蓝图”会重新搜索。要复现 70 格示例的前三轮，可直接导入表中的配置文件，或将“布局条件 → 轮数上限”设为 3，再将“搜索强度”设为“固定轮数”。要检验游戏中的实际交付，可下载布局文件并按[六色窄版复测](measurement.md#六色窄版复测)运行本机验证。
+使用 10 级增产科技和传说变电站时，可比较 [255 × 59](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary) 与 [222 × 71](https://komonad.github.io/factorio-blueprint-generator/?example=science-75-legendary)。后者将接口上限放宽到 75 格，进深限制为 222 格。
+
+点击“生成蓝图”会用示例显示的参数重新求解。216 × 75 示例展开“分排搜索”，可调整边距、裁边、进深压缩量、退火轮数和转弯代价。选择“恢复自动搜索”清空这些参数。见[字段说明](configuration.md#分排搜索)。游戏实测按出口检查每个取货周期的累计交付量。
 
 ## 工艺规划与布局约束
 
@@ -71,7 +74,7 @@
 
 “线程 2/4”表示有 2 个任务正在求解，最多可同时运行 4 个。“布局条件 → 搜索线程上限”默认取逻辑核心数的一半，向下取整并限制在 1 至 4 个。线程越多，内存占用越大。“暂停”会等待已分配的任务完成，“继续搜索”沿用原强度，计时不含暂停时长。“停止搜索”立即结束计算并保留已显示的最佳图。
 
-“轮数上限”由所有线程共用。要跑满指定轮数，填入上限后选择“固定轮数”。导入配置只有 `attempts` 时按固定轮数搜索，同时给出 `effort` 时允许提前停止。示例库会清空预览图的轮数和面积上限，保留接口宽度等约束。布局文件中的 `search.attempts` 记录实际完成的轮数。
+“轮数上限”由所有线程共用。要跑满指定轮数，填入上限后选择“固定轮数”。导入配置只有 `attempts` 时按固定轮数搜索，同时给出 `effort` 时允许提前停止。示例库保留原任务的种子、固定轮数和所有尺寸约束。同一版本下，固定轮数的任务按试验编号选择结果。自动停止受在途任务和完成顺序影响，实际轮数可能随并发度变化。布局文件中的 `search.attempts` 记录实际完成的轮数。
 
 ## 文件导出与游戏实测
 

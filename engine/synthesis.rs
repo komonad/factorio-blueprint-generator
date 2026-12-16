@@ -13,6 +13,7 @@ mod batch;
 mod branches;
 mod clusters;
 mod contact;
+mod coupled;
 mod flank;
 mod hands;
 mod inline;
@@ -34,6 +35,8 @@ struct Policy {
     taps: usize,
     objective: String,
     direct: bool,
+    contact: Option<String>,
+    row_limit: Option<f64>,
     allow_spur: bool,
     counter: bool,
     switches: bool,

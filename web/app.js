@@ -12,10 +12,11 @@ import {
   worlds,
 } from "./controls.js";
 import { configurePlanner, plannerTitle } from "./planner.js";
+import { layoutError, renderLayoutSearch, setupLayoutSearch } from "./layout-search.js";
 import { searchPanel } from "./progress.js";
 import { effortHint, effortNames, nextEffort, normalizeEffort } from "./effort.js";
 import { equipmentLabel, pigment, science, shortName } from "./materials.js";
-import { makePreview } from "./preview.js";
+import { drawExample, makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
 import { beltError, beltLabel, beltSettings, inputStackLabel, renderBelts, setupBelts } from "./belts.js";
 
@@ -130,7 +131,8 @@ function setupMenus() {
   }
   $("help").onclick = () => showDialog("manual");
   $("releases").onclick = () => showDialog("release-log");
-  $("verification").onclick = () => showDialog(result?.value.evidence ? "evidence" : "manual");
+  $("verification").onclick = () =>
+    showDialog(result?.value.evidence || result?.value.measurement ? "evidence" : "manual");
   $("feedback").querySelector("button").onclick = () => feedback();
   $("expand").onclick = () => {
     const full = $("drawing").classList.toggle("fullscreen");
@@ -239,7 +241,7 @@ function optionError(cfg) {
       return field.label + "应为正整数。";
     }
   }
-  return beltError(cfg) || equipmentError(cfg, data.settings);
+  return layoutError(cfg.layout_search) || beltError(cfg) || equipmentError(cfg, data.settings);
 }
 
 function modifyOption(group, key, value) {
@@ -271,6 +273,7 @@ function renderInfrastructure(surface) {
 }
 
 function renderOptions() {
+  renderLayoutSearch(draft.layout_search);
   renderBelts(draft);
   renderEffort();
   $("construction").value = draft.constraints?.construction ?? "";
@@ -289,6 +292,10 @@ function renderOptions() {
 }
 
 function setupOptions() {
+  setupLayoutSearch((value) => {
+    modifyOption(null, "layout_search", value);
+    changed();
+  });
   setupBelts(() => draft, changed);
   for (const [value, title] of Object.entries(effortNames))
     $("effort").add(new Option(title, value));
@@ -729,14 +736,7 @@ function drawForm() {
 }
 
 function editorConfig(source) {
-  const config = normalized(source.config);
-  // The attempt and area budgets of a bundled preview apply only to its saved build.
-  if (data.examples.includes(source)) {
-    delete config.attempts;
-    delete config.constraints?.max_area;
-    normalizeEffort(config);
-  }
-  return config;
+  return normalized(source.config);
 }
 
 function replaceExampleLink(id) {
@@ -758,6 +758,7 @@ function restore(source, updateLink = true) {
   draft = config;
   original = source;
   drawForm();
+  $("layout-search").open = Boolean(config.layout_search);
   if (source.result) display(source.result, source.title, !source.generated);
   else clearResult();
   if (updateLink) replaceExampleLink(source.id);
@@ -831,6 +832,94 @@ function exampleRates(perMinute) {
   return unit() + " " + entries.map(([key, rate]) => label(key) + " " + show(rate)).join("、");
 }
 
+const measurements = { strict: "逐秒达标", demand: "按需交付", mean: "平均达标" };
+const thumbnails = new WeakMap();
+
+function openExamples() {
+  const panel = $("library");
+  const list = $("presets");
+  const filters = $("preset-stages");
+  list.replaceChildren();
+  filters.replaceChildren();
+  $("preset-status").hidden = true;
+  const cards = [];
+  for (const source of data.examples) {
+    if (source.hidden) continue;
+    const { evidence, result } = source;
+    const stage = source.stage || "论文归档";
+    const saved = editorConfig(source);
+    const title = source.title;
+    const preset = button(title);
+    const current = source === original && signature(draft) === signature(saved);
+    preset.setAttribute("aria-current", String(current));
+    const text = element("span", "example-content");
+    const labelLine = element("span", "example-meta");
+    labelLine.append(element("b", "", stage), worlds[saved.surface]);
+    if (result && !evidence) {
+      const { width, height } = result.metrics;
+      labelLine.append(element("small", "", width + " × " + height + " 格"));
+    }
+    if (current) labelLine.append(icon("check"));
+    text.append(labelLine, element("strong", "", title), element("small", "", exampleRates(saved.per_min)));
+    const focus = evidence
+      ? "查看 " + evidence.copies + " 份工厂的逐秒产量和整组更新耗时。"
+      : source.focus;
+    if (focus) text.append(element("small", "example-focus", focus));
+    if (result?.measurement) {
+      const { mode, window_s } = result.measurement;
+      text.append(element("small", "example-tested",
+        "种子 " + saved.seed + " · " + effortHint(saved) + " · " + measurements[mode] + " " + window_s + " 秒"));
+    }
+    if (!evidence) {
+      const canvas = thumbnails.get(source) || element("canvas");
+      const ratio = result.metrics.width / result.metrics.height;
+      const wide = cards.length === 0 && ratio >= 3;
+      preset.classList.toggle("example-wide", wide);
+      if (!thumbnails.has(source)) {
+        canvas.width = wide ? 1600 : 800;
+        canvas.height = Math.round(canvas.width / Math.min(wide ? 4.25 : 3.5, Math.max(1.7, ratio)));
+      }
+      canvas.setAttribute("aria-hidden", "true");
+      preset.append(canvas);
+    }
+    preset.append(text);
+    preset.onclick = () => {
+      if (evidence) return inspectBlueprint(source);
+      panel.close();
+      restore(source);
+    };
+    list.append(preset);
+    cards.push({ stage, preset, source });
+  }
+  for (const key of ["全部", "前期", "中期", "中后期", "后期", "传说", "论文归档"]) {
+    if (key !== "全部" && !cards.some((card) => card.stage === key)) continue;
+    const filter = button(key, null, key);
+    filter.setAttribute("aria-pressed", String(key === "全部"));
+    filter.onclick = () => {
+      for (const b of filters.children) b.setAttribute("aria-pressed", String(b === filter));
+      for (const { stage, preset } of cards) preset.hidden = key !== "全部" && key !== stage;
+      list.scrollTop = 0;
+    };
+    filters.append(filter);
+  }
+  showDialog("library");
+  list.scrollTop = 0;
+  const observer = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting || !panel.open) continue;
+      const { source } = cards.find((card) => card.preset === target);
+      const canvas = target.querySelector("canvas");
+      drawExample(canvas, source.result, label);
+      thumbnails.set(source, canvas);
+      observer.unobserve(target);
+    }
+  }, { root: list });
+  for (const { source, preset } of cards) {
+    if (!source.evidence && !thumbnails.has(source)) observer.observe(preset);
+  }
+  panel.addEventListener("close", () => observer.disconnect(), { once: true });
+}
+
 function setupEditor() {
   setupOptions();
   const sites = new Set([...data.surfaces, "auto"]);
@@ -883,41 +972,7 @@ function setupEditor() {
   };
   $("add-target").onclick = () => pick();
   $("reset").onclick = () => restore(original);
-  $("examples").onclick = () => {
-    const list = $("presets");
-    $("preset-status").hidden = true;
-    list.replaceChildren();
-    for (const source of data.examples) {
-      if (source.hidden) continue;
-      const { evidence } = source;
-      const title = source.title + (evidence ? " · 论文归档" : "");
-      const preset = button(title);
-      const saved = editorConfig(source);
-      const { per_min, surface } = saved;
-      const name = element("span"),
-        group = element("i");
-      for (const key of Object.keys(per_min).slice(0, 3)) group.append(swatch(key));
-      name.append(
-        element("strong", "", title),
-        element("small", "", worlds[surface] + " · " + exampleRates(per_min)),
-      );
-      const focus = evidence
-        ? `查看 ${evidence.copies} 份工厂的逐秒产量和整组更新耗时。`
-        : source.focus;
-      if (focus) name.append(element("small", "example-focus", focus));
-      if (group.children.length) preset.append(group);
-      preset.append(name);
-      if (source === original && signature(draft) === signature(saved))
-        preset.append(icon("check"));
-      preset.onclick = () => {
-        if (source.evidence) return inspectBlueprint(source);
-        $("library").close();
-        restore(source);
-      };
-      list.append(preset);
-    }
-    showDialog("library");
-  };
+  $("examples").onclick = openExamples;
   $("inspect").onclick = () => {
     $("inspect-status").hidden = true;
     showDialog("inspect-dialog");
@@ -1036,7 +1091,36 @@ function renderFlows({ inputs_s, outputs_s, evidence, ports }) {
   );
 }
 
+function renderMeasurement({ products, mode, window_s, warmup_s, game }) {
+  $("evidence-title").textContent = "示例实测 · Factorio " + game;
+  $("delivery-title").textContent = measurements[mode];
+  const demand = mode === "demand";
+  $("delivery-expected").textContent = demand ? "应取总量" : "最低 / 秒";
+  $("delivery-actual").textContent = demand ? "实取总量" : "平均 / 秒";
+  $("delivery-run").textContent =
+    "预热 " + warmup_s + " 秒，连续测量 " + window_s + " 秒。" +
+    (demand ? "按物料汇总各出口的取货量。" : "按物料汇总各出口的到货量。");
+  $("delivery-data").replaceChildren(...products.map(({ product, target, minimum, total, withdrawn }) => {
+    const row = element("tr");
+    const values = demand ? [target, target * window_s, withdrawn] : [target, minimum, total / window_s];
+    row.append(element("th", "", shortName(product, label(product))),
+      ...values.map((v) => element("td", "", number.format(v))));
+    return row;
+  }));
+  $("timing-title").textContent = "验收方式";
+  $("timing-run").textContent = {
+    strict: "不限速取货，每个出口每秒都达到目标。",
+    demand: "按目标速率定时取货。每个出口在每个周期结束时都要交齐应取数量，出口缓存可以吸收生产波动。",
+    mean: "不限速取货，按整个测量窗口内各出口的平均产量验收。",
+  }[mode];
+}
+
 function renderEvidence({ products, copies, warmup_s, window_s, outputs_s, tick_ms, blocks }) {
+  $("delivery-expected").textContent = "最低 / 秒";
+  $("delivery-actual").textContent = "平均 / 秒";
+  $("evidence-title").textContent = "论文归档 · 游戏实测";
+  $("delivery-title").textContent = "逐秒交付";
+  $("timing-title").textContent = "整组更新耗时";
   $("delivery-run").textContent =
     copies +
     " 份工厂各预热 " +
@@ -1088,6 +1172,9 @@ function renderDetails({ layout, metrics: m, surface, search, heating, belts }) 
     ["输出带上限", ports && beltLabel(ports.output)],
     ["地上传送带", m.surface_belts, "格"],
     ["地下传送带", m.underground_pairs, "对"],
+    ["对向合流", m.opposed_merges, "处"],
+    ["单侧并入", m.inline_merges, "处"],
+    ["地下带分道", m.lane_filters, "处"],
     ["分流器", m.splitters, "个"],
     ["管道总长", m.pipe_tiles, "格"],
     ["管道与地下管口", m.pipe_entities, "个"],
@@ -1226,7 +1313,8 @@ function display(value, title, sample, refresh = false) {
   $("name").title = title || products().map(label).join(" · ");
   $("verification").dataset.checked = String(Boolean(value.verified));
   $("verification").textContent = value.verified ? "游戏实测" : "未经游戏实测";
-  if (value.evidence) renderEvidence(value.evidence);
+  if (value.measurement) renderMeasurement(value.measurement);
+  else if (value.evidence) renderEvidence(value.evidence);
   preview.set(value, refresh);
   $("report").hidden = false;
   renderOverview(value);
@@ -1368,6 +1456,15 @@ function updateSearch(state) {
     indicate();
   }
   if (state.layout) {
+    const match = data.examples.find(({ result: saved }) =>
+      saved?.measurement && saved.blueprint === state.layout.blueprint &&
+      saved.surface === state.layout.surface &&
+      JSON.stringify(saved.levels) === JSON.stringify(state.layout.levels) &&
+      JSON.stringify(saved.outputs_s) === JSON.stringify(state.layout.outputs_s));
+    if (match) {
+      state.layout.measurement = match.result.measurement;
+      state.layout.verified = true;
+    }
     display(state.layout, null, false, Boolean(session.best));
     session.best = result;
   } else if (session.best) {
@@ -1387,7 +1484,8 @@ async function solve(event) {
   }
   const issue = invalid(draft);
   if (issue) {
-    if (optionError(draft)) $("options").open = true;
+    if (layoutError(draft.layout_search)) $("layout-search").open = true;
+    else if (optionError(draft)) $("options").open = true;
     return feedback(issue);
   }
   feedback();

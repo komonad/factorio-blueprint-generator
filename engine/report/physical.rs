@@ -29,15 +29,24 @@ fn elbow(b: &Board, p: P) -> bool {
 pub(crate) fn transport(b: &Board, m: &mut Value) {
     let (mut belts, mut pipes) = (0, 0);
     let (mut turns, mut bends, mut short, mut shallow) = (0, 0, 0, 0);
+    let (mut inline, mut opposing, mut filters) = (0, 0, 0);
     for e in &b.entities {
         let name = e.name.as_str();
         if name.ends_with("belt") {
             belts += 1;
-            if name.ends_with("transport-belt")
-                && !fed(b, e.pos, e.d)
-                && fed(b, e.pos, (e.d + 1) % 4) != fed(b, e.pos, (e.d + 3) % 4)
-            {
-                turns += 1;
+            let sides = [1, 3]
+                .into_iter()
+                .filter(|off| fed(b, e.pos, (e.d + off) % 4))
+                .count();
+            if name.ends_with("transport-belt") {
+                match (sides, fed(b, e.pos, e.d)) {
+                    (1, false) => turns += 1,
+                    (1, true) => inline += 1,
+                    (2, _) => opposing += 1,
+                    _ => (),
+                }
+            } else if name.ends_with("underground-belt") {
+                filters += sides;
             }
         } else if name.ends_with("splitter") {
             belts += 2;
@@ -62,6 +71,9 @@ pub(crate) fn transport(b: &Board, m: &mut Value) {
         }
     }
     m["turns"] = json!(turns + bends);
+    m["inline_merges"] = json!(inline);
+    m["opposed_merges"] = json!(opposing);
+    m["lane_filters"] = json!(filters);
     m["belt_turns"] = json!(turns);
     m["pipe_turns"] = json!(bends);
     m["short_belts"] = json!(short);

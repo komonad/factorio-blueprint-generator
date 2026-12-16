@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 mod envelope;
 mod rewrite;
+mod routes;
 mod sample;
 mod screen;
 mod shape;
@@ -304,6 +305,32 @@ pub(crate) fn draft(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
         (Some(a), Err(_)) => Ok(a),
         (None, b) => b,
     }
+}
+
+/// The graph and the floor are drawn from one stream. Apply the public
+/// overrides after the draw so an edit keeps the graph and seed comparable.
+pub(crate) fn guided(job: &Job, plan: &Plan, trial: usize) -> Answer<Draft> {
+    let mut rng = Twister::new(job.seed.wrapping_add(trial as u32));
+    let (mut cfg, mut graph) = sample::fresh(job, plan, trial, trial, &mut rng)?;
+    // Retries operate on the resolved floor and can disable load redistribution.
+    cfg.layout_search.clear();
+    let reserve = cfg
+        .design
+        .get("reserve")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.);
+    cfg.allocation
+        .insert("reserve_margin".into(), json!(reserve * 2. / 3.));
+    for (k, v) in &job.layout_search {
+        let settings = if k == "bend_price" {
+            &mut cfg.allocation
+        } else {
+            &mut cfg.floor
+        };
+        settings.insert(k.clone(), v.clone());
+    }
+    let p = layout(&cfg, plan, &mut graph, trial)?;
+    Ok((cfg, graph, p))
 }
 
 fn alternate(job: &Job, demand: &Plan, trial: usize) -> Answer<Draft> {
