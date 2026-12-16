@@ -254,7 +254,7 @@ export function networkEditor({ data, label, pick, changed, error }) {
     if (!valid()) return;
     save(
       new Blob([JSON.stringify(config, null, 2) + "\n"], { type: "application/json" }),
-      "fbg-network.json",
+      "factorithm-network.json",
     );
   };
   return {

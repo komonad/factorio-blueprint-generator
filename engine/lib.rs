@@ -1,4 +1,4 @@
-//! Factorio Blueprint Generator. All exported operations take UTF-8 JSON.
+//! Factorithm. All exported operations take UTF-8 JSON.
 mod allocation;
 mod belts;
 mod board;

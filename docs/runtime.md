@@ -8,19 +8,19 @@
 
 ## 1　生成与复测
 
-在仓库根目录构建程序。下文用 `fbg` 表示 Windows 下的 `.\target\release\fbg.exe`，或 Linux 和 macOS 下的 `./target/release/fbg`。
+在仓库根目录构建程序。下文用 `factorithm` 表示 Windows 下的 `.\target\release\factorithm.exe`，或 Linux 和 macOS 下的 `./target/release/factorithm`。
 
 ```shell
-cargo build --locked --release --bin fbg
-fbg recipes --game base --produces steel-plate
-fbg plan examples/steel.json --planner auto --objective inputs
-fbg generate --target iron-gear-wheel=120 --raw iron-plate -o output/gears
-fbg inspect output/gears
+cargo build --locked --release --bin factorithm
+factorithm recipes --game base --produces steel-plate
+factorithm plan examples/steel.json --planner auto --objective inputs
+factorithm generate --target iron-gear-wheel=120 --raw iron-plate -o output/gears
+factorithm inspect output/gears
 ```
 
 前两条查询和规划命令分别列出可选配方、计算维持目标产量所需的物料流。生成命令以铁板为外部原料，要求每分钟交付 120 个齿轮。多种产品可重复使用 `--target`，单位都是每分钟。命令行给出的目标集合整体替换配置里的目标。`--spm` 表示六种常规科技包各自的每分钟目标，与 `--target` 互斥。
 
-`-o output/gears` 保存生成用的 `job.json`、完整布局 `layout.json` 和单行交换串 `blueprint.txt`。此时 `verified` 为 `false`。使用 `-o FILE.json` 可保存单个 JSON 文件，省略 `-o` 则输出到标准输出。输入文件名 `-` 表示从标准输入读取。只需要交换串时，可以直接使用 `fbg generate examples/duo.json -o output/duo.txt`。
+`-o output/gears` 保存生成用的 `job.json`、完整布局 `layout.json` 和单行交换串 `blueprint.txt`。此时 `verified` 为 `false`。使用 `-o FILE.json` 可保存单个 JSON 文件，省略 `-o` 则输出到标准输出。输入文件名 `-` 表示从标准输入读取。只需要交换串时，可以直接使用 `factorithm generate examples/duo.json -o output/duo.txt`。
 
 `inspect` 接受上述布局目录、布局 JSON、单张蓝图的交换串或解码后的蓝图 JSON。它只统计变电站和插件塔的几何属性，与布局中的 `metrics.regularity` 对应。
 
@@ -33,7 +33,7 @@ fbg inspect output/gears
 
 ## 2　本机游戏环境
 
-生成和检查几何均可离线进行。运行 `fbg doctor` 可以检查游戏路径和依赖文件。实验使用 Factorio 2.1.25 的太空时代环境，额外模组为 `flib_0.17.2.zip` 和 `EditorExtensions_2.6.1.zip`。实验会核对游戏版本、模组版本和蓝图使用的实体。
+生成和检查几何均可离线进行。运行 `factorithm doctor` 可以检查游戏路径和依赖文件。实验使用 Factorio 2.1.25 的太空时代环境，额外模组为 `flib_0.17.2.zip` 和 `EditorExtensions_2.6.1.zip`。实验会核对游戏版本、模组版本和蓝图使用的实体。
 
 | 环境变量 | 所指位置 |
 | --- | --- |
@@ -47,15 +47,15 @@ fbg inspect output/gears
 ## 3　验收范围
 
 ```shell
-fbg validate output/gears --warmup 90 --seconds 60 --job gears -o output/gear-run
-fbg generate examples/duo.json --verify --copies 32 --job duo -o output/duo
-fbg generate examples/aquilo.json --verify --native --job ice -o output/ice
-fbg audit output/ice
+factorithm validate output/gears --warmup 90 --seconds 60 --job gears -o output/gear-run
+factorithm generate examples/duo.json --verify --copies 32 --job duo -o output/duo
+factorithm generate examples/aquilo.json --verify --native --job ice -o output/ice
+factorithm audit output/ice
 ```
 
 `validate` 和别名 `verify` 只测指定布局。使用 `measure` 可以在一条命令中测量多个布局，按输入顺序返回 `cases`。这些布局共用科技配置，显式指定的 `id` 必须互不重复。原生行星上的生产计数器由整颗行星共享，程序会把同一行星的不同样本拆成独立的存档回放。
 
-`generate --verify` 会在生成过程中实测候选。它继承配置中的验收参数，`--options FILE.json` 覆盖这些参数，命令行上的具体选项优先级最高。单独运行 `validate` 时使用命令行和 `--options` 指定的条件。要按原条件重测，可使用 `fbg validate output/ice --options output/ice -o output/ice-again`。
+`generate --verify` 会在生成过程中实测候选。它继承配置中的验收参数，`--options FILE.json` 覆盖这些参数，命令行上的具体选项优先级最高。单独运行 `validate` 时使用命令行和 `--options` 指定的条件。要按原条件重测，可使用 `factorithm validate output/ice --options output/ice -o output/ice-again`。
 
 | 选项 | 对实验的影响 |
 | --- | --- |
@@ -107,9 +107,9 @@ fbg audit output/ice
 ### 3.3　离线复核
 
 ```shell
-fbg review output/ice
-fbg audit output/ice
-fbg audit output/ice/measurement.json output/ice/layout.json --options output/ice/options.json
+factorithm review output/ice
+factorithm audit output/ice
+factorithm audit output/ice/measurement.json output/ice/layout.json --options output/ice/options.json
 ```
 
 两条命令都根据布局、验收条件和原始计数重新计算结论，检查蓝图 SHA-256、游戏和探针版本、科技、测量窗口、机器与插件、总量和副本记录。使用归档目录时，程序从同一目录取得对应布局和参数。独立审查时可显式指定手中的布局和验收条件。归档复核能发现记录之间的矛盾，无法证明整套文件的来源真实可信。
@@ -125,9 +125,9 @@ fbg audit output/ice/measurement.json output/ice/layout.json --options output/ic
 ## 4　执行时间对比
 
 ```shell
-fbg generate examples/duo.json --attempts 16 --objective area -o output/area
-fbg benchmark output/duo output/area --copies 32 --repeats 4 --seed 1907 -o output/timing
-fbg rank output/duo output/area --timing output/timing --objective time --catalog output/timing.html -o output/order.json
+factorithm generate examples/duo.json --attempts 16 --objective area -o output/area
+factorithm benchmark output/duo output/area --copies 32 --repeats 4 --seed 1907 -o output/timing
+factorithm rank output/duo output/area --timing output/timing --objective time --catalog output/timing.html -o output/order.json
 ```
 
 当两份目录只有布局时，`rank` 依据 `benchmark.json` 中的原始副本和计时窗口复核交付。两份目录若都包含独立的单厂测量，程序还会校验单厂报告。参加一次阵列计时的布局需要全部提供。打开 `output/timing.html`，可切换总览、物流、设备和计时四张表，点击表头排序。
@@ -141,7 +141,7 @@ fbg rank output/duo output/area --timing output/timing --objective time --catalo
 若要分离机械臂类型与传送路径的影响，可单独测量铜线到电子电路的重复单元。
 
 ```shell
-fbg microbenchmark --method direct-bulk --method belt-mixed --side 24 --repeats 4 -o output/arms
+factorithm microbenchmark --method direct-bulk --method belt-mixed --side 24 --repeats 4 -o output/arms
 ```
 
 `direct` 表示一只机械臂直插，`dual` 表示两只直插，`belt` 表示通过传送带转运。机械臂类型可选 `standard`、`fast`、`bulk`、`stack`，直插还支持 `long`。`belt-mixed` 使用堆叠机械臂放货、集装机械臂取货。先按相同负载比较 `rate` 与 `equal_output`。后者要求达到单元理论产量的 99.7% 以上。产量不同时，较低的更新时间也可能源于产量较低。单独的性能分析轮次只提供分项耗时。
@@ -149,10 +149,10 @@ fbg microbenchmark --method direct-bulk --method belt-mixed --side 24 --repeats 
 ## 5　配方与地表回归测试
 
 ```shell
-fbg coverage --surface all --recipe iron-gear-wheel --offline -o output/drafts
-fbg coverage --surface nauvis --recipe iron-gear-wheel,beacon -o output/pair
-fbg review output/pair/nauvis/beacon
-fbg audit output/pair/nauvis/iron-gear-wheel
+factorithm coverage --surface all --recipe iron-gear-wheel --offline -o output/drafts
+factorithm coverage --surface nauvis --recipe iron-gear-wheel,beacon -o output/pair
+factorithm review output/pair/nauvis/beacon
+factorithm audit output/pair/nauvis/iron-gear-wheel
 ```
 
 `coverage` 用一个单步工厂隔离一个配方。所有原料从外部供给，每种产物都有交付目标。候选来自当前地表能使用的设备和工艺。仅参与物料规划的设备、没有产物的配方、多种固体同时产出或同一物料兼作输入输出的工艺不进入这组实验。覆盖率的分母是符合这些条件的配方与地表组合。
@@ -164,8 +164,8 @@ fbg audit output/pair/nauvis/iron-gear-wheel
 完整矩阵使用一个新目录。每完成一组，程序更新 `coverage.json`，并在各地表与配方目录中保存可独立复核的布局和记录。
 
 ```shell
-fbg coverage --surface all -o output/coverage
-fbg coverage-csv output/coverage -o output/recipes.csv
+factorithm coverage --surface all -o output/coverage
+factorithm coverage-csv output/coverage -o output/recipes.csv
 ```
 
 有逐秒缺额时，第一条命令会以 2 退出，索引中相应案例标记为 `shortfall`。第二条命令独立核对所有预期样本、目标、地表、采样窗口、蓝图摘要和热网证据。只要所有样本达到均值要求且证据完整，仍可以导出均值与最小值表。表中的 `target_s` 是每秒目标，`<surface>_mean_s` 和 `<surface>_minimum` 分别是该地表的每秒均值和最小值。空单元格表示该组合不在测试集合中。导出成功不能代替逐秒验收。
@@ -173,9 +173,9 @@ fbg coverage-csv output/coverage -o output/recipes.csv
 ## 6　跨地表的交付约束
 
 ```shell
-fbg payload iron-plate
-fbg network examples/iron-imports.json --generate -o output/network
-fbg verify-network output/network --warmup 240 --seconds 200 -o output/network-run
+factorithm payload iron-plate
+factorithm network examples/iron-imports.json --generate -o output/network
+factorithm verify-network output/network --warmup 240 --seconds 200 -o output/network-run
 ```
 
 第一条命令查询单次可装载的物品数量。第二条求解各地表的生产目标和运输批次，并为有生产任务的地表生成布局。归档包含 `network.json`、各地表的 `jobs` 和已生成的 `sites`。全部生产地表都有布局时，目录中还会生成可导入的 `book.txt`。也可以使用 `network --verify` 连续完成规划、生成和实测。

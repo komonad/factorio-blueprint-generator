@@ -14,7 +14,7 @@ except ModuleNotFoundError as exc:
 
 ROOT = Path(__file__).resolve().parents[2]
 PAPER = ROOT / "docs" / "paper"
-OUT = ROOT / "output" / "pdf" / "factorio-blueprint-generator.pdf"
+OUT = ROOT / "output" / "pdf" / "factorithm.pdf"
 SERIF = (
     "Noto Serif SC Static",
     "Noto Serif CJK SC",

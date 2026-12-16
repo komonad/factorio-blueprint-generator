@@ -1,6 +1,6 @@
 # 论文构建与实验复现
 
-[中文 PDF](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf) · [English PDF](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator-en.pdf)
+[中文 PDF](https://factorithm.pages.dev/paper/factorithm.pdf) · [English PDF](https://factorithm.pages.dev/paper/factorithm-en.pdf)
 
 [Pages 工作流](../../.github/workflows/pages.yml)从 Typst 源文件构建两版论文，核对附件后与网页一同发布。Ubuntu 构建使用 Noto Serif CJK SC、TeX Gyre Termes 和 TeX Gyre Pagella。PDF 生成在 `output/pdf/`。
 
@@ -17,7 +17,7 @@ python -m pip install -r tools/paper/requirements.txt
 python tools/paper/build.py --lang both
 ```
 
-- `--lang zh` 为默认值，生成 `output/pdf/factorio-blueprint-generator.pdf`。`--lang en` 生成 `output/pdf/factorio-blueprint-generator-en.pdf`。单独编译一种语言时可用 `--out` 指定输出文件。
+- `--lang zh` 为默认值，生成 `output/pdf/factorithm.pdf`。`--lang en` 生成 `output/pdf/factorithm-en.pdf`。单独编译一种语言时可用 `--out` 指定输出文件。
 - 中文正文使用宋体，摘要横跨两栏。西文和数字优先使用 Times New Roman，其次是 TeX Gyre Termes 和 Liberation Serif。`--font-path` 可以重复指定字体目录。程序依次查找 Noto Serif SC Static、Noto Serif CJK SC、Source Han Serif SC、Noto Serif SC、Songti SC 与 SimSun。建议使用同一字体的常规和粗体静态文件。
 - 英文正文按 Palatino Linotype、TeX Gyre Pagella、Book Antiqua 的顺序选字。两种语言都可回退到 Libertinus Serif。等宽字体为 DejaVu Sans Mono，数学字体为本地的 [Libertinus Math](../../docs/paper/fonts/LibertinusMath-Regular.otf)。数学字体来自 [CTAN 的 Libertinus 7.051 发行包](https://ctan.org/pkg/libertinus-fonts)，按 [SIL Open Font License 1.1](../../docs/paper/fonts/OFL.txt) 分发。图内文字使用无衬线字体，英文版需要 Arial、Liberation Sans 或 Noto Sans 之一。
 - `SOURCE_DATE_EPOCH` 控制生成时间，默认为 0。复现分页还需要相同的字体文件、Typst 版本和图表。
@@ -29,36 +29,36 @@ typst compile --root . --font-path docs/paper/fonts --input "serif=Noto Serif SC
 typst compile --root . --font-path docs/paper/fonts docs/paper/main-en.typ
 ```
 
-发布前可用 Poppler 的 `pdfinfo` 确认页数，用 `pdfdetach -list` 核对附件，再用 `pdftoppm -scale-to 1400 -png output/pdf/factorio-blueprint-generator.pdf page` 逐页查看公式、表头、图题和参考文献。
+发布前可用 Poppler 的 `pdfinfo` 确认页数，用 `pdfdetach -list` 核对附件，再用 `pdftoppm -scale-to 1400 -png output/pdf/factorithm.pdf page` 逐页查看公式、表头、图题和参考文献。
 
 ## 从需求求解
 
 下列命令比较钢材任务的固定工艺、连续规划和整数规划结果，再读取双产品与六产品的材料计划。
 
 ```bash
-fbg plan examples/steel.json --planner fixed --objective inputs
-fbg plan examples/steel.json --planner auto --objective inputs
-fbg plan examples/steel.json --planner auto --objective cost
-fbg plan examples/steel.json --planner milp --objective inputs
-fbg plan examples/steel.json --planner milp --objective cost
-fbg plan examples/duo.json
-fbg plan examples/science.json
+factorithm plan examples/steel.json --planner fixed --objective inputs
+factorithm plan examples/steel.json --planner auto --objective inputs
+factorithm plan examples/steel.json --planner auto --objective cost
+factorithm plan examples/steel.json --planner milp --objective inputs
+factorithm plan examples/steel.json --planner milp --objective cost
+factorithm plan examples/duo.json
+factorithm plan examples/science.json
 ```
 
 本地程序和网页调用同一 Rust 求解器。以下命令在独立目录内保存配置、布局和交换串。加 `--verify` 可用本地游戏对候选布局取货验收，环境要求见[运行测量](../../docs/runtime.md)。
 
 ```sh
-cargo run --release --bin fbg -- generate examples/duo.json -o output/duo
-cargo run --release --bin fbg -- generate examples/mixed-supply.json -o output/copper
-cargo run --release --bin fbg -- generate examples/science-compact.json -o output/science
-cargo run --release --bin fbg -- generate examples/aquilo.json -o output/aquilo
+cargo run --release --bin factorithm -- generate examples/duo.json -o output/duo
+cargo run --release --bin factorithm -- generate examples/mixed-supply.json -o output/copper
+cargo run --release --bin factorithm -- generate examples/science-compact.json -o output/science
+cargo run --release --bin factorithm -- generate examples/aquilo.json -o output/aquilo
 ```
 
 论文中的布局来自多次搜索。种子、时限或求解器版本不同，搜索可能选择不同的候选。复测同一设计时，先将去掉首尾空白的交换串与归档记录比较，确保布局和测点均相同。
 
 ## 复现固定预算搜索与逐口取货
 
-论文的发布版实验以 `0.2.0-beta.2` 的求解器、[19 份配置](../../docs/figures/paper-search-jobs.json)和游戏 2.1.25 为基准。使用同一版本的生成器和[网页构建产物](../../docs/web.md)，在仓库根目录执行以下命令。原生测量需要本地游戏，`--jobs` 控制并行测量数。
+论文的发布版实验以[含实验入口的 `0.2.0-beta.2` 求解器](https://github.com/komonad/factorithm/tree/4836f8deedb501e4e00ed0d8d10fdd671f06c19d)、[19 份配置](../../docs/figures/paper-search-jobs.json)和游戏 2.1.25 为基准。使用同一版本的生成器和[网页构建产物](../../docs/web.md)，在仓库根目录执行以下命令。该版本的命令行程序名为 `fbg`。原生测量需要本地游戏，`--jobs` 控制并行测量数。
 
 ```sh
 cargo test --release --locked --lib search::study::paired_circuit_search -- --ignored --exact
@@ -86,10 +86,10 @@ cargo run --release --example paper-figures
 
 ## 早期实验环境
 
-[archive/python](https://github.com/komonad/factorio-blueprint-generator/tree/archive/python) 保存 Python 生成器、原生辅助程序、采样夹具和配对计时工具。以下实验在该分支的独立副本中运行。安装需要 Python 3.12 或更高版本以及 Rust。复测游戏内行为还需要本地 Factorio 和相应模组。
+[archive/python](https://github.com/komonad/factorithm/tree/archive/python) 保存 Python 生成器、原生辅助程序、采样夹具和配对计时工具。以下实验在该分支的独立副本中运行。安装需要 Python 3.12 或更高版本以及 Rust。复测游戏内行为还需要本地 Factorio 和相应模组。
 
 ```sh
-git clone --single-branch --branch archive/python https://github.com/komonad/factorio-blueprint-generator.git fbg-python
+git clone --single-branch --branch archive/python https://github.com/komonad/factorithm.git fbg-python
 cd fbg-python
 python -m venv .venv
 ```

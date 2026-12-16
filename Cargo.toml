@@ -1,8 +1,9 @@
 [package]
-name = "factorio-blueprint-generator"
-version = "0.2.0-beta.2"
+name = "factorithm"
+version = "0.2.0-beta.3"
 edition = "2021"
 publish = false
+default-run = "factorithm"
 
 [lib]
 name = "fbg_core"
@@ -10,11 +11,11 @@ path = "engine/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "fbg"
+name = "factorithm"
 path = "engine/cli.rs"
 
 [[bin]]
-name = "fbg-web"
+name = "factorithm-web"
 path = "engine/site.rs"
 
 [[example]]
@@ -38,6 +39,13 @@ num-traits = "0.2"
 
 [profile.release]
 lto = "thin"
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ctrlc = "3.4"

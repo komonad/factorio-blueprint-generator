@@ -2,14 +2,14 @@
 <html lang="zh-Hans">
   <head>
     <meta charset="utf-8" />
-    <meta name="generator" content="Factorio Blueprint Generator __FBG_VERSION__" />
+    <meta name="generator" content="Factorithm __FBG_VERSION__" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="color-scheme" content="light" />
     <meta
       name="description"
-      content="为《异星工厂》太空时代生成工厂蓝图。选择产物、目标产量和外部原料，在浏览器中完成布局和布线，复制蓝图串到游戏中。"
+      content="Factorithm 是《异星工厂》太空时代的蓝图生成器。选择产物、目标产量和外部原料，在浏览器中完成布局和布线，复制蓝图串到游戏中。"
     />
-    <title>Factorio Blueprint Generator</title>
+    <title>Factorithm · 异星工厂蓝图生成器</title>
     <link rel="icon" href="./favicon.svg" />
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./equipment.css" />
@@ -20,7 +20,7 @@
       <div class="brand">
         <img src="./favicon.svg" width="34" height="34" alt="" />
         <div class="brand-copy">
-          <div><strong>Factorio</strong> Blueprint Generator</div>
+          <div><strong>Factorithm</strong> <span class="brand-label">异星工厂蓝图生成器</span></div>
           <button type="button" id="releases" aria-haspopup="dialog" aria-controls="release-log"
                   title="生成器版本与更新记录">
             <span id="generator-version" data-version="__FBG_VERSION__">v__FBG_VERSION__</span>
@@ -30,7 +30,7 @@
         <span id="version"></span>
       </div>
       <nav aria-label="项目操作">
-        <button type="button" id="examples" data-icon="examples" aria-label="示例库" disabled>
+        <button type="button" id="examples" data-icon="examples" aria-label="示例库" title="示例库" disabled>
           示例库
         </button>
         <button
@@ -48,13 +48,14 @@
           id="papers"
           data-icon="paper"
           aria-label="论文"
+          title="论文"
           popovertarget="paper-links"
         >
           论文<i data-icon="angle"></i>
         </button>
         <button type="button" id="help" data-icon="help" aria-label="使用说明">使用说明</button>
         <a
-          href="https://github.com/komonad/factorio-blueprint-generator"
+          href="https://github.com/komonad/factorithm"
           data-icon="repository"
           aria-label="GitHub 仓库"
           title="在 GitHub 上查看项目"
@@ -65,14 +66,14 @@
       </nav>
       <div popover="auto" id="paper-links" class="menu">
         <a
-          href="./paper/factorio-blueprint-generator.pdf"
+          href="./paper/factorithm.pdf"
           target="_blank"
           rel="noopener"
           hreflang="zh-Hans"
           >中文论文 <small>PDF</small></a
         >
         <a
-          href="./paper/factorio-blueprint-generator-en.pdf"
+          href="./paper/factorithm-en.pdf"
           target="_blank"
           rel="noopener"
           hreflang="en"
@@ -135,7 +136,7 @@
               <div class="select-field field">
                 <strong id="objective-text"></strong>
                 <select id="objective" name="objective">
-                  <option id="custom-order" value="custom" hidden>自定义顺序</option>
+                  <option id="custom-order" value="custom">自定义顺序…</option>
                   <option value="balanced">均衡</option>
                   <option value="area">最小面积</option>
                   <option value="occupancy">地面利用率</option>
@@ -186,6 +187,9 @@
                 <i data-icon="angle"></i>
               </div>
             </div>
+            <button id="open-order" type="button" aria-haspopup="dialog" aria-controls="order-dialog">
+              <span>自定义优化顺序</span><small id="order-summary"></small><i data-icon="angle"></i>
+            </button>
           </section>
           <button
             type="button"
@@ -405,6 +409,8 @@
             </div>
           </div>
           <div class="search-actions">
+            <button type="button" class="secondary" id="preview-blueprint" data-icon="image"
+              aria-haspopup="dialog" aria-controls="inspect-dialog" title="粘贴蓝图串或选择文件" disabled>预览蓝图</button>
             <button type="button" id="pause" class="secondary" hidden>暂停</button>
             <button
               id="generate"
@@ -421,6 +427,20 @@
       </form>
 
       <article id="viewer" aria-label="蓝图工作区">
+        <div id="loading" data-boot>
+          <div class="asset-status" id="engine-loading">
+            <strong role="status">载入界面与配方</strong>
+            <span></span>
+            <progress aria-label="生成器加载进度"></progress>
+            <button type="button" class="secondary" hidden>重新加载</button>
+          </div>
+          <div class="asset-status" id="example-loading" hidden>
+            <strong role="status">载入示例</strong>
+            <span></span>
+            <progress aria-label="示例下载进度"></progress>
+            <button type="button" class="secondary" hidden>重试</button>
+          </div>
+        </div>
         <header class="result-header">
           <div class="result-title">
             <h2 id="name">蓝图预览</h2>
@@ -574,7 +594,7 @@
             ></button>
           </div>
           <p id="stale" hidden>配置已修改，当前图纸和数据仍是上次结果</p>
-          <p id="empty" role="status">正在载入生产数据…</p>
+          <p id="empty" role="status">正在准备蓝图预览…</p>
           <div id="tooltip" hidden></div>
         </div>
         <section id="report" aria-label="蓝图数据" hidden>
@@ -846,7 +866,7 @@
 
     <dialog id="inspect-dialog" aria-labelledby="inspect-title">
       <header>
-        <h2 id="inspect-title">预览蓝图串</h2>
+        <h2 id="inspect-title">预览蓝图</h2>
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
       <textarea
@@ -854,7 +874,7 @@
         rows="6"
         aria-label="蓝图串"
         spellcheck="false"
-        placeholder="粘贴蓝图串"
+        placeholder="在这里粘贴蓝图串，或从下方选择 TXT 文件"
       ></textarea>
       <p id="inspect-status" role="status" hidden></p>
       <footer>
@@ -890,6 +910,29 @@
       </div>
     </dialog>
 
+    <dialog id="order-dialog" aria-labelledby="order-title">
+      <form id="order-form">
+        <header>
+          <h2 id="order-title">自定义优化顺序</h2>
+          <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+        </header>
+        <div class="order-body">
+          <label class="order-pref">搜索偏好<select id="order-preference"></select></label>
+          <p>搜索偏好影响候选生成。选优时从上往下逐项筛选，箭头表示越小或越大越好。</p>
+          <p>例如面积允许偏差 2%，就保留面积不超过最小值 1.02 倍的图，再比较下一项。填 0 只保留最优值。</p>
+          <div id="order-list"></div>
+          <div class="order-actions">
+            <button type="button" id="order-add"><i data-icon="add"></i>添加指标</button>
+            <button type="button" id="order-clear">只用搜索偏好</button>
+          </div>
+        </div>
+        <footer>
+          <button type="button" data-dismiss>取消</button>
+          <button class="primary" type="submit">应用</button>
+        </footer>
+      </form>
+    </dialog>
+
     <dialog id="release-log" aria-labelledby="release-title">
       <header>
         <h2 id="release-title">版本与更新记录</h2>
@@ -910,7 +953,16 @@
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
       <div class="explain">
-        <h3>网页生成器的能力与限制</h3>
+        <h3>Factorithm 是什么？</h3>
+        <p>
+          Factorithm 是《异星工厂》太空时代的蓝图生成器。名字来自 factory（工厂）和 algorithm（算法）。
+          指定产量、原料和可用设备，就能在浏览器里搜索工厂布局，复制蓝图串导入游戏。
+        </p>
+        <p>
+          例如，选择“电路板”，设为每分钟 600 块，只供给铁板和铜板。点击“生成蓝图”后，
+          可以在图上查看铜缆产线如何接入组装机。已有蓝图可点“预览蓝图”粘贴交换串或选择 TXT 文件。
+        </p>
+        <h3>生成与验证</h3>
         <p>
           网页先平衡配方和物料，再安排生产排、机械臂、传送带、管线和供电，最后检查连接与理论产能。
           <strong>“静态通过”不保证实际满产。</strong> 物料平衡有解时，仍可能找不到能放下、能接通的布局。
@@ -992,12 +1044,15 @@
           如果不同布局数和最佳结果长时间不变，可以暂停搜索，检查设备选择、外供原料或尺寸限制。
         </p>
         <p>
+          点击“自定义优化顺序”可添加指标、调整优先级和允许偏差。上方的指标先筛选候选，下方的指标在保留的候选中继续比较。
+        </p>
+        <p>
           选择优化目标后点击“生成蓝图”，或按 Ctrl +
           Enter。搜索中可以复制或下载当前最好的布局。暂停时，已分配的任务会先完成，继续搜索沿用同一进度。停止或修改配置会结束搜索，已生成的图会保留。
         </p>
         <p>
-          缩放栏里的“自动”会根据每格的大小切换显示模式。也可固定为“缩略图”或“完整图”，保存 PNG
-          时沿用当前模式。拖动画布平移，用滚轮或双指缩放。按 0 或点击“适应画布”恢复全图。
+          自动模式根据每格在画布上占用的像素切换细节，保存 PNG 时根据输出尺寸计算。也可固定为“缩略图”或“完整图”。
+          拖动画布平移，用滚轮或双指缩放。按 0 或点击“适应画布”恢复全图。回收机上的棕色箭头指向出货格，放大可见落点框。
         </p>
         <h3>追踪物料</h3>
         <p>
@@ -1015,7 +1070,7 @@
           示例库按游戏进度分组。选择示例后，保留原配置、种子和固定轮数，点击生成即可重新求解。自动停止时，工作线程的完成顺序可能影响实际搜索轮数。点击“游戏实测”可查看定速取货记录，整组计时只对应论文归档。
         </p>
         <p>
-          从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。
+          点击“生成蓝图”旁的“预览蓝图”，粘贴蓝图串或选择 TXT 文件。预览保留当前生产配置，不推断生产目标或实测数据。
         </p>
         <p>
           要用命令行实测同一张图，请从下载菜单选择“导出布局”。布局文件包含蓝图串、端口和目标速率，可直接交给
@@ -1040,6 +1095,21 @@
       <textarea id="exchange-text" rows="6" readonly spellcheck="false"></textarea>
     </dialog>
     <div id="toast" role="status" hidden></div>
+    <script>
+      // This fallback remains available if the module graph cannot be fetched.
+      (() => {
+        const node = document.getElementById("loading");
+        const retry = (message) => {
+          if (!node.hasAttribute("data-boot")) return;
+          node.querySelector("strong").textContent = message;
+          const button = node.querySelector("button");
+          button.hidden = false;
+          button.onclick = () => location.reload();
+        };
+        setTimeout(() => retry("界面载入较慢，可继续等待或刷新。"), 15000);
+        document.addEventListener("DOMContentLoaded", () => retry("界面脚本未能载入，请检查网络。"));
+      })();
+    </script>
     <noscript>请启用 JavaScript 和 WebAssembly 运行蓝图生成器。</noscript>
   </body>
 </html>

@@ -315,10 +315,14 @@ impl Lab {
             if profile == Profile::Benchmark {
                 required.push("EditorExtensions");
             }
-            write(&script.join("info.json"),json!({
-                "name":PROBE,"title":"Factorio Blueprint Generator lab","author":"Factorio Blueprint Generator",
-                "version":"0.1.0","factorio_version":"2.1","dependencies":required
-            }).to_string())?;
+            write(
+                &script.join("info.json"),
+                json!({
+                    "name":PROBE,"title":"Factorithm lab","author":"Factorithm",
+                    "version":"0.1.0","factorio_version":"2.1","dependencies":required
+                })
+                .to_string(),
+            )?;
         }
         write(&mods.join("mod-list.json"), profile.modules().to_string())?;
         write(

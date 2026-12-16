@@ -7,16 +7,16 @@
 安装稳定版 Rust 和 Cargo。Windows 上使用 MSVC 工具链时需要安装对应的 C++ 生成工具。Linux 和 macOS 使用系统链接器。
 
 ```sh
-cargo install --locked --path . --bin fbg
-fbg --version
+cargo install --locked --path . --bin factorithm
+factorithm --version
 ```
 
-Cargo 默认把程序安装到用户目录下的 `.cargo/bin`。也可以直接用 `cargo run --locked --release --bin fbg --` 代替下文中的 `fbg`。
+Cargo 默认把程序安装到用户目录下的 `.cargo/bin`。也可以直接用 `cargo run --locked --release --bin factorithm --` 代替下文中的 `factorithm`。
 
 ## 物料计划
 
 ```sh
-fbg plan examples/duo.json -o output/plan
+factorithm plan examples/duo.json -o output/plan
 ```
 
 [示例](../examples/duo.json)用 `per_min` 写入两种需求。每种每分钟 7,200 件，对应每秒 120 件。查看 `output/plan/plan.json` 中的 `inputs_s` 和 `processes`，核对外供量、配方和设备。如果基地提供铁板和铜板，可以把 `raw` 改为 `["iron-plate", "copper-plate"]` 后重新计算。这个列表定义了工厂和基地的供料边界。
@@ -24,7 +24,7 @@ fbg plan examples/duo.json -o output/plan
 ## 蓝图生成
 
 ```sh
-fbg generate examples/duo.json -o output/duo
+factorithm generate examples/duo.json -o output/duo
 ```
 
 程序尝试不同的生产单元、排布和走线，按配置中的目标选择一张图。复制 `output/duo/blueprint.txt` 的全部内容即可导入游戏。离线求解会检查空间、供电、塔覆盖和物料供给等约束。机器实际何时出货，还取决于爪子转动、带上空位以及两侧车道的分配。
@@ -38,11 +38,11 @@ fbg generate examples/duo.json -o output/duo
 
 ## 游戏内交付测试
 
-游戏测试使用 Factorio 2.1、太空时代、`EditorExtensions_2.6.1.zip` 和 `flib_0.17.2.zip`。用 `fbg doctor` 检查安装位置。自动发现失败时，将 `FACTORIO_EXE` 指向可执行文件，`FACTORIO_DATA` 指向含 `base/info.json` 的目录，`FACTORIO_MODS` 指向存放两个模组压缩包的目录。
+游戏测试使用 Factorio 2.1、太空时代、`EditorExtensions_2.6.1.zip` 和 `flib_0.17.2.zip`。用 `factorithm doctor` 检查安装位置。自动发现失败时，将 `FACTORIO_EXE` 指向可执行文件，`FACTORIO_DATA` 指向含 `base/info.json` 的目录，`FACTORIO_MODS` 指向存放两个模组压缩包的目录。
 
 ```sh
-fbg validate output/duo --native --warmup 120 --seconds 70 --period 1 -o output/check
-fbg audit output/check
+factorithm validate output/duo --native --warmup 120 --seconds 70 --period 1 -o output/check
+factorithm audit output/check
 ```
 
 第一条命令在独立存档中导入蓝图，预热 120 个游戏秒，再按目标速率取货 70 秒。两条出口各应交付 8,400 瓶。第二条命令核对测量文件和对应的蓝图。运行文件放在 `.work/fbg/` 下，可用 `FBG_HOME` 更改根目录。
@@ -52,7 +52,7 @@ fbg audit output/check
 要让求解器对候选依次试产，可以把生成和验证合并。每个候选和基于测量结果的修复都会占用一次实测名额。
 
 ```sh
-fbg generate examples/duo.json --verify --native --candidates 3 -o output/verified
+factorithm generate examples/duo.json --verify --native --candidates 3 -o output/verified
 ```
 
 命令返回 0 表示成功，1 表示参数、求解或运行错误，2 表示实测未达到判据。保留输出目录可以复查每次观察。换用新目录可以避免混淆不同批次的文件。

@@ -1,4 +1,4 @@
-#let project = "github.com/komonad/factorio-blueprint-generator"
+#let project = "github.com/komonad/factorithm"
 
 #let byline(zh: false) = block(width: 100%, {
   set text(size: 8.6pt, fill: luma(65), weight: 400)

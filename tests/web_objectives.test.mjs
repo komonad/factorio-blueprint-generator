@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { orderSummary, readOrder, writeOrder } from "../web/objectives.js";
+
+test("ordered criteria keep the original precision and aliases when moved", () => {
+  const order = [{ width: 0.012345678901234567 }, "underground_pairs", { occupancy: 0.07 }];
+  const rows = readOrder(order);
+  assert.equal(rows[2].percent, "7");
+  assert.deepEqual(writeOrder(rows.reverse()), order.reverse());
+  assert.equal(orderSummary([{ area: 0.02 }, "underground_pairs", "direct"]), "占地面积 2% › 地下带对数 › 直插机械臂");
+});
+
+test("the editor stores fractional tolerances and strict ties", () => {
+  const rows = readOrder(["area", { wiring: 0.01 }]);
+  rows[0].percent = "2.3";
+  rows[1].percent = "0";
+  rows.push({ key: "arms", percent: "100" });
+  assert.deepEqual(writeOrder(rows), [{ area: 0.023 }, "wiring", { arms: 1 }]);
+  assert.deepEqual(writeOrder(readOrder()), []);
+});
+
+test("invalid orders fail before starting the worker", () => {
+  for (const spec of [
+    "area", [null], [[]], [{}], ["__proto__"], ["constructor"], ["tick_us"], ["area", { area: 0.1 }],
+    [{ area: 0.1, direct: 0.05 }], [{ area: "2" }], [{ area: -1 }], [{ area: 1.01 }], [{ area: NaN }],
+  ]) assert.throws(() => readOrder(spec));
+  for (const percent of ["", " ", "1x", "-0.01", "100.1", "Infinity"]) {
+    assert.throws(() => writeOrder([{ key: "area", percent }]));
+  }
+});

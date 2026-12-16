@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { searchStatus } from "../web/controls.js";
 import { createSearch } from "../web/engine.js";
-import { scene, upgradeInfo, useThumbnail } from "../web/preview.js";
+import { recyclerDrop, scene, upgradeInfo, useThumbnail } from "../web/preview.js";
 import {
   buildTracks,
   drawJunction,
@@ -492,6 +492,14 @@ test("the overview preserves pipe elbows and separates fluid from heat without a
   assert.deepEqual(paint(plan, 20), close);
 });
 
+test("the recycler outlet rotates around the tile intersection at the machine center", () => {
+  assert.deepEqual(recyclerDrop([5, 6, 2, 4]), [4, 3]);
+  assert.deepEqual(recyclerDrop([5, 6, 2, 4, 0]), [4, 3]);
+  assert.deepEqual(recyclerDrop([5, 6, 4, 2, 4]), [7, 5]);
+  assert.deepEqual(recyclerDrop([5, 6, 2, 4, 8]), [5, 8]);
+  assert.deepEqual(recyclerDrop([5, 6, 4, 2, 12]), [2, 6]);
+});
+
 test("recycler captions identify the process and keep every product traceable", () => {
   const products = ["advanced-circuit", "ice", "iron-gear-wheel"];
   const layout = {
@@ -516,7 +524,10 @@ test("recycler captions identify the process and keep every product traceable", 
     ],
   };
   const processes = [{ recipe: "scrap-recycling", inputs: { scrap: 1 }, outputs: {} }];
-  const [feed, mixed] = scene({ layout, processes }, (key) => key).units;
+  const plan = scene({ layout, processes }, (key) => key);
+  const [feed, mixed] = plan.units;
+  assert.deepEqual(plan.ejectors, [feed, mixed]);
+  assert.equal(plan.get(...feed.drop), mixed);
   assert.equal(feed.title, "scrap-recycling");
   assert.deepEqual(feed.flow, products);
   assert.deepEqual(feed.consumes, ["scrap"]);

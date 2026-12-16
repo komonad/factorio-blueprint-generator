@@ -1,10 +1,12 @@
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-async function load(inline) {
-  if (inline) return Uint8Array.from(atob(inline), (c) => c.charCodeAt(0));
-  const response = await fetch(new URL("./fbg.wasm", self.location.href));
-  if (!response.ok) throw new Error("无法载入 fbg.wasm。");
-  return response.arrayBuffer();
+function decode(inline) {
+  if (typeof inline !== "string") return inline;
+  progress("解码离线生成器", 0);
+  const text = atob(inline);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
 }
 
 function progress(label, amount) {
@@ -16,15 +18,17 @@ self.onmessage = async ({ data: { operation, input, wasm } }) => {
   try {
     let module;
     if (!engine) {
-      progress("载入生成器", 0);
       if (wasm instanceof WebAssembly.Module) {
         engine = (await WebAssembly.instantiate(wasm, {})).exports;
       } else {
-        const compiled = await WebAssembly.instantiate(await load(wasm), {});
+        const bytes = decode(wasm);
+        progress("编译生成器", 0);
+        const compiled = await WebAssembly.instantiate(bytes, {});
         engine = compiled.instance.exports;
         module = compiled.module;
       }
     }
+    if (operation === 0) progress("校验配方与版本", 0);
     const { memory, fbg_alloc, fbg_run, fbg_output } = engine;
     if (input) {
       const start = fbg_alloc(input.byteLength);

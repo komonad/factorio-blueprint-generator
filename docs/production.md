@@ -2,17 +2,17 @@
 
 假设你要给太空平台供应铁矿。每分钟收集多少金属星块才够？如果粉碎机偶尔退回一块星块，能不能把它算进供给？如果退回的数量也受增产影响，又该怎么算？
 
-FBG 把这类问题拆成三步。先确定这块场地允许哪些机器和配方，再按每次生产的实际收支算速率，最后检查这些速率能否用现有生产单元实现。前两步运行 `fbg plan` 即可。第三步的已知限制列在 `layout_limitations`。这个列表为空时可以尝试布局，是否能排下、能否持续交货还要看生成和测试结果。
+FBG 把这类问题拆成三步。先确定这块场地允许哪些机器和配方，再按每次生产的实际收支算速率，最后检查这些速率能否用现有生产单元实现。前两步运行 `factorithm plan` 即可。第三步的已知限制列在 `layout_limitations`。这个列表为空时可以尝试布局，是否能排下、能否持续交货还要看生成和测试结果。
 
 ## 生产地表与外部输入
 
 [纯本体](../resources/base.json)和[太空时代](../resources/rules.json)的数据来自 Factorio 2.1.25，分别收录 217 和 662 个配方原型。总数包含隐藏配方、参数占位和随机产物。`recipes --all` 显示这些条目和无法参加当前规划的原因。默认查询只显示当前设置下的可用配方。
 
 ```shell
-fbg recipes --game base --produces steel-plate
-fbg recipes --surface nauvis --produces metallurgic-science-pack --all
-fbg recipes --surface vulcanus --produces metallurgic-science-pack
-fbg plan examples/vulcanus.json -o output/metallurgy.json
+factorithm recipes --game base --produces steel-plate
+factorithm recipes --surface nauvis --produces metallurgic-science-pack --all
+factorithm recipes --surface vulcanus --produces metallurgic-science-pack
+factorithm plan examples/vulcanus.json -o output/metallurgy.json
 ```
 
 冶金科技包需要气压 4,000，新地星为 1,000，祝融星为 4,000。换地点能解决气压问题，但不会凭空产生碳化钨、钨板或熔融铜。[祝融星样例](../examples/vulcanus.json)用 `raw` 明确这三种原料都由外部供应。目标 1,200 包/分时，`summary.inputs` 给出的每秒用量分别为 24、16 和 1,600。要把钨板生产也纳入工厂，就从 `raw` 中拿掉钨板，并为这道工序指定可取得的上游原料。
@@ -33,8 +33,8 @@ fbg plan examples/vulcanus.json -o output/metallurgy.json
 先查成品，再检查整条生产链。第一条命令列出能制作冶金科技包的地点和机器。第二条命令沿用示例中的生产目标和原料清单，重新选址。
 
 ```shell
-fbg recipes --surface auto --produces metallurgic-science-pack
-fbg plan examples/vulcanus.json --surface auto -o output/locations.json
+factorithm recipes --surface auto --produces metallurgic-science-pack
+factorithm plan examples/vulcanus.json --surface auto -o output/locations.json
 ```
 
 在 `output/locations.json` 里，`summary.surface` 是选中的祝融星。展开 `solver.surface_options`，其他五处的 `error` 会指出当地条件挡住了哪道工序。对可行地点，`layout_limitations` 列出从物料计划到实体布局还缺的能力。`value` 是规划目标的估值，`input_index` 是外供原料的加权用量。
@@ -48,9 +48,9 @@ fbg plan examples/vulcanus.json --surface auto -o output/locations.json
 在同一份原料清单下试三次。下面的目标都是每分钟 1,200 块钢，默认钢材增产科技 6 级。
 
 ```shell
-fbg plan --target steel-plate=1200
-fbg plan --target steel-plate=1200 --planner auto --objective inputs
-fbg plan examples/steel.json
+factorithm plan --target steel-plate=1200
+factorithm plan --target steel-plate=1200 --planner auto --objective inputs
+factorithm plan examples/steel.json
 ```
 
 默认的直接铸钢方案约需 193.55 熔融铁/秒。以原料为先时，规划器选铸铁板再炼钢，两步增产叠加，用量降至 190.48。改为优先节约设备工时折算的造价时，规划器选择直接铸钢、两枚产能插件和两枚速度插件，铁水用量升至 230.77。原因和整数台数的区别见[路线比较](architecture.md#工艺路线选择)。
@@ -60,8 +60,8 @@ fbg plan examples/steel.json
 [混合供货示例](../examples/mixed-supply.json)把祝融星的一条铜线出口定为每分钟 14,400 根。铜板只供应 20 块/秒，熔融铜可以补足余量。这里把一块铜板与一单位熔融铜的成本都设为 1，用来观察铜板紧缺时的选择。
 
 ```shell
-fbg plan examples/mixed-supply.json
-fbg generate examples/mixed-supply.json -o output/supply
+factorithm plan examples/mixed-supply.json
+factorithm generate examples/mixed-supply.json -o output/supply
 ```
 
 电磁工厂装满产能插件后，一块铜板平均能拉出 5.5 根铜线，20 块能提供 110 根。满带需要 240 根，剩余 130 根用铸造厂补齐，每秒消耗 130 单位熔融铜。因为铜板更划算，规划器会用尽这 20 块。
@@ -85,16 +85,16 @@ fbg generate examples/mixed-supply.json -o output/supply
 
 ### 净产量与启动库存
 
-`fbg plan examples/kovarex.json` 用铀-238 外供，要求每秒获得 1 个铀-235。每次投入 40 个铀-235，产出 41 个，其中 40 个不增产。离心机的两枚产能插件合计加 50%，因此一次实际取出 41.5 个，扣掉回用的 40 个只增加 1.5 个。铀-238 每次投入 5 个，返还的 2 个完全不增产。
+`factorithm plan examples/kovarex.json` 用铀-238 外供，要求每秒获得 1 个铀-235。每次投入 40 个铀-235，产出 41 个，其中 40 个不增产。离心机的两枚产能插件合计加 50%，因此一次实际取出 41.5 个，扣掉回用的 40 个只增加 1.5 个。铀-238 每次投入 5 个，返还的 2 个完全不增产。
 
 每秒执行 2/3 次，稳态只需外供 2 个铀-238。但空机没有那 40 个铀-235，无法开第一轮。`summary.startup_blocked` 记录这项前提。它按第一批配方逐个列出缺料，多个配方可能共用同一份起始库存。固体回送和分拣需要额外的生产单元，这份计划只能用于算料。
 
 ### 概率结果和副产物
 
 ```shell
-fbg plan examples/asteroids.json
-fbg plan examples/scrap.json -o output/scrap.json
-fbg plan examples/planet-fulgora.json -o output/fulgora.json
+factorithm plan examples/asteroids.json
+factorithm plan examples/scrap.json -o output/scrap.json
+factorithm plan examples/planet-fulgora.json -o output/fulgora.json
 ```
 
 [金属星块粉碎](../examples/asteroids.json)启用 `expected`。每次平均产出 30 个铁矿并返还 0.45 个星块。要供应每秒 100 个铁矿，平均每秒粉碎 10/3 次，净消耗 11/6 个星块，也就是每分钟 110 个。短时间内返还次数可能更少。这个数值不保证某一分钟能供够铁矿。
@@ -103,11 +103,11 @@ fbg plan examples/planet-fulgora.json -o output/fulgora.json
 
 [雷神星电磁科技包](../examples/planet-fulgora.json)每分钟生产 28,800 个，仅输入废料和重油。钬矿来自废料回收，冰融化为水，电池由废料回收和厂内生产共同供应。废料回收增产为 0 级时，18 道工序平均每秒需要 8,435.88 份废料和 2,128.89 单位重油。按每条带每秒 240 份折算，废料入口下界为 36 条。增产升至 10 级或 30 级时，这一下界分别降至 18 条和 9 条。
 
-三种增产等级的剩余物流总量相同，每秒约 3,213.57 件，分属 10 种物品。`summary.surplus_s` 逐项列出净余量。随机产物需要分拣、缓冲和溢流处理。`fbg plan` 给出的是期望收支，`layout_limitations` 列出仍缺少实体布局的工序。
+三种增产等级的剩余物流总量相同，每秒约 3,213.57 件，分属 10 种物品。`summary.surplus_s` 逐项列出净余量。随机产物需要分拣、缓冲和溢流处理。`factorithm plan` 给出的是期望收支，`layout_limitations` 列出仍缺少实体布局的工序。
 
 ### 从废料到电磁科技包
 
-[整厂配置](../examples/fulgora-scrap.json)把废料回收增产设为 10 级，并用 `recycle_overflow` 将余料处理纳入布局。[网页示例](https://komonad.github.io/factorio-blueprint-generator/?example=fulgora-scrap)采用同一份配置。每分钟 28,800 个电磁科技包需要的钬矿，按期望产量折合每秒 4,217.94 份废料。17 条满带每秒只能送入 4,080 份，18 条可送入 4,320 份。另一个外部输入是每秒 2,128.89 单位重油。
+[整厂配置](../examples/fulgora-scrap.json)把废料回收增产设为 10 级，并用 `recycle_overflow` 将余料处理纳入布局。[网页示例](https://factorithm.pages.dev/?example=fulgora-scrap)采用同一份配置。每分钟 28,800 个电磁科技包需要的钬矿，按期望产量折合每秒 4,217.94 份废料。17 条满带每秒只能送入 4,080 份，18 条可送入 4,320 份。另一个外部输入是每秒 2,128.89 单位重油。
 
 在相同增产等级下，两份配置需要的废料和重油一样多，电子电路的来源却不同。物料平衡示例每秒回收 4.38 个处理器，再用铁板和铜线补足电子电路。整厂配置每秒回收 50.78 个处理器，能供足全部电子电路。省去这道制造工序后，铜线和铁齿轮等余料增多。`recycle_s` 列出 11 种余料，合计每秒约 3,612 件。回收这些余料还会产生下一轮物料，回收机数量取决于各轮的加工时间和搬运量。
 
@@ -132,9 +132,9 @@ fbg plan examples/planet-fulgora.json -o output/fulgora.json
 [![太空平台上的三台化工厂共用一条水管，粉色氧化剂管和蓝色燃料管分别通向右端。](figures/propellants.png)](figures/propellants.png)
 
 ```shell
-fbg generate examples/propellants.json -o output/propellants
-fbg generate examples/condensation.json -o output/condensation
-fbg generate examples/lava.json -o output/lava
+factorithm generate examples/propellants.json -o output/propellants
+factorithm generate examples/condensation.json -o output/condensation
+factorithm generate examples/lava.json -o output/lava
 ```
 
 同一道配方也可能同时产出固体和流体。[熔岩炼铁](../examples/lava.json)只指定每秒 1,000 单位熔融铁。按这座铸造厂的增产计算，一次得到 625 单位熔融铁和 25 块石头。每秒做 1.6 次就够了，但还得每秒送走 40 块石头。开启 `byproducts` 后，求解器将这 40 块记在 `surplus_s`，布局器给石头留出传送带。石头堆满会让熔融铁也停产，所以两个出口都要测。外部供料充足时机器可能超过目标，接入实际基地时还要按峰值预留余量，或控制进料。
@@ -146,8 +146,8 @@ fbg generate examples/lava.json -o output/lava
 [低温科技包](../examples/aquilo.json)把两种流体接成回路。每次配方消耗 6 单位冷氟酮，返回 3 单位热氟酮。装满产能插件后，每次生产得到 3 个科技包。热氟酮的 3 单位全部豁免，返还量不变。
 
 ```shell
-fbg plan examples/aquilo.json -o output/ice-plan.json
-fbg generate examples/aquilo.json -o output/ice
+factorithm plan examples/aquilo.json -o output/ice-plan.json
+factorithm generate examples/aquilo.json -o output/ice
 ```
 
 | 每秒流量 | 科技包工序 | 冷却工序 | 从基地补入 |

@@ -79,31 +79,31 @@ const FIXTURE: &[&str] = &[
 const ARMS: &[&str] = &["warmup", "seconds", "fresh", "job"];
 const RANK_INPUT: &[&str] = &["timing", "policy", "repetitions", "reference"];
 
-pub const HELP: &str = r#"Factorio Blueprint Generator
-  fbg --version | changelog
-  fbg catalog | doctor | payload ITEM
-  fbg prototypes -o DIR [--fresh]
-  fbg recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]
-  fbg plan [FILE] [--target ITEM=RATE ...] [--planner fixed|auto|milp] [--objective NAME]
-  fbg generate [FILE] [--effort LEVEL] [--attempts N] [--threads N] [--progress] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
-  fbg network FILE [--generate] [--verify] [-o DIR]
-  fbg inspect BLUEPRINT                 Substation and beacon geometry
-  fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR]
-  fbg book ARCHIVE ... [--label TEXT] [--offline] [-o BOOK.txt]
-  fbg rank ARCHIVE ... [--objective NAME|time] [--area-slack 0.05] [--policy JOB]
+pub const HELP: &str = r#"Factorithm · 异星工厂蓝图生成器
+  factorithm --version | changelog
+  factorithm catalog | doctor | payload ITEM
+  factorithm prototypes -o DIR [--fresh]
+  factorithm recipes [QUERY|FILE] [--game GAME] [--surface SITE] [--produces ITEM] [--uses ITEM] [--all]
+  factorithm plan [FILE] [--target ITEM=RATE ...] [--planner fixed|auto|milp] [--objective NAME]
+  factorithm generate [FILE] [--effort LEVEL] [--attempts N] [--threads N] [--progress] [--verify [--candidates N] [--sample N] [--no-repair]] [-o DIR]
+  factorithm network FILE [--generate] [--verify] [-o DIR]
+  factorithm inspect BLUEPRINT                 Substation and beacon geometry
+  factorithm regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR]
+  factorithm book ARCHIVE ... [--label TEXT] [--offline] [-o BOOK.txt]
+  factorithm rank ARCHIVE ... [--objective NAME|time] [--area-slack 0.05] [--policy JOB]
            [--timing BENCHMARK] [--repetitions FILE] [--reference FILE] [--catalog FILE.html]
-  fbg validate LAYOUT | fbg verify-network NETWORK
-  fbg measure LAYOUT ... [--copies N]
-  fbg benchmark LAYOUT ... [--copies N] [--repeats N]
-  fbg review REPORT [LAYOUT ...] | audit REPORT [LAYOUT ...]
-  fbg coverage [FILE] [--surface auto|all|SITE] [--recipe NAME ...] [--offline] [-o DIR]
-  fbg coverage-csv DIR [-o FILE.csv]
-  fbg microbenchmark [FILE] [--method NAME ...] [--side N] [--ticks N]
-  fbg probe [FILE] [--warmup N] [--seconds N] [-o DIR|FILE.csv]
-  fbg phase [FILE] [--warmup N] [--seconds N] [-o DIR]
+  factorithm validate LAYOUT | factorithm verify-network NETWORK
+  factorithm measure LAYOUT ... [--copies N]
+  factorithm benchmark LAYOUT ... [--copies N] [--repeats N]
+  factorithm review REPORT [LAYOUT ...] | audit REPORT [LAYOUT ...]
+  factorithm coverage [FILE] [--surface auto|all|SITE] [--recipe NAME ...] [--offline] [-o DIR]
+  factorithm coverage-csv DIR [-o FILE.csv]
+  factorithm microbenchmark [FILE] [--method NAME ...] [--side N] [--ticks N]
+  factorithm probe [FILE] [--warmup N] [--seconds N] [-o DIR|FILE.csv]
+  factorithm phase [FILE] [--warmup N] [--seconds N] [-o DIR]
 
 Use - for standard input. Unless -o is given, output goes to standard output.
-Use fbg help COMMAND for examples. A generated directory includes replay.json
+Use factorithm help COMMAND for examples. A generated directory includes replay.json
 when the selected search trial supplies reproducible stage settings.
 Search effort accepts first, balanced, deep or continuous. With an effort
 level, --attempts N limits the total work. On its own it runs exactly N trials.
@@ -125,39 +125,39 @@ consistent observations with shortfalls. See docs/runtime.md for examples."#;
 pub fn help(topic: Option<&str>) -> &'static str {
     match topic {
         Some("prototypes") => {
-            r#"fbg prototypes -o DIR [--fresh]
+            r#"factorithm prototypes -o DIR [--fresh]
 
 Export prototype data from an installed copy of Factorio. Missing prototype
 dumps and machine fluid connections are collected automatically. Use --fresh
 to run both dumps and the fluid connection probe again. The command writes
 base.json and rules.json to DIR and prints a JSON summary.
 
-  fbg prototypes -o extracted
-  fbg prototypes --fresh -o extracted"#
+  factorithm prototypes -o extracted
+  factorithm prototypes --fresh -o extracted"#
         }
         Some("regularize" | "normalize") => {
-            r#"fbg regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR|FILE]
+            r#"factorithm regularize LAYOUT|BLUEPRINT [--radius N] [--verify] [-o DIR|FILE]
 
 Read a layout directory, layout.json or a single exchange string. Nearby beacons
 can exchange positions within a radius of 3 tiles by default. Radius 0 keeps all
 positions. Recipients, power networks and heat contacts stay fixed.
 
-  fbg regularize draft --radius 3 -o aligned
-  fbg normalize verified --verify --strict --seconds 120 -o checked
+  factorithm regularize draft --radius 3 -o aligned
+  factorithm normalize verified --verify --strict --seconds 120 -o checked
 
 Rechecking in Factorio requires the layout's product targets. A changed exchange
 string cannot inherit an earlier measurement. Output to .txt writes only the string."#
         }
         Some("rank") => {
-            r#"fbg rank ARCHIVE ... [--objective NAME] [--area-slack FRACTION] [-o FILE]
+            r#"factorithm rank ARCHIVE ... [--objective NAME] [--area-slack FRACTION] [-o FILE]
 
 Read archived measurements without launching Factorio. Supply measured archives
 with their validation options, or a full set of layouts and --timing from one
 matched benchmark. The latter rechecks every replica, window and block.
 
-  fbg rank a b --objective area --area-slack 0.05 --catalog comparison.html
-  fbg rank a b --objective time --timing timings/benchmark.json -o ranking.json
-  fbg rank a b --policy job.json --reference example.txt
+  factorithm rank a b --objective area --area-slack 0.05 --catalog comparison.html
+  factorithm rank a b --objective time --timing timings/benchmark.json -o ranking.json
+  factorithm rank a b --policy job.json --reference example.txt
 
 The default objective is balanced. Area slack compares every layout against one
 minimum. A policy supplies its own objective, constraints and ordered preferences.
@@ -166,25 +166,25 @@ benchmark report or an array of matching reports. Paired intervals use whole blo
 --reference accepts a geometry report or blueprint for a separate tower comparison."#
         }
         Some("book") => {
-            r#"fbg book ARCHIVE ... [--label TEXT] [--offline] [--job NAME] [-o BOOK.txt|DIR]
+            r#"factorithm book ARCHIVE ... [--label TEXT] [--offline] [--job NAME] [-o BOOK.txt|DIR]
 
 Audit every entry, then package layouts in command-line order. Each exchange
 string may occur once. Factorio checks labels, slots and entity inventories
 unless --offline is set. A .txt output has a matching .json inventory report.
 
-  fbg book a b --label Factory -o factory.txt
-  fbg book a b --offline -o imports"#
+  factorithm book a b --label Factory -o factory.txt
+  factorithm book a b --offline -o imports"#
         }
         Some("phase" | "probe") => {
-            r#"fbg probe|phase [FILE] [--job NAME] [--fresh] [--warmup N] [--seconds N] [-o DIR]
+            r#"factorithm probe|phase [FILE] [--job NAME] [--fresh] [--warmup N] [--seconds N] [-o DIR]
 
 Probe records inserter throughput by quality, payload and transfer geometry.
 Phase compares different discharge arrangements against one full output belt.
 Both experiments run Factorio and report every configuration, including shortfalls.
 Measurement defaults to 120 seconds after a 10-second probe or 100-second phase warmup.
 
-  fbg probe --seconds 120 -o arms
-  fbg phase --job phase-test -o phase.json"#
+  factorithm probe --seconds 120 -o arms
+  factorithm phase --job phase-test -o phase.json"#
         }
         _ => HELP,
     }

@@ -2,14 +2,14 @@
 
 玄冥星每分钟需要 12 台聚变发电机，当地可以提供量子处理器。钨来自祝融星，超导体来自雷神星。要让三座工厂接起来，必须先回答两件事。钨矿该在哪里加工成钨板？运输一批一批到达时，下游还能按目标速度交货吗？
 
-`fbg network` 把每处的配方选择和各条航线的流量放在一起求解。确定分工后，每处调用相同的[单厂生成器](architecture.md)做出一张蓝图。最后可以用这些蓝图一起做一次游戏内测试。
+`factorithm network` 把每处的配方选择和各条航线的流量放在一起求解。确定分工后，每处调用相同的[单厂生成器](architecture.md)做出一张蓝图。最后可以用这些蓝图一起做一次游戏内测试。
 
 [三地蓝图书](figures/network.txt) · [完整配置](../examples/network.json) · [四星量子处理器的交付实验](#四星量子处理器的交付实验)
 
 ## 需求与地表配置
 
 ```shell
-fbg network examples/network.json -o output/planets-plan
+factorithm network examples/network.json -o output/planets-plan
 ```
 
 下文使用[本机命令行程序](runtime.md)，只算分工时无需启动游戏。打开 `output/planets-plan/network.json`，先看 `shipments` 和 `sites`。本例只给出两条单向航线和航程。什么货物值得运，由求解器决定。两条航线各有 312 种货物符合载重与保质期要求，最终各选了一种。
@@ -19,7 +19,7 @@ fbg network examples/network.json -o output/planets-plan
 | 祝融星 → 玄冥星 | 钨板 | 1,200 件/分 | 250 件 | 4.8 次/分 | 10 秒 |
 | 雷神星 → 玄冥星 | 超导体 | 1,200 件/分 | 1,000 件 | 1.2 次/分 | 20 秒 |
 
-因此祝融星和雷神星都要每秒交出 20 件产品。祝融星每秒需要 32 份钨矿和 80 单位熔融铁。玄冥星每秒另需 10 个量子处理器。要单独调整祝融星的厂房，可以拿 `output/planets-plan/jobs/vulcanus.json` 交给 `fbg generate`。这份任务已经固定了上一步选择的设备、配方和插件，仍然可以改变接口边长、供电和布局目标。
+因此祝融星和雷神星都要每秒交出 20 件产品。祝融星每秒需要 32 份钨矿和 80 单位熔融铁。玄冥星每秒另需 10 个量子处理器。要单独调整祝融星的厂房，可以拿 `output/planets-plan/jobs/vulcanus.json` 交给 `factorithm generate`。这份任务已经固定了上一步选择的设备、配方和插件，仍然可以改变接口边长、供电和布局目标。
 
 ### 可选生产地与运输路线
 
@@ -43,11 +43,11 @@ fbg network examples/network.json -o output/planets-plan
 
 [![雷神星、句芒星、祝融星分别出货，下排为玄冥星的两台量子处理器生产设备和供热系统。](figures/paper-delivery.svg)](figures/quantum-4.txt)
 
-[这份蓝图书](figures/quantum-4.txt)包含四座工厂。要从配置重做并复测，按[本机运行说明](runtime.md)构建 `fbg`。下列命令每地尝试 28 次布局，再把四个原生地表放进同一局游戏，预热 660 秒，逐秒检查接下来的 500 秒。
+[这份蓝图书](figures/quantum-4.txt)包含四座工厂。要从配置重做并复测，按[本机运行说明](runtime.md)构建 `factorithm`。下列命令每地尝试 28 次布局，再把四个原生地表放进同一局游戏，预热 660 秒，逐秒检查接下来的 500 秒。
 
 ```shell
-fbg network examples/quantum-4.json --generate --attempts 28 -o output/quantum
-fbg verify-network output/quantum --native --strict --warmup 660 --seconds 500 -o output/quantum-run
+factorithm network examples/quantum-4.json --generate --attempts 28 -o output/quantum
+factorithm verify-network output/quantum --native --strict --warmup 660 --seconds 500 -o output/quantum-run
 ```
 
 本次试验的第二条命令返回 `2`，表示完成了测量且有秒窗低于目标。打开 `output/quantum-run/measurement.json`，先看 `deliveries`。三种物品各收到 2,000 件，批次都足够。再看 `inventory` 中收货端累计消耗量的期末值与期初值之差，每种都消耗了 2,124 件，多出的 124 件来自期初库存。两台电磁工厂的 `lacking` 字段分别记录 2,564 和 3,698 个缺超导体的游戏刻。热网没有出现冻结。
@@ -82,7 +82,7 @@ fbg verify-network output/quantum --native --strict --warmup 660 --seconds 500 -
 [铁箱任务](../examples/iron-imports.json)要求雷神星每分钟生产 900 个铁箱。每个铁箱消耗 8 块铁板，因此组装机每秒要收到 120 块铁板。祝融星可以铸造铁板，但每分钟最多发 2.4 次货，每批 1,000 块。满载时两批间隔 25 秒，平均只能供应 40 块/秒，剩余的 80 块/秒由雷神星的电炉补齐。
 
 ```sh
-fbg network examples/iron-imports.json --generate -o output/iron-imports
+factorithm network examples/iron-imports.json --generate -o output/iron-imports
 ```
 
 打开 `network.json`，在 `sites.fulgora.production.materials.iron-plate` 下可以看到三个数。外来铁板的速率是 `rate_s`，本地电炉的供给量在 `internal_supply_s`，铁箱组装机的用量在 `consumers_s`。两路相加正好等于组装机的需求。`book.txt` 收录两个站点的蓝图，船期和库存的影响可以用[整批收发实验](#批量到货仿真)检查。
@@ -98,8 +98,8 @@ fbg network examples/iron-imports.json --generate -o output/iron-imports
 ## 批量到货仿真
 
 ```shell
-fbg network examples/network.json --verify --mean --warmup 180 --seconds 600 -o output/chain
-fbg verify-network output/chain --native --mean --warmup 120 --seconds 200 -o output/chain-short
+factorithm network examples/network.json --verify --mean --warmup 180 --seconds 600 -o output/chain
+factorithm verify-network output/chain --native --mean --warmup 120 --seconds 200 -o output/chain-short
 ```
 
 第一条命令生成三地布局并在同一次游戏仿真中测量。第二条命令沿用相同蓝图，改变预热和观察时长。`--mean` 按窗口均值检查交付。只需草图时，将 `--verify` 换成 `--generate` 即可。
@@ -124,8 +124,8 @@ fbg verify-network output/chain --native --mean --warmup 120 --seconds 200 -o ou
 一桶装 50 单位硫酸，每分钟要运 600 桶。每次装 100 桶，需要每 10 秒发一批。收货地每秒倒出 500 单位硫酸，同时得到 10 个空桶。空桶从独立出口离开工厂，计入 `surplus_s`。这套方案持续消耗钢材，没有安排空桶回程。
 
 ```shell
-fbg network examples/fluid-cargo.json --generate -o output/acid
-fbg verify-network output/acid --native --mean --warmup 120 --seconds 200 -o output/acid-native
+factorithm network examples/fluid-cargo.json --generate -o output/acid
+factorithm verify-network output/acid --native --mean --warmup 120 --seconds 200 -o output/acid-native
 ```
 
 [这套蓝图书](figures/fluid-cargo.txt)在两颗原生行星上联合测试。预热 120 秒，随后 200 秒内收到 20 批，倒出 100,000 单位硫酸，送走 2,000 个空桶。航程由脚本计时。按整批到货时，倒桶机可以间歇运行。这里要求观测期的平均交付量，不保证每秒都能拿到 500 单位。
@@ -137,8 +137,8 @@ fbg verify-network output/acid --native --mean --warmup 120 --seconds 200 -o out
 [推进器燃料任务](../examples/orbit-fuel.json)给祝融星提供煤和硫酸，给平台提供冰，要求平台每秒交付 600 单位燃料。求解器选出地面制碳的方案。平台每秒需要 64/7 份碳，满载一批 1,000 份，理论发货间隔为 109.375 秒。取 875 秒的窗口，正好覆盖 8 个周期。
 
 ```shell
-fbg network examples/orbit-fuel.json --generate -o output/orbit-fuel
-fbg verify-network output/orbit-fuel --orbit vulcanus --clear-asteroids --strict --warmup 220 --seconds 875 -o output/orbit-native
+factorithm network examples/orbit-fuel.json --generate -o output/orbit-fuel
+factorithm verify-network output/orbit-fuel --orbit vulcanus --clear-asteroids --strict --warmup 220 --seconds 875 -o output/orbit-native
 ```
 
 归档试验在按地表属性设置的测试场里运行。8 批碳到货后共交付 525,000 单位燃料，平均恰好 600/s。875 秒中有 406 秒低于目标，最长连续 50 秒零交付。
@@ -160,8 +160,8 @@ fbg verify-network output/orbit-fuel --orbit vulcanus --clear-asteroids --strict
 [生物结晶样例](../examples/bioflux.json)把句芒星的生物结晶送往新地星制硫。每批 1,000 件，按目标速率每 100 秒发走一批。航程只有 40 秒。第一件货要等同批其他货物到齐，因此它到达时的年龄往往已经超过 40 秒。
 
 ```shell
-fbg network examples/bioflux.json --generate -o output/bioflux
-fbg verify-network output/bioflux --native --mean --warmup 240 --seconds 300 -o output/bioflux-native
+factorithm network examples/bioflux.json --generate -o output/bioflux
+factorithm verify-network output/bioflux --native --mean --warmup 240 --seconds 300 -o output/bioflux-native
 ```
 
 规划时把航程向上取整到游戏刻。生物结晶的保质期为 7,200 秒，刚生产就发走，抵达时最多剩 `1 − 40 / 7200 = 99.44%` 的新鲜度。这个上界写在 `shipments[].max_remaining_freshness`。如果新鲜货物也活不过航程，规划器直接排除这条运输方案。

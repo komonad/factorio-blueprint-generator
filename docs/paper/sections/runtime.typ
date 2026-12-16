@@ -2,7 +2,7 @@
 
 === 负荷分配与出料校准的交叉试验 <sec:controlled>
 
-我们在#link("https://github.com/komonad/factorio-blueprint-generator/tree/b766b4e13e96b155dd25e14097d09f0bd1817f4c")[同一版 Rust 生成器]上重做 Q03。每道工序的总负荷按排均分，或从下游各用料点反推。布线后保留出料臂的初始抓取量，或按实际塔覆盖上调。四组沿用相同的产能余量规则、种子 12345、128 次尝试和最小面积选择准则，均按需取货。#ref(<tab:controlled>)列出新生成的四份布局，前节历史样本另计。
+我们在#link("https://github.com/komonad/factorithm/tree/b766b4e13e96b155dd25e14097d09f0bd1817f4c")[同一版 Rust 生成器]上重做 Q03。每道工序的总负荷按排均分，或从下游各用料点反推。布线后保留出料臂的初始抓取量，或按实际塔覆盖上调。四组沿用相同的产能余量规则、种子 12345、128 次尝试和最小面积选择准则，均按需取货。#ref(<tab:controlled>)列出新生成的四份布局，前节历史样本另计。
 
 #let controls = csv("../../figures/paper-controlled.csv", row-type: dictionary)
 #let fmt(n) = {

@@ -1,5 +1,6 @@
 .venv/
 .work/
+.wrangler/
 .ruff_cache/
 __pycache__/
 *.py[cod]

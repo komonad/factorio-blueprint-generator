@@ -123,6 +123,13 @@ function plateGroup(kind, name) {
   return kind === "machine" ? "assembly" : kind;
 }
 
+// Recycler centers lie on grid intersections. The output occupies the
+// tile to the left of the forward axis, including after a quarter turn.
+export function recyclerDrop([x, y, w, h, direction = 0]) {
+  const [dx, dy] = directions[direction / 4];
+  return [Math.floor(x + dx * (w + 1) / 2 + dy / 2), Math.floor(y + dy * (h + 1) / 2 - dx / 2)];
+}
+
 export function scene(result, label) {
   const {
     width,
@@ -181,6 +188,7 @@ export function scene(result, label) {
       code: shortName(primary || recipe || name, label(primary || recipe || name)),
       upgrades: upgradeInfo(mark, label),
     };
+    if (name === "recycler") unit.drop = recyclerDrop(mark);
     for (const key of new Set([...flow, ...consumes])) {
       if (!materials.has(key)) materials.set(key, label(key));
     }
@@ -231,6 +239,7 @@ export function scene(result, label) {
     width,
     height,
     units,
+    ejectors: units.filter((e) => e.drop),
     ports,
     groups,
     links: links.map((link) => tunnelPath(link, get)).filter(Boolean),
@@ -405,7 +414,7 @@ function device(g, e, z, selected, overview) {
   const full = machine ? e.title : e.name;
   if (machine || px >= 34) {
     const wide = px >= 80 && machine && e.title !== e.name;
-    const available = (w - 2 * (e.labelInset || 0)) * z - 6;
+    const available = (w - 2 * (e.labelInset || 0)) * z - (px < 43 ? 4 : 6);
     const font = clamp(Math.floor(px * 0.36), 11, wide ? 17 : 14);
     const capacity = Math.floor(available / font);
     let caption = code;
@@ -413,6 +422,27 @@ function device(g, e, z, selected, overview) {
     else if (px >= 58 && machine) caption = compactLabel(e.primary, full, capacity);
     lettering(g, caption, x, y - (wide ? 9 / z : 0), font, z, available, ink);
     if (wide) lettering(g, e.name, x, y + 12 / z, 12, z, available, "#324057");
+  }
+}
+
+function showDrops(g, plan, z, active, hot) {
+  for (const e of plan.ejectors) {
+    if (e !== hot && (z < 2.6 || !active(e))) continue;
+    const [dx, dy] = directions[e.mark[4] / 4];
+    const x = e.drop[0] + 0.5, y = e.drop[1] + 0.5;
+    const ink = e === hot ? "#154ad5" : "#82430d";
+    const width = clamp(1.8 / z, 0.082, 0.29);
+    const head = clamp(3.7 / z, 0.19, 0.38);
+    const lead = z >= 7 || e === hot ? 0.22 : 0.4;
+    for (const [color, weight] of [["#fff9e9", width * 1.95], [ink, width]]) {
+      line(g, x - dx * 0.96, y - dy * 0.96, x - dx * lead, y - dy * lead, color, weight);
+      arrow(g, x - dx * lead, y - dy * lead, dx * head, dy * head, color, weight);
+    }
+    if (z >= 10 || e === hot) {
+      g.lineWidth = clamp(1.3 / z, 0.04, 0.14);
+      g.strokeStyle = ink;
+      g.strokeRect(x - 0.43, y - 0.43, 0.86, 0.86);
+    }
   }
 }
 
@@ -570,6 +600,7 @@ function paint(g, frame, plan, options, hot, overview) {
     drawSockets(g, plan, z, options, active);
   }
   if (options.wires) drawWires(g, plan.wires, z);
+  showDrops(g, plan, z, active, hot);
   if (hot) {
     const [a, b, w, h] = hot.mark;
     g.strokeStyle = "#154ad5";
@@ -595,6 +626,7 @@ function description(e, label) {
   };
   const items = [];
   if (e.recipe) items.push(e.name);
+  if (e.drop) items.push("出货格 (" + e.drop.join(", ") + ")");
   if (e.port) items.push(e.port.role === "input" ? "输入" : "输出");
   if (e.port?.stack_limit) items.push("堆叠上限 " + e.port.stack_limit + " 层");
   if (!e.recipe && e.flow.length) items.push(e.flow.map(label).join("、"));
@@ -633,7 +665,8 @@ function savePreference(key, value) {
 export function drawExample(canvas, result, label) {
   const plan = scene(result, label);
   const frame = viewBox(canvas.width, canvas.height, plan, 1, [0, 0], true);
-  paint(canvas.getContext("2d"), frame, plan, fullPlan, null, true);
+  const scale = (canvas.clientWidth || canvas.width) / canvas.width;
+  paint(canvas.getContext("2d"), frame, plan, fullPlan, null, useThumbnail("auto", frame.z * scale));
 }
 
 export function makePreview(root, label) {
@@ -969,7 +1002,7 @@ export function makePreview(root, label) {
       output.width = Math.round(plan.width * scale) + 32;
       output.height = Math.round(plan.height * scale) + 32;
       const page = viewBox(output.width, output.height, plan, 1, [0, 0], true);
-      const overview = useThumbnail(mode.value, frame?.z ?? page.z, options.trace);
+      const overview = useThumbnail(mode.value, page.z);
       paint(output.getContext("2d"), page, plan, fullPlan, null, overview);
       return new Promise((resolve, reject) =>
         output.toBlob((b) => (b ? resolve(b) : reject(new Error("图片编码失败")))),

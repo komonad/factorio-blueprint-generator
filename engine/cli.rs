@@ -268,7 +268,7 @@ fn run(args: Args) -> Result<u8> {
         "--version" | "-V" => files::plain(
             &args,
             "version.txt",
-            concat!("fbg ", env!("CARGO_PKG_VERSION")),
+            concat!("factorithm ", env!("CARGO_PKG_VERSION")),
         )?,
         "changelog" => {
             if !args.paths.is_empty() {
@@ -339,7 +339,7 @@ fn run(args: Args) -> Result<u8> {
             let root = args.at_most_one()?.ok_or("请指定全地表测量归档目录")?;
             files::plain(&args, "recipes.csv", &validation::coverage_csv(root)?)?;
         }
-        op => return Err(format!("未知命令 {op}，运行 fbg --help 查看用法")),
+        op => return Err(format!("未知命令 {op}，运行 factorithm --help 查看用法")),
     }
     Ok(ACCEPTED)
 }

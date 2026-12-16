@@ -35,7 +35,7 @@ pub fn book(archives: &[Value], options: &Value) -> Result<Value> {
         .get("label")
         .map(super::text)
         .transpose()?
-        .unwrap_or("Factorio Blueprint Generator");
+        .unwrap_or("Factorithm");
     if label.trim().is_empty() {
         return Err("蓝图书名称不能为空".into());
     }

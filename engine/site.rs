@@ -10,7 +10,7 @@ mod reference;
 #[path = "site/release.rs"]
 mod release;
 
-const PAPER_URL: &str = "https://komonad.github.io/factorio-blueprint-generator/paper/";
+const PAPER_URL: &str = "https://factorithm.pages.dev/paper/";
 
 const ASSETS: &[&str] = &[
     "style.css",
@@ -78,6 +78,43 @@ fn examples() -> Result<Value, Box<dyn Error>> {
     Ok(Value::Array(items))
 }
 
+// Keep the editor and its example index usable independently of the Wasm
+// download. Each preview is the same result object as in the offline bundle.
+fn online_catalog(
+    site: &Path,
+    catalog: &Value,
+    examples: &Value,
+    wasm_bytes: usize,
+) -> Result<String, Box<dyn Error>> {
+    let directory = site.join("examples");
+    fs::create_dir_all(&directory)?;
+    let mut entries = Vec::new();
+    for item in examples.as_array().ok_or("expected a gallery")? {
+        let id = item["id"].as_str().ok_or("missing example ID")?;
+        let mut entry = serde_json::Map::new();
+        for (key, value) in item.as_object().ok_or("expected an example")? {
+            if key == "result" {
+                let bytes = serde_json::to_vec(value)?;
+                fs::write(directory.join(format!("{id}.json")), &bytes)?;
+                entry.insert("preview".into(), json!({
+                    "width":value["metrics"]["width"], "height":value["metrics"]["height"],
+                    "mode":value["measurement"]["mode"], "window_s":value["measurement"]["window_s"],
+                    "bytes":bytes.len(),
+                }));
+            } else {
+                entry.insert(key.clone(), value.clone());
+            }
+        }
+        entries.push(entry);
+    }
+    let data = json!({"catalog": catalog, "wasmBytes": wasm_bytes, "examples":entries})
+        .to_string()
+        .replace('<', "\\u003c");
+    Ok(format!(
+        r#"<script id="fbg-catalog" type="application/json">{data}</script>"#
+    ))
+}
+
 fn inline(
     dir: &Path,
     index: &str,
@@ -135,12 +172,12 @@ fn inline(
 fn main() -> Result<(), Box<dyn Error>> {
     let root = Path::new("dist");
     let site = root.join("web");
-    let mut path = "target/wasm32-unknown-unknown/release/fbg_core.wasm".to_owned();
+    let mut path = "target/wasm32-unknown-unknown/web/fbg_core.wasm".to_owned();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--wasm" => path = args.next().ok_or("missing wasm path")?,
-            _ => return Err("usage: fbg-web [--wasm FILE]".into()),
+            _ => return Err("usage: factorithm-web [--wasm FILE]".into()),
         }
     }
     let history = release::history()?;
@@ -148,15 +185,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let game = catalog["version"]
         .as_str()
         .ok_or("missing game data version")?;
-    let wasm = fs::read(path)
-        .map_err(|e| format!("build wasm32-unknown-unknown --lib --release first · {e}"))?;
+    let wasm = fs::read(path).map_err(|e| {
+        format!("cargo build --target wasm32-unknown-unknown --lib --profile web · {e}")
+    })?;
     let examples = examples()?;
     fs::create_dir_all(&site)?;
     let mut index = fs::read_to_string("web/index.html")?;
-    for file in [
-        "factorio-blueprint-generator.pdf",
-        "factorio-blueprint-generator-en.pdf",
-    ] {
+    for file in ["factorithm.pdf", "factorithm-en.pdf"] {
         let source = Path::new("output/pdf").join(file);
         if source.try_exists()? {
             let papers = site.join("paper");
@@ -185,17 +220,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::write(site.join("fbg.wasm"), &wasm)?;
     fs::write(site.join("examples.json"), serde_json::to_vec(&examples)?)?;
     fs::copy("examples/network.json", site.join("network.json"))?;
+    let index_data = online_catalog(&site, &catalog, &examples, wasm.len())?;
     let offline_index = release::page(&index, &history, game, None);
     let doc = inline(&site, &offline_index, &modules, &wasm, examples)?;
-    let filename = root.join("Factorio-Blueprint-Generator.html");
+    let filename = root.join("Factorithm.html");
     fs::write(&filename, &doc)?;
-    let download = format!(
-        "Factorio-Blueprint-Generator-{}.html",
-        fbg_core::GENERATOR_VERSION
-    );
+    let download = format!("Factorithm-{}.html", fbg_core::GENERATOR_VERSION);
     fs::write(site.join(&download), doc)?;
     let page = release::page(&index, &history, game, Some(&download));
-    fs::write(site.join("index.html"), release::cache_keys(page, &modules))?;
+    let page =
+        release::cache_keys(page, &modules).replace("</body>", &format!("{index_data}\n  </body>"));
+    fs::write(site.join("index.html"), page)?;
     for name in modules
         .iter()
         .map(|s| format!("{s}.js"))

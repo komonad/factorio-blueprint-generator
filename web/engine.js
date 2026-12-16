@@ -1,4 +1,5 @@
 import { searchSession } from "./search.js";
+import { download, exampleLoader } from "./loading.js";
 export { threadOptions } from "./search.js";
 
 // A layout search retains its own Wasm instance across pauses and extensions.
@@ -6,7 +7,7 @@ const bundle = globalThis.fbgBundle;
 const requestLimit = 1 << 20;
 export const blueprintLimit = 10 << 20;
 const encoded = new TextEncoder();
-let compiled;
+let compiled, downloaded, ready;
 
 function connection() {
   const url = bundle
@@ -23,15 +24,21 @@ function connection() {
     if (bundle) URL.revokeObjectURL(url);
   }
   async function call(operation, config, signal, onProgress) {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw signal.reason;
     if (closed) throw new Error("搜索已结束。");
     const input = config == null ? null : encoded.encode(JSON.stringify(config));
     if (![8, 12, 13].includes(operation) && input?.byteLength > requestLimit)
       throw new Error("配置文件请求不能超过 1 MiB。");
-    const wasm = worker ? undefined : (compiled ?? bundle?.wasm);
+    if (operation !== 0 && ready) {
+      await ready;
+      if (signal?.aborted) throw signal.reason;
+      if (closed) throw new DOMException("搜索已结束。", "AbortError");
+    }
+    const bytes = downloaded ?? bundle?.wasm;
+    const wasm = worker ? undefined : (compiled ?? bytes);
     let cancel;
     try {
-      worker ??= new Worker(url, { name: "Factorio Blueprint Generator" });
+      worker ??= new Worker(url, { name: "Factorithm" });
       return await new Promise((resolve, reject) => {
         rejectPending = reject;
         cancel = () => reject(signal.reason);
@@ -44,7 +51,14 @@ function connection() {
           else if (data.progress) onProgress?.(data.progress);
           else resolve(data.result);
         };
-        worker.postMessage({ operation, input, wasm }, input ? [input.buffer] : []);
+        const transfer = input ? [input.buffer] : [];
+        try {
+          worker.postMessage({ operation, input, wasm }, transfer);
+        } catch (error) {
+          if (error.name !== "DataCloneError" || !compiled || !bytes) throw error;
+          compiled = undefined;
+          worker.postMessage({ operation, input, wasm: bytes }, transfer);
+        }
       });
     } catch (error) {
       close();
@@ -69,25 +83,53 @@ function unpack(value) {
   return value;
 }
 
-async function run(operation, config, signal) {
+async function run(operation, config, signal, onProgress) {
   const client = connection();
   try {
-    return unpack(await client.call(operation, config, signal));
+    return unpack(await client.call(operation, config, signal, onProgress));
   } finally {
     client.close();
   }
 }
 
-async function presets() {
-  if (bundle) return bundle.examples;
-  const response = await fetch(new URL("./examples.json", import.meta.url), { cache: "no-cache" });
-  if (!response.ok) throw new Error("无法读取示例。");
-  return response.json();
+export const loadExample = exampleLoader(import.meta.url);
+
+export function catalog() {
+  if (bundle) return null;
+  const manifest = JSON.parse(document.getElementById("fbg-catalog").textContent);
+  return { ...manifest.catalog, examples: manifest.examples, wasmBytes: manifest.wasmBytes };
 }
 
-export async function catalog() {
-  const [index, examples] = await Promise.all([run(0, {}), presets()]);
-  return { ...index, examples };
+export function initialize(index, notify) {
+  // All workers wait on the same download. Searches share the compiled module,
+  // or the original bytes when a browser cannot clone modules.
+  ready = (async () => {
+    if (!globalThis.WebAssembly || !globalThis.Worker)
+      throw new Error("当前浏览器无法运行 WebAssembly 或工作线程。请用新版浏览器打开。");
+    if (!bundle && !downloaded) {
+      downloaded = await download(new URL("./fbg.wasm", import.meta.url), index.wasmBytes,
+        (state) => notify({ label: "下载生成器", ...state }));
+    }
+    notify({ label: "启动计算线程" });
+    const startup = new AbortController();
+    const timeout = setTimeout(() => startup.abort(new Error("计算线程启动超时，请重试。")), 45000);
+    let active;
+    try {
+      active = await run(0, {}, startup.signal, notify);
+    } catch (error) {
+      downloaded = undefined;
+      compiled = undefined;
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (index && active.generator_version !== index.generator_version) {
+      downloaded = compiled = undefined;
+      throw new Error("网页与生成器版本不一致，请刷新网页。");
+    }
+    return index ?? { ...active, examples: bundle.examples };
+  })();
+  return ready;
 }
 
 export async function plan(config, signal) {

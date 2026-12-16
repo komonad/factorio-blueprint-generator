@@ -33,15 +33,15 @@ jobs:
       - name: Build the WebAssembly engine and static site
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo build --locked --release --lib --target wasm32-unknown-unknown
-          cargo run --locked --release --bin fbg-web
+          cargo build --locked --profile web --lib --target wasm32-unknown-unknown
+          cargo run --locked --release --bin factorithm-web
 
       - name: Check the web distribution
         run: |
           node --test tests/web_*.test.mjs
           node tools/check-web.mjs
           for suffix in "" "-en"; do
-            file="factorio-blueprint-generator${suffix}.pdf"
+            file="factorithm${suffix}.pdf"
             pdf="dist/web/paper/$file"
             cmp "output/pdf/$file" "$pdf"
             grep -Fq "href=\"./paper/$file\"" dist/web/index.html

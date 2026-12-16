@@ -1,10 +1,10 @@
-# 网页生成器
+# Factorithm 网页生成器
 
-[打开网页生成器](https://komonad.github.io/factorio-blueprint-generator/)，输入目标产量，即可用《异星工厂》太空时代的配方数据生成可导入的工厂蓝图。离线时可以双击单文件版 `Factorio-Blueprint-Generator.html`。两种方式都无需安装开发工具。
+打开 [Factorithm](https://factorithm.pages.dev/) 或 [GitHub Pages 镜像](https://komonad.github.io/factorithm/)，输入目标产量，即可用《异星工厂》太空时代的配方数据生成可导入的工厂蓝图。离线时可以双击单文件版 `Factorithm.html`。两种方式都无需安装开发工具。
 
 ## 蓝图生成与导入
 
-1. 打开“示例库”，选择“[电路联产 · 普通设备](https://komonad.github.io/factorio-blueprint-generator/?example=circuits-normal)”。把处理器的目标从每分钟 720 个改为 360 个，集成电路保持每分钟 1,440 个。
+1. 打开“示例库”，选择“[电路联产 · 普通设备](https://factorithm.pages.dev/?example=circuits-normal)”。把处理器的目标从每分钟 720 个改为 360 个，集成电路保持每分钟 1,440 个。
 2. 点击“生成蓝图”或按 `Ctrl + Enter`。预览标题旁出现“静态通过”后，即可复制或下载当前最佳图。它通过了布局和理论产能检查，实际交付需要在游戏里测试。默认搜索强度为“均衡”，改进放缓后自动停止。
 3. 拖动画布平移，用滚轮或双指放大查看配方、机械臂和传送带方向。点击设备、出入口或“物料流量”中的物料追踪路径，按 `Esc` 退出。切换和退出追踪时画布位置和缩放保持不变。点击“适应画布”或在画布上按 `0` 可查看全图。
 4. 在游戏中启用太空时代和 Editor Extensions。点击“复制蓝图串”，在游戏快捷栏中选择“导入字符串”并粘贴。蓝图使用永续接口。供电栏会标明行星工厂是否带测试电源。实际接入生产线时需提供等效的物料供应、成品回收和供电。
@@ -39,22 +39,22 @@
 
 在网页上选中示例后，地址栏会保留该示例的链接，刷新页面时重新打开它。链接只记录所选示例，修改过的配置需要单独导出。
 
-[普通品质的六色工厂](https://komonad.github.io/factorio-blueprint-generator/?example=science-normal)每种科技包的目标为每分钟 1,440 个。电路联产也用普通设备。它从熔融铁、熔融铜、煤、水和原油起步，生产的集成电路一部分供给处理器工序，剩下的交付到出口。要调整工厂的生产范围，在“外部输入”中选“自选”，只保留允许外供的物料。
+[普通品质的六色工厂](https://factorithm.pages.dev/?example=science-normal)每种科技包的目标为每分钟 1,440 个。电路联产也用普通设备。它从熔融铁、熔融铜、煤、水和原油起步，生产的集成电路一部分供给处理器工序，剩下的交付到出口。要调整工厂的生产范围，在“外部输入”中选“自选”，只保留允许外供的物料。
 
-[祝融星的冶金工厂](https://komonad.github.io/factorio-blueprint-generator/?example=planet-vulcanus)把钨矿分成两路，分别制造钨板和碳化钨，合成每分钟 28,800 个冶金科技包。[玄冥星的低温工厂](https://komonad.github.io/factorio-blueprint-generator/?example=cryogenic)每分钟生产 28,800 个低温科技包，外供钬板、氨水、氟、锂盐水和原油。冷启动时需要给供热塔预装固体燃料，升温后工厂自行生产燃料并循环使用氟酮。
+[祝融星的冶金工厂](https://factorithm.pages.dev/?example=planet-vulcanus)把钨矿分成两路，分别制造钨板和碳化钨，合成每分钟 28,800 个冶金科技包。[玄冥星的低温工厂](https://factorithm.pages.dev/?example=cryogenic)每分钟生产 28,800 个低温科技包，外供钬板、氨水、氟、锂盐水和原油。冷启动时需要给供热塔预装固体燃料，升温后工厂自行生产燃料并循环使用氟酮。
 
 ## 六色科技包示例
 
-[六色传说示例](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary)采用各项 10 级的增产科技。下表四份对照配置固定钢材增产 6 级、处理器和轻质框架增产各 1 级、塑料增产 0 级。每种科技包的目标均为每分钟 14,400 个。固体输入带数取下界，机器人网络保持连通。下表按接口侧可用宽度列出示例，尺寸不含两列永续接口。点击布局尺寸可打开交互预览。
+[六色传说示例](https://factorithm.pages.dev/?example=science-legendary)采用各项 10 级的增产科技。下表四份对照配置固定钢材增产 6 级、处理器和轻质框架增产各 1 级、塑料增产 0 级。每种科技包的目标均为每分钟 14,400 个。固体输入带数取下界，机器人网络保持连通。下表按接口侧可用宽度列出示例，尺寸不含两列永续接口。点击布局尺寸可打开交互预览。
 
 | 接口侧上限 | 进深 × 宽度 | 配置文件 |
 | ---: | --- | --- |
-| 59 格 | [272 × 59](https://komonad.github.io/factorio-blueprint-generator/?example=science-compact) | [science-compact.json](../examples/science-compact.json) |
-| 61 格 | [282 × 61](https://komonad.github.io/factorio-blueprint-generator/?example=science-61) | [science-61.json](../examples/science-61.json) |
-| 70 格 | [249 × 69](https://komonad.github.io/factorio-blueprint-generator/?example=science-narrow) | [science-narrow.json](../examples/science-narrow.json) |
-| 75 格 | [216 × 75](https://komonad.github.io/factorio-blueprint-generator/?example=science-75) | [science-75.json](../examples/science-75.json) |
+| 59 格 | [272 × 59](https://factorithm.pages.dev/?example=science-compact) | [science-compact.json](../examples/science-compact.json) |
+| 61 格 | [282 × 61](https://factorithm.pages.dev/?example=science-61) | [science-61.json](../examples/science-61.json) |
+| 70 格 | [249 × 69](https://factorithm.pages.dev/?example=science-narrow) | [science-narrow.json](../examples/science-narrow.json) |
+| 75 格 | [216 × 75](https://factorithm.pages.dev/?example=science-75) | [science-75.json](../examples/science-75.json) |
 
-使用 10 级增产科技和传说变电站时，可比较 [255 × 59](https://komonad.github.io/factorio-blueprint-generator/?example=science-legendary) 与 [222 × 71](https://komonad.github.io/factorio-blueprint-generator/?example=science-75-legendary)。后者将接口上限放宽到 75 格，进深限制为 222 格。
+使用 10 级增产科技和传说变电站时，可比较 [255 × 59](https://factorithm.pages.dev/?example=science-legendary) 与 [222 × 71](https://factorithm.pages.dev/?example=science-75-legendary)。后者将接口上限放宽到 75 格，进深限制为 222 格。
 
 点击“生成蓝图”会用示例显示的参数重新求解。216 × 75 示例展开“分排搜索”，可调整边距、裁边、进深压缩量、退火轮数和转弯代价。选择“恢复自动搜索”清空这些参数。见[字段说明](configuration.md#分排搜索)。游戏实测按出口检查每个取货周期的累计交付量。
 
@@ -85,17 +85,19 @@
 | 分享布局概览         | 下载 → 保存全图     | PNG 图片                                       |
 | 核验已生成的同一张图 | 下载 → 导出布局     | 含交换串、端口、目标速率与指标的 JSON          |
 
-概览中的传送带和管道总长包含地下段。优化目标可以选择总走线最短，也可以单独优化传送带或管道。明细列出总长度、分流器数量和地下带对数，便于区分线路缩短与设备数量变化。
+自动模式根据每格在屏幕上的大小显示细节，保存全图时按导出尺寸计算。棕色箭头表示回收机的出货方向，放大后方框标出实际出货格。
 
-网页显示设计速率和静态指标。机械臂节拍、带面空位和预热过程都会影响实际交付。浏览器不启动游戏，也不测量每步更新时间。若已在本机配置命令行工具和游戏环境，可将导出的布局命名为 `layout.json`，运行 `fbg validate layout.json` 实测逐秒产量。
+点击“自定义优化顺序”可按优先级选择多个指标，逐项设置允许偏差。详见[优化目标](configuration.md#3-优化目标)。概览中的传送带和管道总长包含地下段。优化目标可以选择总走线最短，也可以单独优化传送带或管道。明细列出总长度、分流器数量和地下带对数，便于区分线路缩短与设备数量变化。
 
-在“配置文件 → 预览蓝图串”中粘贴交换串或选择 TXT 文件，可以查看已有单张蓝图。交换串和 TXT 文件的上限均为 10 MiB，解压后的 JSON 上限为 64 MiB。导入预览保留生产表单的设置，不从建筑反推目标速率。预览和归档都可以复制、下载交换串或保存全图，只有带生产目标和端口信息的生成结果可以导出验证用布局。
+网页显示设计速率和静态指标。机械臂节拍、带面空位和预热过程都会影响实际交付。浏览器不启动游戏，也不测量每步更新时间。若已在本机配置命令行工具和游戏环境，可将导出的布局命名为 `layout.json`，运行 `factorithm validate layout.json` 实测逐秒产量。
+
+点击“生成蓝图”旁的“预览蓝图”，粘贴交换串或选择 TXT 文件，可以查看已有单张蓝图。交换串和 TXT 文件的上限均为 10 MiB，解压后的 JSON 上限为 64 MiB。导入预览保留生产表单的设置，不从建筑反推目标速率。预览和归档都可以复制、下载交换串或保存全图，只有带生产目标和端口信息的生成结果可以导出验证用布局。
 
 ## 论文与测量归档
 
-页面右上角的“论文”菜单提供[中文论文](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf)和[英文论文](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator-en.pdf)，两份 PDF 介绍工艺规划、布局布线和游戏验证方法。单文件版可以离线生成蓝图，打开菜单中的论文链接需要联网。
+页面右上角的“论文”菜单提供[中文论文](https://factorithm.pages.dev/paper/factorithm.pdf)和[英文论文](https://factorithm.pages.dev/paper/factorithm-en.pdf)，两份 PDF 介绍工艺规划、布局布线和游戏验证方法。单文件版可以离线生成蓝图，打开菜单中的论文链接需要联网。
 
-示例库中的“[六色科技包 · 论文归档](https://komonad.github.io/factorio-blueprint-generator/?example=compact)”打开[论文测量的固定蓝图](figures/compact.txt)。点击“游戏实测”可查看各产物的逐秒最低产量、平均产量以及整组更新耗时。点击“生成蓝图”会按生产配置重新搜索，归档的实测记录只适用于原图。
+示例库中的“[六色科技包 · 论文归档](https://factorithm.pages.dev/?example=compact)”打开[论文测量的固定蓝图](figures/compact.txt)。点击“游戏实测”可查看各产物的逐秒最低产量、平均产量以及整组更新耗时。点击“生成蓝图”会按生产配置重新搜索，归档的实测记录只适用于原图。
 
 ## 数据与隐私
 
@@ -121,8 +123,8 @@
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo build --locked --release --lib --target wasm32-unknown-unknown
-cargo run --locked --release --bin fbg-web
+cargo build --locked --profile web --lib --target wasm32-unknown-unknown
+cargo run --locked --release --bin factorithm-web
 ```
 
 如果 `output/pdf/` 中有[本地编译的论文](../tools/paper/README.md)，打包时会将它们复制到 `dist/web/paper/`。缺少的版本链接到已发布的网页。
@@ -131,4 +133,4 @@ cargo run --locked --release --bin fbg-web
 
 要在本机预览项目子路径，用 `python -m http.server 8000 --bind 127.0.0.1 --directory dist` 启动服务，再打开 `http://127.0.0.1:8000/web/`。其他静态主机也可按原目录结构发布 `dist/web/` 中的文件。
 
-离线分发只需 `dist/Factorio-Blueprint-Generator.html`，其中已嵌入脚本、示例和计算模块。
+离线分发只需 `dist/Factorithm.html`，其中已嵌入脚本、示例和计算模块。

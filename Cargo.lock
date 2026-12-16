@@ -124,8 +124,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "factorio-blueprint-generator"
-version = "0.2.0-beta.2"
+name = "factorithm"
+version = "0.2.0-beta.3"
 dependencies = [
  "ctrlc",
  "data-encoding",

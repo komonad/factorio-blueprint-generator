@@ -1,6 +1,6 @@
 # 《异星工厂》中多产品工厂的自动布局与布线
 
-[阅读论文 PDF](https://komonad.github.io/factorio-blueprint-generator/paper/factorio-blueprint-generator.pdf) · [Typst 主文件](paper/main.typ) · [参考文献](paper/references.bib) · [编译与复现](../tools/paper/README.md)
+[阅读论文 PDF](https://factorithm.pages.dev/paper/factorithm.pdf) · [Typst 主文件](paper/main.typ) · [参考文献](paper/references.bib) · [编译与复现](../tools/paper/README.md)
 
 给定产品、需求速率和外部原料，生成器要决定用哪些配方、每种机器放几台、物料从哪里进入每一排机器，以及如何在有限空间内接通这些路线。论文从处理器与电炉产线的交付差异出发，解释物料平衡、生产单元、布局布线和游戏内测量如何共同决定一张蓝图能否持续供货。
 

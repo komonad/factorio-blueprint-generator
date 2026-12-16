@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { recyclerDrop } from "../web/preview.js";
 
 const site = "dist/web/";
 const read = (path) => readFileSync(site + path, "utf8");
@@ -11,7 +12,7 @@ const version = cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 assert.ok(version);
 assert.equal(manifest.version, version);
 assert.equal(manifest.releases[0].version, version);
-assert.equal(manifest.offline, `Factorio-Blueprint-Generator-${version}.html`);
+assert.equal(manifest.offline, `Factorithm-${version}.html`);
 
 const wasm = readFileSync(site + "fbg.wasm");
 assert.equal(createHash("sha256").update(wasm).digest("hex"), manifest.wasm_sha256);
@@ -24,7 +25,7 @@ assert.equal(catalog.version, manifest.game_version);
 
 const html = read("index.html");
 const standalone = read(manifest.offline);
-assert.ok(standalone === readFileSync("dist/Factorio-Blueprint-Generator.html", "utf8"));
+assert.ok(standalone === readFileSync("dist/Factorithm.html", "utf8"));
 for (const page of [html, standalone]) {
   assert.ok(page.includes(`data-version="${version}"`));
   assert.ok(!page.includes("__FBG_"));
@@ -40,6 +41,23 @@ assert.ok(Buffer.from(bundle.wasm, "base64").equals(wasm));
 assert.deepEqual(bundle.network, JSON.parse(read("network.json")));
 const examples = JSON.parse(read("examples.json"));
 assert.deepEqual(bundle.examples, examples);
+for (const file of readdirSync("docs/examples").filter((name) => name.endsWith(".txt"))) {
+  const example = examples.find((entry) => entry.id === file.slice(0, -4));
+  assert.equal(example?.result?.blueprint, readFileSync("docs/examples/" + file, "utf8").trim(), file);
+}
+const idTag = '<script id="fbg-catalog" type="application/json">';
+assert.ok(!standalone.includes(idTag));
+const bootstrap = JSON.parse(html.split(idTag)[1].split("</script>")[0]);
+assert.deepEqual(bootstrap.catalog, catalog);
+assert.equal(bootstrap.wasmBytes, wasm.byteLength);
+assert.deepEqual(bootstrap.examples, examples.map(({ result, ...entry }) => {
+  if (!result) return entry;
+  const bytes = readFileSync(site + "examples/" + entry.id + ".json");
+  assert.deepEqual(JSON.parse(bytes.toString("utf8")), result, entry.id);
+  const { width, height } = result.metrics;
+  const { mode, window_s } = result.measurement;
+  return { ...entry, preview: { width, height, mode, window_s, bytes: bytes.byteLength } };
+}));
 assert.equal(new Set(examples.map((e) => e.id)).size, examples.length);
 function bounds(entities) {
   const box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -54,6 +72,13 @@ function bounds(entities) {
 for (const { id, result, config, evidence } of examples) {
   if (evidence) continue;
   assert.equal(result.generator_version, version, id);
+  const recyclers = result.layout.entities.filter((e) => e[5] === "recycler");
+  assert.equal(recyclers.length, result.recyclers?.length ?? 0, id);
+  recyclers.forEach((mark, i) => {
+    const { machine, drop } = result.recyclers[i];
+    // Game probes and the preview use different origins.
+    assert.deepEqual(recyclerDrop(mark), drop.map((v, axis) => v - machine[axis] + mark[axis]), id);
+  });
   assert.equal(result.search.attempts, config.attempts, id);
   assert.ok(Number.isSafeInteger(config.seed) && config.attempts > 0 && !config.effort, id);
   const digest = createHash("sha256").update(result.blueprint).digest("hex");
@@ -62,6 +87,11 @@ for (const { id, result, config, evidence } of examples) {
   assert.deepEqual(record.levels, result.levels, id);
   assert.equal(record.game, manifest.game_version, id);
   assert.equal(record.mode, "demand", id);
+  const job = JSON.parse(readFileSync(`examples/${id}.json`, "utf8"));
+  assert.equal(job.warmup, record.warmup_s, id);
+  assert.equal(job.seconds, record.window_s, id);
+  // record-examples verifies cumulative withdrawals at every one-second boundary.
+  assert.equal(job.period, 1, id);
   assert.equal(record.products.length, Object.keys(result.outputs_s).length, id);
   for (const { product, target, withdrawn } of record.products) {
     assert.equal(result.outputs_s[product], target, id + " " + product);

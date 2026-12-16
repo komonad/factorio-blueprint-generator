@@ -1,6 +1,6 @@
 # 选择示例
 
-每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `fbg plan examples/duo.json` 看供料量，再用 `fbg generate examples/duo.json -o output/duo` 离线生成蓝图。加上 `--verify` 可以在本机游戏里试产。安装步骤见[入门](../docs/getting-started.md)。
+每个 JSON 都是一道完整的规划问题。`per_min` 表示每分钟交付量，`raw` 表示允许从工厂外部补入的物料。先用 `factorithm plan examples/duo.json` 看供料量，再用 `factorithm generate examples/duo.json -o output/duo` 离线生成蓝图。加上 `--verify` 可以在本机游戏里试产。安装步骤见[入门](../docs/getting-started.md)。
 
 网页示例采用公开种子和固定搜索轮数。点击“生成蓝图”从任务重新求解，结果中的 `search.replay` 仅用于诊断和单独重建候选。尺寸与定速取货数据见[网页说明](../docs/web.md#六色科技包示例)。
 
@@ -39,7 +39,7 @@
 
 ## 在多个地点之间分工
 
-跨地表输入使用 `fbg network examples/network.json`。附加 `--generate -o output/chain` 可生成各地工厂和蓝图书。运行 `fbg verify-network output/chain --native --mean --warmup 180 --seconds 600` 检验整批运输下的平均产量。参见[跨地表规划](../docs/network.md)。
+跨地表输入使用 `factorithm network examples/network.json`。附加 `--generate -o output/chain` 可生成各地工厂和蓝图书。运行 `factorithm verify-network output/chain --native --mean --warmup 180 --seconds 600` 检验整批运输下的平均产量。参见[跨地表规划](../docs/network.md)。
 
 | 配置 | 需要做出的决定 |
 | --- | --- |
@@ -51,7 +51,7 @@
 
 ## 只计算物料
 
-下面的例子用于查看 `fbg plan` 的收支和 `layout_limitations`。相应的实体结构还需要额外处理。[生产模型](../docs/production.md)给出了计算过程。
+下面的例子用于查看 `factorithm plan` 的收支和 `layout_limitations`。相应的实体结构还需要额外处理。[生产模型](../docs/production.md)给出了计算过程。
 
 | 配置 | 要检查的数值 |
 | --- | --- |

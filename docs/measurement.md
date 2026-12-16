@@ -7,8 +7,8 @@
 以下结果来自生成器 0.2.0-beta.2 和 Factorio 2.1.25。六种科技包每分钟各需 14,400 件。先用固定种子和轮数从[公开任务](../examples/science-75.json)重新求解，再对生成的布局按每口每秒 240 件取货。时间单位为游戏秒。
 
 ```sh
-fbg generate examples/science-75.json -o output/science-75
-fbg validate output/science-75 --native --warmup 1800 --seconds 600 --period 1 --copies 1 --job science-75 -o output/science-75-test
+factorithm generate examples/science-75.json -o output/science-75
+factorithm validate output/science-75 --native --warmup 1800 --seconds 600 --period 1 --copies 1 --job science-75 -o output/science-75-test
 ```
 
 基准研究等级为钢材 6、处理器 1、轻质结构 1、塑料 0，使用普通变电站。10 级组把四项增产科技都设为 10 级，使用传说变电站。两组各用 3 条煤带、9 条石矿带和 4 个流体入口。尺寸不含两侧永续接口。带长和管线长计入地下跨越的格子，管类实体只计地面管道与地下端点。
@@ -35,9 +35,9 @@ fbg validate output/science-75 --native --warmup 1800 --seconds 600 --period 1 -
 [钢炉炼铁](../examples/iron-smelting.json)在新地星使用普通品质钢炉、中型电线杆和单层带，限每种原料使用理论最少的输入带。每秒消耗 60 块铁矿和 2.16 块煤，目标每秒交付 60 块铁板。以下命令对一次生成结果做独立的短测和长测。
 
 ```sh
-fbg generate examples/iron-smelting.json -o output/iron
-fbg validate output/iron --native --warmup 600 --seconds 600 --period 1 --copies 1 -o output/iron-test
-fbg validate output/iron --native --warmup 10800 --seconds 3600 --period 1 --copies 1 -o output/iron-late
+factorithm generate examples/iron-smelting.json -o output/iron
+factorithm validate output/iron --native --warmup 600 --seconds 600 --period 1 --copies 1 -o output/iron-test
+factorithm validate output/iron --native --warmup 10800 --seconds 3600 --period 1 --copies 1 -o output/iron-late
 ```
 
 下表为 Factorio 2.1.25 单份试产。每项搜索 128 轮，按一秒一个周期计数。主体尺寸不计永续接口。最小面积方案使用 96 台钢炉，每台用一只短臂和一只加长臂取放，出料臂共 48 对。中型电线杆占用的格子由地下带下穿。测量时从外部接电。
@@ -70,8 +70,8 @@ fbg validate output/iron --native --warmup 10800 --seconds 3600 --period 1 --cop
 单份复测可以改预热和采样时长。下面从同一份已测结果出发，比较两个预热边界。
 
 ```shell
-fbg verify output/duo --warmup 120 --seconds 60 --out output/short.json
-fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
+factorithm verify output/duo --warmup 120 --seconds 60 --out output/short.json
+factorithm verify output/duo --warmup 240 --seconds 60 --out output/long.json
 ```
 
 查看 `cases[0].outputs` 中每个出口的 `target`、`minimum`、`rate` 和 `series`。序列含预热阶段，正式区间从下标 `warmup` 开始。只延长预热仍可能漏掉长周期断供，应保留原窗口，再延长连续采样时间核对复发位置。
@@ -80,7 +80,7 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 
 `first_s` 和 `last_s` 从预热后的第 1 秒起算，`samples` 是符合条件的秒末采样次数，`peak_items` 是这些采样中取料格上该物品的最大数量。若两次记录间隔很长，应先比较采样次数和时间跨度，再判断是否持续停取。该记录只用于定位问题，交付仍按出口实取量判定。
 
-多份验收用 `fbg verify output/duo --copies 32 --out output/array-check.json`。相同生产线在地表的位置不同，实体更新顺序和机械臂落料相位也可能不同。新测试保留连续的出口计数。较早的分段记录只覆盖抽查时段，不能与重叠的连续记录相加。
+多份验收用 `factorithm verify output/duo --copies 32 --out output/array-check.json`。相同生产线在地表的位置不同，实体更新顺序和机械臂落料相位也可能不同。新测试保留连续的出口计数。较早的分段记录只覆盖抽查时段，不能与重叠的连续记录相加。
 
 在 `replicas.validation` 中，`failures` 只统计出口缺口。`buffer_defects` 另记切配方下游的断料和缓存耗尽事件，两项都会影响验收。看 `replicas.plots` 可以定位副本和机器，`empty_ticks` 是库存为零的刻数，`shortage_ticks` 是下游机器因缺料停机的刻数。`missing` 记录该机器当时不足一次生产的所有固体原料。某个缓存一直有货，仍有可能因为第三种原料或出料堵塞后补料不及而停机。
 
@@ -107,7 +107,7 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 | [太空平台推进剂](../examples/propellants.json) | 31 × 10 | 氧化剂 | 600 | 1,053 | 1,197.00 |
 | 同一座平台 | | 燃料 | 600 | 1,430.97 | 1,574.90 |
 
-还可以在预热期间故意停收。执行 `fbg verify output/lava --native --stall 30 50 --copies 1`，永续输出在第 30 秒后关闭，第 50 秒结束时恢复。对单步测试里有流体出口的 35 种配方，按同样方式测试 176 个配方和地点组合。188 个流体出口在停收期间的 3,760 个读数均为零，恢复后在第 90 秒开始的 60 秒观测期内，各组合均通过平均交付量检查。
+还可以在预热期间故意停收。执行 `factorithm verify output/lava --native --stall 30 50 --copies 1`，永续输出在第 30 秒后关闭，第 50 秒结束时恢复。对单步测试里有流体出口的 35 种配方，按同样方式测试 176 个配方和地点组合。188 个流体出口在停收期间的 3,760 个读数均为零，恢复后在第 90 秒开始的 60 秒观测期内，各组合均通过平均交付量检查。
 
 这里每个目标都是最低要求。设备台数要取整，插件塔可能覆盖多台机器，永续输入又能持续供料，因而实测可能超过目标。流体出口没有传送带的满带上限，默认按均值判断，表中配置启用 `strict` 逐秒检查。
 
@@ -126,8 +126,8 @@ fbg verify output/duo --warmup 240 --seconds 60 --out output/long.json
 五份任务都用 `--surface auto` 根据整条配方链选址。生成时先预热 90 秒、观测 60 秒，再检查 4 个位置。表中复测使用相同的蓝图串，单份与 32 份均预热 210 秒后连续观测 240 秒。每张图有 7,680 个读数，合计 38,400 个，最低都是目标值或更高。以玄冥星为例，复测命令如下。
 
 ```shell
-fbg generate examples/aquilo.json --surface auto -o output/ice
-fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out output/ice-check.json
+factorithm generate examples/aquilo.json --surface auto -o output/ice
+factorithm verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out output/ice-check.json
 ```
 
 实验在 Factorio 2.1.25、Editor Extensions 2.6.1 和 flib 0.17.2 中运行。一次仿真只使用独立测试存档。`verify --native` 的建造条件取决于地点。
@@ -142,9 +142,9 @@ fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out outp
 [雷神星整厂](../examples/fulgora-scrap.json)的外部输入只有废料和重油。废料的产物有随机性，测量时要同时观察电磁科技包的交付量和回收区的库存。出口按每秒 240 个的速率分别取货，`--period 1` 要求每个出口每秒都能供足。下面两次验收使用同一份蓝图，分别从空厂启动。
 
 ```shell
-fbg generate examples/fulgora-scrap.json -o output/fulgora
-fbg validate output/fulgora --native --warmup 1800 --seconds 600 --period 1 --job fulgora-start -o output/fulgora-start
-fbg validate output/fulgora --native --warmup 3600 --seconds 600 --period 1 --job fulgora-late -o output/fulgora-late
+factorithm generate examples/fulgora-scrap.json -o output/fulgora
+factorithm validate output/fulgora --native --warmup 1800 --seconds 600 --period 1 --job fulgora-start -o output/fulgora-start
+factorithm validate output/fulgora --native --warmup 3600 --seconds 600 --period 1 --job fulgora-late -o output/fulgora-late
 ```
 
 在《异星工厂》2.1.25 和 Editor Extensions 2.6.1 中，本体为 165 × 134 格，含 70 台固定配方回收机和 256 台随进料切换配方的回收机。两次采样中每个出口都实取 144,000 个科技包，合计每分钟 28,800 个。每条出口带的两侧各送出 72,000 个。
@@ -158,8 +158,8 @@ fbg validate output/fulgora --native --warmup 3600 --seconds 600 --period 1 --jo
 太空平台蓝图由地板配电。测量不含电源的蓝图时，程序会建立原生平台，在蓝图左侧的地板上放置测试电源。报告中的 `environment.external_power` 记录电源型号和相对位置，图内设备计数不含该电源。默认轨道为新地星，可用 `verify --orbit` 指定其他行星。验收会核对报告中的 `environment.orbit`。直接复测[推进剂工厂](production.md#流体成品出口)时，先生成 `output/propellants`，再运行下列命令。
 
 ```shell
-fbg verify output/propellants --orbit vulcanus --copies 1 --out output/vulcanus-orbit.json
-fbg verify output/propellants --orbit aquilo --clear-asteroids --copies 4 --warmup 90 --seconds 180 --out output/aquilo-orbit.json
+factorithm verify output/propellants --orbit vulcanus --copies 1 --out output/vulcanus-orbit.json
+factorithm verify output/propellants --orbit aquilo --clear-asteroids --copies 4 --warmup 90 --seconds 180 --out output/aquilo-orbit.json
 ```
 
 默认保留小行星。若撞毁了设备，测试会中断并报告实体、位置、时刻和原因。仅测生产时可以显式加 `--clear-asteroids`。测试器每秒清理测试平台附近的小行星，记录 `environment.clearance.removed`。多份图在同一平台上共用这个计数。清理操作也消耗更新时间，因此这类报告用来检查产量，不能据此判断平台生存能力或与未清理的结果比较性能。
@@ -203,10 +203,10 @@ fbg verify output/propellants --orbit aquilo --clear-asteroids --copies 4 --warm
 两个候选需要相同的产量目标、科技、模组和阵列几何。下例用已有布局及其等效塔位整理版做实验。多份计时在固定的工作目录中生成测试存档，磁盘空间和耗时随规模增长。
 
 ```shell
-fbg validate output/duo --warmup 120 --seconds 70 --strict -o output/original
-fbg regularize output/duo --verify --warmup 120 --seconds 70 --strict -o output/regular
-fbg benchmark output/original output/regular --copies 32 --repeats 4 --seed 1907 --warmup 120 --seconds 70 --strict -o output/timing.json
-fbg rank output/original output/regular --timing output/timing.json --catalog output/index.html -o output/rank.json
+factorithm validate output/duo --warmup 120 --seconds 70 --strict -o output/original
+factorithm regularize output/duo --verify --warmup 120 --seconds 70 --strict -o output/regular
+factorithm benchmark output/original output/regular --copies 32 --repeats 4 --seed 1907 --warmup 120 --seconds 70 --strict -o output/timing.json
+factorithm rank output/original output/regular --timing output/timing.json --catalog output/index.html -o output/rank.json
 ```
 
 - `regularize` 为每座塔枚举附近具有相同受益机器、供电网络和热接触的空位，再联合调整相邻塔。调整后重新计量。若原图有回放文件，新的 `replay.json` 还会按顺序保存各次移动的搜索半径，重算时在检查约束和评分前还原塔位。

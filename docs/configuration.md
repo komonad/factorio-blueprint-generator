@@ -2,7 +2,7 @@
 
 [入门](getting-started.md) · [示例目录](../examples/README.md) · [跨地表配置](network.md)
 
-把生产问题写成 JSON，先用 `fbg plan 目标.json` 检查物料，再用 `fbg generate 目标.json -o output/run01` 搜索。日常只需要调整产量、硬约束和排序。没有给出的字段采用 [Job](../engine/plan/job.rs) 的默认值。
+把生产问题写成 JSON，先用 `factorithm plan 目标.json` 检查物料，再用 `factorithm generate 目标.json -o output/run01` 搜索。日常只需要调整产量、硬约束和排序。没有给出的字段采用 [Job](../engine/plan/job.rs) 的默认值。
 
 ## 1. 产物与配方
 
@@ -17,7 +17,7 @@
 }
 ```
 
-物品使用游戏内部名称。`fbg recipes --produces iron-plate` 查来源，`--uses iron-plate` 查去向。`fbg plan --target iron-plate=1200` 还可重复加 `--target` 指定其他目标，等效于写一组 `per_min`。数量可用数字或 `"100/3"` 这样的分数。命令行指定目标时整组替换文件中的目标。
+物品使用游戏内部名称。`factorithm recipes --produces iron-plate` 查来源，`--uses iron-plate` 查去向。`factorithm plan --target iron-plate=1200` 还可重复加 `--target` 指定其他目标，等效于写一组 `per_min`。数量可用数字或 `"100/3"` 这样的分数。命令行指定目标时整组替换文件中的目标。
 
 | 字段 | 含义 | 默认 |
 | --- | --- | --- |
@@ -44,7 +44,7 @@
 | `input_limits_s` | 各外供原料在稳态计划中的每秒上限，接受非负数或分数字符串，例如 [`"240/11"`](production.md#两条工艺路线的合流) | 无上限 |
 | `input_prices`、`build_prices` | 覆盖运行原料权重和建筑单价 | [原料权重](../engine/plan/equipment.rs)、[建筑成本](../engine/report.rs) |
 
-`surface` 决定在哪里生产，`planner` 决定怎样挑选配方和设备。两者可以独立取 `auto`，例如 `fbg plan examples/steel.json --surface auto --planner auto`。需要给不同地点分配不同的原料、产量或运力时，使用[跨地表任务](network.md)。
+`surface` 决定在哪里生产，`planner` 决定怎样挑选配方和设备。两者可以独立取 `auto`，例如 `factorithm plan examples/steel.json --surface auto --planner auto`。需要给不同地点分配不同的原料、产量或运力时，使用[跨地表任务](network.md)。
 
 增产科技的默认值取决于机器、机械臂、供热塔和启用的插件塔与插件的品质。电网和物流设施的品质、插件的型号不影响科技等级。基础版没有这些科技。显式指定的等级优先，例如 `"levels": {"steel-plate": 0, "plastic-bar": 3}` 只改两项。`recipes` 控制生产哪种物料时采用什么配方，`buildings` 和 `productivity_modules` 的键则是配方名，见[钢材路线对照](architecture.md#工艺路线选择)。
 
@@ -207,6 +207,8 @@
 
 ## 3. 优化目标
 
+在网页的“优化目标”下点击“自定义优化顺序”，可调整搜索偏好、添加指标、移动优先级并填写每项允许的百分比偏差。点击“只用搜索偏好”并应用即可恢复默认排序。导出的配置会将百分比转换成小数。
+
 `optimize` 是有顺序的列表。每一步只在上一步留下的候选中比较。单独写指标表示只保留该项最优值。写成 `{"area": 0.02}` 表示允许相对偏差 2%。
 
 假设两个方案的面积分别为 16,000 和 16,200 格，接口边分别为 80 和 74 格。使用 `[{"area": 0.02}, "interface_width"]` 时，第一步的上限是 16,320 格，第二步选 74 格的方案。使用 `["area", "interface_width"]` 时，第一步就只剩 16,000 格的方案。
@@ -283,7 +285,7 @@
 命令行默认使用一个搜索线程。下例将进度逐行写入标准错误，生成文件留在指定目录。
 
 ```sh
-fbg generate examples/circuits-normal.json --effort balanced --threads 4 --progress -o output/circuits
+factorithm generate examples/circuits-normal.json --effort balanced --threads 4 --progress -o output/circuits
 ```
 
 单独指定 `--effort` 会取代文件中的预设轮数，加上 `--attempts N` 可同时指定上限。命令行持续搜索时按 Ctrl+C，等待已分发任务结束后输出最佳布局。`--verify` 在搜索结束后按排名逐个启动游戏验证。
@@ -292,4 +294,4 @@ fbg generate examples/circuits-normal.json --effort balanced --threads 4 --progr
 
 固定轮数时，同一版本、配置和种子下，增加轮数会保留已枚举的候选。分支只等待自己的前序试次。自动停止依据完成顺序，线程数与运行耗时会影响实际结束轮次。
 
-用 `job.json` 可以改动约束后重新搜索。共享布局的 `replay.json` 包含选中的生产结构、摆放、布线参数和候选序号。用同一版本执行 `fbg generate output/factory/replay.json -o output/replayed` 可以直接重算这个候选。运行 `fbg regularize` 改变了塔位时，回放文件中的 `beacon_passes` 会记下每次调整的搜索半径。保留 `blueprint.txt` 可以在更换求解器版本后直接导入原图。
+用 `job.json` 可以改动约束后重新搜索。共享布局的 `replay.json` 包含选中的生产结构、摆放、布线参数和候选序号。用同一版本执行 `factorithm generate output/factory/replay.json -o output/replayed` 可以直接重算这个候选。运行 `factorithm regularize` 改变了塔位时，回放文件中的 `beacon_passes` 会记下每次调整的搜索半径。保留 `blueprint.txt` 可以在更换求解器版本后直接导入原图。

@@ -2,7 +2,7 @@
 
 命令行和网页共用 [Rust 库](../engine/lib.rs)。用同一个任务文件定位问题时，先找出最早出现差异的阶段。例如，出口缺料可能始于产能估计、带道合流或游戏内机械臂等待。先核对用量，再核对走线，最后看逐秒记录和机器状态，可以缩小需要重新求解的范围。
 
-早期 Python 生成器与实验夹具保存在 [archive/python](https://github.com/komonad/factorio-blueprint-generator/tree/archive/python)。固定布局的复测步骤见[论文实验环境](../tools/paper/README.md#早期实验环境)。
+早期 Python 生成器与实验夹具保存在 [archive/python](https://github.com/komonad/factorithm/tree/archive/python)。固定布局的复测步骤见[论文实验环境](../tools/paper/README.md#早期实验环境)。
 
 ## 生成流程与代码入口
 
@@ -57,8 +57,8 @@ cargo test --locked --release --lib width_constrained_search_preserves_and_repla
 [安装命令行](getting-started.md)后，先生成一次，再用输出目录中的回放文件重建选中的候选。固定原型数据和程序版本，检查两份 `blueprint.txt` 是否相同。
 
 ```shell
-fbg generate examples/science-narrow.json -o output/narrow
-fbg generate output/narrow/replay.json -o output/replay
+factorithm generate examples/science-narrow.json -o output/narrow
+factorithm generate output/narrow/replay.json -o output/replay
 ```
 
 可共用带道的直排方案会在 `floor.row_counts` 中保存每组一排或两排的设备数。多个相同分组复用这组数值。输入带型、堆叠设置和机械臂范围也会影响分组与接触位置，跨配置回放时可能无法实现指定排布。
@@ -74,11 +74,11 @@ uv run tools/inlet_search.py --width 2 --height 16 --taps 3 12 --reach 11
 
 在上述设备集合和接入行下，一列不可行，两列可行。两列解使用相向的分流器和一对地下带。程序输出的 `cost` 只用于给同宽候选中的直行、转弯、分流和地下跨度计价。入口的几何可行性不能证明整厂最优或保证满带交付。`UNKNOWN` 表示在时限内未能判定。
 
-有游戏的机器上，先用 `fbg doctor` 核对安装路径和模组。每个进程使用独立的 `--job` 名称和输出目录。[实验环境](../engine/validation/lab.rs)在工作根目录的 `.work/fbg/` 下保存隔离配置、存档和脚本输出。环境变量 `FBG_HOME` 可指定工作根目录。
+有游戏的机器上，先用 `factorithm doctor` 核对安装路径和模组。每个进程使用独立的 `--job` 名称和输出目录。[实验环境](../engine/validation/lab.rs)在工作根目录的 `.work/fbg/` 下保存隔离配置、存档和脚本输出。环境变量 `FBG_HOME` 可指定工作根目录。
 
 ```shell
-fbg validate output/narrow --native --warmup 960 --seconds 120 --period 1 --job narrow-paced -o output/delivery
-fbg audit output/delivery
+factorithm validate output/narrow --native --warmup 960 --seconds 120 --period 1 --job narrow-paced -o output/delivery
+factorithm audit output/delivery
 cargo test --locked --release --test production_chains -- --ignored --nocapture
 ```
 
@@ -87,8 +87,8 @@ cargo test --locked --release --test production_chains -- --ignored --nocapture
 ## 原型与机械臂数据更新
 
 ```shell
-fbg prototypes --fresh -o output/prototypes
-fbg probe -o output/inserters
+factorithm prototypes --fresh -o output/prototypes
+factorithm probe -o output/inserters
 ```
 
 [原型导出器](../engine/validation/prototypes.rs)分别运行本体与太空时代的游戏数据导出，并采集机器的流体接口。去掉 `--fresh` 可复用已有的导出文件。将结果中的 `base.json` 和 `rules.json` 与[内置数据](../resources)比较，重点核对配方数量、增产豁免、地表条件、实体尺寸和管口方位。
