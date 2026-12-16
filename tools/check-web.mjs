@@ -25,8 +25,10 @@ assert.equal(catalog.version, manifest.game_version);
 
 const html = read("index.html");
 const standalone = read(manifest.offline);
+const license = readFileSync("LICENSE", "utf8").trim();
 assert.ok(standalone === readFileSync("dist/Factorithm.html", "utf8"));
 for (const page of [html, standalone]) {
+  assert.ok(page.includes(license));
   assert.ok(page.includes(`data-version="${version}"`));
   assert.ok(!page.includes("__FBG_"));
   for (const release of manifest.releases) {

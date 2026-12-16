@@ -190,7 +190,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let examples = examples()?;
     fs::create_dir_all(&site)?;
-    let mut index = fs::read_to_string("web/index.html")?;
+    let mut index = fs::read_to_string("web/index.html")?.replacen(
+        "<head>",
+        &format!("<head>\n    <!--\n{}-->", include_str!("../LICENSE")),
+        1,
+    );
     for file in ["factorithm.pdf", "factorithm-en.pdf"] {
         let source = Path::new("output/pdf").join(file);
         if source.try_exists()? {

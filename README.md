@@ -109,3 +109,7 @@ factorithm validate output/compact --native --warmup 960 --seconds 600 --period 
 - **变质与物流**　把厂内等待、运输批次和到货新鲜度放在同一次试产中测量。
 
 [开发与测试](docs/development.md) · [实验复现](tools/paper/README.md) · [论文源码](docs/paper/)
+
+## 许可证
+
+Factorithm 的原创代码和文档采用 [MIT 许可证](LICENSE)。论文使用的 [charged-ieee 模板](docs/paper/vendor/preview/charged-ieee/0.1.4/LICENSE)和 [Libertinus Math 字体](docs/paper/fonts/OFL.txt)分别采用 MIT-0 和 SIL OFL 1.1。游戏内容与引用的第三方作品由各自的权利人保留权利。
