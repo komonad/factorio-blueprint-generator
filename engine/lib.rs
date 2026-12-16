@@ -3,6 +3,7 @@ mod allocation;
 mod belts;
 mod board;
 mod catalog;
+mod catalyst;
 mod cell;
 mod circulation;
 mod discharge;

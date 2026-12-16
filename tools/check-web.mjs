@@ -23,6 +23,25 @@ const catalog = JSON.parse(new TextDecoder().decode(new Uint8Array(api.memory.bu
 assert.equal(catalog.generator_version, version);
 assert.equal(catalog.version, manifest.game_version);
 
+const enrichment = JSON.parse(readFileSync("examples/kovarex.json", "utf8"));
+for (const objective of ["balanced", "area"]) {
+  const input = Buffer.from(JSON.stringify({ ...enrichment, objective, attempts: 1 }));
+  const start = api.fbg_alloc(input.length);
+  assert.ok(start);
+  new Uint8Array(api.memory.buffer, start, input.length).set(input);
+  const length = api.fbg_run(2);
+  const bytes = new Uint8Array(api.memory.buffer, api.fbg_output(), length);
+  const result = JSON.parse(new TextDecoder().decode(bytes));
+  assert.deepEqual(result.inputs_s, { "uranium-238": 2 }, result.error);
+  assert.deepEqual(result.outputs_s, { "uranium-235": 1 });
+  const machines = result.metrics.machines;
+  assert.ok(machines > 0);
+  assert.deepEqual(result.initial_stock, {
+    recipe: "kovarex-enrichment-process", item: "uranium-235", per_machine: 40,
+    machines, total: 40 * machines,
+  });
+}
+
 const html = read("index.html");
 const standalone = read(manifest.offline);
 const license = readFileSync("LICENSE", "utf8").trim();

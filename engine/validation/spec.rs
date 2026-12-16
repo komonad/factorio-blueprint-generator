@@ -472,6 +472,7 @@ impl Spec {
         let mut counts = Map::<usize>::new();
         let mut loadouts = BTreeMap::<(&str, u64, u64), usize>::new();
         let mut modules = 0u64;
+        let mut circulation = 0u64;
         for e in &b.entities {
             let (x, y) = e.center();
             min_x = min_x.min(x);
@@ -524,6 +525,20 @@ impl Spec {
                 *module_qualities.entry(grade.name()).or_default() += total;
                 modules += total;
             }
+            if e.recipe == crate::catalyst::RECIPE && e.name == "centrifuge" {
+                let towers = crate::towers::coverage_at(&b, e.pos, 3);
+                let gain = db.transmission(towers, quality.beacons);
+                let speed_factor = settings.speed_factor(db, prod as usize, speed as usize, gain);
+                let speed =
+                    quality.machines.multiplier(db) * db.machines[&e.name].speed * speed_factor;
+                let yield_each = 1. + prod as f64 * settings.productivity_bonus(db);
+                // The first charge also has to build the next batch and the
+                // inventory in transit before the export gate can open.
+                let stock = crate::catalyst::SEED + crate::inserters::hand_capacity(BULK) + 2;
+                let cycles = (stock as f64 / yield_each).ceil();
+                circulation =
+                    circulation.max((cycles * db.recipes[&e.recipe].time / speed).ceil() as u64);
+            }
             if machine {
                 *loadouts.entry((&e.name, prod, speed)).or_default() += 1;
             }
@@ -549,6 +564,13 @@ impl Spec {
             "sinks":outlets(layout,&b,&active)?,"heating":heat,"lightning":lightning(&b,site)?,
             "bonuses":db.bonus,"catalyst_limits":limits,"hidden_products":hidden,"regulators":[]
         });
+        let initial_stock = crate::catalyst::initial_stock(&b);
+        if layout.get("initial_stock").filter(|v| !v.is_null()) != initial_stock.as_ref() {
+            return Err("铀浓缩启动库存与蓝图中的离心机数量不一致".into());
+        }
+        if let Some(stock) = initial_stock {
+            raw["initial_stock"] = stock;
+        }
         if settings != crate::quality::Modules::uniform(quality.modules) {
             raw["module_settings"] = json!(settings);
             raw["module_qualities"] = json!(module_qualities);
@@ -589,7 +611,7 @@ impl Spec {
         Ok(Self {
             raw,
             checksum,
-            startup,
+            startup: startup.max(circulation),
             equipment: json!(equipment),
             counts: json!(counts),
             belts: b

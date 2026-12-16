@@ -306,6 +306,15 @@ impl Catalog {
             for (k, _) in &r.outputs {
                 items.entry(k.clone()).or_default();
             }
+            if name == crate::catalyst::RECIPE {
+                // The closed loop exposes only its net feed and surplus.
+                use crate::catalyst::{FEED, PRODUCT, SURFACE};
+                items
+                    .entry(PRODUCT.into())
+                    .or_default()
+                    .insert(SURFACE.into(), vec![FEED.into()]);
+                continue;
+            }
             if r.outputs.iter().filter(|(k, _)| !self.is_fluid(k)).count() > 1 {
                 continue;
             }

@@ -27,6 +27,9 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let job = &*job.for_surface(&plan.surface);
     check_grid_bound(std::slice::from_ref(plan))?;
     let mut result = crate::inserters::supply(plan, || {
+        if matches!(plan.processes.as_slice(), [op] if op.recipe==crate::catalyst::RECIPE) {
+            return crate::catalyst::build(job, plan, variant(job, trial)?);
+        }
         if !job.layout_search.is_empty() && !job.floor.contains_key("variant") {
             if job.recycle_overflow || !plan.recycle_s.is_empty() {
                 return Err("回流网络独立布置生产排，请清空分排搜索参数".into());

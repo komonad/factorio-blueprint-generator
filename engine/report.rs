@@ -336,7 +336,8 @@ impl Candidate {
         let version = (2u64 << 48) | (1u64 << 32) | (25u64 << 16) | 10u64;
         let inputs = description::inputs(p, &self.heating);
         let ports = ports(b);
-        let description = description::usage(p, &inputs, &ports, &self.heating);
+        let stock = crate::catalyst::initial_stock(b);
+        let description = description::usage(p, &inputs, &ports, &self.heating, stock.as_ref());
         let blueprint = {
             // Move the full entity array into the exchange document and
             // release it before allocating another array for the preview.
@@ -359,6 +360,9 @@ impl Candidate {
           "ports":ports,"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
           "surface":p.surface,"quality":p.quality,"modules":p.modules,"belts":p.belts,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
           "pipes":fluids,"search":search,"generator_version":crate::GENERATOR_VERSION});
+        if let Some(stock) = stock {
+            result["initial_stock"] = stock;
+        }
         if p.processes.iter().any(|op| op.machine == "recycler") {
             let fixed = b
                 .entities

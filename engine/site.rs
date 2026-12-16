@@ -281,6 +281,21 @@ mod tests {
     }
 
     #[test]
+    fn enrichment_editor_offers_the_net_input_on_nauvis() {
+        let catalog: Value = serde_json::from_str(&fbg_core::catalog()).unwrap();
+        let job = config("kovarex").unwrap();
+        let item = catalog["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == "uranium-235")
+            .unwrap();
+        assert_eq!(item["surfaces"], json!(["nauvis"]));
+        assert_eq!(item["default_raw"], job["raw"]);
+        assert_eq!(item["raw_by_surface"]["nauvis"], job["raw"]);
+    }
+
+    #[test]
     fn scrap_recovery_keeps_only_requested_exports() {
         let job = config("fulgora-scrap").unwrap();
         let report = fbg_core::plan(&job.to_string()).unwrap();

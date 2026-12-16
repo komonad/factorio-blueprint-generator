@@ -62,7 +62,13 @@ fn connections(ports: &[Value], role: &str, item: &str, tier: &str) -> String {
     text
 }
 
-pub(super) fn usage(plan: &Plan, inputs: &Rates, ports: &[Value], heating: &Value) -> String {
+pub(super) fn usage(
+    plan: &Plan,
+    inputs: &Rates,
+    ports: &[Value],
+    heating: &Value,
+    stock: Option<&Value>,
+) -> String {
     let surface = match plan.surface.as_str() {
         "nauvis" => "新地星",
         "vulcanus" => "祝融星",
@@ -104,6 +110,9 @@ pub(super) fn usage(plan: &Plan, inputs: &Rates, ports: &[Value], heating: &Valu
                 label(fuel)
             ));
         }
+    }
+    if let Some(stock) = stock {
+        lines.push(format!("启动时向每台离心机放入 [item=uranium-235] 铀-235 × {}，共 {} 个。回流库存充足后自动出料。",stock["per_machine"],stock["total"]));
     }
     let tech = plan
         .processes

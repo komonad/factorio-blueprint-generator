@@ -118,6 +118,10 @@ function renderSingle(block, plan, label) {
         (lower_bound ? " · 面积下界 " + lower_bound.area + " 格" : ""),
     ),
   );
+  for (const [recipe, inputs] of Object.entries(s.startup_blocked || {})) {
+    const items = Object.entries(inputs).map(([k, v]) => label(k) + " × " + displayRate(v));
+    block.append(element("p", "plan-note", label(recipe) + " · 每台设备启动还需 " + items.join("、")));
+  }
   if (plan.layout_limitations.length)
     block.append(element("p", "plan-warning", plan.layout_limitations.join(" · ")));
   const rows = Object.entries(s.materials).map(([k, m]) => [

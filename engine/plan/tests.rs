@@ -206,7 +206,7 @@ fn gross_startup_and_net_consumption_are_distinct() {
             p.summary["startup_blocked"]["kovarex-enrichment-process"]["uranium-235"],
             40.
         );
-        assert!(!p.layout_limitations.is_empty());
+        assert!(p.layout_limitations.is_empty());
     }
     let p = plan(
         json!({"raw":["coal","steam"],"per_min":{"heavy-oil":6825,"light-oil":2100,"petroleum-gas":1050}}),
@@ -219,6 +219,7 @@ fn gross_startup_and_net_consumption_are_distinct() {
         p.summary["startup_blocked"]["coal-liquefaction"]["heavy-oil"],
         25.
     );
+    assert!(!p.layout_limitations.is_empty());
     let p = plan(
         json!({"surface":"aquilo","raw":["ice","lithium-plate","fluoroketone-cold"],"per_min":{"cryogenic-science-pack":1200},"byproducts":true}),
     );
@@ -230,10 +231,10 @@ fn gross_startup_and_net_consumption_are_distinct() {
 }
 
 #[test]
-fn blueprint_layout_requires_deterministic_self_starting_supply() {
+fn unsupported_cycles_and_random_outputs_stop_before_placement() {
     for text in [
         include_str!("../../examples/asteroids.json"),
-        include_str!("../../examples/kovarex.json"),
+        include_str!("../../examples/gleba-plan.json"),
         include_str!("../../examples/scrap.json"),
         include_str!("../../examples/base.json"),
     ] {

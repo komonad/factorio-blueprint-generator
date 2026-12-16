@@ -2,6 +2,41 @@ use super::*;
 use crate::board::P;
 
 #[test]
+fn enrichment_stock_is_bound_to_the_placed_centrifuges() -> Result<()> {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/kovarex.json")).unwrap();
+    config["attempts"] = json!(1);
+    let mut layout: Value = serde_json::from_str(&crate::generate(&config.to_string())?).unwrap();
+    let spec = Spec::build(&layout, "enrichment")?;
+    assert_eq!(spec.raw["initial_stock"]["total"], 40);
+    for invalid in [json!(41), json!(0), Value::Null] {
+        layout["initial_stock"]["total"] = invalid;
+        assert!(Spec::build(&layout, "enrichment").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs a seeded enrichment loop through an outlet stall in Factorio"]
+fn enrichment_restart() -> Result<()> {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/kovarex.json")).unwrap();
+    config["attempts"] = json!(1);
+    let layout: Value = serde_json::from_str(&crate::generate(&config.to_string())?).unwrap();
+    let measurement = validate(
+        &layout,
+        &json!({"job":"enrichment-restart","copies":1,"native":true,
+        "period":1,"warmup":300,"stall":[120,210],"seconds":600}),
+    )?;
+    assert_eq!(measurement["passed"], true);
+    let case = &measurement["cases"][0];
+    assert_eq!(case["initial_stock"]["total"], 40);
+    assert_eq!(case["outputs"][0]["demand"]["withdrawn"], 600);
+    assert!(case["flows"]["uranium-235"]["produced"].as_f64().unwrap() >= 599.);
+    Ok(())
+}
+
+#[test]
 #[ignore = "runs eight minutes on 48 biochambers on Gleba"]
 fn gleba_freshness_experiment() -> Result<()> {
     let lab = Lab::new("gleba-freshness")?;

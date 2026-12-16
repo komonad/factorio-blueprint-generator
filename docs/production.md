@@ -85,9 +85,22 @@ factorithm generate examples/mixed-supply.json -o output/supply
 
 ### 净产量与启动库存
 
-`factorithm plan examples/kovarex.json` 用铀-238 外供，要求每秒获得 1 个铀-235。每次投入 40 个铀-235，产出 41 个，其中 40 个不增产。离心机的两枚产能插件合计加 50%，因此一次实际取出 41.5 个，扣掉回用的 40 个只增加 1.5 个。铀-238 每次投入 5 个，返还的 2 个完全不增产。
+`factorithm plan examples/kovarex.json` 以铀-238 为外部输入，目标是每分钟取出 60 个铀-235。每次投入 40 个铀-235，基础产出 41 个，其中 40 个不增产。离心机的两枚产能插件合计加 50%，因此每次平均产出 41.5 个，扣掉回用的 40 个只增加 1.5 个。铀-238 每次投入 5 个，返还的 2 个完全不增产。
 
-每秒执行 2/3 次，稳态只需外供 2 个铀-238。但空机没有那 40 个铀-235，无法开第一轮。`summary.startup_blocked` 记录这项前提。它按第一批配方逐个列出缺料，多个配方可能共用同一份起始库存。固体回送和分拣需要额外的生产单元，这份计划只能用于算料。
+每秒执行 2/3 次，稳态只需外供 2 个铀-238。`summary.startup_blocked` 逐个配方列出空仓开工时缺少的物料。布局中的 `initial_stock` 按实际离心机数量计算一次性投料。
+
+在新地星放下[铀浓缩蓝图](../examples/kovarex.json)后，接通电网和铀-238 输入带，**手动向每台离心机放入 40 个铀-235**。两只钢箱接收回料。电路限制新料进入，先积累下一批周转量，再允许过滤臂向出口送货。初期出口会空转一段时间，普通设备且无插件时可能需要接近一小时。
+
+```sh
+factorithm generate examples/kovarex.json --attempts 1 -o out/enrichment
+factorithm validate out/enrichment --native --warmup 300 --stall 120 210 --seconds 600 --period 1 --copies 1 -o out/enrichment-check
+factorithm generate examples/kovarex.json --objective area --attempts 1 -o out/enrichment-area
+factorithm validate out/enrichment-area --native --warmup 420 --seconds 300 --period 1 --copies 1 -o out/enrichment-area-check
+```
+
+在太空时代 2.1.25 中，默认目标生成 9 × 10 的单机方案。预热期间停取 90 秒，恢复后 600 秒按需取足 600 个。最小占地目标生成 6 × 12 的双机方案，启动库存增至 80 个，300 秒按需取足 300 个。验收只在开局装入一次启动库存。`measurement.json` 中每个 `cases[]` 分别记录了交付量 `outputs[].demand.withdrawn` 和净新增量 `flows["uranium-235"].produced`。工序总产量还包含反复回用的物品。
+
+此布局支持单排独立浓缩，需要集装机械臂，成品使用传送带的一侧。原矿加工有随机联产，接入燃料棒生产也会改变回流边界。两者都超出这个单元的适用范围。
 
 ### 概率结果和副产物
 

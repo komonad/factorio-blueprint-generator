@@ -116,14 +116,29 @@ impl Ledger {
         {
             issues.push("单层出料至少需要电力、高速或集装机械臂之一".to_owned());
         }
+        let drains = self.outlets();
+        let closed = site == crate::catalyst::SURFACE
+            && self.operations.len() == 1
+            && self
+                .operations
+                .get(crate::catalyst::RECIPE)
+                .is_some_and(|(op, _)| op.machine == "centrifuge")
+            && self.inputs.len() == 1
+            && self.inputs.contains_key(crate::catalyst::FEED)
+            && drains.len() == 1
+            && drains.contains_key(crate::catalyst::PRODUCT)
+            && !job.recycle_overflow
+            && job.recycle.is_empty();
+        if closed && !job.inserters.contains(crate::board::BULK) {
+            issues.push("铀浓缩回路需要允许集装机械臂".into());
+        }
         let startup = self.blocked(self.inputs.keys().cloned().collect());
-        if !startup.is_empty() {
+        if !startup.is_empty() && !closed {
             issues.push(format!(
                 "startup inventory needed for the first craft: {}",
                 json!(startup)
             ));
         }
-        let drains = self.outlets();
         let mut edges = Map::<BTreeSet<String>>::new();
         for (op, _) in self.operations.values() {
             let r = &op.recipe;
@@ -162,6 +177,7 @@ impl Ledger {
                 .cloned()
                 .collect();
             if !sorted
+                && !closed
                 && (solids.len() > 1
                     || (op.outputs.len() > 1 && solids.is_empty() && !feeds.is_empty()))
             {
@@ -176,7 +192,7 @@ impl Ledger {
                     .extend(feeds.iter().cloned());
             }
         }
-        if let Some(path) = solid_cycle(&edges) {
+        if let Some(path) = solid_cycle(&edges).filter(|_| !closed) {
             issues.push(format!("solid return path needed for {path}"));
         }
         issues

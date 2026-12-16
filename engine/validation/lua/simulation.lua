@@ -170,6 +170,7 @@ local function commission(i,spec)
   c.equipment={}
   c.intake={}
   local ns=0
+  local seeded=0
   for _,e in pairs(entities) do
     if e.name~="ee-infinity-loader-chest" then
       ns=ns+1
@@ -208,6 +209,14 @@ local function commission(i,spec)
         end
       end
       if is_machine(e) then c.machines[#c.machines+1]={e=e} end
+      if spec.initial_stock and e.name=="centrifuge" then
+        local recipe=e.get_recipe()
+        local stock=spec.initial_stock
+        if recipe and recipe.name==stock.recipe then
+          local input=e.get_inventory(defines.inventory.crafter_input)
+          seeded=seeded+input.insert{name=stock.item,count=stock.per_machine}
+        end
+      end
       if is_machine(e) or e.type=="beacon" or e.type=="inserter" or e.type=="pump" or
           e.type=="decider-combinator" or e.type=="arithmetic-combinator" or e.type=="roboport" then
         c.power[#c.power+1]=e
@@ -256,6 +265,7 @@ local function commission(i,spec)
     end
   end
   if ns~=spec.entities then fail(c,"physical entities "..ns.."/"..spec.entities) end
+  if spec.initial_stock and seeded~=spec.initial_stock.total then fail(c,"initial stock "..seeded) end
   if c.counts["ee-infinity-accumulator-primary-output"]~=1 then fail(c,"power source count") end
   assert(#c.sinks==#spec.sinks,"wrong sink count")
   table.sort(c.sinks,function(a,b) return a.e.position.y<b.e.position.y end)
@@ -952,7 +962,7 @@ local function finish(c)
     if c.heating.checked_ticks~=60*cfg.seconds then fail(c,"incomplete heating record") end
   end
   local reach=construction(c)
-  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,environment=c.environment,heating=c.heating,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
+  return {id=c.spec.id,surface=c.spec.surface or "nauvis",properties=c.properties,environment=c.environment,heating=c.heating,initial_stock=c.spec.initial_stock,construction=reach,errors=c.errors,revived=c.revived,modules=c.modules,installed=installed,hands=hands,
     metered=#c.regulators>0 and c.regulators or nil,
     buffer_checks=buffer_checks,counts=c.counts,inputs=c.sources,outputs=results,arms=#c.arms,direct=c.direct,fluid_segments=networks,
     equipment=c.equipment,module_qualities=module_grades,

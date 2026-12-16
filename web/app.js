@@ -1142,7 +1142,7 @@ function setupEditor() {
   };
 }
 
-function renderOverview({ metrics: m, layout }) {
+function renderOverview({ metrics: m, layout, initial_stock: stock }) {
   const occupancy = m.occupancy ?? m.used_fraction ?? m.used / m.area;
   const details = [
     [
@@ -1160,7 +1160,9 @@ function renderOverview({ metrics: m, layout }) {
     ],
     ["生产机器", number.format(m.machines), "台"],
     ["传送带总长", Number.isFinite(m.belt_tiles) ? number.format(m.belt_tiles) : "—", "格"],
-    ["管道总长", Number.isFinite(m.pipe_tiles) ? number.format(m.pipe_tiles) : "—", "格"],
+    stock
+      ? ["启动用" + label(stock.item), number.format(stock.total), "个", "每台离心机放入 " + stock.per_machine + " 个，回流库存充足后自动出料。"]
+      : ["管道总长", Number.isFinite(m.pipe_tiles) ? number.format(m.pipe_tiles) : "—", "格"],
   ];
   $("overview").replaceChildren(
     ...details.map(([title, value, unit, info]) => {
@@ -1178,13 +1180,16 @@ function locate(key) {
   preview.trace($("material").value === key ? "" : key);
 }
 
-function renderFlows({ inputs_s, outputs_s, evidence, ports }) {
+function renderFlows({ inputs_s, outputs_s, evidence, ports, initial_stock: stock }) {
   const lists = [
     [inputs_s, evidence ? "实测消耗" : "外部输入"],
     [outputs_s, evidence ? "实测输出" : "计划输出"],
   ].filter(([rates]) => rates);
   document.querySelector('[aria-controls="flows"]').hidden = !lists.length;
   $("flows").replaceChildren(
+    ...(stock
+      ? [element("p", "stock-note", "启动时向每台离心机放入 " + stock.per_machine + " 个" + label(stock.item) + "，共 " + stock.total + " 个。回流库存充足后自动出料。")]
+      : []),
     ...lists.map(([rates, role]) => {
       const list = element("dl", "list");
       list.append(element("dt", "", role + " · " + unit()));
