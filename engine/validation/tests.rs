@@ -2,6 +2,45 @@ use super::*;
 use crate::board::P;
 
 #[test]
+#[ignore = "runs eight minutes on 48 biochambers on Gleba"]
+fn gleba_freshness_experiment() -> Result<()> {
+    let lab = Lab::new("gleba-freshness")?;
+    let raw = lab.benchmark(include_str!("lua/gleba.lua"), &json!({}), 28801, true)?;
+    let rows = raw.as_array().ok_or("missing biochamber records")?;
+    assert_eq!(rows.len(), 48);
+    for row in rows {
+        let mean = |i: usize| {
+            row["freshness_sum"][i].as_f64().unwrap() / row["counts"][i].as_f64().unwrap()
+        };
+        let target = 1. - (row["flux"].as_f64().unwrap() + row["egg"].as_f64().unwrap()) / 2.;
+        assert!((mean(0) - target).abs() < 0.01, "{row}");
+        assert!(row["crafts_after"].as_u64().unwrap() > 0, "{row}");
+        match row["stop"].as_str().unwrap() {
+            "none" => assert!((mean(1) - target).abs() < 0.01, "{row}"),
+            "supply" => {
+                let field = if row["drain"] == true {
+                    "cleared"
+                } else {
+                    "remaining"
+                };
+                assert!(row[field].as_u64().unwrap() > 0, "{row}");
+                assert!((mean(2) - target).abs() < 0.01, "{row}");
+            }
+            "output" => {
+                assert_eq!(row["counts"][1], 0);
+                assert!(mean(2) < mean(0), "{row}");
+                assert!(
+                    row["counts"][2].as_u64() > row["crafts_after"].as_u64(),
+                    "{row}"
+                );
+            }
+            _ => panic!("unknown pause {row}"),
+        }
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "runs a two-minute Factorio experiment on 144 recycler pairs"]
 fn recycler_pair_experiment() -> Result<()> {
     let lab = Lab::new("recycler-pairs")?;

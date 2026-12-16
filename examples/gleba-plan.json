@@ -1,0 +1,7 @@
+{
+  "surface": "gleba",
+  "per_min": {"agricultural-science-pack": 1200},
+  "raw": ["yumako", "jellynut", "water"],
+  "expected": true,
+  "byproducts": true
+}

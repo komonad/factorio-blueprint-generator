@@ -1,0 +1,5 @@
+{
+  "surface": "gleba",
+  "per_min": {"agricultural-science-pack": 1200},
+  "raw": ["bioflux", "pentapod-egg", "nutrients"]
+}
