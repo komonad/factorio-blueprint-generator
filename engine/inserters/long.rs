@@ -5,7 +5,6 @@ use crate::{
     board::{Board, Entity, BULK, EXPRESS, LOAD, P, TURBO},
     catalog::data,
     plan::{Job, Plan},
-    report::{self, Candidate},
     towers,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,28 +137,19 @@ fn candidates(b: &Board, plan: &Plan, utilization: f64) -> Vec<(usize, P)> {
     changes
 }
 
-pub(crate) fn shorten(mut layout: Candidate, plan: &Plan, job: &Job) -> Candidate {
-    let changes = candidates(&layout.b, plan, job.utilization);
+pub(crate) fn shorten(b: &Board, plan: &Plan, job: &Job) -> Option<Board> {
+    let changes = candidates(b, plan, job.utilization);
     if changes.is_empty() {
-        return layout;
+        return None;
     }
-    let mut next = layout.b.clone();
+    let mut next = b.clone();
     let mut removed = BTreeSet::new();
     for (id, p) in changes {
         next.entities[id].name = LONG.into();
         removed.insert(p);
     }
     next.remove_unwired(&removed);
-    let metrics = report::estimate(&next, job, plan, &layout.heating);
-    let original = std::mem::replace(&mut layout.metrics, metrics);
-    if layout.check(job, plan).is_ok()
-        && layout.metrics["cost_index"].as_f64() <= original["cost_index"].as_f64()
-    {
-        layout.b = next;
-    } else {
-        layout.metrics = original;
-    }
-    layout
+    Some(next)
 }
 
 #[cfg(test)]
@@ -177,6 +167,7 @@ mod tests {
             "per_min":{"inserter": rate},
             "raw":["iron-plate", "iron-gear-wheel", "electronic-circuit"],
             "buildings":{"inserter":"assembling-machine-3"},
+            "objective":"cost",
             "attempts":1,
             "seed":1
         })
@@ -207,11 +198,13 @@ mod tests {
         assert_eq!(low["metrics"]["counts"][LONG], 3);
         assert_eq!(high["metrics"]["counts"][BULK], 3);
         assert!(high["metrics"]["counts"].get(LONG).is_none());
-        assert_eq!(low["metrics"]["area"], high["metrics"]["area"]);
-        assert_eq!(
-            low["metrics"]["belt_entities"].as_u64().unwrap() + 3,
-            high["metrics"]["belt_entities"].as_u64().unwrap()
-        );
+        assert!(low["metrics"]["cost_index"].as_f64() < high["metrics"]["cost_index"].as_f64());
+        let mut small = config(480);
+        small["objective"] = json!("area");
+        let compact = generate(&small);
+        assert_eq!(compact["metrics"]["counts"][BULK], 3);
+        assert_eq!(compact["metrics"]["area"], high["metrics"]["area"]);
+        assert!(compact["metrics"]["area"].as_u64() < low["metrics"]["area"].as_u64());
         let mut normal = config(480);
         normal["quality"] = json!({"inserters":"normal"});
         assert_eq!(generate(&normal)["metrics"]["counts"][BULK], 3);
@@ -238,7 +231,7 @@ mod tests {
     #[test]
     fn floor_constraints_and_custom_prices_keep_the_original_feeds() {
         let mut constrained = config(480);
-        constrained["constraints"] = json!({"min_occupancy":0.6});
+        constrained["constraints"] = json!({"min_occupancy":0.65});
         let mut priced = config(480);
         priced["build_prices"] = json!({LONG:1000});
         for job in [constrained, priced] {

@@ -312,6 +312,9 @@ pub(crate) fn finish(
         power::construction(b, size, job)?;
         (rounds, Value::Null)
     };
+    if !cold {
+        fabric::access::align(b);
+    }
     power::install(b, size, job, &plan.surface)?;
     if joint && !data().lightning.contains_key(&plan.surface) {
         crate::towers::reserve(b, size, job, plan, &cells, &draft.offsets)?;
@@ -333,11 +336,17 @@ pub(crate) fn finish(
     {
         return Err(format!("{} 的实际塔覆盖不足", op.recipe));
     }
-    let loads=plan.processes.iter().map(|op|{
-        let limit=capacity[&op.recipe];
-        let n=machines[&op.recipe];
-        json!({"recipe":op.recipe,"machines":n,"capacity_s":limit,"runs_s":op.runs_s,"fraction":op.runs_s/limit})
-    }).collect::<Vec<_>>();
+    let loads: Vec<Value> = plan
+        .processes
+        .iter()
+        .map(|op| {
+            let limit = capacity[&op.recipe];
+            json!({
+                "recipe": op.recipe, "machines": machines[&op.recipe],
+                "capacity_s": limit, "runs_s": op.runs_s, "fraction": op.runs_s / limit
+            })
+        })
+        .collect();
     for e in &b.entities {
         if !data().allowed(&e.name, &plan.surface) {
             return Err(format!(
@@ -351,17 +360,32 @@ pub(crate) fn finish(
         heat::compact_belts(b)?;
         power::extend_lightning(b, size, job, &plan.surface)?;
     }
-    let metrics = report::estimate(b, job, plan, &heating);
-    let candidate = Candidate {
-        b: draft.b,
-        metrics,
-        trial,
-        rounds,
-        heating,
-        loads: Value::Array(loads),
-        replay: Value::Null,
+    // Moving a whole interface can save more space than replacing its
+    // last pickups with long inserters. Compare both after trimming.
+    let alternative = crate::inserters::shorten(b, plan, job);
+    let finalize = |mut b: crate::board::Board| {
+        if !cold {
+            fabric::access::trim_edges(&mut b);
+        }
+        Candidate {
+            metrics: report::estimate(&b, job, plan, &heating),
+            b,
+            trial,
+            rounds,
+            heating: heating.clone(),
+            loads: Value::Array(loads.clone()),
+            replay: Value::Null,
+        }
     };
-    Ok(crate::inserters::shorten(candidate, plan, job))
+    let short = finalize(draft.b);
+    let Some(long) = alternative else {
+        return Ok(short);
+    };
+    let long = finalize(long);
+    if long.metrics["cost_index"].as_f64() > short.metrics["cost_index"].as_f64() {
+        return Ok(short);
+    }
+    choose(job, plan, Ok(short), Ok(long))
 }
 
 // Keep scalar scores for selection under relative tolerances. A later trial

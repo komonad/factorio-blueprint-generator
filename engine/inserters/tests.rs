@@ -67,7 +67,7 @@ fn restricting_arms_separates_loader_and_output_bandwidth() {
 
 #[test]
 fn enabling_every_kind_matches_omission_and_disabling_long_keeps_short_pickups() {
-    let mut cfg = json!({"per_min":{"inserter":480},"raw":["iron-plate","iron-gear-wheel","electronic-circuit"],"buildings":{"inserter":"assembling-machine-3"},"seed":1,"attempts":1});
+    let mut cfg = json!({"per_min":{"inserter":480},"raw":["iron-plate","iron-gear-wheel","electronic-circuit"],"buildings":{"inserter":"assembling-machine-3"},"seed":1,"attempts":1,"objective":"cost"});
     let baseline = solve(&cfg);
     assert_eq!(baseline["metrics"]["counts"][LONG], 3);
     cfg["inserters"] = json!([

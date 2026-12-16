@@ -72,6 +72,7 @@ pub(crate) fn external_source(b: &Board) -> Option<P> {
 
 fn extend_to_edge(b: &mut Board, size: P, grid: &Grid) -> Answer<()> {
     let bounds = b.bounds();
+    let (lo, hi) = b.production_bounds().unwrap_or(bounds);
     let mut degree = vec![0; b.entities.len()];
     for &[a, kind, z, _] in &b.wires {
         if kind == 5 {
@@ -92,13 +93,22 @@ fn extend_to_edge(b: &mut Board, size: P, grid: &Grid) -> Answer<()> {
             {
                 continue;
             }
-            let score = (p.0 != e.pos.0 && p.1 != e.pos.1, p.square(e.pos), p, id);
+            let outside = square(p, grid.spec.size)
+                .filter(|&q| !(q - lo).inside(hi - lo))
+                .count();
+            let score = (
+                outside,
+                p.0 != e.pos.0 && p.1 != e.pos.1,
+                p.square(e.pos),
+                p,
+                id,
+            );
             if best.is_none_or(|old| score < old) {
                 best = Some(score);
             }
         }
     }
-    let (_, _, p, id) = best.ok_or("缺少供电接口的安装位置")?;
+    let (_, _, _, p, id) = best.ok_or("缺少供电接口的安装位置")?;
     let next = grid.add_pole(b, p)?;
     b.wire(id, next, 5);
     Ok(())
@@ -655,7 +665,7 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
         return Ok(());
     }
     let grid = Grid::parse(job)?;
-    let bounds = b.bounds();
+    let bounds = b.production_bounds().unwrap_or_else(|| b.bounds());
     let mut poles = if grid.align == "strict" {
         lattice::cover(b, size, &grid)?
     } else {
@@ -695,7 +705,9 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
     let socket = served
         .iter()
         .copied()
-        .filter(|&p| free(b, size, p, 2))
+        .filter(|&p| {
+            square(p, 2).all(|q| (q - bounds.0).inside(bounds.1 - bounds.0)) && free(b, size, p, 2)
+        })
         .min_by_key(|p| p.square(P(size.0 / 2, size.1 / 2)));
     if let Some(p) = socket {
         b.add(POWER, p, N, json!({}))?;
@@ -741,6 +753,31 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
 
 fn within(p: P, q: P, reach: i32) -> bool {
     (p.0 - q.0).abs().max((p.1 - q.1).abs()) <= reach
+}
+
+#[test]
+fn a_test_source_cannot_expand_production_boundaries() -> Answer<()> {
+    let job = Job::parse(r#"{"spm":60,"power":{"pole":"medium-electric-pole"}}"#)?;
+    for y in [0, 4] {
+        let mut b = Board::default();
+        for x in 1..10 {
+            b.add(BULK, P(x, y), N, json!({}))?;
+        }
+        install(&mut b, P(11, 8), &job, "nauvis")?;
+        assert!(!b.entities.iter().any(|e| e.name == POWER));
+        assert!(external_source(&b).is_some());
+    }
+    let mut b = Board::default();
+    for p in [P(2, 2), P(9, 6)] {
+        b.add(BULK, p, N, json!({}))?;
+    }
+    let (lo, hi) = b.production_bounds().unwrap();
+    install(&mut b, P(14, 11), &job, "nauvis")?;
+    assert!(b
+        .entities
+        .iter()
+        .any(|e| e.name == POWER && e.tiles().all(|p| (p - lo).inside(hi - lo))));
+    Ok(())
 }
 
 pub fn construction(b: &mut Board, size: P, job: &Job) -> Answer<()> {

@@ -259,6 +259,9 @@ impl Entity {
     pub fn external(&self) -> bool {
         matches!(self.name.as_str(), LOAD | FLUID)
     }
+    pub(crate) fn is_pole(&self) -> bool {
+        self.name == POLE || self.name.ends_with("-electric-pole")
+    }
     pub fn electrical(&self) -> bool {
         matches!(
             self.name.as_str(),
@@ -554,6 +557,17 @@ impl Board {
             hi = P(hi.0.max(x + 1), hi.1.max(y + 1));
         }
         (lo, hi)
+    }
+    /// Independent of test fixtures and of the order in which poles are installed.
+    pub(crate) fn production_bounds(&self) -> Option<(P, P)> {
+        self.entities
+            .iter()
+            .filter(|e| !e.external() && e.name != POWER && !e.is_pole())
+            .map(|e| {
+                let lo = e.pos - P(e.size.0 / 2, e.size.1 / 2);
+                (lo, lo + e.size)
+            })
+            .reduce(|(a, z), (l, h)| (P(a.0.min(l.0), a.1.min(l.1)), P(z.0.max(h.0), z.1.max(h.1))))
     }
     /// Rotate about the origin. Tile centers sit on half-integers. The
     /// anchor of an even-height footprint lies on a horizontal grid line.

@@ -158,3 +158,122 @@ fn removing_an_obstruction_preserves_clearance_at_an_opened_tunnel() {
     assert!(b.get(P(6, 4)).is_some());
     assert!(b.get(P(6, 5)).is_none());
 }
+
+fn offset_ports(kind: &str) -> Board {
+    let mut b = Board::default();
+    let id = b.port(P(0, 1), "iron-plate", false).unwrap();
+    b.entities[id].attrs["belt_stack_size_override"] = json!(2);
+    b.feeder_load.insert(P(0, 1), 0.5);
+    for (p, d) in [
+        (P(1, 1), E),
+        (P(2, 1), S),
+        (P(2, 2), S),
+        (P(2, 3), E),
+        (P(3, 3), E),
+        (P(4, 3), E),
+        (P(5, 3), E),
+        (P(6, 3), N),
+        (P(6, 2), E),
+        (P(7, 2), E),
+    ] {
+        b.add(kind, p, d, json!({})).unwrap();
+        b.tag(p, "iron-plate");
+    }
+    b.port(P(8, 2), "iron-plate", true).unwrap();
+    b.add("steel-chest", P(1, 5), N, json!({})).unwrap();
+    b.add("steel-chest", P(7, 5), N, json!({})).unwrap();
+    b.add(BULK, P(4, 4), S, json!({})).unwrap();
+    b
+}
+
+#[test]
+fn sliding_both_interfaces_preserves_capacity_cargo_and_wires() {
+    for kind in ["transport-belt", "fast-transport-belt", EXPRESS, TURBO] {
+        let mut b = offset_ports(kind);
+        let a = b
+            .add("medium-electric-pole", P(4, 5), N, json!({}))
+            .unwrap();
+        let z = b
+            .add("medium-electric-pole", P(5, 5), N, json!({}))
+            .unwrap();
+        b.wire(a, z, 5);
+        assert_eq!(align(&mut b), 3);
+        assert_eq!(align(&mut b), 0);
+        assert_eq!((b.ports[0].0, b.ports[1].0), (P(0, 3), P(8, 3)));
+        assert_eq!(b.feeder_load, BTreeMap::from([(P(0, 3), 0.5)]));
+        let inlet = b.get(P(0, 3)).unwrap();
+        assert_eq!(inlet.attrs["belt_stack_size_override"], 2);
+        assert_eq!(inlet.attrs["filters"][0]["name"], "iron-plate");
+        for x in 1..=7 {
+            let e = b.get(P(x, 3)).unwrap();
+            assert_eq!((e.name.as_str(), e.d), (kind, E));
+            assert_eq!(e.cargo, ["iron-plate"]);
+        }
+        let [a, _, z, _] = b.wires[0];
+        assert_eq!(b.entities[a - 1].pos, P(4, 5));
+        assert_eq!(b.entities[z - 1].pos, P(5, 5));
+    }
+}
+
+#[test]
+fn a_shift_cannot_capture_a_side_feed_or_cross_a_pickup() {
+    let mut b = offset_ports(TURBO);
+    b.add(TURBO, P(1, 4), N, json!({})).unwrap();
+    b.add(BULK, P(7, 1), N, json!({})).unwrap();
+    assert_eq!(align(&mut b), 0);
+    assert_eq!((b.ports[0].0, b.ports[1].0), (P(0, 1), P(8, 2)));
+}
+
+#[test]
+fn signals_reservations_and_other_loaders_keep_their_slots() {
+    let mut b = offset_ports(EXPRESS);
+    let id = b.occ[&P(3, 3)];
+    b.entities[id].attrs["control_behavior"] = json!({"circuit_read_hand_contents":true});
+    assert_eq!(align(&mut b), 0);
+    let mut b = offset_ports(EXPRESS);
+    b.reserved.insert(P(1, 3));
+    b.port(P(8, 3), "coal", true).unwrap();
+    assert_eq!(align(&mut b), 0);
+}
+
+#[test]
+fn all_parallel_extensions_stop_at_the_first_shared_column() {
+    let mut b = Board::default();
+    for y in [2, 5] {
+        b.port(P(0, y), "iron-plate", false).unwrap();
+        b.feeder_load.insert(P(0, y), 0.25);
+        for x in 1..=10 {
+            b.belt(P(x, y), E).unwrap();
+        }
+        b.port(P(11, y), "iron-plate", true).unwrap();
+    }
+    b.add(BULK, P(3, 1), N, json!({})).unwrap();
+    b.add(BULK, P(8, 6), S, json!({})).unwrap();
+    assert_eq!(trim_edges(&mut b), 8);
+    assert_eq!(trim_edges(&mut b), 0);
+    for &(p, _, out) in &b.ports {
+        assert_eq!(p.0, if out { 9 } else { 2 });
+        assert_eq!(b.get(p).unwrap().name, LOAD);
+        if !out {
+            assert_eq!(b.feeder_load[&p], 0.25);
+        }
+    }
+}
+
+#[test]
+fn a_side_merge_keeps_one_straight_output_buffer() {
+    let mut b = Board::default();
+    for (p, d) in [
+        (P(3, 1), S),
+        (P(3, 3), N),
+        (P(3, 2), E),
+        (P(4, 2), E),
+        (P(5, 2), E),
+    ] {
+        b.belt(p, d).unwrap();
+    }
+    b.port(P(6, 2), "iron-plate", true).unwrap();
+    assert_eq!(trim_edges(&mut b), 1);
+    assert_eq!(b.get(P(4, 2)).unwrap().d, E);
+    assert_eq!(b.get(P(5, 2)).unwrap().name, LOAD);
+}

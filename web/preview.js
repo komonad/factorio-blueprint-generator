@@ -838,7 +838,7 @@ export function makePreview(root, label) {
   root.querySelector("#scale").onclick = fit;
   for (const key of ["beltLinks", "pipeLinks", "grid", "wires"]) {
     const toggle = root.querySelector("#" + key);
-    const persist = key === "beltLinks" || key === "pipeLinks";
+    const persist = key === "pipeLinks";
     if (persist) {
       options[key] = readPreference(key) === "true";
       toggle.setAttribute("aria-pressed", String(options[key]));

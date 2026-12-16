@@ -373,6 +373,7 @@ fn replay_distinguishes_shortfalls_from_changed_evidence() {
         json!({"legendary":n})
     };
     let mut c = json!({"id":"gears","surface":"nauvis","properties":s.raw["properties"],"errors":[],
+        "environment":{"external_power":s.raw["power"]["external"]},
         "revived":s.raw["entities"],"counts":s.counts,"equipment":s.equipment,"modules":n,"installed":n,
         "module_qualities":module_types,"arms":arms,"no_target":0,"machines":machines,
         "inputs":inputs,"outputs":outputs,"buffer_checks":[],"flows":{"iron-gear-wheel":{"produced":4}}});

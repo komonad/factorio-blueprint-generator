@@ -4,6 +4,8 @@ use super::*;
 use crate::catalog::Rates;
 
 mod path;
+mod ports;
+pub(crate) use ports::{align, trim_edges};
 #[cfg(test)]
 mod tests;
 mod transaction;
