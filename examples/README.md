@@ -14,6 +14,7 @@
 | [circuits-normal.json](circuits-normal.json) | 普通品质，处理器 720 个/分，另供应集成电路 1,440 个/分，核算内用和外供的总需求 |
 | [circuit.json](circuit.json) | 把一条绿板出口填满，比较直插与传送带供料 |
 | [steel.json](steel.json) | 在每分钟 1,200 块钢的需求下，按设备成本选择配方与插件 |
+| [iron-smelting.json](iron-smelting.json) | 普通品质钢炉每分钟交付 3,600 块铁板，单层供矿，两排炉子分别向同一条成品带的左右车道出料 |
 | [mixed-supply.json](mixed-supply.json) | 在祝融星限制铜板供应，以两种配方合做一条满带铜线，检查[受控支路](../docs/production.md#两条工艺路线的合流) |
 | [condensation.json](condensation.json) | 指定硫酸中和和蒸汽冷凝，由中间配方决定制水地点 |
 | [lava.json](lava.json) | 每秒产出 1,000 单位熔融铁时，给联产的石头留多少带宽 |

@@ -399,3 +399,9 @@
     line-height: 30px;
   }
 }
+.quality-scope {
+  margin: 6px 0 10px;
+  color: #54677a;
+  font-size: 13px;
+  line-height: 1.6;
+}

@@ -17,6 +17,7 @@ import { effortHint, effortNames, nextEffort, normalizeEffort } from "./effort.j
 import { equipmentLabel, pigment, science, shortName } from "./materials.js";
 import { makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
+import { beltError, beltLabel, beltSettings, renderBelts, setupBelts } from "./belts.js";
 
 const sixPacks = ["automation", "logistic", "military", "chemical", "production", "utility"].map(
   (name) => name + "-science-pack",
@@ -237,7 +238,7 @@ function optionError(cfg) {
       return field.label + "应为正整数。";
     }
   }
-  return equipmentError(cfg, data.settings);
+  return beltError(cfg) || equipmentError(cfg, data.settings);
 }
 
 function modifyOption(group, key, value) {
@@ -251,8 +252,7 @@ function summarizeOptions() {
   const n =
     bounds.filter((field) => readBound(draft, field) != null).length +
     Number(!$("construction-field").hidden && Boolean(draft.constraints?.construction)) +
-    Number(!$("heat-network-field").hidden && Boolean(draft.constraints?.heat_network)) +
-    Number(Boolean(draft.constraints?.minimum_input_belts));
+    Number(!$("heat-network-field").hidden && Boolean(draft.constraints?.heat_network));
   $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
 }
 
@@ -270,6 +270,7 @@ function renderInfrastructure(surface) {
 }
 
 function renderOptions() {
+  renderBelts(draft);
   renderEffort();
   $("construction").value = draft.constraints?.construction ?? "";
   $("heat-network-field").hidden =
@@ -287,6 +288,7 @@ function renderOptions() {
 }
 
 function setupOptions() {
+  setupBelts(() => draft, changed);
   for (const [value, title] of Object.entries(effortNames))
     $("effort").add(new Option(title, value));
   $("effort").onchange = () => {
@@ -380,9 +382,13 @@ function indicate() {
       : result.sample
         ? "sample"
         : "generated";
-  badge.textContent = stale ? "待重新生成" : labels[origin] || (result.sample ? "示例" : "已生成");
+  badge.textContent = stale ? "待重新生成" : labels[origin] || (result.sample ? "示例" : "静态通过");
   $("download-layout").hidden = Boolean(labels[origin]);
-  badge.title = stale ? $("stale").textContent : "";
+  badge.title = stale
+    ? $("stale").textContent
+    : badge.dataset.state === "generated"
+      ? "网页已检查布局和理论产能，实际交付需在游戏中测试。"
+      : "";
 }
 
 function showWorkload() {
@@ -1057,7 +1063,8 @@ function renderEvidence({ products, copies, warmup_s, window_s, outputs_s, tick_
     " 毫秒 / 刻。此值包含整份存档的更新开销，受测试硬件影响。";
 }
 
-function renderDetails({ layout, metrics: m, surface, search, heating }) {
+function renderDetails({ layout, metrics: m, surface, search, heating, belts }) {
+  const ports = belts && beltSettings({ belts });
   const rows = [
     ["生产地点", worlds[surface] || surface],
     ["放置尺寸（含接口）", layout.width + " × " + layout.height + " 格"],
@@ -1075,6 +1082,8 @@ function renderDetails({ layout, metrics: m, surface, search, heating }) {
     ["走线总长", m.routing_tiles, "格"],
     ["传送带总长", m.belt_tiles, "格"],
     ["入口传送带", m.input_belts, "条"],
+    ["输入带上限", ports && beltLabel(ports.input)],
+    ["输出带上限", ports && beltLabel(ports.output)],
     ["地上传送带", m.surface_belts, "格"],
     ["地下传送带", m.underground_pairs, "对"],
     ["分流器", m.splitters, "个"],
@@ -1086,6 +1095,7 @@ function renderDetails({ layout, metrics: m, surface, search, heating }) {
           ["建造", "平台自动建造"],
         ]
       : [
+          ["供电", layout.entities.some((e) => e[5] === "ee-infinity-accumulator-primary-output") ? "图内有测试电源" : "需接入外部电网"],
           ["机器人平台", m.roboports, "座"],
           ["斜向电线", m.diagonal_wires, "条"],
         ]),

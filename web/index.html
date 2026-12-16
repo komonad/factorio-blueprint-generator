@@ -190,6 +190,44 @@
           <button type="button" id="open-plan">
             工艺规划 <small id="plan-method"></small><i data-icon="angle"></i>
           </button>
+          <details id="belts">
+            <summary>传送带 <small id="belt-summary"></small><i data-icon="angle"></i></summary>
+            <section class="belt-palette" aria-labelledby="belt-heading">
+              <div>
+                <h2 id="belt-heading">蓝图允许的带型</h2>
+                <button type="button" id="all-belts">全选</button>
+              </div>
+              <div id="belt-types">
+                <label><input type="checkbox" id="allow-basic" />黄带</label>
+                <label><input type="checkbox" id="allow-fast" />红带</label>
+                <label><input type="checkbox" id="allow-express" />蓝带</label>
+                <label><input type="checkbox" id="allow-turbo" />绿带</label>
+              </div>
+              <p>地上带、地下带和分流器共用此范围。自动档使用允许的最快带型。</p>
+            </section>
+            <div class="limits">
+              <div>
+                <label for="belt-input">输入带</label>
+                <select class="field" id="belt-input"></select>
+                <label class="stack-option"><input type="checkbox" id="stack-input" />允许堆叠进料</label>
+                <small id="speed-input"></small>
+              </div>
+              <div>
+                <label for="belt-output">输出带</label>
+                <select class="field" id="belt-output"></select>
+                <label class="stack-option"><input type="checkbox" id="stack-output" />允许堆叠出料</label>
+                <small id="speed-output"></small>
+              </div>
+              <p id="belt-note"></p>
+              <div class="belt-count">
+                <label for="minimum_input_belts">输入带数量</label>
+                <select class="field" id="minimum_input_belts">
+                  <option value="">自动</option>
+                  <option value="minimum">理论最少</option>
+                </select>
+              </div>
+            </div>
+          </details>
           <details id="options">
             <summary>布局条件 <small id="option-count"></small><i data-icon="angle"></i></summary>
             <div class="limits">
@@ -253,13 +291,6 @@
                   <option value="">不生成</option>
                   <option value="perimeter">仅检查外缘覆盖</option>
                   <option value="connected">生成并联网</option>
-                </select>
-              </div>
-              <div>
-                <label for="minimum_input_belts">输入带数量</label>
-                <select class="field" id="minimum_input_belts">
-                  <option value="">自动</option>
-                  <option value="minimum">理论最少</option>
                 </select>
               </div>
               <div id="heat-network-field" hidden>
@@ -588,6 +619,7 @@
               <label><input type="checkbox" id="machine-modules" />机内插件</label>
             </div>
           </div>
+          <p class="quality-scope">此处设置设备和插件本身的品质。网页按普通品质物料规划，不计算品质插件的升品概率。</p>
           <div class="grade-fields">
             <label>生产设备<select id="grade-machines"></select></label>
             <label>插件塔<select id="grade-beacons"></select></label>
@@ -847,6 +879,27 @@
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
       <div class="explain">
+        <h3>网页生成器的能力与限制</h3>
+        <p>
+          网页先平衡配方和物料，再安排生产排、机械臂、传送带、管线和供电，最后检查连接与理论产能。
+          <strong>“静态通过”不保证实际满产。</strong> 物料平衡有解时，仍可能找不到能放下、能接通的布局。
+        </p>
+        <p>
+          已有游戏测试覆盖太空时代的六色科技包、燃料炉、废料回收、供热、防雷和平台生产等场景。
+          实测记录只适用于对应的蓝图和供料条件。新生成的蓝图请先在游戏里试产。
+        </p>
+        <p>
+          <strong>品质与变质</strong>　可选设备及插件品质。网页还不能用品质插件规划升品、按品质分流或回收。
+          跨地表规划会检查运输时间与保质期，无法保证物料经过厂内排队后仍然新鲜，也不会自动清理全部变质产物。
+        </p>
+        <p>
+          <strong>电路与库存</strong>　部分配方切换、供热和回收单元自带控制电路。暂不支持自动设计任意信号逻辑，
+          或用货运车厢、火箭发射井等多格库存组织混料和分拣。
+        </p>
+        <p>
+          <strong>基地与飞船</strong>　布局使用整平的矩形场地，原料由边界供给。太空生产图需要已有平台和供电。
+          网页不建造矿场、铁路和完整飞船，也不布置星块收集器、推进器或实体发射运输系统。
+        </p>
         <h3>设定目标</h3>
         <p>
           选择生产地点，分别填写每种产物的目标速率。自动模式由求解器选择外供原料。要把某些中间品留在厂内生产，可改用自选，只保留允许输入的物料。
@@ -859,6 +912,14 @@
           加长机械臂用于跨格取料，热能机械臂用于供暖启动。禁用堆叠机械臂后，厂内出货按单层运力规划。传送带、管道、箱子和电路元件使用普通品质。
         </p>
         <p>石炉与钢炉按投料自动选择配方。燃料参与物料平衡，可以直接外供，也可以在厂内生产。</p>
+        <h3>传送带与堆叠</h3>
+        <p>
+          “传送带”里的勾选范围约束整张图的地上带、地下带和分流器。入口与出口可以选不同带型，厂内可使用范围内的其他带型。取消已选接口的带型后，该接口回到自动档。
+        </p>
+        <p>
+          黄、红、蓝、绿带双侧单层上限分别为每秒 15、30、45、60 件。允许堆叠时，求解器可按最多四层规划。外部输入需要自行满足该堆叠条件。单层出料仍允许厂内中间品堆叠。
+        </p>
+        <p>“理论最少”按每种原料的需求与单带上限计算。只有一种带型时，可用的地下跨度和交错方式更少，搜索可能找不到布线。满带的平均流量也可能有逐秒波动。</p>
         <h3>工艺规划</h3>
         <p>
           打开“工艺规划”可预估每种原料的消耗、最少传送带和设备数。选择“应用设置”后，主界面会按选定工艺生成下一张蓝图。
@@ -890,6 +951,10 @@
           在“布局条件”里可选填轮数上限，各线程共用。需要跑满指定轮数时，填入上限后将搜索强度选为“固定轮数”。实际线程数取决于可并行的任务数。线程越多，占用的内存越大。
         </p>
         <p>
+          一轮是一次布局尝试，可能失败，也可能得到重复的布局。增加轮数不能保证得到更小的工厂。
+          如果不同布局数和最佳结果长时间不变，可以暂停搜索，检查设备选择、外供原料或尺寸限制。
+        </p>
+        <p>
           选择优化目标后点击“生成蓝图”，或按 Ctrl +
           Enter。搜索中可以复制或下载当前最好的布局。暂停时，已分配的任务会先完成，继续搜索沿用同一进度。停止或修改配置会结束搜索，已生成的图会保留。
         </p>
@@ -906,7 +971,8 @@
         <h3>在游戏中导入</h3>
         <p>
           启用《异星工厂》太空时代和 Editor
-          Extensions。复制蓝图串，在游戏快捷栏选择“导入字符串”并粘贴。图纸使用永续输入和输出。行星上的图纸带永续电源，太空平台需另备发电设备。
+          Extensions。复制蓝图串，在游戏快捷栏选择“导入字符串”并粘贴。图纸使用永续输入和输出。
+          行星工厂没有内置测试电源时，请接入外部电网。太空平台由地板配电，需另备发电设备。
         </p>
         <p>
           从“配置文件”菜单选择“预览蓝图串”可查看已有蓝图。预览不推断生产目标，也不包含实测数据。示例库中的逐秒交付和整组计时记录只对应论文归档的蓝图。

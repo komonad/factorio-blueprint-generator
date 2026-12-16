@@ -25,7 +25,7 @@
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release --all-targets
-node --test tests/web_tracks.test.mjs
+node --test tests/web_*.test.mjs
 ```
 
 调试单个模块可以先运行 `cargo test --locked --lib placement::explore`。六色工厂的完整布线和回放测试在调试构建中默认跳过。用下面的命令单独检查接口边长约束、候选筛选和回放一致性。
@@ -36,6 +36,12 @@ cargo test --locked --release --lib width_constrained_search_preserves_and_repla
 
 若改动涉及 [WebAssembly 接口](../engine/wasm.rs)、[网页构建程序](../engine/site.rs)或交互逻辑，还需要按[浏览器版说明](web.md)构建网页。对同一任务，先核对命令行和网页显示的规格，再在网页内重新生成，比较两个蓝图串。示例缩略图来自构建时保存的结果，单独打开示例无法验证浏览器里的求解。
 
+## 余料处理的连续下界
+
+运行 `cargo run --locked --release --example recovery-study -- examples/fulgora-scrap.json`，用同一组每秒剩余物料比较直接回收、允许一层制造和允许两层制造的工序集合。每层制造后都展开可达的回收产物。计算使用期望产量，设备不带插件塔和产能插件。各工序的实际运行时间折算为满负荷设备数。
+
+`machine_equivalents` 是可行的分数设备数，`lower_bound` 来自同一工序集合的对偶可行解。`gap` 为两者的差。这个结果不含设备取整、库存、分拣、搬运、随机余量或启动时序，不能直接用作蓝图面积或设备清单。
+
 ## 回放和交付校验
 
 [安装命令行](getting-started.md)后，先生成一次，再用输出目录中的回放文件重建选中的候选。固定原型数据和程序版本，检查两份 `blueprint.txt` 是否相同。
@@ -44,6 +50,8 @@ cargo test --locked --release --lib width_constrained_search_preserves_and_repla
 fbg generate examples/science-narrow.json -o output/narrow
 fbg generate output/narrow/replay.json -o output/replay
 ```
+
+可共用带道的直排方案会在 `floor.row_counts` 中保存每组一排或两排的设备数。多个相同分组复用这组数值。输入带型、堆叠设置和机械臂范围也会影响分组与接触位置，跨配置回放时可能无法实现指定排布。
 
 有游戏的机器上，先用 `fbg doctor` 核对安装路径和模组。每个进程使用独立的 `--job` 名称和输出目录。[实验环境](../engine/validation/lab.rs)在工作根目录的 `.work/fbg/` 下保存隔离配置、存档和脚本输出。环境变量 `FBG_HOME` 可指定工作根目录。
 

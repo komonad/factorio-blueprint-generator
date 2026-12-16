@@ -31,6 +31,11 @@ const EXAMPLES: &[(&str, &str, Option<&str>)] = &[
         Some("按 87% 的计划负载分配设备，要求机器人网络连通。"),
     ),
     (
+        "iron-smelting",
+        "钢炉炼铁 · 普通设备",
+        Some("普通品质钢炉每分钟交付 3,600 块铁板。两排炉子共用一条出料带，各占一侧车道。"),
+    ),
+    (
         "circuits-normal",
         "电路联产 · 普通设备",
         Some("集成电路同时供应处理器和出口，按两路总需求分配设备。"),
@@ -248,6 +253,7 @@ mod tests {
             [
                 "science-legendary",
                 "science-normal",
+                "iron-smelting",
                 "circuits-normal",
                 "rocket-supplies",
                 "planet-vulcanus",

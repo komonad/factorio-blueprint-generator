@@ -123,9 +123,10 @@ function renderSingle(block, plan, label) {
   const rows = Object.entries(s.materials).map(([k, m]) => [
     label(k),
     displayRate(m.rate_s * 60),
+    m.belt_capacity == null ? "—" : displayRate(m.belt_capacity),
     m.minimum_belts ?? "管道",
   ]);
-  if (rows.length) block.append(table(["外部输入", "每分钟", "最少传送带"], rows));
+  if (rows.length) block.append(table(["外部输入", "每分钟", "单带上限 / 秒", "最少传送带"], rows));
   const operations = Object.entries(s.operations).map(([key, op]) => [
     label(key),
     label(op.building),

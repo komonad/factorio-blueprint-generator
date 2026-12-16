@@ -929,10 +929,10 @@ h1 svg.icon {
   }
 }
 
-#options {
+:is(#options, #belts) {
   border-top: 1px solid var(--line);
 }
-#options summary {
+:is(#options, #belts) summary {
   list-style: none;
   display: flex;
   gap: 8px;
@@ -941,15 +941,72 @@ h1 svg.icon {
   font-weight: 550;
   cursor: pointer;
 }
-#options summary::-webkit-details-marker {
+:is(#options, #belts) summary::-webkit-details-marker {
   display: none;
 }
-#options summary small {
+:is(#options, #belts) summary small {
   margin-left: auto;
   font-weight: 400;
 }
-#options[open] summary i {
+:is(#options, #belts)[open] summary i {
   transform: rotate(180deg);
+}
+#belts .belt-palette > div,
+#belts .belt-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#belts .belt-palette > div:first-child {
+  margin-bottom: 10px;
+}
+#all-belts {
+  color: var(--accent);
+  font-size: 12px;
+  height: 22px;
+  padding: 0;
+}
+#belts :is(#belt-types label, .stack-option) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 400;
+  margin-bottom: 0;
+  cursor: pointer;
+}
+#belts .stack-option {
+  margin: 10px 0 3px;
+}
+#belts .stack-option:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+#belts input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#belts p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0;
+}
+#belts .belt-palette p {
+  margin: 9px 0 15px;
+}
+#belt-note,
+#belts .belt-count {
+  grid-column: 1 / -1;
+}
+#belts .belt-count label {
+  margin-bottom: 0;
+}
+#belts .belt-count select {
+  width: calc(50% - 6px);
 }
 .limits {
   display: grid;
@@ -1981,7 +2038,7 @@ noscript {
     margin-top: 10px;
     height: 40px;
   }
-  #options summary {
+  :is(#options, #belts) summary {
     min-height: 40px;
   }
   .actions {
