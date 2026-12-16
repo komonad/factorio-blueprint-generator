@@ -8,6 +8,16 @@ const tiers = {
 };
 const keys = Object.keys(tiers);
 const roles = ["input", "output"];
+export function inputStackLabel(ports, item) {
+  const limits = (ports ?? [])
+    .filter((p) => p.role === "input" && p.item === item)
+    .sort((a, b) => a.y - b.y)
+    .map((p) => p.stack_limit);
+  if (!limits.length || !limits.every((v) => Number.isInteger(v) && v >= 1 && v <= 4)) return "";
+  if (limits.every((n) => n === limits[0])) return "上限 " + limits[0] + " 层";
+  return "各口上限 " + limits.join("、") + " 层";
+}
+
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function beltError({ belts }) {

@@ -17,7 +17,7 @@ import { effortHint, effortNames, nextEffort, normalizeEffort } from "./effort.j
 import { equipmentLabel, pigment, science, shortName } from "./materials.js";
 import { makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
-import { beltError, beltLabel, beltSettings, renderBelts, setupBelts } from "./belts.js";
+import { beltError, beltLabel, beltSettings, inputStackLabel, renderBelts, setupBelts } from "./belts.js";
 
 const sixPacks = ["automation", "logistic", "military", "chemical", "production", "utility"].map(
   (name) => name + "-science-pack",
@@ -1003,7 +1003,7 @@ function locate(key) {
   preview.trace($("material").value === key ? "" : key);
 }
 
-function renderFlows({ inputs_s, outputs_s, evidence }) {
+function renderFlows({ inputs_s, outputs_s, evidence, ports }) {
   const lists = [
     [inputs_s, evidence ? "实测消耗" : "外部输入"],
     [outputs_s, evidence ? "实测输出" : "计划输出"],
@@ -1015,14 +1015,15 @@ function renderFlows({ inputs_s, outputs_s, evidence }) {
       list.append(element("dt", "", role + " · " + unit()));
       for (const [key, value] of Object.entries(rates)) {
         const row = element("dd");
-        row.title = label(key) + " · " + key;
+        const stack = rates === inputs_s ? inputStackLabel(ports, key) : "";
+        row.title = [label(key), key, stack].filter(Boolean).join(" · ");
         const action = button("追踪" + label(key));
         action.className = "flow-link";
         action.dataset.item = key;
         action.setAttribute("aria-pressed", String($("material").value === key));
         action.append(
           swatch(key),
-          element("span", "", label(key)),
+          element("span", "", stack ? label(key) + " · " + stack : label(key)),
           element("b", "", displayRate(value * (perSecond ? 1 : 60))),
         );
         action.onclick = () => locate(key);

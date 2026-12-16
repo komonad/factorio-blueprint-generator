@@ -76,13 +76,86 @@ fn fan(
     Ok(())
 }
 
-fn pair(b: &mut Board, feeds: &BTreeMap<i32, Rates>, variant: usize) -> Answer<i32> {
+/// A pair of perpendicular splitters exposes two columns. Each column can
+/// form a full mixed belt at one tap, with the other tap crossing its trunk.
+pub(super) fn cross(
+    b: &mut Board,
+    feeds: &BTreeMap<i32, Rates>,
+    height: i32,
+    variant: usize,
+) -> Answer<i32> {
+    let (&a, items) = feeds.first_key_value().ok_or("缺少进料口")?;
+    let (&z, last) = feeds.last_key_value().unwrap();
+    if feeds.len() != 2 || items.len() != 2 || items.keys().ne(last.keys()) {
+        return Err("两列分料需要两条材料相同的混带".into());
+    }
+    let mut names = items.keys().collect::<Vec<_>>();
+    names.sort_by(|k, l| items[*k].total_cmp(&items[*l]));
+    if !variant.is_multiple_of(2) {
+        names.swap(0, 1)
+    }
+    let mut options = Vec::new();
+    for upper in 1..a {
+        for lower in z + 1..height - 1 {
+            for taps in [[a, z], [z, a]] {
+                // The outer tap continues east through the second column.
+                // A tunnel needs a mouth on each side of the crossing.
+                if taps[0] - upper >= 2 && lower - taps[0] >= 2 && z - a >= 2 {
+                    options.push((lower - upper, upper, lower, taps));
+                }
+            }
+        }
+    }
+    // On the higher-rate trunk keep the surface branch short. The other
+    // branch can hide its long run under the first tap.
+    options.sort_by_key(|&(span, upper, lower, taps)| {
+        let surface = if items[names[0]] > items[names[1]] {
+            taps[0] - upper
+        } else {
+            lower - taps[0]
+        };
+        (span, surface)
+    });
+    let &(_, upper, lower, taps) = options
+        .get(variant / 2 % options.len().max(1))
+        .ok_or("分料口缺少地下带跨度")?;
+    for (y, d, name) in [(upper, S, names[0]), (lower, N, names[1])] {
+        let p = P(1, y).step(d, -1);
+        b.port(P(0, p.1), name, false)?;
+        draw(b, p, d, name)?;
+        let anchor = P(2, y);
+        b.add("turbo-splitter", anchor, d, json!({}))?;
+        b.tag(anchor, name);
+        for (col, tap) in taps.into_iter().enumerate() {
+            for i in 1..(tap - y).abs() {
+                draw(b, P(col as i32 + 1, y).step(d, i), d, name)?;
+            }
+        }
+    }
+    let cut = P(2, taps[0]);
+    let crossings = crate::heat::Crossings::new(b, &Default::default());
+    if !crossings.allows(cut) {
+        return Err("混带交点无法下穿".into());
+    }
+    crossings.apply(b, &[cut].into())?;
+    for (i, tap) in taps.into_iter().enumerate() {
+        super::link(b, P(i as i32 + 1, tap), 2, items)?;
+    }
+    Ok(2)
+}
+
+pub(super) fn pair(
+    b: &mut Board,
+    feeds: &BTreeMap<i32, Rates>,
+    variant: usize,
+    start: i32,
+) -> Answer<i32> {
     let (&a, items) = feeds.first_key_value().unwrap();
     let (&z, _) = feeds.last_key_value().unwrap();
     let mut names = items.keys().collect::<Vec<_>>();
     names.sort_by(|k, l| items[*l].total_cmp(&items[*k]));
     if names.len() == 1 {
-        let fork = forks(3, a, z)
+        let fork = forks(start, a, z)
             .min_by_key(|f| (2 * f.split + 1 - a - z).abs())
             .ok_or("进料带间距不足")?;
         fan(b, fork, names[0], [a, z], fork.column + 1, None)?;
@@ -97,8 +170,8 @@ fn pair(b: &mut Board, feeds: &BTreeMap<i32, Rates>, variant: usize) -> Answer<i
     for delta in 1..=(z - a) / 2 {
         let lo = a + delta;
         let hi = z - delta;
-        for first in forks(3, lo, hi) {
-            for second in forks(5, lo, hi) {
+        for first in forks(start, lo, hi) {
+            for second in forks(start + 2, lo, hi) {
                 let y = second.source;
                 if y - lo < 2
                     || hi - y < 2
@@ -145,7 +218,7 @@ pub(super) fn connect(
     variant: usize,
 ) -> Answer<i32> {
     if feeds.len() == 2 {
-        return pair(b, feeds, variant);
+        return pair(b, feeds, variant, 3);
     }
     let (&y, items) = feeds.first_key_value().unwrap();
     let names = items.keys().collect::<Vec<_>>();

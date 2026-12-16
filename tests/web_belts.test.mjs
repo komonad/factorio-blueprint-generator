@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { beltError, beltLabel, beltSettings, setBeltTiers } from "../web/belts.js";
+import { beltError, beltLabel, beltSettings, inputStackLabel, setBeltTiers } from "../web/belts.js";
+
+test("loader limits follow the input ports from top to bottom", () => {
+  const first = { role: "input", item: "iron-ore", y: 4, stack_limit: 2 };
+  const last = { ...first, y: 12, stack_limit: 1 };
+  const outlet = { ...first, role: "output" };
+  assert.equal(inputStackLabel([last, outlet, first], "iron-ore"), "各口上限 2、1 层");
+  assert.equal(inputStackLabel([first, first], "iron-ore"), "上限 2 层");
+  assert.equal(inputStackLabel([outlet], "iron-ore"), "");
+  assert.equal(inputStackLabel([{ ...first, stack_limit: undefined }], "iron-ore"), "");
+  assert.equal(inputStackLabel(undefined, "iron-ore"), "");
+});
 
 test("automatic tiers use the fastest permitted belt in either list order", () => {
   for (const allowed of [["express", "basic"], ["basic", "express"]]) {

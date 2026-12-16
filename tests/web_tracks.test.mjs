@@ -715,3 +715,18 @@ test("thermal lines are narrower than fluid pipes at both scales", () => {
     assert.ok(widths("heat-pipe") < widths("pipe"));
   }
 });
+
+test("short and long hands keep distinct fills in a shared track preview", () => {
+  const layout = {
+    width: 2,
+    height: 1,
+    entities: [
+      [0.5, 0.5, 1, 1, 0, "long-handed-inserter"],
+      [1.5, 0.5, 1, 1, 8, "bulk-inserter"],
+    ],
+  };
+  const [long, bulk] = scene({ layout }, (name) => name).units;
+  assert.equal(long.family, "arm");
+  assert.equal(bulk.family, "arm");
+  assert.notEqual(long.fill, bulk.fill);
+});

@@ -64,8 +64,19 @@ fn variant(job: &Job, trial: usize) -> Answer<usize> {
 
 fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let trial = variant(job, trial)?;
+    if job.floor.get("contacts").is_some_and(|v| v == true) {
+        return crate::pack::tracks::contacts::solve(job, plan, trial);
+    }
     if !plan.recycle_s.is_empty() {
         return crate::circulation::synthesize(job, plan, trial);
+    }
+    if crate::pack::tracks::contacts::enabled(job, plan) {
+        return choose(
+            job,
+            plan,
+            independent(job, plan, trial),
+            crate::pack::tracks::contacts::solve(job, plan, trial),
+        );
     }
     let shared = job.design.get("shared").and_then(Value::as_bool);
     if shared.is_none() && crate::synthesis::can_contact(job, plan, trial) {
@@ -689,6 +700,9 @@ fn ranking(job: &Job) -> Answer<Vec<(&str, f64)>> {
     }
     if keys.is_empty() {
         keys.push((job.objective.as_str(), 0.));
+        if job.objective == "area" {
+            keys.push(("unpaired_output_arms", 0.));
+        }
     }
     keys.extend([
         ("area", 0.),
@@ -822,7 +836,7 @@ mod tests {
                     task_id: None,
                     fingerprint: trial as u64,
                     metrics: json!({"area": 24, "belt_tiles":belts, "pipe_tiles": pipes,
-                        "routing_tiles":belts + pipes, "belt_entities":3, "pipe_entities":2, "interface_width":4, "arms":1,"cost_index":42,"underground_pairs":1,"unpaired_arms":1,"beacon_irregularity":0}),
+                        "routing_tiles":belts + pipes, "belt_entities":3, "pipe_entities":2, "interface_width":4, "arms":1,"cost_index":42,"underground_pairs":1,"unpaired_arms":1,"unpaired_output_arms":1,"beacon_irregularity":0}),
                     replay: Value::Null,
                 });
             }

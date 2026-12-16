@@ -65,6 +65,22 @@ pub(crate) fn throughput(arm: &str, mode: &str) -> f64 {
         .unwrap_or(0.)
 }
 
+/// Service rate of a hand at a belt. Stack inserter discharges have their
+/// own calibrated plateaus at multiples of four.
+pub(crate) fn belt_service(name: &str, item: &str, feed: bool, batch: usize) -> f64 {
+    if !feed && name == STACK {
+        return extract_capacity(batch);
+    }
+    let mode = if !feed {
+        "extract"
+    } else if stacked(item) {
+        "feed"
+    } else {
+        "feed-running-single"
+    };
+    throughput(name, mode) * batch as f64 / hand_capacity(name) as f64
+}
+
 /// Limit a pickup by the arm's hand size and the stack limit of the item.
 pub(crate) fn pickup_limit(stack: usize) -> f64 {
     let arm = pickup();

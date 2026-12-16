@@ -181,6 +181,9 @@ pub(crate) fn body(b: &Board, prices: &Rates, platform: bool) -> Value {
         "regularity":crate::regularity::from_board(b),
         "diagonal_wires":diagonal,"input_belts":external,"direct":direct,"entities":counts.values().sum::<usize>(),
         "counts":counts,"bill":bill,"cost_index":cost_index,"cost_breakdown":breakdown});
+    let (pairs, loose) = crate::regularity::output_arms(b);
+    m["output_arm_pairs"] = json!(pairs);
+    m["unpaired_output_arms"] = json!(loose);
     for key in ["arm_pairs", "unpaired_arms"] {
         m[key] = m["regularity"][key].clone();
     }
@@ -508,6 +511,13 @@ pub(crate) fn preview(b: &Board) -> Value {
 pub(crate) fn ports(b: &Board) -> Vec<Value> {
     let (lo, _) = b.bounds();
     b.ports.iter().map(|(p,k,out)|{
-            json!({"x":(p.0-lo.0) as f64+0.5,"y":(p.1-lo.1) as f64+0.5,"item":k,"role":if *out{"output"}else{"input"}})
-        }).collect::<Vec<_>>()
+        let mut port=json!({"x":(p.0-lo.0) as f64+0.5,"y":(p.1-lo.1) as f64+0.5,"item":k,"role":if *out{"output"}else{"input"}});
+        if !out {
+            if let Some(loader)=b.get(*p).filter(|e|e.name==LOAD){
+                let layers=loader.attrs["belt_stack_size_override"].as_u64().unwrap_or(4);
+                port["stack_limit"]=json!(layers.min(data().stack(k) as u64));
+            }
+        }
+        port
+    }).collect()
 }

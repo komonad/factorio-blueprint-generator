@@ -399,6 +399,53 @@ pub(crate) fn requirements(b: &Board, size: P, job: &Job, anchors: &BTreeSet<P>)
     })
 }
 
+/// In a repeating strip every load fits in the same vertical supply window.
+/// Cover the columns from left to right, then check all tunnel cuts together.
+pub(crate) fn cover_tracks(
+    b: &mut Board,
+    job: &Job,
+    span: std::ops::Range<i32>,
+    tracks: &[[i32; 2]],
+) -> Answer<()> {
+    if job.platform() {
+        return Ok(());
+    }
+    let grid = Grid::parse(job)?;
+    if grid.spec.size != 1 || grid.align == "strict" {
+        return Ok(());
+    }
+    let radius = grid.spec.supply as i32;
+    let clearance = crate::heat::Crossings::new(b, &BTreeSet::new());
+    let mut pads = BTreeSet::new();
+    for &rows in tracks {
+        let mut start = span.start;
+        let mut previous = None;
+        while start < span.end {
+            let last = (start + radius).min(span.end - 2);
+            let p = (start - radius..=last)
+                .rev()
+                .flat_map(|x| rows.map(|y| P(x, y)))
+                .find(|&p| {
+                    p.0 > span.start
+                        && clearance.allows(p)
+                        && previous.is_none_or(|z| grid.linked(z, p))
+                });
+            let Some(p) = p else { return Ok(()) };
+            start = p.0 + radius + 1;
+            pads.insert(p);
+            previous = Some(p);
+        }
+    }
+    if !clearance.conflicts(&pads).is_empty() {
+        return Ok(());
+    }
+    clearance.apply(b, &pads)?;
+    for p in pads {
+        grid.add_pole(b, p)?;
+    }
+    Ok(())
+}
+
 /// A station pad can be released by retiming straight underground spans.
 /// Each iteration commits one additional hard load and checks the changed
 /// electrical demand, including any inserters moved along a machine face.

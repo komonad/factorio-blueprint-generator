@@ -219,6 +219,7 @@ fn line() -> Value {
 #[test]
 fn opposing_rows_share_both_lanes_and_replay_their_machine_counts() {
     let mut cfg = line();
+    cfg["floor"] = json!({"contacts":false});
     cfg["attempts"] = json!(1);
     let first = generate(&cfg);
     cfg["attempts"] = json!(8);
@@ -278,9 +279,16 @@ fn row_sharing_applies_to_other_smelting_recipes() {
     cfg["per_min"] = json!({"copper-plate":3600});
     cfg["attempts"] = json!(4);
     let result = generate(&cfg);
-    assert_eq!(result["metrics"]["unpaired_arms"], 0);
-    assert!(result["metrics"]["area"].as_u64().unwrap() <= 1200);
+    assert_eq!(result["metrics"]["unpaired_output_arms"], 0);
+    assert_eq!(result["metrics"]["output_arm_pairs"], 48);
+    assert!(result["metrics"]["unpaired_arms"].as_u64().unwrap() <= 8);
+    assert!(result["metrics"]["area"].as_u64().unwrap() <= 832);
     assert_eq!(result["outputs_s"]["copper-plate"], 60.);
+    cfg["floor"] = json!({"contacts":false});
+    let ordinary = generate(&cfg);
+    assert_eq!(ordinary["metrics"]["unpaired_arms"], 0);
+    assert!(ordinary["metrics"]["area"].as_u64().unwrap() <= 1200);
+    assert_eq!(ordinary["outputs_s"]["copper-plate"], 60.);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

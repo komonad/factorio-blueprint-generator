@@ -3,7 +3,7 @@
 
 use crate::board::{tiles, Board, Entity, P, STACK};
 use crate::catalog::{data, Rates};
-use crate::inserters::{extract_capacity, hand_capacity, stacked, throughput, LONG};
+use crate::inserters::{belt_service, hand_capacity, throughput, LONG};
 use crate::plan::{Process, EPS};
 
 struct Contact<'a> {
@@ -41,19 +41,10 @@ impl Contact<'_> {
                 batch = batch.min(n as usize);
             }
         }
-        if extract {
-            return extract_capacity(batch);
+        if belt {
+            return belt_service(name, item, self.feed, batch);
         }
-        let mode = if !belt {
-            "direct"
-        } else if !self.feed {
-            "extract"
-        } else if !stacked(item) {
-            "feed-running-single"
-        } else {
-            "feed"
-        };
-        throughput(name, mode) * batch as f64 / max as f64
+        throughput(name, "direct") * batch as f64 / max as f64
     }
 }
 
@@ -142,6 +133,7 @@ mod tests {
     use super::*;
     use crate::board::{E, N};
     use crate::cell::Cell;
+    use crate::inserters::extract_capacity;
     use crate::plan::{self, Job};
     use crate::towers;
     use serde_json::json;

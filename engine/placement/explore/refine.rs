@@ -146,6 +146,9 @@ impl Refinement {
         }
         let replay = &candidate.replay;
         let floor = &replay["floor"];
+        if floor["contacts"] == true {
+            return None;
+        }
         if crate::pack::tracks::eligible(base, plan) && floor["row_counts"].is_array() {
             let counts = serde_json::from_value::<Vec<usize>>(floor["row_counts"].clone()).ok()?;
             return crate::pack::tracks::next_counts(plan, &counts)

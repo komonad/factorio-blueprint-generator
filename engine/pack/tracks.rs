@@ -9,6 +9,7 @@ use crate::plan::{Answer, Job, Plan, EPS};
 use crate::report::Candidate;
 use serde_json::json;
 
+pub(crate) mod contacts;
 mod inlet;
 
 #[derive(Clone)]

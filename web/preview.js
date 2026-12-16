@@ -85,6 +85,8 @@ const palette = {
   assembly: ["#bee8d7", "#007667"],
   beacon: ["#d6e0ed", "#7188a4"],
   arm: ["#f4ae82", "#913809"],
+  longArm: ["#ff998a", "#923326"],
+  bulkArm: ["#91d9bc", "#246b53"],
   port: ["#173147", "#173147"],
   tower: ["#ffa567", "#a23c13"],
   control: ["#d1c3eb", "#614296"],
@@ -143,7 +145,12 @@ export function scene(result, label) {
     const kind = family(mark);
     const group = plateGroup(kind, name);
     const color = name.endsWith("splitter") ? "splitter" : name === "roboport" ? "power" : group;
-    const [fill, edge] = palette[color] || palette.other;
+    const [fill, edge] =
+      name === "long-handed-inserter"
+        ? palette.longArm
+        : name === "bulk-inserter"
+          ? palette.bulkArm
+          : palette[color] || palette.other;
     const port =
       kind === "port"
         ? ports.find((p) => Math.abs(p.x - x) < 0.51 && Math.abs(p.y - y) < 0.51)
@@ -589,6 +596,7 @@ function description(e, label) {
   const items = [];
   if (e.recipe) items.push(e.name);
   if (e.port) items.push(e.port.role === "input" ? "输入" : "输出");
+  if (e.port?.stack_limit) items.push("堆叠上限 " + e.port.stack_limit + " 层");
   if (!e.recipe && e.flow.length) items.push(e.flow.map(label).join("、"));
   items.push(w + " × " + h + " 格", "(" + x + ", " + y + ")");
   info.append(grade(e.upgrades), " · " + items.join(" · "));

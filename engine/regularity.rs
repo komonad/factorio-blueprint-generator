@@ -82,20 +82,50 @@ impl Layout {
             }
             centers += usize::from(interior);
         }
-        // Parallel hands form paths. Matching from one end counts each arm once.
-        let mut paired = BTreeSet::new();
-        for &(p, d) in &self.arms {
-            let q = p + if d % 2 == 0 { P(2, 0) } else { P(0, 2) };
-            if !paired.contains(&p) && self.arms.contains(&(q, d)) {
-                paired.extend([p, q]);
-            }
-        }
-        json!({"arm_pairs":paired.len()/2, "unpaired_arms":self.arms.len()-paired.len(),
+        let pairs = arm_pairs(&self.arms);
+        json!({"arm_pairs":pairs, "unpaired_arms":self.arms.len()-pairs*2,
                "substations":self.stations.len(),"two_axes":both,
                "grid_columns":columns.len(),"grid_rows":rows.len(),
                "power_links":self.wires.len(),"axial_links":straight,
                "beacons":self.beacons.len(),"interior":centers,"in_run":row.len()})
     }
+}
+
+// Parallel hands form paths. Matching from one end counts each arm once.
+fn arm_pairs(arms: &BTreeSet<(P, u8)>) -> usize {
+    let mut paired = BTreeSet::new();
+    for &(p, d) in arms {
+        let q = p + if d % 2 == 0 { P(2, 0) } else { P(0, 2) };
+        if !paired.contains(&p) && arms.contains(&(q, d)) {
+            paired.extend([p, q]);
+        }
+    }
+    paired.len() / 2
+}
+
+/// Recipe identities are available on the planned board, including furnaces
+/// whose recipe is selected by their inputs in the game.
+pub(crate) fn output_arms(b: &Board) -> (usize, usize) {
+    let mut drops = BTreeSet::new();
+    for e in &b.entities {
+        if e.name.ends_with("inserter") {
+            let arm = (e.pos + e.pos + P(1, 1), e.d);
+            let reach = if e.name == crate::inserters::LONG {
+                2
+            } else {
+                1
+            };
+            if b.get(e.pos.step(e.d, reach))
+                .is_some_and(|m| !m.recipe.is_empty())
+                && b.get(e.pos.step(e.d, -reach))
+                    .is_some_and(|t| crate::board::BeltTier::component(&t.name).is_some())
+            {
+                drops.insert(arm);
+            }
+        }
+    }
+    let pairs = arm_pairs(&drops);
+    (pairs, drops.len() - 2 * pairs)
 }
 
 pub(crate) fn from_board(b: &Board) -> Value {

@@ -53,6 +53,17 @@ fbg generate output/narrow/replay.json -o output/replay
 
 可共用带道的直排方案会在 `floor.row_counts` 中保存每组一排或两排的设备数。多个相同分组复用这组数值。输入带型、堆叠设置和机械臂范围也会影响分组与接触位置，跨配置回放时可能无法实现指定排布。
 
+[相向生产排](../engine/pack/tracks/contacts.rs)将 `floor.contacts` 和每排机器数保存在回放中。搜索枚举进出带的行号和机械臂触点。短臂和长臂都要能服务各自一排的负荷。电杆占用的带面在同一次地下带配对检查中释放。验收时分别检查 `output_arm_pairs`、`unpaired_output_arms` 和未配对机械臂总数 `unpaired_arms`。
+
+[进料端搜索实验](../tools/inlet_search.py)独立使用 OR-Tools CP-SAT，不参与网页和命令行构建。两种原料各由一个分流器提供两条支路，两路侧向合流各输出一条混带。格点限制地面占用，有向边保持物料连续，同轴地下段不能重叠。行号从零开始，入口装载器在矩形左侧。分别求解一列和两列的分料区。
+
+```sh
+uv run tools/inlet_search.py --width 1 --height 16 --taps 3 12 --reach 11
+uv run tools/inlet_search.py --width 2 --height 16 --taps 3 12 --reach 11
+```
+
+在上述设备集合和接入行下，一列不可行，两列可行。两列解使用相向的分流器和一对地下带。程序输出的 `cost` 只用于给同宽候选中的直行、转弯、分流和地下跨度计价。入口的几何可行性不能证明整厂最优或保证满带交付。`UNKNOWN` 表示在时限内未能判定。
+
 有游戏的机器上，先用 `fbg doctor` 核对安装路径和模组。每个进程使用独立的 `--job` 名称和输出目录。[实验环境](../engine/validation/lab.rs)在工作根目录的 `.work/fbg/` 下保存隔离配置、存档和脚本输出。环境变量 `FBG_HOME` 可指定工作根目录。
 
 ```shell

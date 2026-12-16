@@ -50,6 +50,7 @@ const DESIGN: &[&str] = &[
     "feed_mode",
 ];
 const FLOOR: &[&str] = &[
+    "contacts",
     "row_counts",
     "regions",
     "variant",
@@ -145,6 +146,7 @@ const MINIMIZE: &[&str] = &[
     "interface_width",
     "arms",
     "unpaired_arms",
+    "unpaired_output_arms",
     "beacons",
     "machines",
     "entities",
@@ -771,7 +773,15 @@ impl Job {
         {
             return Err("floor.variant 需要非负 32 位整数".into());
         }
+        if self.floor.get("contacts").is_some_and(|v| !v.is_boolean()) {
+            return Err("floor.contacts 需要布尔值".into());
+        }
         if let Some(counts) = self.floor.get("row_counts") {
+            if self.floor.get("contacts").is_some_and(|v| v == true)
+                && counts.as_array().is_some_and(|a| a.len() != 1)
+            {
+                return Err("floor.contacts 使用一个相同的每排设备数".into());
+            }
             if counts.as_array().is_none_or(|v| {
                 v.is_empty() || v.len() > 2 || v.iter().any(|q| !matches!(q.as_u64(), Some(1..=64)))
             }) {
