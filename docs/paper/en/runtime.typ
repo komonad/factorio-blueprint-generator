@@ -2,7 +2,7 @@
 
 === Row loads and discharge calibration <sec:controlled>
 
-We regenerated Q03 with a #link("https://github.com/komonad/factorithm/tree/b766b4e13e96b155dd25e14097d09f0bd1817f4c")[single Rust revision] to isolate two decisions. Each process either splits its load evenly across rows or derives row loads from downstream demand. After routing, the generator either retains the initial inserter batch limits or raises them to account for actual beacon coverage. All four runs use the same reserve rule, seed 12345, 128 attempts, minimum-area selection and demand-limited withdrawals. #ref(<tab:controlled>) reports these new layouts separately from the historical comparison.
+We regenerated Q03 with a #link("https://github.com/komonad/factorithm/tree/b766b4e13e96b155dd25e14097d09f0bd1817f4c")[single solver revision] to isolate two decisions. Each process either splits its load evenly across rows or derives row loads from downstream demand. After routing, the generator either retains the initial inserter batch limits or raises them to account for actual beacon coverage. All four runs use the same reserve rule, seed 12345, 128 attempts, minimum-area selection and demand-limited withdrawals. #ref(<tab:controlled>) reports these new layouts separately from the historical comparison.
 
 #let controls = csv("../../figures/paper-controlled.csv", row-type: dictionary)
 #let fmt(n) = {

@@ -12,6 +12,18 @@ The distinction between occupied and vacant area matters here. On some tasks, th
 
 In #section(<sec:paired>), route length identifies a boundary where two rows exchange a single intermediate. With suitable pickup and drop sites, direct insertion can eliminate an entire route. The six-product case also couples beacon sharing, mixed lanes, pipe connections and fluid isolation. The paired experiment does not test joint changes across those boundaries. A small number of pipe ends can hide long underground spans, so we report both entity counts and route lengths.
 
+== Why the search stalls <sec:plateaus>
+
+At a fixed interface of 75 tiles, the generated layout in #section(<sec:release>) extends 17 columns farther than the expert design. Counting occupied tiles alone reverses the comparison. Equipment saves 708 tiles, but the layout leaves 1,983 more vacant. The net difference equals 17 columns of area. It need not contain even one empty column that can be removed intact. The two layouts also use different numbers of inlets. One reference demonstrates a more compact arrangement under similar conditions and cannot measure a general gap between people and solvers.
+
+Suppose two rows both reach the right boundary. Moving either row inward leaves the other at the boundary and earns no reduction in area. Clearing a path for the move may even require a longer belt. The local optimum depends on which changes can occur together. A second limitation concerns the set of possible designs. If a cell requires every return to pass through a chest, no sequence of translations, reorderings or reroutes produces the facing pair in #section(<sec:recyclers>). Joint moves address the first problem. The second requires more ways to connect machines. In #section(<sec:paired>), extending the independent search changed no winner, while changing the transfer relation changed the result for all 64 seeds.
+
+== Working inward from a tighter boundary <sec:outlook>
+
+One experiment would start from a smaller rectangle. Identify the equipment that protrudes and include neighbors coupled through direct insertion, shared beacons, power coverage or belt lanes. Fix the flows and contacts outside that region. Inside it, enumerate orientations, pickup and drop sites, and connections. For a recycler pair the same demand could admit direct transfer, a buffer on one side or buffers on both sides. Pruning the buffered options by inserter count alone could discard a design that handles batches of multiple products.
+
+Dominance in area and cost justifies discarding a candidate only when the external interface, possible continuations and delivery requirements are equivalent. Different contact sites can warrant separate candidates. Exhaustive enumeration in small finite regions would let us check each pruning rule against the feasible set and its optimum. At factory scale, a controlled comparison could assign equal budgets to new starting points, joint rearrangements and new connection types. Useful outcomes include distinct structures, the fraction passing scheduled withdrawal and the remaining range of possible areas. A timed-out rectangle would retain an unknown feasibility status.
+
 == Routing cost of high-volume inputs <sec:identification>
 
 The coal routes in #section(<sec:narrow>) show how exchanging two groups of machines along the length of a factory can change the distance traveled by several belts at once. The equipment bound in #formula(<eq:area-bound>) is insensitive to this change. A score that rewards occupancy alone can even favor a detour.

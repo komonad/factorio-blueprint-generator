@@ -145,7 +145,7 @@
     .filter(r => r.experiment == "A")
   assert.eq(rows.len(), 16)
   (("undertow", "人工参考"), ("python-balance", "Balance"),
-   ("rust-105", "Rust 152 × 105"), ("rust-70", "Rust 235 × 70")).map(((id, name)) => {
+   ("rust-105", "152 × 105"), ("rust-70", "235 × 70")).map(((id, name)) => {
     let batch = rows.filter(r => r.layout == id)
     assert.eq(batch.map(r => r.block).sorted(), ("1", "2", "3", "4"))
     assert(batch.all(r => int(r.copies) == 32 and int(r.outlet_seconds) == 32 * 6 * 166))

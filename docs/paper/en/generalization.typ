@@ -2,7 +2,7 @@
 
 === Fixed settings on new production chains <sec:holdout>
 
-The solver was developed in part on Q01–Q07. To test the same search rules on new combinations of products, we froze the Rust implementation before specifying four additional factory orders. The first three, on Nauvis, cover rolling stock, electrical infrastructure, and robots with their supporting roboports. The fourth factory, on Vulcanus, produces turbo belts and their underground counterparts from tungsten ore, molten iron and lubricant.
+The solver was developed in part on Q01–Q07. To test the same search rules on new combinations of products, we froze the solver revision before specifying four additional factory orders. The first three, on Nauvis, cover rolling stock, electrical infrastructure, and robots with their supporting roboports. The fourth factory, on Vulcanus, produces turbo belts and their underground counterparts from tungsten ore, molten iron and lubricant.
 
 We used the fixed recipe policy, minimized area and set the seed to 12345. Each order received one single-threaded run with a budget of 128 attempts. We tested each selected layout at its individual outlet rates for 120 seconds after separate warm-ups of 120 and 960 seconds.
 

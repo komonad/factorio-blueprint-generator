@@ -70,10 +70,10 @@
 #let array-results(zh: false) = {
   let names = (
     "python-balance": "Balance",
-    "rust-105": "Rust 152 × 105",
-    "rust-70": "Rust 235 × 70",
-    "rust-61": "Rust 282 × 61",
-    "rust-59": "Rust 275 × 59",
+    "rust-105": "152 × 105",
+    "rust-70": "235 × 70",
+    "rust-61": "282 × 61",
+    "rust-59": "275 × 59",
     "undertow": if zh { "人工参考" } else { "Human reference" },
   )
   let fields = if zh {

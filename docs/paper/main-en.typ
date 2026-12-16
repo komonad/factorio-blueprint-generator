@@ -27,13 +27,14 @@
 
 #for (file, description) in (
   ("compact.txt", "Compact blueprint for six science packs at 14,400 items per minute each"),
-  ("science-narrow.txt", "Rust six-product blueprint, 235 × 70 tiles"),
-  ("science-61.txt", "Rust six-product blueprint, 282 × 61 tiles"),
-  ("science-compact.txt", "Rust six-product blueprint, 275 × 59 tiles"),
+  ("science-narrow.txt", "Six-product blueprint, 235 × 70 tiles"),
+  ("science-61.txt", "Six-product blueprint, 282 × 61 tiles"),
+  ("science-compact.txt", "Six-product blueprint, 275 × 59 tiles"),
   ("paper-search-jobs.json", "Full configurations for the 19 fixed-budget jobs"),
   ("paper-search.csv", "Jobs, seeds, winning trials, geometry and blueprint digests"),
   ("paper-search-ports.csv", "Warm-up, arrivals, withdrawals and backlog at 63 outlets"),
   ("paper-feedback.csv", "Paired electronic circuit searches and build counts for 64 seeds"),
+  ("paper-recycler-pairs.csv", "Intake, completions and stocks for 144 recycler pairs"),
   ("paper-feedback-delivery.csv", "In-game withdrawals from 43 distinct circuit layouts"),
   ("paper-narrow.csv", "Interface limits, layout inventories, areas and delivery results"),
   ("interface-timing.csv", "Array timings and paired empty baselines for 32 copies"),

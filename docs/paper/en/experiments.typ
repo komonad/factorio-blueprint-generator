@@ -6,7 +6,7 @@
 
 == Tasks and measurements <sec:protocol>
 
-#ref(<tab:experiments>) identifies the implementation and type of evidence for each experiment. The hybrid implementation constructs cells in Python and runs the placement search and detailed router in Rust. The standalone Rust implementation starts from material planning. Both use the search framework in #ref(<alg:feedback>), with different cell libraries, rankings and budgets. We pair delivery results for matching inputs and attribute differences to individual changes only in controlled comparisons.
+#ref(<tab:experiments>) identifies the implementation and type of evidence for each experiment. Factorithm generates layouts from a material plan. We distinguish its results from measurements archived with an earlier prototype. Both versions use the search framework in #ref(<alg:feedback>), with different cell libraries, rankings and budgets. We pair delivery results for matching inputs and attribute differences to individual changes only in controlled comparisons.
 
 #tabular(
   table(
@@ -14,24 +14,25 @@
     inset: (x: 2pt, y: 3pt),
     align: left,
     table.header([Experiment], [Implementation], [Conditions], [Measurements]),
-    [Tasks Q01–Q07], [Rust and SeezoCode], [Matched recipes, supply and demand], [Area, cost, arrivals, withdrawals and backlog],
-    [Tasks H01–H04], [Frozen Rust solver], [One run per new order], [Feasible layouts, area and per-outlet backlog],
-    [Six products], [Hybrid and human], [240/s each, 32 copies], [Equipment, vacant area, cost and delivery],
-    [Array timing], [Hybrid, Rust and human], [32 copies and an empty map in each block], [Net update time per copy],
-    [Published instances], [Original model, Rust and enumeration], [Seven fixed rectangles and recipe sets], [Planning score and routable rate in the original model],
-    [Discharge], [Hybrid], [120/s each, two row ends varied], [Stack intervals, stock and shortfalls],
-    [Switching and metering], [Rust], [Alternating recipes and a cable split], [Stock, shortages, branch and outlet flows],
-    [Heat and interface limits], [Rust], [Two heat networks, three width limits], [Thaw time, fuel and routing area],
-    [Routing feedback], [Rust, 64 paired seeds], [Circuit line, matched build counts], [Area, belt length, turns, transfers, withdrawals],
-    [Reproduction], [Rust and WebAssembly], [19 fixed budgets, 63 outlets], [Blueprint digests, withdrawals, late ticks],
+    [Tasks Q01–Q07], [Factorithm and SeezoCode], [Matched recipes, supply and demand], [Area, cost, arrivals, withdrawals and backlog],
+    [Tasks H01–H04], [Fixed solver revision], [One run per new order], [Feasible layouts, area and per-outlet backlog],
+    [Six products], [Prototype and human], [240/s each, 32 copies], [Equipment, vacant area, cost and delivery],
+    [Array timing], [Both versions and human], [32 copies and an empty map in each block], [Net update time per copy],
+    [Published instances], [Original model, solver and enumeration], [Seven fixed rectangles and recipe sets], [Planning score and routable rate in the original model],
+    [Discharge], [Prototype], [120/s each, two row ends varied], [Stack intervals, stock and shortfalls],
+    [Switching and metering], [Factorithm], [Alternating recipes and a cable split], [Stock, shortages, branch and outlet flows],
+    [Recycling], [Direct and buffered pairs], [Four inputs, three hand limits], [Intake, completions and output stock],
+    [Heat and interface limits], [Factorithm], [Two heat networks, three width limits], [Thaw time, fuel and routing area],
+    [Routing feedback], [64 paired seeds], [Circuit line, matched build counts], [Area, belt length, turns, transfers, withdrawals],
+    [Reproduction], [Native and browser builds], [19 fixed budgets, 63 outlets], [Blueprint digests, withdrawals, late ticks],
     [Steel routes], [Material planning], [20/s, research level 6], [Molten iron and equipment cost],
-    [Single steps], [Hybrid, then Rust], [Matched recipe, surface and target rates], [Means, minima and machine states],
+    [Single steps], [Prototype, then Factorithm], [Matched recipe, surface and target rates], [Means, minima and machine states],
   ),
   caption: [Implementations and measurements by experiment],
   note: [The game benchmarks ran on Windows 11 with an AMD Ryzen 7 9800X3D. The planning instances compare model values. We measure delivery in game time and search duration in wall time.],
 ) <tab:experiments>
 
-We used Factorio 2.1.25 with Space Age, Quality, Elevated Rails, Recycler, Editor Extensions 2.6.1 and flib 0.17.2. Lua probes collected in-game counts. The hybrid implementation used Python 3.12.12, SciPy 1.18.1 and NumPy 2.5.5. Each whole-factory generator used its own recipe database. We checked the resulting material flows individually.
+We used Factorio 2.1.25 with Space Age, Quality, Elevated Rails, Recycler, Editor Extensions 2.6.1 and flib 0.17.2. Lua probes collected in-game counts. The prototype used Python 3.12.12, SciPy 1.18.1 and NumPy 2.5.5. Each whole-factory generator used its own recipe database. We checked the resulting material flows individually.
 
 The single-step study screens recipes separately on each surface. Each task supplies all ingredients externally and provides one outlet per product. An eligible recipe has a modeled machine, at least one product, at most one solid product and no material common to inputs and outputs. We choose the highest integer number of crafts per minute up to 300 that keeps each nominal solid flow within 75% of one belt. The initial and repeat studies allow up to 8 and 16 layout attempts, respectively. Both observe 60 seconds after warming for 660 seconds on Aquilo or 90 seconds elsewhere.
 
@@ -180,7 +181,7 @@ In a separate 166-second run, Compact, Balance and Aligned met the target at eve
   note: [Each layout runs separately with 32 copies in every block. Counts cover all four blocks. An outlet falls short with fewer than 240 arrivals in a second. Times are microseconds per tick per copy after subtracting the empty map, with one mean per block.],
 ) <tab:interface-time>
 
-In #ref(<tab:interface-time>), each generated layout delivered 240 items in every one of its 127,488 outlet-seconds. The human reference fell short in 24 outlet-seconds and had the lowest net time in every block. Balance and the $152 times 105$ Rust design have the same dimensions, 264 machines and 710 inserters each. The Rust layout adds nine beacons and 161 belt entities. Their timing order varied across blocks. Four blocks describe these layouts under the measured load and cannot isolate the contributions of individual entity types.
+In #ref(<tab:interface-time>), each generated layout delivered 240 items in every one of its 127,488 outlet-seconds. The human reference fell short in 24 outlet-seconds and had the lowest net time in every block. Balance and the second $152 times 105$ layout each use 264 machines and 710 inserters. The latter adds nine beacons and 161 belt entities. Their timing order varied across blocks. Four blocks describe these layouts under the measured load and cannot isolate the contributions of individual entity types.
 
 #include "planning-check.typ"
 
@@ -217,6 +218,8 @@ With a spur, the stacks that crossed A at the same times reach D at 300 and 302.
 The last inserter spent more time waiting for space on the red line (3,760 to 3,799 ticks) and less on the green line (3,264 to 3,185 ticks). Both rows nevertheless closed their gaps. The tick trace explains why. The inserter could release a stack onto the spur in advance, leaving a queue ready to fill the next opening on the main belt.
 
 #include "switching.typ"
+
+#include "recyclers.typ"
 
 === Metered supply on a shared belt <sec:cable-result>
 
@@ -297,16 +300,16 @@ Whole factories test coordination across processes. To study individual producti
     columns: (19%, 10%, 11%, 15%, 15%, 15%, 15%),
     inset: (x: 2pt, y: 3pt),
     align: (left, right, right, right, right, right, right),
-    table.header([Surface], [Tasks], [Outlets], [Hybrid pass], [Rust pass], [Recovered], [Regressed]),
+    table.header([Surface], [Tasks], [Outlets], [Initial pass], [Retest pass], [Recovered], [Regressed]),
     ..results.coverage,
   ),
   caption: [Paired single-step tasks meeting the one-second arrival criterion],
-  note: [Every outlet must meet its own target in all 60 seconds. The last two columns count tasks passing only in the Rust retest and only in the initial hybrid run, respectively.],
+  note: [Every outlet must meet its own target in all 60 seconds. The last two columns count tasks passing only in the retest and only in the initial run, respectively.],
 ) <tab:coverage>
 
 Under this stricter criterion, 854 tasks passed both times and 183 fell short both times (#ref(<tab:coverage>)). The retest gained 646 passes and lost four. The implementation and attempt budget changed together, so the difference cannot identify their individual effects.
 
-To test whether retiming alone could eliminate a shortfall, let $N$ be the number of solid items arriving at one outlet over 60 seconds and $r$ its target per second. Counts are integers. When $N < 60 ceil(r)$, no rearrangement of the same total can meet the target every second. For example, the Rust retest on Nauvis delivered 30 nuclear reactors in 60 seconds against a target of 0.35/s. The cumulative quota in #section(<sec:observations>) calls for 21 withdrawals over that window. Meeting the raw arrival criterion every second would require at least 60 reactors.
+To test whether retiming alone could eliminate a shortfall, let $N$ be the number of solid items arriving at one outlet over 60 seconds and $r$ its target per second. Counts are integers. When $N < 60 ceil(r)$, no rearrangement of the same total can meet the target every second. For example, the retest on Nauvis delivered 30 nuclear reactors in 60 seconds against a target of 0.35/s. The cumulative quota in #section(<sec:observations>) calls for 21 withdrawals over that window. Meeting the raw arrival criterion every second would require at least 60 reactors.
 
 If we also preserve the observed delivery quantum $g$, the greatest common divisor of the 60 counts, at least $g ceil(r/g)$ items must arrive each second. Changing the inserter hand size or stack formation can change this quantum. Passing both tests means a redistribution is arithmetically possible. The transfer mechanism must still realize it.
 
@@ -315,8 +318,8 @@ If we also preserve the observed delivery quantum $g$, the greatest common divis
     columns: (17%, 10%, 11%, 10%, 10%, 12%, 10%, 11%, 9%),
     inset: (x: 2pt, y: 3pt), align: (left, right, right, right, right, right, right, right, right),
     table.header([Tasks short], [Integer], [Quantum], [Timing], [Fluid only], [Working], [Starved], [Blocked], [Both]),
-    [Hybrid (829)], ..results.diagnostics.at(0).map(str),
-    [Rust (187)], ..results.diagnostics.at(1).map(str),
+    [Initial (829)], ..results.diagnostics.at(0).map(str),
+    [Retest (187)], ..results.diagnostics.at(1).map(str),
   ),
   caption: [Arrival constraints and machine states on tasks with shortfalls],
   note: [Read the first four counts in order of precedence. Totals are insufficient in single items, insufficient only at the observed quantum, sufficient but unevenly timed, or short only on fluid outlets. The last four counts classify machine states independently. Each group sums to the task count.],

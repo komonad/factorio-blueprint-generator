@@ -30,13 +30,14 @@
 
 #for (file, description) in (
   ("compact.txt", "六产品工厂 Compact，六种科技包各 14,400 件/分"),
-  ("science-narrow.txt", "Rust 六产品工厂，主体 235 × 70 格"),
-  ("science-61.txt", "Rust 六产品工厂，主体 282 × 61 格"),
-  ("science-compact.txt", "Rust 六产品工厂，主体 275 × 59 格"),
+  ("science-narrow.txt", "六产品工厂，主体 235 × 70 格"),
+  ("science-61.txt", "六产品工厂，主体 282 × 61 格"),
+  ("science-compact.txt", "六产品工厂，主体 275 × 59 格"),
   ("paper-search-jobs.json", "19 份固定轮数任务的完整配置"),
   ("paper-search.csv", "任务、种子、胜出轮次、几何指标与蓝图摘要"),
   ("paper-search-ports.csv", "63 个出口的预热、到货、取货与欠货"),
   ("paper-feedback.csv", "电路板的 64 组配对搜索与构造次数"),
+  ("paper-recycler-pairs.csv", "144 组双机回收单元的取料、完工与积存读数"),
   ("paper-feedback-delivery.csv", "43 张不同电路板蓝图的游戏取货结果"),
   ("paper-narrow.csv", "三份限宽工厂的搜索条件、主体清单、面积和验收结果"),
   ("interface-timing.csv", "同区组空场校正的 32 份工厂阵列记录"),

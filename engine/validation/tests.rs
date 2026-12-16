@@ -1,6 +1,26 @@
 use super::*;
 use crate::board::P;
 
+#[test]
+#[ignore = "runs a two-minute Factorio experiment on 144 recycler pairs"]
+fn recycler_pair_experiment() -> Result<()> {
+    let lab = Lab::new("recycler-pairs")?;
+    let rows = lab.benchmark(
+        include_str!("lua/recycler_pairs.lua"),
+        &json!({}),
+        7201,
+        true,
+    )?;
+    let rows = rows.as_array().ok_or("missing recycler pair records")?;
+    assert_eq!(rows.len(), 144);
+    for row in rows {
+        assert!(row["withdrawn_30"].as_u64().unwrap() > 0);
+        assert!(row["a_30"].as_u64().unwrap() > 0);
+        assert!(row["b_120"].as_u64().unwrap() > 0);
+    }
+    Ok(())
+}
+
 fn sample(id: &str, site: &str) -> Spec {
     Spec {
         raw: json!({"id":id,"native":true,"surface":site,"properties":{},"entities":3,"modules":0,

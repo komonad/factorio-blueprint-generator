@@ -65,7 +65,7 @@ We start with direct discharge. A shortfall identifies an outlet and a lane, whi
   caption: [Layout search and delivery testing],
 ) <alg:feedback>
 
-In #ref(<alg:feedback>), a delivery trace can trigger a geometric revision inside the search. The Rust implementation separates layout search from simulation. It ranks all structurally feasible layouts found in $N_"try"$ attempts and selects the top $N_"keep"$ for testing. A resumed search adds new candidates to the same ranking.
+In #ref(<alg:feedback>), a delivery trace can trigger a geometric revision inside the search. The solver separates layout search from simulation. It ranks all structurally feasible layouts found in $N_"try"$ attempts and selects the top $N_"keep"$ for testing. A resumed search adds new candidates to the same ranking.
 
 A short test screens for early shortfalls. Surviving candidates complete the prescribed observation window. Array tests check each copy at its own world coordinates and record the local state at each shortfall.
 
@@ -89,6 +89,6 @@ $
   min_(xi >= 0) c^sans("T") xi, quad mat(delim: "[", cal(A); -cal(A); cal(C)) xi <= mat(delim: "[", d; -d; g) .
 $ <eq:simplex>
 
-The objective determines $c$. The Rust implementation uses a two-phase simplex method. Artificial variables first yield a feasible basis, after which the solver optimizes the original objective #cite(<vanderbei>). It selects the eligible entering variable of smallest index and breaks ratio ties by index #cite(<bland>). For $m$ rows and $n$ nonbasic variables, a pivot updates $O(m n)$ dictionary entries. The numerical tolerance is $10^(-9)$. Integer machine counts and exclusive equipment choices require the additional constraints of #section(<sec:capacity-selection>).
+The objective determines $c$. The solver uses a two-phase simplex method. Artificial variables first yield a feasible basis, after which the solver optimizes the original objective #cite(<vanderbei>). It selects the eligible entering variable of smallest index and breaks ratio ties by index #cite(<bland>). For $m$ rows and $n$ nonbasic variables, a pivot updates $O(m n)$ dictionary entries. The numerical tolerance is $10^(-9)$. Integer machine counts and exclusive equipment choices require the additional constraints of #section(<sec:capacity-selection>).
 
-The browser loads the Rust solver as WebAssembly in a dedicated worker #cite(<worker>). Cells add shapes and ports to each configuration's gross inputs, effective yields and rate. The preview and exchange string share a common record of the routed entities, so a connection in the preview maps to a measurement location in the game.
+The browser loads the solver compiled from Rust to WebAssembly in a dedicated worker #cite(<worker>). Cells add shapes and ports to each configuration's gross inputs, effective yields and rate. The preview and exchange string share a common record of the routed entities, so a connection in the preview maps to a measurement location in the game.

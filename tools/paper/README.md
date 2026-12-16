@@ -56,6 +56,16 @@ cargo run --release --bin factorithm -- generate examples/aquilo.json -o output/
 
 论文中的布局来自多次搜索。种子、时限或求解器版本不同，搜索可能选择不同的候选。复测同一设计时，先将去掉首尾空白的交换串与归档记录比较，确保布局和测点均相同。
 
+## 双机回收实验
+
+在已安装游戏与测量依赖的环境中运行以下命令。实验在同一场景中放置 144 对回收机，运行 7,200 个游戏刻，每 1,800 刻记录一组累计读数。
+
+```sh
+cargo test --locked --lib validation::tests::recycler_pair_experiment -- --ignored --exact
+```
+
+[场景脚本](../../engine/validation/lua/recycler_pairs.lua)将结果写入 `.work/fbg/recycler-pairs/script-output/results.json`，每个对象对应[原始记录](../../docs/figures/paper-recycler-pairs.csv)的一行。按进料、抓取上限、布局和副本号配对。比较第 60 秒和第 120 秒的 `withdrawn`、`a`、`b` 三个累计数，三者均无增长时计为停滞。`a_out`、`b_out` 与 `bins` 为采样时的出料槽与箱内件数。
+
 ## 复现固定预算搜索与逐口取货
 
 论文的发布版实验以[含实验入口的 `0.2.0-beta.2` 求解器](https://github.com/komonad/factorithm/tree/4836f8deedb501e4e00ed0d8d10fdd671f06c19d)、[19 份配置](../../docs/figures/paper-search-jobs.json)和游戏 2.1.25 为基准。使用同一版本的生成器和[网页构建产物](../../docs/web.md)，在仓库根目录执行以下命令。该版本的命令行程序名为 `fbg`。原生测量需要本地游戏，`--jobs` 控制并行测量数。
