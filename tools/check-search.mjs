@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { searchSession } from "../web/search.js";
+import { exampleDraft } from "../web/effort.js";
 
 if (!isMainThread) {
   const api = new WebAssembly.Instance(workerData, {}).exports;
@@ -40,7 +41,9 @@ if (!isMainThread) {
   const read = (file) => JSON.parse(readFileSync(file, "utf8"));
   const records = read("web/measurements.json");
   const ids = read("web/gallery.json").map(({ id }) => id);
-  const selected = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const onPath = args.includes("--on-path");
+  const selected = args.filter((id) => id !== "--on-path");
   for (const id of selected.length ? selected : ids) {
     assert.ok(ids.includes(id), id);
     const config = read("examples/" + id + ".json");
@@ -54,16 +57,23 @@ if (!isMainThread) {
       delete config.spm;
     }
     assert.ok(Number.isInteger(config.attempts) && !config.effort, id);
-    const search = searchSession(config, client(), 4);
+    // A single worker reports each new incumbent in trial order. The editor
+    // keeps searching after an example appears, so only the observer pauses.
+    const search = onPath
+      ? searchSession(exampleDraft(config), client(), 1)
+      : searchSession(config, client(), 4);
     try {
-      let best;
+      let best, digest;
       const result = await search.run(({ layout }) => {
-        if (layout) best = layout;
+        if (!layout) return;
+        best = layout;
+        digest = createHash("sha256").update(layout.blueprint).digest("hex");
+        if (onPath && digest === records[id].blueprint_sha256) search.pause();
       }, new AbortController().signal);
       assert.equal(result.fallback, false, id);
-      assert.equal(result.step, config.attempts, id);
+      if (onPath) assert.equal(result.limit, null, id);
+      else assert.equal(result.step, config.attempts, id);
       assert.equal(best?.search.trial, result.trial, id);
-      const digest = createHash("sha256").update(best.blueprint).digest("hex");
       assert.equal(digest, records[id].blueprint_sha256, id);
       console.log(id, "seed", config.seed, "trials", result.step, "winner", result.trial, digest.slice(0,12));
     } finally {

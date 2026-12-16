@@ -7,6 +7,7 @@ use crate::plan::{Answer, Job, Plan};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
+mod description;
 pub(crate) mod physical;
 
 pub(crate) fn cost(bill: &Map<usize>, overrides: &Rates) -> (f64, Rates) {
@@ -76,14 +77,7 @@ pub fn metrics(b: &Board) -> Value {
 
 pub(crate) fn estimate(b: &Board, job: &Job, plan: &Plan, heating: &Value) -> Value {
     let mut m = body(b, &job.build_prices, plan.surface == "space-platform");
-    let mut inputs = plan.inputs_s.clone();
-    if let Some(fuel) = heating["fuel"]
-        .as_str()
-        .filter(|_| heating["self_fueled"] != true)
-    {
-        *inputs.entry(fuel.into()).or_default() +=
-            heating["fuel_per_s"].as_f64().unwrap_or_default();
-    }
+    let inputs = description::inputs(plan, heating);
     let index = inputs
         .iter()
         .map(|(k, q)| q * crate::plan::input_price(job, k))
@@ -340,11 +334,14 @@ impl Candidate {
             .map(|(i, e)| e.serialized(i))
             .collect::<Vec<_>>();
         let version = (2u64 << 48) | (1u64 << 32) | (25u64 << 16) | 10u64;
+        let inputs = description::inputs(p, &self.heating);
+        let ports = ports(b);
+        let description = description::usage(p, &inputs, &ports, &self.heating);
         let blueprint = {
             // Move the full entity array into the exchange document and
             // release it before allocating another array for the preview.
             let mut doc = json!({"blueprint":{"item":"blueprint","version":version,
-                "label":title,"entities":null,"wires":b.wires,"icons":icons}});
+                "label":title,"description":description,"entities":null,"wires":b.wires,"icons":icons}});
             doc["blueprint"]["entities"] = Value::Array(entities);
             exchange::encode(&doc)
         };
@@ -353,21 +350,13 @@ impl Candidate {
             .iter()
             .flat_map(|(k, ps)| ps.iter().map(move |q| json!([q.0, q.1, k])))
             .collect::<Vec<_>>();
-        let mut inputs = p.inputs_s.clone();
-        if let Some(k) = self.heating["fuel"]
-            .as_str()
-            .filter(|_| self.heating["self_fueled"] != true)
-        {
-            *inputs.entry(k.to_owned()).or_default() +=
-                self.heating["fuel_per_s"].as_f64().unwrap();
-        }
         let mut search =
             json!({"trial":self.trial,"rounds":self.rounds,"attempts":attempts,"solved":solved});
         if !self.replay.is_null() {
             search["replay"] = self.replay.clone();
         }
         let mut result = json!({"blueprint":blueprint,"guards":crate::switching::guards(b),"recyclers":crate::recovery::probes(b),"layout":null,
-          "ports":ports(b),"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
+          "ports":ports,"metrics":self.metrics,"heating":self.heating,"inputs_s":inputs,"outputs_s":p.outputs_s,"recycle_s":p.recycle_s,
           "surface":p.surface,"quality":p.quality,"modules":p.modules,"belts":p.belts,"verified":false,"processes":p.processes,"levels":p.levels,"loads":self.loads,
           "pipes":fluids,"search":search,"generator_version":crate::GENERATOR_VERSION});
         if p.processes.iter().any(|op| op.machine == "recycler") {

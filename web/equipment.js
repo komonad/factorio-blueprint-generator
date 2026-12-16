@@ -94,6 +94,29 @@ export function equipmentSummary(config, settings, label) {
   return grade + " · " + label(power.quality) + label(power.pole);
 }
 
+export function equipmentHints(config, settings, label) {
+  const grades = production
+    .filter((key) => key !== "beacons" || config.beacons !== false)
+    .map((key) => equipmentGrade(config, settings, key));
+  const roles = Object.keys(moduleNames).filter((role) =>
+    (role === "beacon" ? config.beacons : config.machine_modules) !== false,
+  );
+  const modules = roles.map((role) => {
+    const { quality, tier } = readModule(config, settings, role);
+    return label(quality) + " " + tier + " 级";
+  });
+  const allowed = config.inserters ?? arms;
+  return {
+    grades: new Set(grades).size === 1 ? label(grades[0]) : "分项品质",
+    modules: !roles.length ? "已禁用"
+      : new Set(modules).size === 1
+        ? (roles.length === 3 ? "" : (roles[0] === "beacon" ? "仅插件塔 · " : "仅机内 · ")) + modules[0]
+        : roles.map((role, i) => moduleNames[role] + " " + modules[i]).join(" · "),
+    arms: !allowed.length ? "待选择" : allowed.length === arms.length ? "全部"
+      : allowed.length > 2 ? "允许 " + allowed.length + " 种" : allowed.map(label).join("、"),
+  };
+}
+
 export function readModule(config, settings, role) {
   const defaults = settings.modules?.[role];
   const entry = config.modules?.[role];
@@ -373,6 +396,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   fuel.onchange = () => {
     if (fuel.value === settings.furnace_fuel) delete draft.furnace_fuel;
     else draft.furnace_fuel = fuel.value;
+    gridStats();
     refresh();
   };
   function syncModules() {
@@ -429,10 +453,13 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   function gridStats(surface = draft.surface) {
     $("power-fields").hidden = surface === "space-platform";
     if ($("power-fields").hidden) {
+      $("power-hint").textContent = "平台地板配电";
       $("grid-stats").textContent = "平台自动建造，地板配电。发电设备需另备。";
       return;
     }
     const power = { ...settings.power, ...draft.power };
+    $("power-hint").textContent = label(power.quality) + label(power.pole) +
+      (fuel.value ? " · " + label(fuel.value) : "");
     const pole = settings.poles[power.pole][power.quality];
     const width = pole.supply * 2;
     $("grid-stats").textContent =
@@ -494,6 +521,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
         target?.focus({ preventScroll: true });
       }
       message(plan.layout_limitations.join(" · "), true);
+      $("recipe-hint").textContent = plan.options.length + " 种配方";
       status.textContent =
         (actual ? "图中配置" : "规划预估") +
         " · " +
@@ -505,6 +533,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
     } catch (error) {
       if (controller.signal.aborted || calculation !== controller) return;
       status.textContent = "工艺规划失败";
+      $("recipe-hint").textContent = "无法规划";
       message(error.message, true);
       // A production target may be incomplete. Allow other settings to be saved.
       save.disabled = false;
@@ -521,13 +550,20 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   function refresh(delay = 180) {
     cancel();
     save.disabled = true;
+    for (const [id, hint] of Object.entries(equipmentHints(draft, settings, label))) {
+      $(id + "-hint").textContent = hint;
+      $(id + "-hint").title = hint;
+    }
+    $("recipe-hint").textContent = "计算中…";
     if (draft.inserters?.length === 0) {
+      $("recipe-hint").textContent = "待选择机械臂";
       status.textContent = "至少允许一种机械臂";
       return;
     }
     const badLevel = $("research-levels").querySelector("input:invalid");
     const missing = list.querySelector(".invalid-domain");
     if (badLevel || missing) {
+      $("recipe-hint").textContent = "配置未完成";
       status.textContent = "配置未完成";
       message(
         badLevel
@@ -574,6 +610,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
       .filter(([, value]) => value > 0)
       .map(([key, value]) => techName(key) + " " + value)
       .join(" · ");
+    $("research-hint").title = text;
     $("research-hint").textContent = text || "均为 0 级";
   }
   function fill() {
@@ -619,6 +656,7 @@ export function configureEquipment({ settings, engine, label, read, layout, appl
   }
   $("open-equipment").onclick = () => {
     draft = structuredClone(read());
+    for (const group of $("equipment-body").children) if (group.tagName === "DETAILS") group.open = false;
     initial = JSON.stringify(draft);
     fill();
     showDialog("equipment");

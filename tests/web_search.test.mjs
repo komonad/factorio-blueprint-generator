@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { createSearch, threadOptions } from "../web/engine.js";
 import { plannedMachines, elapsedTime, searchStatus } from "../web/controls.js";
 import { bestCurve, bestMetric, recordBest } from "../web/progress.js";
-import { normalizeEffort, nextEffort, effortHint, stopMessage } from "../web/effort.js";
+import { budgetError, exampleDraft, normalizeEffort, nextEffort, selectEffort, effortHint, stopMessage } from "../web/effort.js";
 
 test("search effort uses the active plan and counts whole seconds", () => {
   const summary = { minimum_machines: 159 };
@@ -474,6 +474,34 @@ test("a bounded step trace retains first and latest observations without linear 
   assert.doesNotMatch(bestCurve(points, 50000).path, /NaN|Infinity/);
 });
 
+test("editing a gallery job preserves the seed and does not inherit a replay budget", () => {
+  const stored = { seed: 7, attempts: 1, per_min: { iron: 100 }, constraints: { max_area: 64 } };
+  const draft = exampleDraft(stored);
+  draft.per_min.iron = 120;
+  draft.constraints.max_area = 80;
+  assert.equal(draft.effort, "balanced");
+  assert.equal(draft.seed, 7);
+  assert.ok(!Object.hasOwn(draft, "attempts"));
+  assert.deepEqual(stored, { seed: 7, attempts: 1, per_min: { iron: 100 }, constraints: { max_area: 64 } });
+});
+
+test("fixed rounds require a positive count and never silently limit another effort", () => {
+  const draft = { effort: "balanced" };
+  selectEffort(draft, "fixed");
+  assert.ok(budgetError(draft));
+  for (const attempts of [-1, 0, NaN, 2.5, 4294967296]) assert.ok(budgetError({ attempts }));
+  draft.attempts = 23;
+  assert.equal(budgetError(draft), "");
+  assert.deepEqual(draft, { attempts: 23 });
+  selectEffort(draft, "continuous");
+  assert.deepEqual(draft, { effort: "continuous" });
+  draft.attempts = 40;
+  for (const mode of ["first", "balanced", "deep", "continuous"]) {
+    selectEffort(draft, mode);
+    assert.deepEqual(draft, { effort: mode, attempts: 40 });
+  }
+});
+
 test("new editor jobs default to balanced, imported numeric budgets remain exact", () => {
   for (const [input, expected] of [
     [{}, { effort: "balanced" }],
@@ -490,7 +518,9 @@ test("new editor jobs default to balanced, imported numeric budgets remain exact
   }
   assert.throws(() => normalizeEffort({ effort: "fixed" }), /搜索强度/);
   assert.equal(effortHint({ attempts: 32 }), "共 32 轮");
-  assert.equal(effortHint({ attempts: 32, effort: "balanced" }), "最多 32 轮");
+  assert.equal(effortHint({ attempts: 32, effort: "balanced" }), "改进放缓时停止，最多 32 轮");
+  assert.match(effortHint({ effort: "continuous", attempts: 70 }), /最多 70 轮/);
+  assert.match(effortHint({}), /输入搜索轮数/);
   assert.deepEqual(["first", "balanced", "deep"].map(nextEffort), [
     "balanced",
     "deep",

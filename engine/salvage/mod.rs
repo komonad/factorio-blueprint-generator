@@ -20,7 +20,7 @@ mod stacks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod study;
 pub(crate) use layout::synthesize;
-pub(crate) use production::validate;
+pub(crate) use production::{sorting_conflict, validate};
 
 #[cfg(test)]
 mod tests;

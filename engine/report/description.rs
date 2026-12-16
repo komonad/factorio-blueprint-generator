@@ -1,0 +1,129 @@
+use crate::catalog::{data, label, Rates};
+use crate::plan::Plan;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+pub(super) fn inputs(plan: &Plan, heating: &Value) -> Rates {
+    let mut inputs = plan.inputs_s.clone();
+    if let Some(fuel) = heating["fuel"]
+        .as_str()
+        .filter(|_| heating["self_fueled"] != true)
+    {
+        *inputs.entry(fuel.into()).or_default() +=
+            heating["fuel_per_s"].as_f64().unwrap_or_default();
+    }
+    inputs
+}
+
+fn per_minute(rate: f64) -> String {
+    let n = rate * 60.;
+    if n > 0. && n < 0.001 {
+        return format!("{n:.3e}");
+    }
+    format!("{n:.3}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+fn connections(ports: &[Value], role: &str, item: &str, tier: &str) -> String {
+    let mut n = 0;
+    let mut layers = Vec::new();
+    for port in ports
+        .iter()
+        .filter(|p| p["role"] == role && p["item"] == item)
+    {
+        n += 1;
+        if let Some(limit) = port["stack_limit"].as_u64() {
+            layers.push(limit);
+        }
+    }
+    if n == 0 {
+        return String::new();
+    }
+    if data().is_fluid(item) {
+        return format!(" · {n} 个管口");
+    }
+    let belt = match tier {
+        "basic" => "黄带",
+        "fast" => "红带",
+        "express" => "蓝带",
+        "turbo" => "绿带",
+        _ => "传送带",
+    };
+    let mut text = format!(" · {n} 条{belt}");
+    layers.sort_unstable();
+    layers.dedup();
+    if let [limit] = layers[..] {
+        text.push_str(&format!("（最多 {limit} 层）"));
+    } else if !layers.is_empty() {
+        text.push_str("（分口堆叠）");
+    }
+    text
+}
+
+pub(super) fn usage(plan: &Plan, inputs: &Rates, ports: &[Value], heating: &Value) -> String {
+    let surface = match plan.surface.as_str() {
+        "nauvis" => "新地星",
+        "vulcanus" => "祝融星",
+        "fulgora" => "雷神星",
+        "gleba" => "句芒星",
+        "aquilo" => "玄冥星",
+        "space-platform" => "太空平台",
+        other => other,
+    };
+    let mut lines = vec![format!("{surface} · 每分钟")];
+    for (heading, role, rates, tier) in [
+        ("输入（预计）", "input", inputs, plan.belts.input.tier),
+        (
+            "输出（目标）",
+            "output",
+            &plan.outputs_s,
+            plan.belts.output.tier,
+        ),
+    ] {
+        lines.push(heading.into());
+        for (item, &rate) in rates {
+            let kind = if data().is_fluid(item) {
+                "fluid"
+            } else {
+                "item"
+            };
+            lines.push(format!(
+                "[{kind}={item}] {} {}{}",
+                label(item),
+                per_minute(rate),
+                connections(ports, role, item, tier)
+            ));
+        }
+    }
+    if let (Some(fuel), Some(count)) = (heating["fuel"].as_str(), heating["seed"].as_u64()) {
+        if count > 0 {
+            lines.push(format!(
+                "冷启动备料  [item={fuel}] {} × {count}",
+                label(fuel)
+            ));
+        }
+    }
+    let tech = plan
+        .processes
+        .iter()
+        .filter_map(|op| data().bonus.get(&op.recipe).map(|(key, _)| key))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|key| {
+            let level = plan.levels.get(key)?;
+            let name = if key == "asteroid" {
+                "星岩处理"
+            } else {
+                label(key)
+            };
+            Some(format!("{name} {level} 级"))
+        })
+        .collect::<Vec<_>>();
+    if !tech.is_empty() {
+        lines.push(format!("生产力科技  {}", tech.join(" · ")));
+    }
+    lines.push("由 Factorithm 生成 · https://factorithm.pages.dev/".into());
+    lines.join("\n")
+}

@@ -429,8 +429,15 @@ impl Layout {
                 *rest.entry(unit.output.clone()).or_default() += unit.exported;
             }
             rest.retain(|_, q| *q > EPS);
-            let packed = stacked && !unit.returns_to_belt();
-            let Ok(bank) = profiles.bank(&rest, packed) else {
+            let mut loose = Rates::new();
+            for stage in path
+                .iter()
+                .chain(std::iter::once(unit))
+                .filter(|s| s.returns_to_belt())
+            {
+                *loose.entry(stage.output.clone()).or_default() += stage.exported;
+            }
+            let Ok(bank) = Bank::with_returns(&rest, stacked, &loose, profiles) else {
                 continue;
             };
             path.push(unit.clone());
@@ -445,7 +452,7 @@ impl Layout {
                 *self = candidate;
             }
             if cost + 2 * super::PITCH - 2 <= width {
-                self.explore(profiles, &rest, &choices[i + 1..], path, width, packed);
+                self.explore(profiles, &rest, &choices[i + 1..], path, width, stacked);
             }
             path.pop();
         }
@@ -483,7 +490,7 @@ impl Layout {
                 b.beacon(p + P(width - 2, -3))?;
             }
             if unit.returns_to_belt() {
-                feed.insert(unit.output.clone(), unit.exported);
+                *feed.entry(unit.output.clone()).or_default() += unit.exported;
             }
             x += width;
         }

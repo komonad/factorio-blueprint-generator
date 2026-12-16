@@ -100,7 +100,7 @@ impl<'a> Returns<'a> {
     }
 
     fn bank(&mut self, rates: &Rates, stacked: bool) -> Answer<Bank> {
-        Bank::with_returns(rates, stacked, self)
+        Bank::with_returns(rates, stacked, &Rates::new(), self)
     }
 
     fn add(&mut self, item: &str, amount: f64, stages: &mut [Rates; 2]) -> Answer<()> {
@@ -131,7 +131,12 @@ impl Bank {
         Returns::new(job).bank(rates, stacked)
     }
 
-    fn with_returns(rates: &Rates, stacked: bool, cache: &mut Returns<'_>) -> Answer<Self> {
+    fn with_returns(
+        rates: &Rates,
+        stacked: bool,
+        loose: &Rates,
+        cache: &mut Returns<'_>,
+    ) -> Answer<Self> {
         let job = cache.job;
         let db = job.rules();
         let machine = db.machines.get(RECYCLER).ok_or("当前规则没有回收机")?;
@@ -144,13 +149,20 @@ impl Bank {
         }
         let mut stages = [Rates::new(), Rates::new()];
         let mut occupied = 0.;
+        let mut extra_slots = 0.;
         let mut feeds = 0;
         for (item, &q) in rates.iter().filter(|(_, q)| **q > 0.) {
             cache.add(item, q, &mut stages)?;
-            occupied += q / db.stack(item).min(4) as f64;
+            let layers = db.stack(item).min(4) as f64;
+            occupied += q / layers;
+            // Compression stages drop single items alongside intact upstream
+            // stacks. Only those returns consume extra positions on the belt.
+            let singles = loose.get(item).copied().unwrap_or_default().min(q);
+            extra_slots += singles * (1. - 1. / layers);
             feeds += 1;
         }
         let belt = db.belts[crate::inserters::tiers().primary().key].speed * 480.;
+        occupied += extra_slots;
         if occupied > belt + EPS {
             return Err("混合余料超过一条极速输送带的运力".into());
         }
@@ -174,7 +186,7 @@ impl Bank {
             let pickup = (direct * job.utilization.min(0.75) * useful.min(1.)).min(single);
             // A sparse, pre-stacked stream still presents a whole stack per pickup.
             // Empty slots reduce the frequency of pickups.
-            let sparse_limit = if stacked {
+            let sparse_limit = if stacked && loose.is_empty() {
                 direct * job.utilization.min(0.75) * mean / hand_capacity(BULK) as f64
             } else {
                 single * mean / hand_capacity(BULK) as f64
@@ -354,7 +366,7 @@ impl Bank {
             "comparator":"<","constant":80
         }}});
         let mut prev = bins[1];
-        for x in 0..self.arms {
+        for x in pickup_positions(self.arms) {
             let arm = tile(x, 1);
             let id = b.add(BULK, arm, turn(N), gate.clone())?;
             b.wire(prev, id, 1);
@@ -368,6 +380,12 @@ impl Bank {
         b.wire(prev, bins[0], 1);
         Ok(())
     }
+}
+
+// Spread pickups across the four-tile face so a missed stack can reach a
+// second arm after it has finished swinging.
+fn pickup_positions(arms: i32) -> impl Iterator<Item = i32> {
+    (0..arms).map(move |i| 3 * i / (arms - 1).max(1))
 }
 
 #[cfg(test)]

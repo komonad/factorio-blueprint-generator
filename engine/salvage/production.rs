@@ -4,7 +4,7 @@ use crate::{
     catalog::Rates,
     plan::{Answer, Job, Plan, Process, EPS},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn validate(job: &Job, ops: &[Process], exports: &Rates) -> Answer<()> {
     let db = job.rules();
@@ -46,11 +46,33 @@ pub(super) struct Network<'a> {
     pub factory: Plan,
 }
 
+pub(crate) struct Conflict {
+    pub reason: String,
+    pub recipes: Vec<String>,
+}
+
+impl From<&str> for Conflict {
+    fn from(reason: &str) -> Self {
+        Self {
+            reason: reason.into(),
+            recipes: Vec::new(),
+        }
+    }
+}
+
+pub(crate) fn sorting_conflict(plan: &Plan) -> Option<Conflict> {
+    Network::analyze(plan).err()
+}
+
 impl<'a> Network<'a> {
     pub fn new(plan: &'a Plan) -> Answer<Self> {
+        Self::analyze(plan).map_err(|e| e.reason)
+    }
+
+    fn analyze(plan: &'a Plan) -> Result<Self, Conflict> {
         let mut root = None;
         let mut branches = Vec::new();
-        let mut owned = BTreeSet::new();
+        let mut owned = BTreeMap::new();
         let mut factory = plan.clone();
         factory.recycle_s.clear();
         factory.processes.retain(|op| op.machine != "recycler");
@@ -79,8 +101,16 @@ impl<'a> Network<'a> {
                 .keys()
                 .filter(|k| factory.inputs_s.contains_key(*k))
             {
-                if !owned.insert(item.clone()) {
-                    return Err(format!("回收分拣有多个来源 · {item}"));
+                if let Some(other) = owned.insert(item, &op.recipe) {
+                    return Err(Conflict {
+                        reason: format!(
+                            "{} 同时来自 {} 和 {}，回收分拣需要单一来源",
+                            crate::catalog::label(item),
+                            crate::catalog::label(other),
+                            crate::catalog::label(&op.recipe)
+                        ),
+                        recipes: vec![other.clone(), op.recipe.clone()],
+                    });
                 }
             }
         }
@@ -88,9 +118,12 @@ impl<'a> Network<'a> {
         for &(k, op) in &branches {
             if !root.outputs.contains_key(k)
                 || factory.inputs_s.contains_key(k)
-                || !op.outputs.keys().any(|v| owned.contains(v))
+                || !op.outputs.keys().any(|v| owned.contains_key(v))
             {
-                return Err(format!("二次分拣需要独立的上游产物 · {k}"));
+                return Err(Conflict {
+                    reason: format!("二次分拣需要独立的上游产物 · {k}"),
+                    recipes: vec![op.recipe.clone()],
+                });
             }
         }
         if plan
@@ -100,15 +133,18 @@ impl<'a> Network<'a> {
         {
             return Err("回收阵列暂不支持额外的固体外供".into());
         }
-        for k in factory.inputs_s.keys().filter(|k| !owned.contains(*k)) {
+        for k in factory.inputs_s.keys().filter(|k| !owned.contains_key(*k)) {
             if !plan.inputs_s.contains_key(k) {
-                return Err(format!("生产区有未连接的物料 · {k}"));
+                return Err(Conflict {
+                    reason: format!("生产区有未连接的物料 · {k}"),
+                    recipes: Vec::new(),
+                });
             }
         }
         let direct = root
             .outputs
             .keys()
-            .filter(|k| owned.contains(*k))
+            .filter(|k| owned.contains_key(*k))
             .cloned()
             .collect();
         Ok(Self {

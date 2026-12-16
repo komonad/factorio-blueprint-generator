@@ -8,6 +8,47 @@ use std::collections::BTreeSet;
 type Machines = Map<Vec<usize>>;
 pub(crate) type Equipment = Map<Machines>;
 
+/// Competing recovery sources cannot share a sorting outlet. Rebalance one
+/// branch per conflicting recipe before allocating any placement trials.
+pub(super) fn sortable(
+    job: &Job,
+    site: &str,
+    layout: bool,
+    mut first: (Plan, f64),
+) -> Answer<(Plan, f64)> {
+    let Some(conflict) = crate::salvage::sorting_conflict(&first.0) else {
+        return Ok(first);
+    };
+    let mut pending = vec![(BTreeSet::<String>::new(), conflict.recipes)];
+    let mut visited = BTreeSet::new();
+    let mut best = None;
+    let score = |(p, price): &(Plan, f64)| (!p.layout_limitations.is_empty(), p.objective, *price);
+    while let Some((banned, recipes)) = pending.pop() {
+        for recipe in recipes {
+            if job.recipes.values().any(|r| r == &recipe) {
+                continue;
+            }
+            let mut excluded = banned.clone();
+            excluded.insert(recipe);
+            if !visited.insert(excluded.clone()) {
+                continue;
+            }
+            let mut scope = super::Scope::at(job, site, layout)?;
+            scope.choices.retain(|recipe, _| !excluded.contains(recipe));
+            let Ok(candidate) = super::solve_scope(scope, site, layout) else {
+                continue;
+            };
+            if let Some(next) = crate::salvage::sorting_conflict(&candidate.0) {
+                pending.push((excluded, next.recipes));
+            } else if best.as_ref().is_none_or(|p| score(&candidate) < score(p)) {
+                best = Some(candidate);
+            }
+        }
+    }
+    first.0.layout_limitations.push(conflict.reason);
+    Ok(best.unwrap_or(first))
+}
+
 pub(super) fn parse(job: &Job, value: &Value) -> Answer<Equipment> {
     let db = job.rules();
     let recipes = value.as_object().ok_or("equipment 应按配方列出可选设备")?;

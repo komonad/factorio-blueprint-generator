@@ -35,16 +35,6 @@
         </button>
         <button
           type="button"
-          id="config-menu"
-          data-icon="file"
-          aria-label="配置文件"
-          popovertarget="config-tools"
-          disabled
-        >
-          配置文件<i data-icon="angle"></i>
-        </button>
-        <button
-          type="button"
           id="papers"
           data-icon="paper"
           aria-label="论文"
@@ -81,9 +71,11 @@
         >
       </div>
       <div popover="auto" id="config-tools" class="menu">
+        <button type="button" id="show-configs" data-icon="file">我的配置 <small>本机</small></button>
+        <button type="button" id="edit-json" data-icon="file" aria-haspopup="dialog">编辑配置 <small>JSON</small></button>
         <button type="button" id="import" data-icon="import">导入配置 <small>JSON</small></button>
         <button type="button" id="export" data-icon="save">导出配置 <small>JSON</small></button>
-        <button type="button" id="inspect" data-icon="image">预览蓝图串 <small>TXT</small></button>
+        <button type="button" id="reset" data-icon="reset">还原配置</button>
         <button type="button" id="open-network" data-icon="lines">跨地表运输</button>
       </div>
       <input hidden id="config-file" type="file" accept="application/json,.json" />
@@ -93,20 +85,19 @@
       <form id="editor" aria-label="生成蓝图" novalidate>
         <fieldset id="settings" disabled>
           <div class="form-title">
-            <h1><i data-icon="settings"></i>生产配置</h1>
-            <button type="button" id="reset" data-icon="reset" title="恢复当前示例或导入时的配置">
-              重置
+            <h1><i data-icon="settings"></i>配置编辑器</h1>
+            <button type="button" id="config-menu" aria-label="配置文件" popovertarget="config-tools" disabled>
+              配置文件<i data-icon="angle"></i>
             </button>
           </div>
-          <section class="location">
-            <label for="surface">生产地点</label>
-            <div class="select-field field">
-              <strong id="surface-text"></strong><span id="surface-code"></span>
-              <select id="surface" name="surface"></select>
+          <div class="config-bar">
+            <button type="button" id="switch-config" aria-label="切换配置" aria-haspopup="dialog" aria-controls="my-configs">
+              <span id="config-title">我的配置</span>
+              <small id="config-dirty" hidden>未保存</small>
               <i data-icon="angle"></i>
-            </div>
-          </section>
-
+            </button>
+            <button type="button" id="save-config" class="secondary">保存</button>
+          </div>
           <section aria-labelledby="goals-label">
             <div class="section-title">
               <h2 id="goals-label">目标产量</h2>
@@ -118,7 +109,6 @@
             <div id="targets"></div>
             <button type="button" id="add-target" data-icon="add">添加产物</button>
           </section>
-
           <section aria-labelledby="raw-label">
             <div class="section-title">
               <h2 id="raw-label">外部输入</h2>
@@ -129,10 +119,20 @@
             </div>
             <div id="materials"></div>
           </section>
-
           <section class="tuning">
+            <div id="location">
+              <label for="surface">生产地点</label>
+              <div class="select-field field">
+                <strong id="surface-text"></strong>
+                <select id="surface" name="surface"></select>
+                <i data-icon="angle"></i>
+              </div>
+            </div>
             <div id="objective-group">
-              <label for="objective">优化目标</label>
+              <div class="objective-label">
+                <label for="objective">优化目标</label>
+                <button id="open-order" type="button" aria-haspopup="dialog" aria-controls="order-dialog">自定义</button>
+              </div>
               <div class="select-field field">
                 <strong id="objective-text"></strong>
                 <select id="objective" name="objective">
@@ -153,7 +153,26 @@
                 <i data-icon="angle"></i>
               </div>
             </div>
-            <div id="seed-group">
+            <div id="effort-group">
+              <label for="effort">搜索强度</label>
+              <div class="select-field field">
+                <strong id="effort-text"></strong>
+                <select id="effort" name="effort" aria-describedby="effort-hint">
+                  <option value="fixed">固定轮数</option>
+                </select>
+                <i data-icon="angle"></i>
+              </div>
+            </div>
+            <div id="attempts-group">
+              <label for="attempts" id="attempts-label">轮数上限</label>
+              <div class="field">
+                <input type="number" id="attempts" min="1" max="4294967295" step="1"
+                  inputmode="numeric" aria-describedby="effort-hint" placeholder="不限" />
+                <small>轮</small>
+              </div>
+            </div>
+            <small id="effort-hint"></small>
+            <div id="seed-group" class="inline-setting">
               <label for="seed">布局种子</label>
               <div class="seed field">
                 <input
@@ -176,169 +195,144 @@
                 ></button>
               </div>
             </div>
-            <div id="effort-group">
-              <label for="effort">搜索强度</label>
-              <div class="select-field field">
-                <strong id="effort-text"></strong>
-                <small id="effort-hint"></small>
-                <select id="effort" name="effort" aria-describedby="effort-hint">
-                  <option id="fixed-effort" value="fixed" hidden>固定轮数</option>
-                </select>
-                <i data-icon="angle"></i>
-              </div>
-            </div>
-            <button id="open-order" type="button" aria-haspopup="dialog" aria-controls="order-dialog">
-              <span>自定义优化顺序</span><small id="order-summary"></small><i data-icon="angle"></i>
-            </button>
           </section>
-          <button
-            type="button"
-            id="open-equipment"
-            aria-haspopup="dialog"
-            aria-controls="equipment"
-          >
-            设备与电网 <small id="equipment-summary"></small><i data-icon="angle"></i>
-          </button>
-          <button type="button" id="open-plan">
-            工艺规划 <small id="plan-method"></small><i data-icon="angle"></i>
-          </button>
-          <details id="belts">
-            <summary>传送带 <small id="belt-summary"></small><i data-icon="angle"></i></summary>
-            <section class="belt-palette" aria-labelledby="belt-heading">
-              <div>
-                <h2 id="belt-heading">蓝图允许的带型</h2>
-                <button type="button" id="all-belts">全选</button>
+          <details id="advanced">
+            <summary>高级设置 <small id="advanced-summary">设备 · 传送带 · 布局</small><i data-icon="angle"></i></summary>
+            <button
+              type="button"
+              id="open-equipment"
+              aria-haspopup="dialog"
+              aria-controls="equipment"
+            >
+              设备与电网 <small id="equipment-summary"></small><i data-icon="angle"></i>
+            </button>
+            <button type="button" id="open-plan">
+              工艺规划 <small id="plan-method"></small><i data-icon="angle"></i>
+            </button>
+            <details id="belts">
+              <summary>传送带 <small id="belt-summary"></small><i data-icon="angle"></i></summary>
+              <section class="belt-palette" aria-labelledby="belt-heading">
+                <div>
+                  <h2 id="belt-heading">蓝图允许的带型</h2>
+                  <button type="button" id="all-belts">全选</button>
+                </div>
+                <div id="belt-types">
+                  <label><input type="checkbox" id="allow-basic" />黄带</label>
+                  <label><input type="checkbox" id="allow-fast" />红带</label>
+                  <label><input type="checkbox" id="allow-express" />蓝带</label>
+                  <label><input type="checkbox" id="allow-turbo" />绿带</label>
+                </div>
+                <p>地上带、地下带和分流器共用此范围。自动档使用允许的最快带型。</p>
+              </section>
+              <div class="limits">
+                <div>
+                  <label for="belt-input">输入带</label>
+                  <select class="field" id="belt-input"></select>
+                  <label class="stack-option"><input type="checkbox" id="stack-input" />允许堆叠进料</label>
+                  <small id="speed-input"></small>
+                </div>
+                <div>
+                  <label for="belt-output">输出带</label>
+                  <select class="field" id="belt-output"></select>
+                  <label class="stack-option"><input type="checkbox" id="stack-output" />允许堆叠出料</label>
+                  <small id="speed-output"></small>
+                </div>
+                <p id="belt-note"></p>
+                <div class="belt-count">
+                  <label for="minimum_input_belts">输入带数量</label>
+                  <select class="field" id="minimum_input_belts">
+                    <option value="">自动</option>
+                    <option value="minimum">理论最少</option>
+                  </select>
+                </div>
               </div>
-              <div id="belt-types">
-                <label><input type="checkbox" id="allow-basic" />黄带</label>
-                <label><input type="checkbox" id="allow-fast" />红带</label>
-                <label><input type="checkbox" id="allow-express" />蓝带</label>
-                <label><input type="checkbox" id="allow-turbo" />绿带</label>
+            </details>
+            <details id="options">
+              <summary>布局条件 <small id="option-count"></small><i data-icon="angle"></i></summary>
+              <div class="limits">
+                <div>
+                  <label for="max_interface_width">最大宽度</label>
+                  <div class="field">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      inputmode="numeric"
+                      id="max_interface_width"
+                      placeholder="不限"
+                    /><small>格</small>
+                  </div>
+                </div>
+                <div>
+                  <label for="max_depth">最大进深</label>
+                  <div class="field">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      inputmode="numeric"
+                      id="max_depth"
+                      placeholder="不限"
+                    /><small>格</small>
+                  </div>
+                </div>
+                <div>
+                  <label for="max_area">最大面积</label>
+                  <div class="field">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      inputmode="numeric"
+                      id="max_area"
+                      placeholder="不限"
+                    /><small>格</small>
+                  </div>
+                </div>
+                <div>
+                  <label for="min_occupancy">最低地面利用率</label>
+                  <div class="field">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="any"
+                      inputmode="decimal"
+                      id="min_occupancy"
+                      aria-describedby="occupancy-info"
+                      placeholder="不限"
+                    /><small>%</small>
+                  </div>
+                </div>
+                <div id="construction-field">
+                  <label for="construction">机器人平台</label>
+                  <select class="field" id="construction">
+                    <option value="">不生成</option>
+                    <option value="perimeter">仅检查外缘覆盖</option>
+                    <option value="connected">生成并联网</option>
+                  </select>
+                </div>
+                <div id="heat-network-field" hidden>
+                  <label for="heat_network">热网</label>
+                  <select class="field" id="heat_network">
+                    <option value="">自动</option>
+                    <option value="connected">全部连通</option>
+                    <option value="stackable">全部连通，上下对接</option>
+                  </select>
+                </div>
               </div>
-              <p>地上带、地下带和分流器共用此范围。自动档使用允许的最快带型。</p>
-            </section>
-            <div class="limits">
-              <div>
-                <label for="belt-input">输入带</label>
-                <select class="field" id="belt-input"></select>
-                <label class="stack-option"><input type="checkbox" id="stack-input" />允许堆叠进料</label>
-                <small id="speed-input"></small>
-              </div>
-              <div>
-                <label for="belt-output">输出带</label>
-                <select class="field" id="belt-output"></select>
-                <label class="stack-option"><input type="checkbox" id="stack-output" />允许堆叠出料</label>
-                <small id="speed-output"></small>
-              </div>
-              <p id="belt-note"></p>
-              <div class="belt-count">
-                <label for="minimum_input_belts">输入带数量</label>
-                <select class="field" id="minimum_input_belts">
-                  <option value="">自动</option>
-                  <option value="minimum">理论最少</option>
-                </select>
-              </div>
+            </details>
+            <details id="layout-search">
+              <summary>分排搜索 <small id="layout-count"></small><i data-icon="angle"></i></summary>
+              <p>适用于多工序厂区。填写任一项后，每轮先生成生产组，再按指定参数排布和布线。留空的参数随种子和轮次生成。</p>
+              <div id="layout-fields" class="limits"></div>
+              <div class="crop-fields" id="layout-crop"></div>
+              <button type="button" id="layout-clear">恢复自动搜索</button>
+            </details>
+            <div class="inline-setting">
+              <label for="threads">搜索线程上限</label>
+              <select class="field" id="threads" aria-describedby="attempts-info"></select>
             </div>
-          </details>
-          <details id="options">
-            <summary>布局条件 <small id="option-count"></small><i data-icon="angle"></i></summary>
-            <div class="limits">
-              <div>
-                <label for="max_interface_width">最大宽度</label>
-                <div class="field">
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputmode="numeric"
-                    id="max_interface_width"
-                    placeholder="不限"
-                  /><small>格</small>
-                </div>
-              </div>
-              <div>
-                <label for="max_depth">最大进深</label>
-                <div class="field">
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputmode="numeric"
-                    id="max_depth"
-                    placeholder="不限"
-                  /><small>格</small>
-                </div>
-              </div>
-              <div>
-                <label for="max_area">最大面积</label>
-                <div class="field">
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputmode="numeric"
-                    id="max_area"
-                    placeholder="不限"
-                  /><small>格</small>
-                </div>
-              </div>
-              <div>
-                <label for="min_occupancy">最低地面利用率</label>
-                <div class="field">
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="any"
-                    inputmode="decimal"
-                    id="min_occupancy"
-                    aria-describedby="occupancy-info"
-                    placeholder="不限"
-                  /><small>%</small>
-                </div>
-              </div>
-              <div id="construction-field">
-                <label for="construction">机器人平台</label>
-                <select class="field" id="construction">
-                  <option value="">不生成</option>
-                  <option value="perimeter">仅检查外缘覆盖</option>
-                  <option value="connected">生成并联网</option>
-                </select>
-              </div>
-              <div id="heat-network-field" hidden>
-                <label for="heat_network">热网</label>
-                <select class="field" id="heat_network">
-                  <option value="">自动</option>
-                  <option value="connected">全部连通</option>
-                  <option value="stackable">全部连通，上下对接</option>
-                </select>
-              </div>
-              <div>
-                <label for="attempts">轮数上限</label>
-                <div class="field">
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputmode="numeric"
-                    id="attempts"
-                    aria-describedby="attempts-info"
-                    placeholder="不限"
-                  /><small>轮</small>
-                </div>
-              </div>
-              <div>
-                <label for="threads">搜索线程上限</label>
-                <select class="field" id="threads" aria-describedby="attempts-info"></select>
-              </div>
-            </div>
-          </details>
-          <details id="layout-search">
-            <summary>分排搜索 <small id="layout-count"></small><i data-icon="angle"></i></summary>
-            <p>适用于多工序厂区。填写任一项后，每轮先生成生产组，再按指定参数排布和布线。留空的参数随种子和轮次生成。</p>
-            <div id="layout-fields" class="limits"></div>
-            <div class="crop-fields" id="layout-crop"></div>
-            <button type="button" id="layout-clear">恢复自动搜索</button>
           </details>
         </fieldset>
         <div class="actions">
@@ -347,8 +341,8 @@
             <button type="button" data-icon="close" aria-label="收起提示"></button>
           </div>
           <div id="workload" hidden>
-            <p id="workload-size"></p>
-            <p>大型蓝图在本机求解，可能长时间占用 CPU 和内存。<button type="button" id="adjust-threads">调整线程数</button></p>
+            <span id="workload-size"></span>
+            <button type="button" id="adjust-threads" aria-controls="advanced" aria-label="调整线程数">调整</button>
           </div>
           <div id="search-state" role="region" aria-label="求解进度" hidden>
             <div class="search-header">
@@ -482,59 +476,30 @@
             aria-label="工厂平面图，使用方向键平移，加减号缩放，数字 0 复位"
           ></canvas>
           <div class="palette toolbar">
-            <div class="layer-select select-field">
-              <i data-icon="layers"></i><span id="layer-text">全部图层</span>
-              <select id="layer" aria-label="显示图层">
-                <option value="all">全部图层</option>
-                <option value="machines">生产设备</option>
-                <option value="belts">物品运输</option>
-                <option value="pipes">流体管网</option>
-                <option value="power">电力设施</option>
-                <option value="heat">供热网络</option>
-              </select>
-              <i data-icon="angle"></i>
-            </div>
-            <span class="divider"></span>
-            <button
-              type="button"
-              id="grid"
-              data-icon="grid"
-              aria-pressed="false"
-              aria-label="显示网格"
-              title="网格"
-            ></button>
-            <button
-              type="button"
-              id="beltLinks"
-              aria-pressed="false"
-              aria-label="显示地下带连线"
-              title="显示地下传送带的虚线框"
-            >
-              地下带
+            <button type="button" id="layer-menu" popovertarget="layer-options" aria-label="图层与辅助线">
+              <i data-icon="layers"></i><span id="layer-text">全部图层</span><i data-icon="angle"></i>
             </button>
-            <button
-              type="button"
-              id="pipeLinks"
-              aria-pressed="false"
-              aria-label="显示地下管连线"
-              title="显示地下管道的虚线"
-            >
-              地下管
-            </button>
-            <button
-              type="button"
-              id="wires"
-              data-icon="wire"
-              aria-pressed="false"
-              aria-label="显示电线"
-              title="供电与信号连线"
-            ></button>
             <span class="divider"></span>
             <div class="layer-select select-field trace-select">
               <i data-icon="track"></i><span>追踪物料</span>
               <select id="material" aria-label="追踪物料"></select>
               <i data-icon="angle"></i>
             </div>
+          </div>
+          <div id="layer-options" class="menu" popover="auto">
+            <label for="layer">显示图层</label>
+            <select class="field" id="layer">
+              <option value="all">全部图层</option>
+              <option value="machines">生产设备</option>
+              <option value="belts">物品运输</option>
+              <option value="pipes">流体管网</option>
+              <option value="power">电力设施</option>
+              <option value="heat">供热网络</option>
+            </select>
+            <button type="button" id="grid" aria-pressed="false">网格</button>
+            <button type="button" id="beltLinks" aria-pressed="false">地下带连线</button>
+            <button type="button" id="pipeLinks" aria-pressed="false">地下管连线</button>
+            <button type="button" id="wires" aria-pressed="false">供电与信号连线</button>
           </div>
           <button
             type="button"
@@ -646,14 +611,8 @@
         <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
       </header>
       <div id="equipment-body">
-        <section>
-          <div class="equipment-bar">
-            <h3>设备品质</h3>
-            <div class="equipment-switches">
-              <label><input type="checkbox" id="allow-beacons" />插件塔</label>
-              <label><input type="checkbox" id="machine-modules" />机内插件</label>
-            </div>
-          </div>
+        <details id="grades">
+          <summary>设备品质 <small id="grades-hint"></small><i data-icon="angle"></i></summary>
           <p class="quality-scope">此处设置设备和插件本身的品质。网页按普通品质物料规划，不计算品质插件的升品概率。</p>
           <div class="grade-fields">
             <label>生产设备<select id="grade-machines"></select></label>
@@ -662,8 +621,13 @@
             <label>供热塔<select id="grade-heating_towers"><option value="">随生产设备</option></select></label>
             <label>热能机械臂<select id="grade-burner_inserters"><option value="">沿用机械臂</option></select></label>
           </div>
-        </section>
-        <section>
+        </details>
+        <details id="modules">
+          <summary>插件与插件塔 <small id="modules-hint"></small><i data-icon="angle"></i></summary>
+          <div class="equipment-switches">
+            <label><input type="checkbox" id="machine-modules" />机内插件</label>
+            <label><input type="checkbox" id="allow-beacons" />插件塔</label>
+          </div>
           <table class="module-fields" aria-label="插件等级与品质">
             <thead>
               <tr>
@@ -674,16 +638,17 @@
             </thead>
             <tbody id="module-options"></tbody>
           </table>
-        </section>
-        <section>
+        </details>
+        <details id="arms">
+          <summary>机械臂 <small id="arms-hint"></small><i data-icon="angle"></i></summary>
           <div class="equipment-bar">
             <h3 id="inserter-label">允许的机械臂</h3>
             <button id="all-inserters" type="button">全选</button>
           </div>
           <div id="arm-options" role="group" aria-labelledby="inserter-label"></div>
-        </section>
-        <section>
-          <h3>供电</h3>
+        </details>
+        <details id="electricity">
+          <summary>电网与燃料 <small id="power-hint"></small><i data-icon="angle"></i></summary>
           <div class="power-fields" id="power-fields">
             <div>
               <label for="pole">供电设备</label>
@@ -705,18 +670,19 @@
             </div>
           </div>
           <p id="grid-stats"></p>
-        </section>
-        <section id="fuel-setting" hidden>
-          <label for="furnace-fuel">石炉与钢炉燃料</label>
-          <select id="furnace-fuel"></select>
-        </section>
+          <div id="fuel-setting" hidden>
+            <label for="furnace-fuel">石炉与钢炉燃料</label>
+            <select id="furnace-fuel"></select>
+          </div>
+        </details>
         <details id="research">
           <summary>生产力科技 <small id="research-hint"></small><i data-icon="angle"></i></summary>
           <div id="research-levels"></div>
         </details>
-        <section>
+        <details id="recipe-settings">
+          <summary>配方与槽位 <small id="recipe-hint"></small><i data-icon="angle"></i></summary>
           <div class="equipment-bar">
-            <h3>配方与槽位</h3>
+            <label for="filter-recipes">筛选配方</label>
             <input
               id="filter-recipes"
               type="search"
@@ -724,9 +690,9 @@
               aria-label="筛选配方或设备"
             />
           </div>
-          <div id="machine-notice" role="status"></div>
           <div id="machine-options" aria-describedby="machine-help"></div>
-        </section>
+        </details>
+        <div id="machine-notice" role="status" hidden></div>
       </div>
       <footer>
         <button type="button" id="reset-equipment">恢复默认</button>
@@ -854,6 +820,37 @@
       </footer>
     </dialog>
 
+    <dialog id="my-configs" aria-labelledby="configs-title">
+      <header>
+        <h2 id="configs-title">我的配置</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <form id="config-name-form">
+        <label id="config-name-label" for="config-name">另存为新配置</label>
+        <div>
+          <input class="field" id="config-name" placeholder="配置名称" autocomplete="off" required />
+          <button type="button" id="cancel-rename" hidden>取消</button>
+          <button type="submit" id="config-submit" class="primary">另存为</button>
+        </div>
+      </form>
+      <p id="config-error" class="editor-error" role="alert" hidden></p>
+      <p class="config-note">只保存在当前浏览器和站点。跨设备或切换镜像时，请导出并导入 JSON。</p>
+      <div id="config-list"></div>
+    </dialog>
+    <dialog id="edit-config" aria-labelledby="json-title">
+      <header>
+        <h2 id="json-title">编辑配置 JSON</h2>
+        <button type="button" data-icon="close" aria-label="关闭" data-dismiss></button>
+      </header>
+      <textarea id="config-json" rows="20" aria-label="完整配置" spellcheck="false"
+        autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
+      <p id="json-error" class="editor-error" role="alert" hidden></p>
+      <footer>
+        <button type="button" data-dismiss>取消</button>
+        <button type="button" class="primary" id="apply-json">应用</button>
+      </footer>
+    </dialog>
+
     <dialog id="library" aria-labelledby="library-title">
       <header>
         <h2 id="library-title">示例库</h2>
@@ -959,8 +956,8 @@
           指定产量、原料和可用设备，就能在浏览器里搜索工厂布局，复制蓝图串导入游戏。
         </p>
         <p>
-          例如，选择“电路板”，设为每分钟 600 块，只供给铁板和铜板。点击“生成蓝图”后，
-          可以在图上查看铜缆产线如何接入组装机。已有蓝图可点“预览蓝图”粘贴交换串或选择 TXT 文件。
+          选中示例后可以直接编辑配置，点击“配置文件 → 编辑配置”可修改完整参数。点击“保存”给配置命名，
+          点击配置名称可以切换、另存、改名和删除。刷新时优先打开链接中的示例，否则恢复上次保存或打开的本地配置。
         </p>
         <h3>生成与验证</h3>
         <p>
@@ -1037,14 +1034,14 @@
           “首个可行解”找到布局后停止派发任务。“均衡”随改进放缓自动停止，“深入优化”允许更长的探索。“持续搜索”可随时手动停止。自动停止后可以保留当前进度，继续用下一档强度搜索。
         </p>
         <p id="attempts-info">
-          在“布局条件”里可选填轮数上限，各线程共用。需要跑满指定轮数时，填入上限后将搜索强度选为“固定轮数”。实际线程数取决于可并行的任务数。线程越多，占用的内存越大。
+          选择“固定轮数”后，在右侧填写要搜索的轮数。其他档位可填写轮数上限，留空时按该档位的规则停止。轮数由所有线程共用。大型蓝图可能长时间占用 CPU 和内存，可在“高级设置”中降低线程上限。
         </p>
         <p>
           一轮是一次布局尝试，可能失败，也可能得到重复的布局。增加轮数不能保证得到更小的工厂。
           如果不同布局数和最佳结果长时间不变，可以暂停搜索，检查设备选择、外供原料或尺寸限制。
         </p>
         <p>
-          点击“自定义优化顺序”可添加指标、调整优先级和允许偏差。上方的指标先筛选候选，下方的指标在保留的候选中继续比较。
+          点击“优化目标”旁的“自定义”或“编辑”，可添加指标、调整优先级和允许偏差。上方的指标先筛选候选，下方的指标在保留的候选中继续比较。
         </p>
         <p>
           选择优化目标后点击“生成蓝图”，或按 Ctrl +
@@ -1058,7 +1055,7 @@
         <p>
           点击设备、出入口或物料名称追踪路径。共用传送带上可以连续点击切换物料。按 Esc
           或点击“退出追踪”取消高亮，画布位置和缩放保持不变。按 0 让整张图适应画布。
-          “地下带”和“地下管”分别控制两类地下连线。
+          打开画布左上角的图层菜单可以切换网格、地下带连线、地下管连线和电线。
         </p>
         <h3>在游戏中导入</h3>
         <p>
@@ -1067,7 +1064,7 @@
           行星工厂没有内置测试电源时，请接入外部电网。太空平台由地板配电，需另备发电设备。
         </p>
         <p>
-          示例库按游戏进度分组。选择示例后，保留原配置、种子和固定轮数，点击生成即可重新求解。自动停止时，工作线程的完成顺序可能影响实际搜索轮数。点击“游戏实测”可查看定速取货记录，整组计时只对应论文归档。
+          载入示例会复制生产配置和布局种子，搜索强度默认为“均衡”，轮数上限留空。示例卡片记录生成这张图使用的种子和轮数。继续搜索时可能找到更好的布局。点击“游戏实测”可查看定速取货记录。
         </p>
         <p>
           点击“生成蓝图”旁的“预览蓝图”，粘贴蓝图串或选择 TXT 文件。预览保留当前生产配置，不推断生产目标或实测数据。

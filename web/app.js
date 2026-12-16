@@ -13,9 +13,10 @@ import {
 } from "./controls.js";
 import { configurePlanner, plannerTitle } from "./planner.js";
 import { editOrder, orderSummary, readOrder } from "./objectives.js";
+import { configEditor } from "./configs.js";
 import { layoutError, renderLayoutSearch, setupLayoutSearch } from "./layout-search.js";
 import { searchPanel } from "./progress.js";
-import { effortHint, effortNames, nextEffort, normalizeEffort } from "./effort.js";
+import { budgetError, effortHint, effortNames, exampleDraft, nextEffort, normalizeEffort, selectEffort } from "./effort.js";
 import { equipmentLabel, pigment, science, shortName } from "./materials.js";
 import { drawExample, makePreview } from "./preview.js";
 import { configureEquipment, equipmentError, equipmentSummary } from "./equipment.js";
@@ -46,7 +47,7 @@ const items = new Map();
 const editor = $("editor");
 const preview = makePreview($("drawing"), label);
 const progress = searchPanel();
-let engine, data, draft, original, result, request, planning;
+let engine, data, draft, original, result, request, planning, configs;
 let engineReady = false;
 let previewRequest;
 let session;
@@ -132,7 +133,8 @@ function feedback(text = "") {
 
 function fitMenu(anchor, menu) {
   const box = anchor.getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.round(box.right - menu.offsetWidth)) + "px";
+  const left = menu.id === "layer-options" ? box.left : box.right - menu.offsetWidth;
+  menu.style.left = Math.round(Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, left))) + "px";
   menu.style.top =
     Math.round(Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, box.bottom + 6))) + "px";
 }
@@ -152,7 +154,7 @@ function setupMenus() {
       if (event.newState === "open") fitMenu(b, menu);
     });
     menu.addEventListener("click", (event) => {
-      if (event.target.closest("button, a")) menu.hidePopover();
+      if (event.target.closest("button:not([aria-pressed]), a")) menu.hidePopover();
     });
     window.addEventListener("resize", () => {
       if (menu.matches(":popover-open")) fitMenu(b, menu);
@@ -255,11 +257,9 @@ const bounds = [
   { key: "max_depth", legacy: "max_depth", label: "最大进深" },
   { key: "max_area", label: "最大面积" },
   { key: "min_occupancy", label: "最低地面利用率", percent: true },
-  { key: "attempts", label: "轮数上限" },
 ];
 
 function readBound(cfg, { key, legacy }) {
-  if (key === "attempts") return cfg.attempts;
   return cfg.constraints?.[key] ?? (legacy && cfg[legacy]);
 }
 
@@ -296,17 +296,34 @@ function modifyOption(group, key, value) {
 }
 
 function summarizeOptions() {
-  const n =
-    bounds.filter((field) => readBound(draft, field) != null).length +
-    Number(!$("construction-field").hidden && Boolean(draft.constraints?.construction)) +
-    Number(!$("heat-network-field").hidden && Boolean(draft.constraints?.heat_network));
-  $("option-count").textContent = n ? "已设置 " + n + " 项" : "";
+  const values = [];
+  for (const field of bounds) {
+    const value = readBound(draft, field);
+    if (value == null) continue;
+    const formatted = field.percent ? number.format(value * 100) + "%" : number.format(value);
+    values.push(field.label.replace(/^最[大低]/, "").replace("地面", "") + " " + formatted);
+  }
+  if (!$("construction-field").hidden && draft.constraints?.construction) values.push("机器人平台");
+  if (!$("heat-network-field").hidden && draft.constraints?.heat_network) values.push("热网");
+  $("option-count").textContent = values.length ? values.join(" · ") : "默认";
+  $("option-count").title = values.join(" · ");
+}
+
+function summarizeAdvanced() {
+  const n = Object.keys(draft.layout_search ?? {}).length;
+  $("advanced-summary").textContent =
+    n ? "设备 · 传送带 · 布局 · 分排 " + n + " 项" : "设备 · 传送带 · 布局";
 }
 
 function renderEffort() {
-  $("fixed-effort").hidden = draft.attempts == null;
+  const fixed = draft.effort == null;
   $("effort").value = draft.effort ?? "fixed";
   $("effort-text").textContent = $("effort").selectedOptions[0].label;
+  $("attempts-label").textContent = fixed ? "搜索轮数" : "轮数上限";
+  $("attempts").required = fixed;
+  $("attempts").placeholder = fixed ? "请输入" : "不限";
+  $("attempts").value = draft.attempts ?? "";
+  $("attempts").setAttribute("aria-invalid", "false");
   $("effort-hint").textContent = effortHint(draft);
 }
 
@@ -344,9 +361,19 @@ function setupOptions() {
   for (const [value, title] of Object.entries(effortNames))
     $("effort").add(new Option(title, value));
   $("effort").onchange = () => {
-    if ($("effort").value === "fixed") delete draft.effort;
-    else draft.effort = $("effort").value;
+    selectEffort(draft, $("effort").value);
     renderEffort();
+    if (draft.effort == null) {
+      $("attempts").focus();
+      $("attempts").select();
+    }
+    changed();
+  };
+  $("attempts").oninput = () => {
+    const input = $("attempts");
+    modifyOption(null, "attempts", input.value || input.validity.badInput ? input.valueAsNumber : undefined);
+    input.setAttribute("aria-invalid", String(!input.validity.valid));
+    $("effort-hint").textContent = effortHint(draft);
     changed();
   };
   for (const key of ["construction", "heat_network", "minimum_input_belts"]) {
@@ -368,17 +395,11 @@ function setupOptions() {
       let value = input.validity.badInput || input.value !== "" ? input.valueAsNumber : undefined;
       if (field.percent && value !== undefined)
         value = input.validity.valid ? Number((value / 100).toPrecision(15)) : NaN;
-      if (field.key === "attempts") {
-        modifyOption(null, field.key, value);
-        normalizeEffort(draft);
-        renderEffort();
-      } else {
-        // Imported top-level bounds and nested constraints can refer to the same dimension.
-        const legacy = field.legacy && Object.hasOwn(draft, field.legacy);
-        if (legacy) modifyOption(null, field.legacy, value);
-        if (!legacy || draft.constraints?.[field.key] != null)
-          modifyOption("constraints", field.key, value);
-      }
+      // Imported top-level bounds and nested constraints can refer to the same dimension.
+      const legacy = field.legacy && Object.hasOwn(draft, field.legacy);
+      if (legacy) modifyOption(null, field.legacy, value);
+      if (!legacy || draft.constraints?.[field.key] != null)
+        modifyOption("constraints", field.key, value);
       input.setAttribute("aria-invalid", String(!input.validity.valid));
       summarizeOptions();
       changed();
@@ -387,7 +408,7 @@ function setupOptions() {
 }
 
 function invalid(cfg) {
-  const problem = optionError(cfg);
+  const problem = budgetError(cfg) || optionError(cfg);
   if (problem) return problem;
   const goals = Object.entries(cfg.per_min);
   if (!goals.length) return "请添加至少一种目标产物。";
@@ -491,6 +512,8 @@ function estimateWorkload() {
 }
 
 function changed() {
+  configs.update();
+  summarizeAdvanced();
   cancelPreview();
   if (session && session.signature !== signature(draft)) endSearch();
   if (!session) $("search-state").hidden = true;
@@ -758,9 +781,11 @@ function pick(replace = null, raw = false, context) {
 
 function renderObjective() {
   const ordered = draft.optimize?.length;
-  $("custom-order").textContent = ordered ? "自定义（" + ordered + " 项）" : "自定义顺序…";
-  $("order-summary").textContent = orderSummary(draft.optimize);
-  $("open-order").querySelector("span").textContent = ordered ? "编辑优化顺序" : "自定义优化顺序";
+  $("custom-order").textContent = ordered ? "自定义 · " + ordered + " 项" : "自定义顺序…";
+  const action = ordered ? "编辑优化顺序" : "自定义优化顺序";
+  $("open-order").setAttribute("aria-label", action);
+  $("open-order").textContent = ordered ? "编辑" : "自定义";
+  $("open-order").title = ordered ? orderSummary(draft.optimize) : action;
   $("objective").value = ordered ? "custom" : draft.objective;
   $("objective-text").textContent = $("objective").selectedOptions[0].label;
 }
@@ -769,10 +794,6 @@ function drawForm() {
   $("plan-method").textContent = plannerTitle(draft);
   $("surface").value = draft.surface;
   $("surface-text").textContent = worlds[draft.surface] || draft.surface;
-  $("surface-code").textContent =
-    draft.surface === "auto"
-      ? ""
-      : draft.surface.replace(/(^|-)(\w)/g, (_, dash, c) => (dash ? " " : "") + c.toUpperCase());
   renderObjective();
   $("seed").value = draft.seed;
   renderOptions();
@@ -782,7 +803,7 @@ function drawForm() {
 }
 
 function editorConfig(source) {
-  return normalized(source.config);
+  return normalized(source.id ? exampleDraft(source.config) : source.config);
 }
 
 function replaceExampleLink(id) {
@@ -803,8 +824,10 @@ function restore(source, updateLink = true) {
   endSearch();
   draft = config;
   original = source;
+  configs.attach(source, draft);
+  for (const group of $("settings").querySelectorAll("details")) group.open = false;
   drawForm();
-  $("layout-search").open = Boolean(config.layout_search);
+  $("settings").scrollTop = 0;
   if (source.result) display(source.result, source.title, !source.generated);
   else {
     clearResult();
@@ -944,7 +967,7 @@ function openExamples() {
     if (result?.measurement || preview) {
       const { mode, window_s } = result?.measurement || preview;
       text.append(element("small", "example-tested",
-        "种子 " + saved.seed + " · " + effortHint(saved) + " · " + measurements[mode] + " " + window_s + " 秒"));
+        "种子 " + saved.seed + " · 样例搜索 " + number.format(source.config.attempts) + " 轮 · " + measurements[mode] + " " + window_s + " 秒"));
     }
     if (!evidence) {
       const canvas = thumbnails.get(source) || element("canvas");
@@ -960,6 +983,7 @@ function openExamples() {
     }
     preset.append(text);
     preset.onclick = () => {
+      if (!configs.confirmSwitch()) return;
       if (evidence) return inspectBlueprint(source);
       panel.close();
       restore(source);
@@ -1063,9 +1087,11 @@ function setupEditor() {
     if (result) renderFlows(result.value);
   };
   $("add-target").onclick = () => pick();
-  $("reset").onclick = () => restore(original);
+  $("reset").onclick = () => {
+    if (configs.confirmSwitch()) restore(original);
+  };
   $("examples").onclick = openExamples;
-  $("preview-blueprint").onclick = $("inspect").onclick = () => {
+  $("preview-blueprint").onclick = () => {
     $("inspect-status").hidden = true;
     showDialog("inspect-dialog");
     $("inspect-text").focus();
@@ -1101,6 +1127,7 @@ function setupEditor() {
         planning.importNetwork(cfg);
         return;
       }
+      if (!configs.confirmSwitch()) return;
       restore({ title: file.name, config: cfg });
       toast("已载入 " + file.name);
     } catch (err) {
@@ -1548,6 +1575,7 @@ function updateSearch(state) {
     session.signature = signature(draft);
     if (session.best) session.best.signature = session.signature;
     renderEffort();
+    configs.update();
     indicate();
   }
   if (state.layout) {
@@ -1580,8 +1608,15 @@ async function solve(event) {
   }
   const issue = invalid(draft);
   if (issue) {
-    if (layoutError(draft.layout_search)) $("layout-search").open = true;
-    else if (optionError(draft)) $("options").open = true;
+    if (budgetError(draft)) $("attempts").focus();
+    else if (optionError(draft)) {
+      $("advanced").open = true;
+      const group = layoutError(draft.layout_search) ? "layout-search" : beltError(draft) ? "belts" : "options";
+      $(group).open = true;
+      $(group).querySelector('[aria-invalid="true"], :invalid')?.focus();
+    } else if (!$("seed").validity.valid) $("seed").focus();
+    else if (draft.raw?.length === 0) $("materials").querySelector("button")?.focus();
+    else $("targets").querySelector('[aria-invalid="true"]')?.focus();
     return feedback(issue);
   }
   feedback();
@@ -1658,6 +1693,28 @@ async function start() {
     }
     for (const item of data.items) items.set(item.name, item);
     $("version").textContent = "太空时代 " + data.version;
+    const localSource = (entry) => ({ entry, title: entry.name, config: entry.config });
+    configs = configEditor({
+      read: () => draft,
+      signature,
+      toast,
+      validate: invalid,
+      describe(cfg) {
+        const names = Object.keys(cfg.per_min ?? {});
+        if (!names.length) return worlds[cfg.surface] ?? "";
+        const goal = names.length === 1 ? label(names[0]) : names.length + " 种产物";
+        return [worlds[cfg.surface], goal, exampleRates(cfg.per_min)].join(" · ");
+      },
+      open: (entry) => restore(localSource(entry)),
+      saved(entry) {
+        original = entry ? localSource(entry) : { title: original.title, config: original.config };
+        replaceExampleLink();
+      },
+      apply(config) {
+        draft = normalized(config);
+        drawForm();
+      },
+    });
     setupEditor();
     configureEquipment({
       settings: data.settings,
@@ -1671,7 +1728,7 @@ async function start() {
       },
     });
     $("adjust-threads").onclick = () => {
-      $("options").open = true;
+      $("advanced").open = true;
       $("threads").focus();
     };
     $("pause").onclick = () => {
@@ -1694,6 +1751,7 @@ async function start() {
       },
       pick: (options) => pick(null, options.multiple, options),
       openSite(site, record) {
+        if (!configs.confirmSwitch()) return;
         restore({
           title: worlds[site] + " · " + productNames(Object.keys(record.job.per_min)),
           config: record.job,
@@ -1706,7 +1764,22 @@ async function start() {
     const id = new URLSearchParams(location.search).get("example");
     const selected = data.examples.find((source) => source.id === id);
     if (index) prepareEngine(index);
-    restore(selected || data.examples[0], false);
+    let local;
+    if (!id) {
+      try {
+        local = configs.last();
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+    if (local) {
+      try {
+        restore(localSource(local), false);
+      } catch (error) {
+        restore(data.examples[0], false);
+        toast("已保存的配置无法载入。" + error.message);
+      }
+    } else restore(selected || data.examples[0], false);
     if (id && !selected) {
       replaceExampleLink();
       toast("未找到指定示例，已打开默认示例。");

@@ -1,29 +1,3 @@
-#open-equipment {
-  width: 100%;
-  height: 44px;
-  margin-top: 12px;
-  padding: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  font-weight: 550;
-}
-#open-equipment:hover {
-  background: none;
-  color: var(--accent);
-}
-#open-equipment small {
-  margin-left: auto;
-  font-weight: 400;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#open-equipment i {
-  transform: rotate(-90deg);
-}
-#open-equipment + #open-plan {
-  height: 44px;
-  margin-top: 0;
-}
 #equipment {
   width: min(784px, 100vw - 28px);
   max-height: min(90dvh, 890px);
@@ -42,14 +16,14 @@
   overscroll-behavior: contain;
   padding: 0 8px 4px 22px;
 }
-#equipment-body > * {
-  padding-block: 15px;
+#equipment-body > details[open], #machine-notice {
+  padding-bottom: 16px;
 }
 #equipment-body > * + * {
   border-top: 1px solid var(--line);
 }
 #equipment h3,
-#research > summary {
+#equipment-body > details > summary {
   font-size: 14px;
   font-weight: 600;
 }
@@ -138,13 +112,21 @@
 #equipment summary::-webkit-details-marker {
   display: none;
 }
-#research summary,
+#equipment-body > details > summary,
 .equipment-bar {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-#research summary small {
+#equipment-body > details > summary {
+  min-height: 50px;
+  white-space: nowrap;
+}
+#equipment-body > details[open] > summary, #equipment-body > details > summary:hover {
+  color: var(--accent);
+}
+#equipment-body > details > summary small {
+  text-align: right;
   font-weight: 400;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -161,7 +143,9 @@
   flex-wrap: wrap;
   gap: 10px 20px;
 }
-.equipment-switches,
+.equipment-switches {
+  margin-bottom: 10px;
+}
 #all-inserters {
   margin-left: auto;
 }
@@ -198,6 +182,7 @@
   cursor: not-allowed;
 }
 #equipment #fuel-setting {
+  margin-top: 12px;
   display: flex;
   gap: 12px;
   align-items: center;

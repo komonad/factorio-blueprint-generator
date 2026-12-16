@@ -96,7 +96,16 @@ pub struct Plan {
 
 fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
     let job = &*job.for_surface(site);
-    let mut scope = Scope::at(job, site, layout)?;
+    let scope = Scope::at(job, site, layout)?;
+    let first = solve_scope(scope, site, layout)?;
+    if !job.recycle_overflow {
+        return Ok(first);
+    }
+    alternatives::sortable(job, site, layout, first)
+}
+
+fn solve_scope(mut scope: Scope<'_>, site: &str, layout: bool) -> Answer<(Plan, f64)> {
+    let job = scope.job;
     let result = match scope.solve() {
         Err(_) if layout && job.raw.is_none() => {
             scope.infer_inputs();

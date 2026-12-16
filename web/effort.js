@@ -18,20 +18,43 @@ export function normalizeEffort(config) {
   }
 }
 
+// Gallery budgets describe the published run. Editing starts with an open budget.
+export function exampleDraft(config) {
+  const draft = structuredClone(config);
+  delete draft.attempts;
+  draft.effort = "balanced";
+  return draft;
+}
+
+export function selectEffort(config, mode) {
+  if (mode === "fixed") {
+    delete config.effort;
+  } else {
+    if (config.effort == null) delete config.attempts;
+    config.effort = mode;
+  }
+}
+
+export function budgetError({ effort, attempts }) {
+  if (attempts == null) return effort == null ? "请填写固定搜索轮数。" : "";
+  return Number.isSafeInteger(attempts) && attempts > 0 && attempts <= 4294967295
+    ? "" : "搜索轮数应为 1 到 4294967295 之间的整数。";
+}
+
 export function nextEffort(effort) {
   return { first: "balanced", balanced: "deep", deep: "continuous" }[effort];
 }
 
 export function effortHint({ effort, attempts }) {
-  if (attempts > 0) return (effort ? "最多 " : "共 ") + number.format(attempts) + " 轮";
-  return (
-    {
-      first: "找到即停",
-      balanced: "改进放缓时停",
-      deep: "延长观察期",
-      continuous: "手动停止",
-    }[effort] ?? ""
-  );
+  if (budgetError({ effort, attempts })) return attempts == null ? "请输入搜索轮数" : "请输入有效的正整数";
+  if (!effort) return "共 " + number.format(attempts) + " 轮";
+  const policy = {
+    first: "找到可行解后停止",
+    balanced: "改进放缓时停止",
+    deep: "延长改进观察期",
+    continuous: "手动停止",
+  }[effort];
+  return attempts ? policy + "，最多 " + number.format(attempts) + " 轮" : policy;
 }
 
 export function stopMessage({ stop_reason, completed, stagnant }) {

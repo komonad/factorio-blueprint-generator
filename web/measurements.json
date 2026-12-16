@@ -1,6 +1,6 @@
 {
   "circuit-bus": {
-    "blueprint_sha256": "d30376c72e06fcaf9e1b18f9f78c9c9b643deee3e5511944bfd6922da21b506c",
+    "blueprint_sha256": "b3e770fc4e1fba17494714d406a419638a22e28cfb406f117223dbc728635b41",
     "levels": {
       "low-density-structure": 0,
       "plastic-bar": 0,
@@ -36,7 +36,7 @@
     ]
   },
   "circuits-normal": {
-    "blueprint_sha256": "fa910031636daff2f6f4a740c5d978f98e03b3a075fe7a56348a57c797251106",
+    "blueprint_sha256": "332ed6fcb8dbe4b89308828d02c674364202de7d4da6f4e743b0e9a100fce944",
     "levels": {
       "low-density-structure": 1,
       "plastic-bar": 0,
@@ -65,7 +65,7 @@
     ]
   },
   "cryogenic": {
-    "blueprint_sha256": "af9d5c2a01a95c03b1d83cae402b28cec663e0247c3dff7232f6806a59248b79",
+    "blueprint_sha256": "a685f1d877c199a2863d8ed79b7af86d2f5f0f13db68c8424db7723eeb029d17",
     "levels": {
       "low-density-structure": 1,
       "plastic-bar": 0,
@@ -87,7 +87,7 @@
     ]
   },
   "fulgora-scrap": {
-    "blueprint_sha256": "23832b8f023c402eea2d7d876bafcc4848e1c832d1fdd7bc18a13fba9e3bc21f",
+    "blueprint_sha256": "b6fb392115050291159b42fbb73baf8faaf705919d16b2f7e68bd81218951a4a",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 10,
@@ -113,7 +113,7 @@
     ]
   },
   "green-circuits": {
-    "blueprint_sha256": "4519fae66069dbb00f612ecda7792655e9381a90b049748a4faed6c57762c61b",
+    "blueprint_sha256": "5e5943bf1457d1c935d127739ecd6267fdf7ff3f32fbe74a6bc23532c974a3e8",
     "levels": {
       "low-density-structure": 0,
       "plastic-bar": 0,
@@ -135,7 +135,7 @@
     ]
   },
   "iron-smelting": {
-    "blueprint_sha256": "949097b1ce9127d80c39012ef396ce87a4d68736265b555248be31c9bbc7fa8b",
+    "blueprint_sha256": "c7172792c0901d5320eac61146eedd673be9088c010f55408e8d5bcde9c07adb",
     "levels": {
       "low-density-structure": 1,
       "plastic-bar": 0,
@@ -157,7 +157,7 @@
     ]
   },
   "iron-smelting-stacked": {
-    "blueprint_sha256": "0e2ce404c41e0c17b0da2a11905e2ebd61dab22e7648ddf794f53657b7a99dfe",
+    "blueprint_sha256": "8c6cd78246fa7ad205f942b202b6735a3e553a52429b3cc478efb5d9255218af",
     "levels": {
       "low-density-structure": 1,
       "plastic-bar": 0,
@@ -179,7 +179,7 @@
     ]
   },
   "metallurgy": {
-    "blueprint_sha256": "0d3475a17f5b9f9f5c0f928e9710fe6efb0670930795fca0efb8f0417bdb54ef",
+    "blueprint_sha256": "342d2272138c93474052f667cea5bb9189927b73af0427b1b4d9e57a9cec5617",
     "levels": {
       "low-density-structure": 0,
       "plastic-bar": 0,
@@ -201,7 +201,7 @@
     ]
   },
   "planet-vulcanus": {
-    "blueprint_sha256": "60d3c3e39212c602f8781fe33cc982566874986bf8454dededff42f14d19c4b8",
+    "blueprint_sha256": "e31cc0480749145f8cac73db15c796370a882e491fae3cc9bd7e083c16795b24",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 10,
@@ -227,7 +227,7 @@
     ]
   },
   "rocket-supplies": {
-    "blueprint_sha256": "6e83fa0e07718a5f0917b1a28ad64ffa210ee8ff763dccd627f1490a20ed516f",
+    "blueprint_sha256": "0af5a26e2b3d6f82f9e72c56db94afbfda8359195b890ee6e4b820eb643511ec",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 10,
@@ -267,7 +267,7 @@
     ]
   },
   "science-61": {
-    "blueprint_sha256": "e9abc85976c77195b424776e75b2e40ac0ff8652dd9eb76bf53169feb2bba44f",
+    "blueprint_sha256": "6e3ed9762abc44493e4ae222dc95cd2715bd736fc215b1599ac2a14d4b3e5e80",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 1,
@@ -328,7 +328,7 @@
     ]
   },
   "science-75": {
-    "blueprint_sha256": "2f04d008c68785c7839aa7c370a0bd52c1e8c699dcc351f9181f90370bf48f61",
+    "blueprint_sha256": "7de90ab0d55588c68b300cf8ba60d23500a107ae9a2b118886807920d677a395",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 1,
@@ -389,7 +389,7 @@
     ]
   },
   "science-75-legendary": {
-    "blueprint_sha256": "b9b05f5a40c36764b1ffb160392a432f8f49084e0dc27fddee1ed6c346e3cb52",
+    "blueprint_sha256": "ca3ff180fa79bbdc8f657ce9edecce4bad79ed28c39f37c82ca6ef0f8f839fdc",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 10,
@@ -450,7 +450,7 @@
     ]
   },
   "science-compact": {
-    "blueprint_sha256": "0fa790f9dc72cc7889d0d93c559108f234008743f44e75b5f806bbf9a3fd2a6e",
+    "blueprint_sha256": "14f0537ff32dba6dff704f4683991403bd0f626991365816843f5b86144c15ef",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 1,
@@ -511,7 +511,7 @@
     ]
   },
   "science-legendary": {
-    "blueprint_sha256": "7f78803d136d35dfbefcbe48a02c745aa228d00c66ffc6784ea02e3a1e884d0c",
+    "blueprint_sha256": "6220c6922e03ce121c98b478c2c703529b495219d550a757ec86708e2679a32a",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 10,
@@ -572,7 +572,7 @@
     ]
   },
   "science-narrow": {
-    "blueprint_sha256": "ed03dd78d56d4113b910a1009abb719d785bafd296f71e39f704d92a0747a651",
+    "blueprint_sha256": "cd37b95acfb51c9d0327cd93421c8d1ec6e34333a449d826e8accb7a3e961237",
     "levels": {
       "asteroid": 10,
       "low-density-structure": 1,
@@ -633,7 +633,7 @@
     ]
   },
   "science-normal": {
-    "blueprint_sha256": "b63e90264eaf6ed958e7de6d4a2f279ed1aec30b86b26b9a0485fb380e3b002d",
+    "blueprint_sha256": "5a72a588190568397947407c5ad7cd466f649bcea9f52c4dbdccde569decf2ef",
     "levels": {
       "low-density-structure": 1,
       "plastic-bar": 0,
@@ -690,7 +690,7 @@
     ]
   },
   "science-pair": {
-    "blueprint_sha256": "63239b200f768547669ef9280240d9b445c201048e2ffe44b8fee5ba594f5b92",
+    "blueprint_sha256": "ec6c590799b75729b4e793137f64ff7a52bf0f297d3b2742376c895c90878214",
     "levels": {
       "low-density-structure": 0,
       "plastic-bar": 0,
@@ -719,7 +719,7 @@
     ]
   },
   "stone-smelting": {
-    "blueprint_sha256": "ecdafbec9d1480f537074d9f2d960d9c3b721e44de887a8c2e09a24b550b8ce8",
+    "blueprint_sha256": "dd32e6e2d307f64d4311812835232f341a381014200c97e05429ef57b8160df5",
     "levels": {
       "low-density-structure": 0,
       "plastic-bar": 0,
