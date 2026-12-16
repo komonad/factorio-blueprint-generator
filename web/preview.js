@@ -32,7 +32,8 @@ const families = {
   smelting: ["冶炼", "#e8ab70"],
   refining: ["化工", "#b8a2dc"],
   beacon: ["插件塔", "#849ab8"],
-  arm: ["机械臂", "#e59a69"],
+  arm: ["机械臂", "#f4ae82", "#913809"],
+  longArm: ["加长机械臂", "#ff998a", "#923326"],
   belt: ["传送带", "#a5bbd1"],
   pipe: ["管道", "#238bb8"],
   power: ["电力", "#a5b4c1"],
@@ -84,9 +85,8 @@ const palette = {
   refining: ["#d1c3eb", "#705a97"],
   assembly: ["#bee8d7", "#007667"],
   beacon: ["#d6e0ed", "#7188a4"],
-  arm: ["#f4ae82", "#913809"],
-  longArm: ["#ff998a", "#923326"],
-  bulkArm: ["#91d9bc", "#246b53"],
+  arm: families.arm.slice(1),
+  longArm: families.longArm.slice(1),
   port: ["#173147", "#173147"],
   tower: ["#ffa567", "#a23c13"],
   control: ["#d1c3eb", "#614296"],
@@ -117,6 +117,7 @@ export function upgradeInfo(mark, label) {
 }
 
 function plateGroup(kind, name) {
+  if (name === "long-handed-inserter") return "longArm";
   if (name === "recycler") return "recycling";
   if (name === "foundry" || name.endsWith("furnace")) return "smelting";
   if (name === "chemical-plant" || name === "oil-refinery") return "refining";
@@ -152,12 +153,7 @@ export function scene(result, label) {
     const kind = family(mark);
     const group = plateGroup(kind, name);
     const color = name.endsWith("splitter") ? "splitter" : name === "roboport" ? "power" : group;
-    const [fill, edge] =
-      name === "long-handed-inserter"
-        ? palette.longArm
-        : name === "bulk-inserter"
-          ? palette.bulkArm
-          : palette[color] || palette.other;
+    const [fill, edge] = palette[color] || palette.other;
     const port =
       kind === "port"
         ? ports.find((p) => Math.abs(p.x - x) < 0.51 && Math.abs(p.y - y) < 0.51)

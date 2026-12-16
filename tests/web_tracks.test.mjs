@@ -727,17 +727,25 @@ test("thermal lines are narrower than fluid pipes at both scales", () => {
   }
 });
 
-test("short and long hands keep distinct fills in a shared track preview", () => {
+test("bulk and stack inserters share the arm legend while long hands have their own key", () => {
   const layout = {
-    width: 2,
+    width: 4,
     height: 1,
     entities: [
       [0.5, 0.5, 1, 1, 0, "long-handed-inserter"],
       [1.5, 0.5, 1, 1, 8, "bulk-inserter"],
+      [2.5, 0.5, 1, 1, 4, "stack-inserter"],
+      [3.5, 0.5, 1, 1, 12, "fast-inserter"],
     ],
   };
-  const [long, bulk] = scene({ layout }, (name) => name).units;
+  const [long, bulk, stack, fast] = scene({ layout }, (name) => name).units;
   assert.equal(long.family, "arm");
-  assert.equal(bulk.family, "arm");
+  assert.equal(long.group, "longArm");
+  for (const arm of [bulk, stack, fast]) {
+    assert.equal(arm.family, "arm");
+    assert.equal(arm.group, "arm");
+    assert.equal(arm.fill, "#f4ae82");
+    assert.equal(arm.edge, fast.edge);
+  }
   assert.notEqual(long.fill, bulk.fill);
 });
