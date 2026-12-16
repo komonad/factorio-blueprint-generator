@@ -2,36 +2,68 @@
 //! used inside the factory. A locally produced stream needs a stack inserter
 //! at its source to use more than one layer.
 use super::{allowed, throughput};
+use crate::belts::{Side, Tiers};
 use crate::board::{BULK, STACK};
+use crate::catalog::Map;
 use crate::plan::{Answer, Plan};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+
+#[derive(Default)]
+struct Supply {
+    tiers: Tiers,
+    local: Side,
+    interfaces: Map<Side>,
+}
 
 thread_local! {
-    static EXTERNAL: RefCell<Option<BTreeSet<String>>> = const { RefCell::new(None) };
+    static SUPPLY: RefCell<Supply> = RefCell::new(Supply::default());
+}
+
+pub(crate) fn belt(item: &str) -> Side {
+    SUPPLY.with_borrow(|s| s.interfaces.get(item).copied().unwrap_or(s.local))
+}
+
+pub(crate) fn tiers() -> Tiers {
+    SUPPLY.with_borrow(|s| s.tiers)
 }
 
 pub(crate) fn stacked(item: &str) -> bool {
-    EXTERNAL.with_borrow(|external| external.as_ref().is_none_or(|items| items.contains(item)))
+    belt(item).stacked
 }
 
 pub(crate) fn supply<R>(plan: &Plan, f: impl FnOnce() -> Answer<R>) -> Answer<R> {
-    if allowed(STACK) {
+    if allowed(STACK) && plan.belts == Default::default() {
         return f();
     }
-    let mut inputs = plan.inputs_s.keys().cloned().collect::<BTreeSet<_>>();
+    let mut active = Supply {
+        tiers: plan.belts.allowed,
+        local: Side {
+            tier: plan.belts.allowed.primary().key,
+            stacked: allowed(STACK),
+        },
+        interfaces: Map::new(),
+    };
+    for k in plan.inputs_s.keys() {
+        active.interfaces.insert(k.clone(), plan.belts.input);
+    }
+    // A merge of purchased and local supply must accept either source.
     for op in &plan.processes {
         for produced in op.outputs.keys() {
-            inputs.remove(produced);
+            if let Some(side) = active.interfaces.get_mut(produced) {
+                side.stacked &= active.local.stacked;
+            }
         }
     }
-    struct Restore(Option<BTreeSet<String>>);
+    for k in plan.outputs_s.keys() {
+        active.interfaces.insert(k.clone(), plan.belts.output);
+    }
+    struct Restore(Supply);
     impl Drop for Restore {
         fn drop(&mut self) {
-            EXTERNAL.replace(self.0.take());
+            SUPPLY.replace(std::mem::take(&mut self.0));
         }
     }
-    let _restore = Restore(EXTERNAL.replace(Some(inputs)));
+    let _restore = Restore(SUPPLY.replace(active));
     f()
 }
 
@@ -42,8 +74,8 @@ pub(crate) fn pickup() -> &'static str {
         .unwrap_or(STACK)
 }
 
-pub(crate) fn output() -> &'static str {
-    if allowed(STACK) {
+pub(crate) fn output(item: &str) -> &'static str {
+    if allowed(STACK) && stacked(item) {
         STACK
     } else {
         pickup()

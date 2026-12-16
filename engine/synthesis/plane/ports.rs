@@ -141,7 +141,7 @@ fn requests<'a>(plan: &Plan, a: &'a Allocation, policy: &Policy) -> Option<Vec<R
         if owner >= a.outputs {
             continue;
         }
-        let arm = inserters::output();
+        let arm = inserters::output(&u.item);
         let grip = match arm {
             STACK => 16,
             BULK => 12,

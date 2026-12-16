@@ -210,7 +210,7 @@ impl Segment {
 
 fn level(tier: &str) -> (&'static str, usize, i32) {
     let belt = BeltTier::by_name(tier).expect("a traced segment has a belt tier");
-    (belt.underground, belt.layer, belt.reach())
+    (belt.underground, belt.layer, belt.routing_reach())
 }
 
 struct Edit {

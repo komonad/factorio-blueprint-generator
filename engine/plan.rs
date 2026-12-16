@@ -77,6 +77,7 @@ impl Process {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Plan {
+    pub(crate) belts: crate::belts::Belts,
     pub(crate) quality: crate::quality::Quality,
     pub(crate) modules: crate::quality::Modules,
     pub surface: String,
@@ -168,6 +169,7 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
         });
     }
     let plan = Plan {
+        belts: job.effective_belts(),
         quality: job.quality,
         modules: job.modules,
         surface: site.to_owned(),

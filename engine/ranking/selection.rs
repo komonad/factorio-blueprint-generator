@@ -219,7 +219,7 @@ pub(super) fn meets(row: &Value, job: &Job, p: &Plan) -> Answer<bool> {
             .map(|(k, v)| {
                 (
                     k.clone(),
-                    (v / data().belt_rate(k) - plan::EPS).ceil() as usize,
+                    (v / job.belts.input.rate(data(), k) - plan::EPS).ceil() as usize,
                 )
             })
             .collect::<BTreeMap<_, _>>();

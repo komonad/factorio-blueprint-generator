@@ -25,37 +25,42 @@ pub const HEAT: &str = "heat-pipe";
 pub const BEACON: &str = "beacon";
 
 /// Layer IDs also identify underground intervals in the routing grid.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct BeltTier {
     pub ground: &'static str,
     pub underground: &'static str,
+    pub splitter: &'static str,
     pub layer: usize,
-    key: &'static str,
+    pub key: &'static str,
 }
 
 impl BeltTier {
-    const ALL: [Self; 4] = [
+    pub const ALL: [Self; 4] = [
         Self {
             ground: TURBO,
             underground: "turbo-underground-belt",
+            splitter: "turbo-splitter",
             layer: 1,
             key: "turbo",
         },
         Self {
             ground: EXPRESS,
             underground: "express-underground-belt",
+            splitter: "express-splitter",
             layer: 7,
             key: "express",
         },
         Self {
             ground: "fast-transport-belt",
             underground: "fast-underground-belt",
+            splitter: "fast-splitter",
             layer: 5,
             key: "fast",
         },
         Self {
             ground: "transport-belt",
             underground: "underground-belt",
+            splitter: "splitter",
             layer: 4,
             key: "basic",
         },
@@ -67,12 +72,26 @@ impl BeltTier {
             .find(|b| name == b.ground || name == b.underground)
     }
 
+    pub fn component(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.ground == name || t.underground == name || t.splitter == name)
+    }
+
     pub fn by_layer(layer: usize) -> Option<Self> {
         Self::ALL.into_iter().find(|b| b.layer == layer)
     }
 
+    pub fn by_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.key == key)
+    }
+
     pub fn reach(self) -> i32 {
         data().belts[self.key].reach
+    }
+
+    pub fn routing_reach(self) -> i32 {
+        crate::inserters::tiers().physical(self).reach()
     }
 }
 
@@ -464,7 +483,7 @@ impl Board {
         } else {
             let tier =
                 BeltTier::by_layer(layer).ok_or_else(|| format!("未知的地下线路层 {layer}"))?;
-            (tier.reach(), Some(tier.underground))
+            (tier.routing_reach(), Some(tier.underground))
         };
         let span = a.distance(b);
         if d > W || !(1..=reach).contains(&span) || a.step(d, span) != b {

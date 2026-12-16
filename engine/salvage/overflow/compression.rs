@@ -64,7 +64,8 @@ impl Loop {
             .iter()
             .map(|(k, q)| q / db.stack(k).min(4) as f64)
             .sum::<f64>();
-        let free = (db.belts["turbo"].speed * 480. - occupied).max(0.);
+        let free =
+            (db.belts[crate::inserters::tiers().primary().key].speed * 480. - occupied).max(0.);
         let mut loops = vec![];
         for (name, op) in &db.recipes {
             let [(output, made)] = &op.outputs[..] else {

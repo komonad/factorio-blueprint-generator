@@ -42,6 +42,10 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
             result.replay["beacon_passes"] = json!(job.beacon_passes);
         }
     }
+    if plan.belts != Default::default() {
+        plan.belts.install(&mut result.b, plan)?;
+        result.metrics = report::estimate(&result.b, job, plan, &result.heating);
+    }
     result.b.check_belt_spans()?;
     crate::pipeline::check(&result.b, crate::pipeline::LIMIT)?;
     Ok(result)

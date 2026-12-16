@@ -229,6 +229,8 @@ pub struct Job {
     pub(crate) quality: crate::quality::Quality,
     pub(crate) inserters: crate::inserters::Allowed,
     #[serde(skip)]
+    pub(crate) belts: crate::belts::Belts,
+    #[serde(skip)]
     pub(crate) modules: crate::quality::Modules,
     pub productivity_modules: Map<usize>,
     pub speed_modules: Map<usize>,
@@ -448,11 +450,13 @@ impl Job {
         }
         let equipment = obj.remove("equipment");
         let modules = obj.remove("modules");
+        let belts = obj.remove("belts");
         let mut exact = quantities(&mut data, "per_min")?;
         let caps = quantities(&mut data, "input_limits_s")?;
         let mut job: Job =
             serde_json::from_value(data).map_err(|e| format!("配置格式错误 · {e}"))?;
         job.inserters.resolve(&job.game)?;
+        job.belts = crate::belts::Belts::parse(belts.as_ref(), profile(&job.game)?)?;
         job.modules = crate::quality::Modules::parse(modules.as_ref(), job.quality.modules)?;
         for value in exact.values_mut() {
             *value /= whole(60);

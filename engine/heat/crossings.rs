@@ -40,7 +40,7 @@ impl Line {
     /// for each individual pad tile.
     fn removable(&self) -> Vec<bool> {
         let n = self.sites.len();
-        let reach = self.belt.reach() as usize;
+        let reach = self.belt.routing_reach() as usize;
         let exits = |i| {
             (i + 2..n.min(i + reach + 1))
                 .take_while(|&j| self.sites[j - 1] != Site::Contact)
@@ -88,7 +88,7 @@ impl Line {
         pads: &BTreeSet<P>,
         goal: Goal,
     ) -> Option<Path> {
-        let reach = self.belt.reach() as usize;
+        let reach = self.belt.routing_reach() as usize;
         let n = self.sites.len();
         let free = |i: usize| match self.sites[i] {
             Site::Hidden => false,

@@ -212,7 +212,7 @@ fn tile(mut b: Board) -> Answer<Tile> {
     })
 }
 
-fn divide(plan: &Plan, count: i32) -> Plan {
+pub(crate) fn divide(plan: &Plan, count: i32) -> Plan {
     let mut panel = plan.clone();
     let n = f64::from(count);
     for value in panel

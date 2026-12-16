@@ -38,11 +38,14 @@ fn the_last_pickup_sets_the_shelf_life_bound() {
 #[test]
 fn extraction_uses_full_stacks_with_sufficient_service_capacity() {
     for (rate, n) in [(3., 4), (30., 4), (31., 8), (53., 8), (54., 12), (72., 12)] {
-        assert_eq!(product_slots(rate, 16)["override_stack_size"], n);
+        assert_eq!(
+            product_slots("iron-plate", rate, 16)["override_stack_size"],
+            n
+        );
     }
-    assert_eq!(product_slots(73., 16), json!({}));
-    assert_eq!(product_slots(1., 1), json!({}));
-    assert_eq!(product_slots(7., 4), json!({}));
+    assert_eq!(product_slots("iron-plate", 73., 16), json!({}));
+    assert_eq!(product_slots("iron-plate", 1., 1), json!({}));
+    assert_eq!(product_slots("iron-plate", 7., 4), json!({}));
 }
 
 #[test]
@@ -51,7 +54,7 @@ fn merging_many_slow_hands_preserves_the_terminal_lane_rate() {
     let lane = crate::fabric::express_lane_capacity(item);
     assert_eq!(lane, 90.);
     for (total, arms) in [(24., 4.), (48., 6.), (64., 16.), (72., 14.), (120., 20.)] {
-        let batch = product_slots(total / arms, 16)["override_stack_size"]
+        let batch = product_slots("iron-plate", total / arms, 16)["override_stack_size"]
             .as_u64()
             .unwrap();
         assert_eq!(batch % 4, 0);

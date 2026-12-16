@@ -91,7 +91,10 @@ fn schedule(
         (initial[0], initial[1], 0usize, 0usize),
         (0, 0, Vec::<u8>::new()),
     )]);
-    let db = data();
+    let tiers = crate::inserters::tiers();
+    let primary = tiers.primary().reach();
+    let aux = tiers.secondary();
+    let secondary = aux.map_or(primary, |t| t.reach());
     let mut ranges = windows.iter().peekable();
     for x in left..=right {
         let (surface_free, arm_free) = access(x);
@@ -104,13 +107,16 @@ fn schedule(
         let mut next = BTreeMap::<State, Cost>::new();
         for ((a, b, n, m), (pairs, surface, path)) in states {
             let [n, m] = start.map_or([n, m], |w| [w.2, w.3]);
-            for (i, u) in moves(a, db.belts["turbo"].reach) {
+            for (i, u) in moves(a, primary) {
                 // The last tile before an opposed feed must be exposed.
                 // A tunnel across this boundary would join the two inlets.
                 if cut == Some(x + 1) && u != 0 {
                     continue;
                 }
-                for (j, v) in moves(b, db.belts["express"].reach) {
+                for (j, v) in moves(b, secondary) {
+                    if aux.is_none() && u > 0 && v > 0 {
+                        continue;
+                    }
                     if (i != GAP && j != GAP) || (!surface_free && (i != GAP || j != GAP)) {
                         continue;
                     }

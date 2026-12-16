@@ -419,7 +419,10 @@ impl Grid {
     fn belt(&mut self, start: usize, d: usize, finish: usize, end_d: usize) -> Option<Route> {
         self.driver = start + 1;
         let flex = end_d & 4 != 0;
-        let express = end_d & 8 != 0;
+        let tiers = crate::inserters::tiers();
+        let auxiliary = tiers.secondary();
+        let express = end_d & 8 != 0 && auxiliary.is_some();
+        let reach = [tiers.primary().reach(), auxiliary.map_or(0, |t| t.reach())];
         let end_d = end_d % 4;
         let goal = if flex {
             finish
@@ -492,14 +495,14 @@ impl Grid {
                 continue;
             }
             let (max_len, step) = self.ray(q, dir);
-            for blue in 0..=usize::from(express) {
+            for (blue, &span) in reach.iter().enumerate().take(1 + usize::from(express)) {
                 let layer = (1 + dir % 2 + 6 * blue) * self.n;
                 let mut penalty = self.price(layer + q);
                 let mut r = q;
                 let mut occupied = false;
                 let mut fixed = false;
                 let mut crosses_end = false;
-                for len in 1..=max_len.min(if blue == 0 { 11 } else { 9 }) {
+                for len in 1..=max_len.min(span) {
                     // A tunnel in the fixed-layout pass needs a surface obstruction
                     // strictly between its mouths. Movable crossings are audited again
                     // after all simultaneous path exchanges.

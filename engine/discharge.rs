@@ -65,7 +65,7 @@ impl Tail {
         let free = |p| b.get(p).is_none() && !b.reserved.contains(&p);
         // The first open pair beyond the next fluid socket can carry the
         // underground exit and the side load. Its distance consumes reach.
-        for span in 1..=tier.reach() - entrance.distance(t.drop) {
+        for span in 1..=tier.routing_reach() - entrance.distance(t.drop) {
             if !(0..=span + 1).all(|x| free(t.point(x, -1))) {
                 break;
             }

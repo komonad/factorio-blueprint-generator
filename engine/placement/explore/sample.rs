@@ -167,7 +167,7 @@ pub(super) fn fresh(
     let lean = r.draw() < 0.85;
     let separate = lean || r.draw() < 0.6;
     let area = job.objective == "area";
-    let pitch = data().belts["turbo"].reach + 1;
+    let pitch = crate::inserters::tiers().primary().reach() + 1;
     let mut policy = json!({
         "fan_pitch":pitch, "pool_capacity":i%3!=1, "pair_bus":i%4!=2, "independent_feeds":i%5!=4,
         "paired_pickups":i%3==1, "casters":r.pick(&[0,0,0,0,1]),

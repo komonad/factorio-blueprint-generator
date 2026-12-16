@@ -10,7 +10,7 @@ pub(super) fn belt(b: &mut Board, k: &str, x: i32, y: i32, d: u8) -> Answer<()> 
 }
 
 fn east(b: &mut Board, k: &str, start: i32, end: i32, y: i32, columns: &[i32]) -> Answer<()> {
-    let reach = data().belts["turbo"].reach;
+    let reach = crate::inserters::tiers().primary().reach();
     let columns = columns
         .iter()
         .copied()
@@ -76,7 +76,7 @@ impl Runs {
         let mut seen = BTreeSet::new();
         let mut items = Vec::new();
         let mut offsets = Vec::new();
-        let span = data().belts["turbo"].reach / 2;
+        let span = crate::inserters::tiers().primary().reach() / 2;
         for (index, (p, k, _)) in pins.into_iter().enumerate() {
             let rate = *plan.outputs_s.get(k).ok_or("分区出现额外出口")? / n as f64;
             if !seen.insert(k) || rate <= 0. || p.0 + 1 != panel.size.0 {

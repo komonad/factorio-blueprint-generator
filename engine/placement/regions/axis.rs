@@ -85,7 +85,7 @@ fn connect(b: &mut Board, k: &str, x: i32, lo: i32, hi: i32, fluid: bool) -> Ans
     let reach = if fluid {
         10
     } else {
-        data().belts["turbo"].reach
+        crate::inserters::tiers().primary().reach()
     } as usize;
     let layer = if fluid { 3 } else { 1 };
     let pos = |i: usize| P(x, lo + i as i32);

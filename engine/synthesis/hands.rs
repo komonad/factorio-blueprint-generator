@@ -30,7 +30,7 @@ fn choose(mode: &str, loads: &[(&str, f64)], available: usize, policy: &Policy) 
     ] {
         if !crate::inserters::allowed(arm)
             || (mixed && arm == STACK)
-            || (mode == "extract" && arm != crate::inserters::output())
+            || (mode == "extract" && arm != crate::inserters::output(loads.first()?.0))
         {
             continue;
         }
@@ -163,7 +163,7 @@ pub(super) fn transfer(
         if full {
             return Some(group.hands.len());
         }
-        let attrs = product_slots(per_hand / policy.hand_use, limit);
+        let attrs = product_slots(item, per_hand / policy.hand_use, limit);
         if let Some(n) = attrs.get("override_stack_size") {
             for p in pads.iter().take(group.hands.len()) {
                 b.entities[b.occ[p]].attrs["override_stack_size"] = n.clone();

@@ -14,7 +14,7 @@ mod supply;
 pub(crate) use allowed::{allowed, Allowed};
 pub(crate) use commission::fit;
 pub(crate) use long::shorten;
-pub(crate) use supply::{hand_capacity, output, pickup, speed, stacked, supply};
+pub(crate) use supply::{belt, hand_capacity, output, pickup, speed, stacked, supply, tiers};
 
 pub(crate) const LONG: &str = "long-handed-inserter";
 
@@ -73,8 +73,9 @@ pub(crate) fn pickup_limit(stack: usize) -> f64 {
     stack.min(cap) as f64 * strokes * (5.5 / 6.)
 }
 
-pub(crate) fn drop_limit(stack: usize) -> f64 {
-    let arm = output();
+pub(crate) fn drop_limit(item: &str) -> f64 {
+    let stack = crate::catalog::data().stack(item);
+    let arm = output(item);
     if arm == STACK {
         return extract_capacity(stack.min(16)).min(throughput(STACK, "extract") * (75. / 80.));
     }
@@ -104,8 +105,8 @@ pub(crate) fn discharge(rate: f64, limit: usize) -> (usize, f64) {
     (count, extract_capacity(count))
 }
 
-pub(crate) fn product_slots(rate: f64, limit: usize) -> Value {
-    if !allowed(STACK) {
+pub(crate) fn product_slots(item: &str, rate: f64, limit: usize) -> Value {
+    if output(item) != STACK {
         return json!({});
     }
     let (n, _) = discharge(rate, limit);

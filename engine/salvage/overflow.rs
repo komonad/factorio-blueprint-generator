@@ -150,7 +150,7 @@ impl Bank {
             occupied += q / db.stack(item).min(4) as f64;
             feeds += 1;
         }
-        let belt = db.belts["turbo"].speed * 480.;
+        let belt = db.belts[crate::inserters::tiers().primary().key].speed * 480.;
         if occupied > belt + EPS {
             return Err("混合余料超过一条极速输送带的运力".into());
         }

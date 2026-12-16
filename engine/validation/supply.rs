@@ -122,10 +122,11 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     static MODULES: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
-    static EXTENSIONS: [[[[OnceLock<String>; 3]; 3]; 5]; 2] =
-        [const { [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 5] }; 2];
+    static EXTENSIONS: [[[OnceLock<String>; 3]; 3]; 18] =
+        [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 18];
     let mut platform = false;
     let mut ground_supply = false;
+    let mut meters = false;
     let mut recovery = false;
     let mut reclaim = false;
     let mut fuel = false;
@@ -135,6 +136,9 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     for s in raw {
         platform |= s["power"]["external"].is_object();
         ground_supply |= s["power"]["external"].is_object() && s["surface"] != "space-platform";
+        meters |= s["sinks"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|sink| sink["belt"].is_string()));
         recovery |= s["recovery"].is_object();
         reclaim |= s["recovery"]["machines"]
             .as_array()
@@ -164,12 +168,26 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     } else {
         (0, source)
     };
-    let mask = platform as usize | if reclaim { 4 } else { (recovery as usize) << 1 };
+    // Each power and recovery extension has three states, including off.
+    let power = usize::from(platform) + usize::from(ground_supply);
+    let recycling = usize::from(recovery) + usize::from(reclaim);
+    let mask = power + 3 * recycling + 9 * usize::from(meters);
     if mask == 0 {
         return script;
     }
-    EXTENSIONS[ground_supply as usize][mask - 1][kind][grade].get_or_init(|| {
+    EXTENSIONS[mask][kind][grade].get_or_init(|| {
         let mut src = script.to_owned();
+        if meters {
+            src=apply(src,[
+                (r#"local belt=placed(surface,"turbo-transport-belt",tile) or placed(surface,"turbo-underground-belt",tile)"#,
+                    r#"local belt=surface.find_entities_filtered{position=tile,type={"transport-belt","underground-belt"},limit=1}[1]"#.into()),
+                ("t.target=spec.sinks[k].rate",r#"t.target=spec.sinks[k].rate
+    t.layers=spec.sinks[k].layers
+    if t.layers and t.belt.name~=spec.sinks[k].belt then fail(c,"unexpected meter tier") end"#.into()),
+                ("if not t.last[id] then",r#"if t.layers and item.stack.count>t.layers then fail(c,"stack above output limit for "..t.name) end
+      if not t.last[id] then"#.into()),
+            ]);
+        }
         if platform {
             let mut supply=include_str!("lua/platform.lua").to_owned();
             if ground_supply {

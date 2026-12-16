@@ -1,5 +1,6 @@
 //! Factorio Blueprint Generator. All exported operations take UTF-8 JSON.
 mod allocation;
+mod belts;
 mod board;
 mod catalog;
 mod cell;

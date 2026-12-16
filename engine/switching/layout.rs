@@ -246,7 +246,7 @@ pub(super) fn adjacent(
     let side = radius * 2 + 1;
     let (item, qty) = target.solid_output().ok_or("直供缓存缺少成品接口")?;
     let rate = runs * qty;
-    let cap = crate::inserters::drop_limit(db.stack(item));
+    let cap = crate::inserters::drop_limit(item);
     let hands = (rate * 1.1 / cap).ceil() as i32;
     if hands > side {
         return Err("成品端面不足".into());

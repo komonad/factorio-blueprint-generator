@@ -494,7 +494,7 @@ fn bus(
         .map(|&x| (x - start) * step)
         .collect::<BTreeSet<_>>();
     let (start, stop) = (0, (stop - start) * step);
-    let reach = data().belts["turbo"].reach;
+    let reach = crate::inserters::tiers().primary().reach();
     let mut next = vec![None; (stop - start + 2) as usize];
     next[(stop + 1 - start) as usize] = Some((0, 0));
     for x in (start..=stop).rev() {

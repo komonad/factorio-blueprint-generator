@@ -10,18 +10,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// A shared fuel line has one upstream path, with no side loads or cycles.
 fn fuel_inlet(b: &Board, mut p: P, left: i32) -> Result<&Entity> {
     let mut visited = BTreeSet::new();
-    const UNDER: &str = "turbo-underground-belt";
-    while let Some(belt) = b
-        .get(p)
-        .filter(|e| matches!(e.name.as_str(), TURBO | UNDER))
-    {
+    while let Some(belt) = b.get(p).filter(|e| BeltTier::by_name(&e.name).is_some()) {
         if !visited.insert(p) {
             return Err(format!("供热燃料带成环 {p:?}"));
         }
-        if belt.name == UNDER && belt.attrs["type"] == "output" {
-            let upstream = (1..=data().belts["turbo"].reach).find_map(|n| {
+        if belt.name.ends_with("underground-belt") && belt.attrs["type"] == "output" {
+            let upstream = (1..=BeltTier::by_name(&belt.name).unwrap().reach()).find_map(|n| {
                 b.get(p.step(belt.d, -n))
-                    .filter(|e| e.name == UNDER && e.d % 2 == belt.d % 2)
+                    .filter(|e| e.name == belt.name && e.d % 2 == belt.d % 2)
             });
             p = upstream
                 .filter(|e| e.d == belt.d && e.attrs["type"] == "input")
@@ -31,7 +27,7 @@ fn fuel_inlet(b: &Board, mut p: P, left: i32) -> Result<&Entity> {
         }
         let mut incoming = p.neighbors().into_iter().filter(|&q| {
             b.get(q).is_some_and(|e| {
-                matches!(e.name.as_str(), TURBO | UNDER | LOAD)
+                (e.name == LOAD || BeltTier::by_name(&e.name).is_some())
                     && q.step(e.d, 1) == p
                     && e.attrs["type"] != "input"
             })

@@ -16,11 +16,11 @@ fn scaled(values: &Amounts, rate: &Q) -> Rates {
         .collect()
 }
 
-fn ports(db: &Catalog, item: &str, q: &Q) -> u64 {
+fn ports(db: &Catalog, side: crate::belts::Side, item: &str, q: &Q) -> u64 {
     if db.is_fluid(item) {
         1
     } else {
-        rounded_up(&(q / whole(db.belt_rate(item) as u64)))
+        rounded_up(&(q / whole(side.rate(db, item) as u64)))
     }
 }
 
@@ -91,7 +91,7 @@ impl Ledger {
         let db = job.rules();
         let mut issues = Vec::new();
         if job.game != "space-age" {
-            issues.push("实体布局采用太空时代设备和堆叠高速传送带".to_owned());
+            issues.push("实体布局采用太空时代设备".to_owned());
         }
         if job.connected() && !db.allowed("roboport", site) {
             issues.push(format!("roboports cannot be built on {site}"));
@@ -107,6 +107,14 @@ impl Ledger {
             solids,
         ) {
             issues.push(reason.to_owned());
+        }
+        if !job.belts.output.stacked
+            && self.outlets().keys().any(|k| !db.is_fluid(k))
+            && ![crate::board::BULK, "fast-inserter", "inserter"]
+                .iter()
+                .any(|k| job.inserters.contains(k))
+        {
+            issues.push("单层出料至少需要电力、高速或集装机械臂之一".to_owned());
         }
         let startup = self.blocked(self.inputs.keys().cloned().collect());
         if !startup.is_empty() {
@@ -205,7 +213,7 @@ impl Ledger {
                 return Err(format!("{item} 超过外部输入限额"));
             }
             if !db.is_fluid(item) {
-                let minimum = ports(db, item, q);
+                let minimum = ports(db, job.belts.input, item, q);
                 belts += minimum;
                 if job
                     .floor
@@ -228,7 +236,8 @@ impl Ledger {
         Ok(())
     }
 
-    fn materials(&self, db: &Catalog) -> Value {
+    fn materials(&self, job: &Job) -> Value {
+        let db = job.rules();
         let mut rows = Map::new();
         for (item, quantity) in &self.inputs {
             let mut consumers = Rates::new();
@@ -246,8 +255,8 @@ impl Ledger {
                 info["internal_supply_s"] = json!(suppliers);
             }
             if !db.is_fluid(item) {
-                let n = ports(db, item, quantity);
-                let capacity = db.belt_rate(item) as u64;
+                let n = ports(db, job.belts.input, item, quantity);
+                let capacity = job.belts.input.rate(db, item) as u64;
                 let total = whole(n) * whole(capacity);
                 info["belt_capacity"] = json!(capacity);
                 info["minimum_belts"] = json!(n);
@@ -290,7 +299,7 @@ impl Ledger {
         json!({"game":job.game,"version":db.version,"surface":site,"levels":job.levels,"quality":job.quality,"modules":job.modules,
             "towers":job.towers,"beacons":job.beacons,"machine_modules":job.machine_modules,"alternatives":job.recipes,
             "targets":floats(&self.targets),"inputs":floats(&self.inputs),
-            "materials":self.materials(db),"startup_blocked":self.blocked(self.inputs.keys().cloned().collect()),
+            "materials":self.materials(job),"startup_blocked":self.blocked(self.inputs.keys().cloned().collect()),
             "surplus_s":floats(&self.surplus),"minimum_machines":minimum,"operations":operations})
     }
 
@@ -347,7 +356,7 @@ impl Ledger {
         let sources = self
             .inputs
             .iter()
-            .map(|(k, q)| ports(db, k, q))
+            .map(|(k, q)| ports(db, job.belts.input, k, q))
             .sum::<u64>();
         let mut sinks = 0;
         let mut solids = 0;
@@ -355,7 +364,7 @@ impl Ledger {
             if job.recycle.contains(&k) || (job.recycle_overflow && !job.per_min.contains_key(&k)) {
                 continue;
             }
-            let n = ports(db, &k, &q);
+            let n = ports(db, job.effective_belts().output, &k, &q);
             sinks += n;
             if !db.is_fluid(&k) {
                 solids += n;

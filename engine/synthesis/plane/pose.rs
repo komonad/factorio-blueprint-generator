@@ -129,7 +129,7 @@ impl Demand {
             .map(|(name, q)| q / inserters::pickup_limit(data().stack(name)))
             .sum::<f64>();
         let drops = if output {
-            unit.rate / inserters::drop_limit(data().stack(&unit.item))
+            unit.rate / inserters::drop_limit(&unit.item)
         } else {
             0.
         };

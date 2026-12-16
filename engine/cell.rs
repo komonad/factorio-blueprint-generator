@@ -498,17 +498,17 @@ impl Row<'_> {
             let total = self.runs * quantity;
             let rate = total / count as f64;
             let limit = db.stack(item);
-            let hand_rate = crate::inserters::drop_limit(limit);
+            let hand_rate = crate::inserters::drop_limit(item);
             let amount = (rate * self.margin / hand_rate).ceil().max(1.) as usize;
             let mut positions = Vec::new();
             for center in &machines {
                 let left = center.0 - side / 2;
                 for x in centered(&b, left..left + side, P(center.0, side), amount, self.cold)? {
                     b.add(
-                        crate::inserters::output(),
+                        crate::inserters::output(item),
                         P(x, side),
                         N,
-                        product_slots(rate * self.margin / amount as f64, limit),
+                        product_slots(item, rate * self.margin / amount as f64, limit),
                     )?;
                     b.tag(P(x, side), item);
                     positions.push(x);

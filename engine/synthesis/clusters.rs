@@ -111,8 +111,12 @@ pub(super) fn discharge(b: &mut Board, p: P, d: u8, item: &str, rate: f64) -> Op
     if !(required > 0. && required <= extract_capacity(limit.min(16)) + EPS) {
         return None;
     }
-    let attrs = product_slots(required, limit);
-    b.add(STACK, p, (d + 2) % 4, attrs).ok()?;
+    let arm = crate::inserters::output(item);
+    if arm != STACK && required > crate::inserters::drop_limit(item) + EPS {
+        return None;
+    }
+    let attrs = product_slots(item, required, limit);
+    b.add(arm, p, (d + 2) % 4, attrs).ok()?;
     b.tag(p, item);
     Some(())
 }
@@ -158,7 +162,7 @@ pub(super) fn belt(b: &mut Board, p: P, d: u8, item: &str) -> Option<()> {
 
 fn tunnel(b: &mut Board, p: P, q: P, d: u8, k: &str) -> Option<()> {
     let n = p.distance(q);
-    if n < 2 || n > data().belts["turbo"].reach || p.step(d, n) != q {
+    if n < 2 || n > crate::inserters::tiers().primary().reach() || p.step(d, n) != q {
         return None;
     }
     b.underground(p, q, d, 1).ok()?;
@@ -479,7 +483,7 @@ pub(super) fn star_variant(
                 if layout.paired_pickups
                     && points.len() == 2
                     && q <= 120.
-                    && start.distance(end) <= data().belts["turbo"].reach
+                    && start.distance(end) <= crate::inserters::tiers().primary().reach()
                 {
                     tunnel(&mut block.cell.board, start, end, E, input)?;
                     block.inlet(input, q, Pin::new(start, E), false);
@@ -625,7 +629,7 @@ fn raw_belts(
     layout: FanLayout,
 ) -> Option<()> {
     let inward = if sign < 0 { S } else { N };
-    let reach = data().belts["turbo"].reach;
+    let reach = crate::inserters::tiers().primary().reach();
     let pitch = stations.get(1).copied().unwrap_or(0);
     let paired =
         layout.serial && 2. * per_pickup <= data().belt_rate(item).min(215.) && pitch <= reach + 3;

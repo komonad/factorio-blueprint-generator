@@ -228,7 +228,9 @@ fn mount(plan: &Plan, rows: &[Row], h: i32, variant: usize) -> Answer<Draft> {
         if !out {
             let id = b.occ[&p];
             crate::cell::limit_inventory(&mut b, id, &k, plan.inputs_s[&k], &[]);
-            if !crate::inserters::allowed(STACK) && plan.inputs_s[&k] <= unstacked() + EPS {
+            if !crate::inserters::allowed(STACK)
+                && plan.inputs_s[&k] <= plan.belts.input.speed(data()) + EPS
+            {
                 b.entities[id].attrs["belt_stack_size_override"] = json!(1);
             }
         }
@@ -239,10 +241,6 @@ fn mount(plan: &Plan, rows: &[Row], h: i32, variant: usize) -> Answer<Draft> {
         links: Vec::new(),
         offsets: vec![offset; rows.len()],
     })
-}
-
-fn unstacked() -> f64 {
-    data().belts["turbo"].speed * 480.
 }
 
 fn matching(rows: &[Face], plan: &Plan, share_output: bool) -> bool {
@@ -274,8 +272,9 @@ fn matching(rows: &[Face], plan: &Plan, share_output: bool) -> bool {
         return false;
     }
     feed.iter().all(|(k, q)| {
-        let cap = if !crate::inserters::allowed(STACK) && *q <= unstacked() + EPS {
-            unstacked()
+        let single = plan.belts.input.speed(data());
+        let cap = if !crate::inserters::allowed(STACK) && *q <= single + EPS {
+            single
         } else {
             data().belt_rate(k)
         };
@@ -327,7 +326,7 @@ pub(crate) fn next_counts(plan: &Plan, counts: &[usize]) -> Option<Vec<usize>> {
     if counts.iter().any(|&n| n != current) {
         return None;
     }
-    let (limit, stride) = lower_bound(plan, counts.len())?;
+    let (limit, stride) = lower_bound(plan, counts.len() * groups(plan))?;
     if current <= limit {
         return None;
     }
@@ -335,20 +334,99 @@ pub(crate) fn next_counts(plan: &Plan, counts: &[usize]) -> Option<Vec<usize>> {
     Some(vec![next; counts.len()])
 }
 
+fn groups(plan: &Plan) -> usize {
+    [
+        (plan.belts.input, &plan.inputs_s),
+        (plan.belts.output, &plan.outputs_s),
+    ]
+    .into_iter()
+    .flat_map(|(side, flows)| {
+        flows
+            .iter()
+            .filter(|(k, _)| !data().is_fluid(k))
+            .map(move |(k, q)| (q / side.rate(data(), k) - EPS).ceil() as usize)
+    })
+    .max()
+    .unwrap_or(1)
+    .max(1)
+}
+
+/// A panel has a complete discharge and one tap per input. Recompute supply
+/// on the combined demand so low-rate ingredients can share a single inlet.
+fn tile(plan: &Plan, panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> Answer<Draft> {
+    if n == 1 {
+        return Ok(unit);
+    }
+    let taps = unit
+        .b
+        .ports
+        .iter()
+        .filter(|(_, _, out)| !*out)
+        .map(|(p, k, _)| (*p, k.clone()))
+        .collect::<Vec<_>>();
+    unit.b.ports.retain(|(_, _, out)| *out);
+    unit.b
+        .remove_unwired(&taps.iter().map(|(p, _)| *p).collect());
+    let mut bus = crate::flow::Bus::default();
+    let mut b = Board::default();
+    let mut offsets = Vec::new();
+    let clearance = 2 + ((trial + n.saturating_sub(2) * 3) % (2 * n + 1)) as i32;
+    let size = P(unit.size.0 + clearance, unit.size.1 * n as i32);
+    crate::fabric::check_grid(size)?;
+    for index in 0..n {
+        let offset = P(clearance, unit.size.1 * index as i32);
+        b.append(&unit.b, offset)?;
+        offsets.extend(unit.offsets.iter().map(|&p| p + offset));
+        for (p, k) in &taps {
+            let pin = p.step(E, 1);
+            bus.add(Flow::new(k, panel.inputs_s[k], pin, E), offset, false);
+        }
+    }
+    crate::floor::banks(plan, &mut b, size, &mut bus, false, false)?;
+    let links = crate::flow::connect(bus, &mut b, size)?;
+    Ok(Draft {
+        b,
+        size,
+        links,
+        offsets,
+    })
+}
+
 pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Option<Candidate> {
-    if cells.is_empty()
-        || cells.len() > 2
-        || plan.processes.len() != 1
+    if plan.processes.len() != 1
         || data().heating.contains(&plan.surface)
+        || !plan.recycle_s.is_empty()
+        || job.recycle_overflow
+        || plan.outputs_s.len() != 1
+        || plan.inputs_s.len() > 2
+        || plan.inputs_s.keys().any(|k| data().is_fluid(k))
     {
         return None;
     }
-    let mut cells = cells.to_vec();
+    let n = groups(plan);
+    if n > 128 {
+        return None;
+    }
+    let scaled;
+    let panel = if n == 1 {
+        plan
+    } else {
+        scaled = crate::placement::regions::divide(plan, n as i32);
+        &scaled
+    };
+    let mut cells = if n == 1 {
+        cells.to_vec()
+    } else {
+        crate::cell::build(job, panel, trial).ok()?
+    };
+    if cells.is_empty() || cells.len() > 2 {
+        return None;
+    }
     let targets = job.floor.get("row_counts").and_then(|v| v.as_array());
     if targets.is_some_and(|v| v.len() != cells.len()) {
         return None;
     }
-    let (limit, stride) = lower_bound(plan, cells.len())?;
+    let (limit, stride) = lower_bound(panel, cells.len())?;
     for (i, cell) in cells.iter_mut().enumerate() {
         Face::read(cell)?;
         let mut count = targets
@@ -363,7 +441,7 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
             count -= 1;
         }
         if count != cell.count {
-            *cell = crate::cell::resize(plan, cell, count).ok()?;
+            *cell = crate::cell::resize(panel, cell, count).ok()?;
         }
         crate::inserters::before_power(&mut cell.board);
     }
@@ -374,7 +452,7 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
     } else {
         &[true, false][..]
     } {
-        if !matching(&faces, plan, outer) {
+        if !matching(&faces, panel, outer) {
             continue;
         }
         let mut top = 0;
@@ -384,16 +462,20 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
             top += face.height - 1;
         }
         let h = top + 1;
-        let candidate = mount(plan, &rows, h, trial).and_then(|d| {
-            crate::search::finish(
-                job,
-                plan,
-                trial,
-                rows.into_iter().map(|r| r.cell).collect(),
-                d,
-                false,
-            )
-        });
+        let candidate = mount(panel, &rows, h, trial)
+            .and_then(|d| tile(plan, panel, d, n, trial))
+            .and_then(|d| {
+                crate::search::finish(
+                    job,
+                    plan,
+                    trial,
+                    (0..n)
+                        .flat_map(|_| rows.iter().map(|r| r.cell.clone()))
+                        .collect(),
+                    d,
+                    false,
+                )
+            });
         if let Ok(mut c) = candidate {
             let mut resolved = job.clone();
             resolved.floor.insert(

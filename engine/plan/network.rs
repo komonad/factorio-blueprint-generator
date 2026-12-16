@@ -74,6 +74,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
             "machine_modules",
             "beacons",
             "inserters",
+            "belts",
             "furnace_fuel",
             "sites",
             "routes",
@@ -100,6 +101,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
                 "machine_modules",
                 "beacons",
                 "inserters",
+                "belts",
                 "furnace_fuel",
                 "equipment",
                 "quality",
@@ -118,6 +120,7 @@ fn sites(data: &Value) -> Answer<Map<Job>> {
             "machine_modules",
             "beacons",
             "inserters",
+            "belts",
             "furnace_fuel",
         ] {
             if let Some(v) = root.get(k) {
@@ -490,6 +493,9 @@ fn local_job(ledger: &Ledger, job: &Job, site: &str) -> (Option<Value>, Vec<Stri
     }
     if let Some(kinds) = job.inserters.restriction() {
         spec["inserters"] = json!(kinds);
+    }
+    if job.belts != crate::belts::Belts::default() {
+        spec["belts"] = json!(job.belts);
     }
     if let Some(fuel) = &job.furnace_fuel {
         spec["furnace_fuel"] = json!(fuel);

@@ -53,7 +53,7 @@ fn transfers(row: Row<'_>) -> Vec<Transfer> {
         .collect::<Vec<_>>();
     if let Some((k, q)) = row.op.solid_output() {
         let rate = q * row.runs;
-        let speed = crate::inserters::drop_limit(db.stack(k));
+        let speed = crate::inserters::drop_limit(k);
         tasks.push(Transfer {
             item: k.into(),
             rate,
@@ -179,8 +179,12 @@ fn ports(
             b.belt(belt, d)?;
             b.tag(belt, &t.item);
             if t.output {
-                let attrs = product_slots(t.rate * margin / s.length as f64, data().stack(&t.item));
-                b.add(crate::inserters::output(), arm, inward, attrs)?;
+                let attrs = product_slots(
+                    &t.item,
+                    t.rate * margin / s.length as f64,
+                    data().stack(&t.item),
+                );
+                b.add(crate::inserters::output(&t.item), arm, inward, attrs)?;
             } else {
                 b.add(crate::inserters::pickup(), arm, s.face, json!({}))?;
             }

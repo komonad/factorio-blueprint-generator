@@ -43,8 +43,9 @@ fn check_edges(b: &Board) -> Result<()> {
             if is_output(e) {
                 if !b.get(p.step(W, 1)).is_some_and(|q| {
                     q.d == E
-                        && (q.name == TURBO
-                            || q.name == "turbo-underground-belt" && q.attrs["type"] == "output")
+                        && BeltTier::by_name(&q.name).is_some_and(|tier| {
+                            q.name == tier.ground || q.attrs["type"] == "output"
+                        })
                 }) {
                     return Err(format!("出口缺少直行测量带 {p:?}"));
                 }
@@ -98,6 +99,24 @@ fn outlet_rates(layout: &Value) -> Result<Vec<(String, f64)>> {
 
 fn outlets(layout: &Value, b: &Board, active: &BTreeSet<&str>) -> Result<Vec<Value>> {
     let db = data();
+    let config = crate::belts::Belts::parse(layout.get("belts"), db)?;
+    config.allowed.check(b)?;
+    for e in b
+        .entities
+        .iter()
+        .filter(|e| e.name == LOAD && !is_output(e))
+    {
+        if !config.input.stacked && e.attrs["belt_stack_size_override"] != 1 {
+            return Err(format!("单层进料口没有限制堆叠高度 {:?}", e.pos));
+        }
+        if config.input.tier != config.allowed.primary().key
+            && !b
+                .get(e.pos.step(E, 1))
+                .is_some_and(|q| q.name == config.input.belt().ground && q.d == E)
+        {
+            return Err(format!("入口传送带等级不符 {:?}", e.pos));
+        }
+    }
     let rates = outlet_rates(layout)?;
     let mut physical = b
         .entities
@@ -147,8 +166,23 @@ fn outlets(layout: &Value, b: &Board, active: &BTreeSet<&str>) -> Result<Vec<Val
                 return Err(format!("找不到流体生产设备 · {item}"));
             }
             port["fluid_products"] = json!(products);
-        } else if e.name != LOAD || rate > db.belt_rate(&item) + 1e-7 {
-            return Err(format!("物品出口类型或速率不符 · {item}"));
+        } else {
+            let meter = b.get(e.pos.step(W, 1)).ok_or("出口缺少测量带")?;
+            let tier = BeltTier::by_name(&meter.name).ok_or("出口测量带等级未知")?;
+            if layout.get("belts").is_some() && config.output.tier != tier.key {
+                return Err(format!("出口传送带等级不符 · {item}"));
+            }
+            let side = crate::belts::Side {
+                tier: tier.key,
+                ..config.output
+            };
+            if e.name != LOAD || rate > side.rate(db, &item) + 1e-7 {
+                return Err(format!("物品出口类型或速率不符 · {item}"));
+            }
+            if tier.key != "turbo" || !side.stacked {
+                port["belt"] = json!(meter.name);
+                port["layers"] = json!(side.layers(db, &item));
+            }
         }
         result.push(port);
     }

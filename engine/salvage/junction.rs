@@ -103,7 +103,7 @@ fn segments(b: &Board, from: P, len: i32, d: u8, reserve: bool) -> Option<Vec<(P
         return Some(Vec::new());
     }
     let tier = BeltTier::by_layer(1).unwrap();
-    let reach = tier.reach();
+    let reach = tier.routing_reach();
     let mut next = vec![None; len as usize + 1];
     next[len as usize] = Some(len);
     let at = |i| from.step(d, i);

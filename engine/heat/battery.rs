@@ -42,7 +42,7 @@ pub(super) fn can_feed(count: i32, fuel: &str) -> bool {
     let db = data();
     let t = &db.thermal;
     // The common line may receive only one unstacked lane around its first turn.
-    let lane = db.belts["turbo"].speed * 240.;
+    let lane = db.belts[crate::inserters::tiers().primary().key].speed * 240.;
     count <= 2 || (count - 1) as f64 * super::tower_watts() <= lane * t.fuels[fuel] * t.effectivity
 }
 

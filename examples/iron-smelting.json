@@ -19,6 +19,10 @@
     "burner-inserter"
   ],
   "power": {"pole": "medium-electric-pole"},
+  "belts": {
+    "input": {"stacked": false},
+    "output": {"stacked": false}
+  },
   "constraints": {"minimum_input_belts": true},
   "objective": "area",
   "utilization": 0.87,

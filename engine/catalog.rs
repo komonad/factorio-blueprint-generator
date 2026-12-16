@@ -251,13 +251,11 @@ impl Catalog {
         self.stack_sizes.get(k).copied().unwrap_or(16)
     }
     pub fn belt_rate(&self, k: &str) -> f64 {
-        let belt = self.belts.values().map(|b| b.speed).fold(0., f64::max);
-        let stack = if self.game == "base" || !crate::inserters::stacked(k) {
-            1
+        if self.game == "base" {
+            self.belts["express"].speed * 480.
         } else {
-            self.stack(k).min(4)
-        };
-        belt * 480. * stack as f64
+            crate::inserters::belt(k).rate(self, k)
+        }
     }
     pub(crate) fn transmission(&self, towers: usize, beacon: crate::quality::Grade) -> f64 {
         if towers == 0 {

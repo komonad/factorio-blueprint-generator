@@ -409,7 +409,7 @@ impl Scope<'_> {
             if self.db.is_fluid(item) {
                 continue;
             }
-            let capacity = decimal(self.db.belt_rate(item));
+            let capacity = decimal(self.job.belts.input.rate(self.db, item));
             if let Some(n) = individual.and_then(|v| v[item].as_u64()) {
                 program.at_most(Terms::from([(i, Q::one())]), whole(n) * &capacity);
             }
