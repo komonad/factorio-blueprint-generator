@@ -343,7 +343,11 @@ impl Layout {
     }
 
     pub(super) fn size(&self) -> P {
-        self.bank.size() + P(self.offset(), 0)
+        let mut span = self.bank.size() + P(self.offset(), 0);
+        if !self.stages.is_empty() {
+            span.1 = span.1.max(2 * super::BEACON_COLUMN + 1);
+        }
+        span
     }
 
     fn score(&self) -> (usize, usize, i32, usize, usize) {
@@ -377,7 +381,9 @@ impl Layout {
 
     pub(super) fn fit(rates: &Rates, job: &Job, stacked: bool, pitch: i32) -> Answer<Self> {
         let mut profiles = super::Returns::new(job);
-        profiles.depth = profiles.depth.max((pitch - 1) / 2);
+        if pitch >= 7 {
+            profiles.depth = (pitch - 1) / 2;
+        }
         let mut best = Self {
             bank: profiles.bank(rates, stacked)?,
             stages: Vec::new(),
@@ -423,7 +429,9 @@ impl Layout {
                 .chain(std::iter::once(unit))
                 .map(Loop::width)
                 .sum::<i32>();
-            let minimum = super::buffered(1, profiles.depth).size.0;
+            let minimum = super::buffered(1, profiles.depth.max(super::BEACON_COLUMN))
+                .size
+                .0;
             if cost + minimum - 2 > width {
                 continue;
             }

@@ -24,31 +24,26 @@ fn buffered(arms: i32, depth: i32) -> &'static Pair {
     catalog()
         .iter()
         .find(|p| p.transfer.iter().all(Option::is_some) && p.face >= arms && p.size.1 <= depth)
-        .expect("a buffered four-hand face fits at depth five")
+        .expect("a pair of horizontal recyclers fits at depth three")
 }
 
-/// Only a narrower pair can justify increasing the distance between belts.
-/// Keep one branch at the beacon spacing even if the rack has spare depth.
+/// Try the narrowest free option first. Each later branch can trade belt
+/// length for a different row spacing, including the shallow horizontal pair.
 pub(super) fn pitch_for_branch(minimum: i32, branch: usize) -> i32 {
-    let mut pitches = vec![2 * BEACON_COLUMN + 1];
-    let mut width = buffered(1, BEACON_COLUMN).size.0;
-    for pair in catalog()
+    let normal = 2 * BEACON_COLUMN + 1;
+    let mut pitches = catalog()
         .iter()
-        .rev()
-        .filter(|p| p.transfer.iter().all(Option::is_some))
-    {
-        if pair.size.0 >= width {
-            continue;
-        }
-        width = pair.size.0;
-        let depth = buffered(1, pair.size.1).size.1;
-        let pitch = 2 * depth + 1;
-        if !pitches.contains(&pitch) {
-            pitches.push(pitch);
-        }
-    }
-    pitches.sort_unstable();
-    let free = pitches.partition_point(|&v| v <= minimum).saturating_sub(1);
+        .filter(|p| p.transfer.iter().all(Option::is_some) && p.on_frontier())
+        .map(|p| 2 * p.size.1 + 1)
+        .collect::<Vec<_>>();
+    pitches.sort_unstable_by_key(|&span| (span < normal, span));
+    pitches.dedup();
+    let free = pitches
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| **v <= minimum.max(normal))
+        .max_by_key(|(_, x)| *x)
+        .map_or(0, |(i, _)| i);
     pitches.swap(0, free);
     pitches[branch % pitches.len()]
 }
@@ -664,7 +659,7 @@ mod tests {
         let start = P(17, 5);
         let rates = Rates::from([("steel-plate".into(), 1.)]);
         let mut widths = Vec::new();
-        for (branch, pitch) in [11, 13, 23].into_iter().enumerate() {
+        for (branch, pitch) in [11, 13, 23, 7].into_iter().enumerate() {
             assert_eq!(pitch_for_branch(11, branch), pitch);
             let mut b = Board::default();
             let size = stacked_build(&mut b, start, &rates, &job, pitch)?;
@@ -695,7 +690,7 @@ mod tests {
                 assert!(b.entities[a - 1].pos.square(b.entities[z - 1].pos) <= 9 * 9);
             }
         }
-        assert_eq!(widths, [5, 4, 2]);
+        assert_eq!(widths, [5, 4, 2, 10]);
         Ok(())
     }
 

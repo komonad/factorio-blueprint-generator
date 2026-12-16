@@ -3,6 +3,7 @@
 
 use super::{ejection, RECYCLER};
 use crate::board::{dimensions, tiles, P};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, sync::OnceLock};
 
@@ -52,17 +53,32 @@ impl Pair {
             return None;
         }
         let machines = machines.map(|(p, d)| (p - lo + P(0, 2), d));
+        let (P(x, _), _) = machines[0];
         Some(Self {
             size: hi - lo + P(1, 2),
-            left: machines[0].0 .0 - face / 2,
+            left: x - face / 2,
             machines,
             transfer,
             face,
         })
     }
 
+    /// Only compare empty rectangles with interchangeable pickup columns.
+    /// A dominated rectangle may still fit around an obstacle at a real site.
+    pub(crate) fn on_frontier(&self) -> bool {
+        !catalog().iter().any(|other| {
+            self.transfer.map(|d| d.is_some()) == other.transfer.map(|d| d.is_some())
+                && other.size.0 <= self.size.0
+                && other.size.1 <= self.size.1
+                && other.face >= self.face
+                && (other.size != self.size || other.face != self.face)
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn report(&self) -> Value {
         json!({"width":self.size.0,"depth_from_belt":self.size.1,
+            "empty_rectangle_frontier":self.on_frontier(),
             "pickup_columns":(self.left..self.left+self.face).collect::<Vec<_>>(),
             "machines":self.machines.map(|(p,d)|{
                 let P(x,y) = p;
@@ -130,6 +146,19 @@ mod tests {
             assert!(catalog()
                 .iter()
                 .any(|p| p.transfer.iter().flatten().count() == bins));
+        }
+    }
+
+    #[test]
+    fn the_empty_rectangle_frontier_keeps_every_feasible_port_budget() {
+        for p in catalog() {
+            assert!(catalog().iter().any(|q| {
+                q.on_frontier()
+                    && p.transfer.map(|d| d.is_some()) == q.transfer.map(|d| d.is_some())
+                    && q.face >= p.face
+                    && q.size.0 <= p.size.0
+                    && q.size.1 <= p.size.1
+            }));
         }
     }
 
