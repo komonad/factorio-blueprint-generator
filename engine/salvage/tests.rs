@@ -210,6 +210,70 @@ fn secondary_recovery_gates_each_face_independently() {
 }
 
 #[test]
+fn fluid_circuits_can_span_independent_product_lanes() {
+    let mut job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
+    let plan = solve(&job).unwrap();
+    let net = production::Network::new(&plan).unwrap();
+    job.raw = Some(net.factory.inputs_s.keys().cloned().collect());
+    job.recycle_overflow = false;
+    job.quality.build(job.modules, || {
+        let graph = crate::synthesis::unfed(&job, &net.factory, 2).unwrap();
+        for (recipe, fluid, count, rows) in [
+            ("supercapacitor", "electrolyte", 6, 2),
+            ("superconductor", "light-oil", 2, 1),
+        ] {
+            let banks = graph
+                .blocks
+                .iter()
+                .filter(|b| b.details["recipe"] == recipe)
+                .collect::<Vec<_>>();
+            assert_eq!(banks.len(), rows);
+            for bank in banks {
+                let c = &bank.cell;
+                assert_eq!(c.count, count);
+                let circuits = crate::geometry::circuits(&c.board.entities).unwrap();
+                assert!(circuits
+                    .iter()
+                    .any(|net| net.fluid == fluid && net.machines.len() == count));
+                assert_eq!(c.board.faces.iter().filter(|f| f.2 == fluid).count(), 1);
+                let [left, right] = c.services.as_slice() else {
+                    panic!("expected two service groups")
+                };
+                assert!(left.centers.iter().all(|p| !right.centers.contains(p)));
+                assert_eq!(left.centers.len() + right.centers.len(), count);
+                assert_eq!(c.outputs.len(), 2);
+                assert_eq!(c.outputs[0].pin.d, c.outputs[1].pin.d ^ 2);
+                let op = &net.factory.processes[c.step];
+                for (item, n) in &op.inputs {
+                    if job.rules().is_fluid(item) {
+                        continue;
+                    }
+                    let actual = c
+                        .inputs
+                        .iter()
+                        .filter(|f| &f.name == item)
+                        .map(|f| f.rate)
+                        .sum::<f64>();
+                    assert!((actual - n * c.required).abs() < 1e-8, "{item}");
+                }
+                if recipe == "supercapacitor" {
+                    let pins = |name| c.inputs.iter().filter(|f| f.name == name).count();
+                    assert_eq!(pins("electronic-circuit"), 2);
+                    assert_eq!(pins("superconductor"), 1);
+                }
+            }
+        }
+        job.design.insert("pair".into(), json!(false));
+        let split = crate::synthesis::unfed(&job, &net.factory, 2).unwrap();
+        assert!(split
+            .blocks
+            .iter()
+            .filter(|b| b.details["recipe"] == "supercapacitor")
+            .all(|b| b.cell.count < 6));
+    })
+}
+
+#[test]
 fn pickup_capacity_tracks_beacon_load_and_available_positions() {
     let job = Job::parse(include_str!("../../examples/fulgora-scrap.json")).unwrap();
     let plan = solve(&job).unwrap();

@@ -11,7 +11,12 @@ struct Track<'a> {
     tier: &'static str,
 }
 
-fn tracks<'a>(plan: &Plan, rates: &'a Rates, limit: f64) -> Vec<Vec<Track<'a>>> {
+fn tracks<'a>(
+    plan: &Plan,
+    rates: &'a Rates,
+    limit: f64,
+    partition: Option<[usize; 2]>,
+) -> Vec<Vec<Track<'a>>> {
     if rates.is_empty() {
         return vec![vec![]];
     }
@@ -19,6 +24,7 @@ fn tracks<'a>(plan: &Plan, rates: &'a Rates, limit: f64) -> Vec<Vec<Track<'a>>> 
         return Vec::new();
     }
     let mut assignments = Vec::new();
+    let share = partition.map_or(1., |[a, b]| a.max(b) as f64 / (a + b) as f64);
     for mask in 1..1usize << rates.len() {
         let mut tracks = Vec::new();
         for i in 0..2 {
@@ -36,10 +42,11 @@ fn tracks<'a>(plan: &Plan, rates: &'a Rates, limit: f64) -> Vec<Vec<Track<'a>>> 
             }
             let factor = if i == 0 { 1. } else { 0.75 };
             let ceiling = |k: &str| factor * limit.min(data().belt_rate(k) * 0.5);
-            let full = names.len() == 1 && rates[names[0]] > ceiling(names[0]) + EPS;
+            let peak = if i == 0 { share } else { 1. };
+            let full = names.len() == 1 && peak * rates[names[0]] > ceiling(names[0]) + EPS;
             if names
                 .iter()
-                .any(|k| rates[*k] > ceiling(k) * if full { 2. } else { 1. } + EPS)
+                .any(|k| peak * rates[*k] > ceiling(k) * if full { 2. } else { 1. } + EPS)
             {
                 tracks.clear();
                 break;
@@ -77,10 +84,10 @@ fn tracks<'a>(plan: &Plan, rates: &'a Rates, limit: f64) -> Vec<Vec<Track<'a>>> 
     assignments
 }
 
-fn mix(c: &mut Block, track: &Track<'_>, rates: &Rates, p: P, d: u8) -> Option<()> {
+fn mix(c: &mut Block, track: &Track<'_>, rates: &Rates, p: P, d: u8, fraction: f64) -> Option<()> {
     for (i, &k) in track.items.iter().enumerate() {
         let face = if track.items.len() == 1 { d } else { [S, N][i] };
-        c.inlet(k, rates[k], Pin::new(p, face), track.full);
+        c.inlet(k, rates[k] * fraction, Pin::new(p, face), track.full);
     }
     c.cell.board.add(track.tier, p, d, json!({})).ok()?;
     Some(())
@@ -93,6 +100,7 @@ struct Geometry {
     top: i32,
     left: i32,
     phase: i32,
+    split: Option<usize>,
 }
 impl Geometry {
     fn edge(&self) -> i32 {
@@ -114,10 +122,10 @@ fn inputs(
         return Some(vec![]);
     }
     let first = &tracks[0];
-    if tracks.len() == 1 {
+    if tracks.len() == 1 && g.split.is_none() {
         let crossing = (g.left..=edge).any(|x| c.cell.board.get(P(x, y)).is_some());
         let x = g.left - i32::from(first.items.len() > 1 || crossing);
-        mix(c, first, rates, P(x, y), E)?;
+        mix(c, first, rates, P(x, y), E, 1.)?;
         let b = &mut c.cell.board;
         let run = if crossing {
             let windows = g.front.windows(g.size, [hands[0].hands.len(), 0]);
@@ -139,41 +147,59 @@ fn inputs(
         }
         return Some(vec![run]);
     }
-    let second = &tracks[1];
     let x = g.left - g.phase;
-    let windows = g
-        .front
-        .windows(g.size, [hands[0].hands.len(), hands[1].hands.len()]);
-    let initial = if counter { [0, weave::DORMANT] } else { [0, 3] };
-    let path = weave::schedule_access(x, edge, &windows, initial, counter.then_some(1), |col| {
-        let b = &c.cell.board;
-        (b.get(P(col, y)).is_none(), b.get(P(col, y + 1)).is_none())
-    })?;
-    if counter {
-        for (t, col, dir) in [(first, x, E), (second, edge, W)] {
-            if t.items.len() == 1 {
-                let k = t.items[0];
-                c.inlet(k, rates[k], Pin::new(P(col, y), dir), t.full);
-            } else {
-                mix(c, t, rates, P(col, y).step(dir, -1), dir)?;
-            }
-        }
-    } else {
-        mix(c, second, rates, P(x - 4, y), E)?;
-        mix(c, first, rates, P(x - 1, y), E)?;
-    }
+    let windows = g.front.windows(
+        g.size,
+        [
+            hands[0].hands.len(),
+            hands.get(1).map_or(0, |p| p.hands.len()),
+        ],
+    );
     let dirs = [E, if counter { W } else { E }];
-    let b = &mut c.cell.board;
-    let exposed = weave::materialize(b, x, y, &path, initial, dirs).ok()?;
-    for (i, run) in exposed.iter().enumerate() {
-        let end = if dirs[i] == E {
-            run.last()
+    let second_mix = P(x - weave::LEAD - 1, y);
+    let exposed = if let Some(n) = g.split {
+        let ratio = n as f64 / g.count as f64;
+        mix(c, first, rates, P(x - 1, y), E, ratio)?;
+        mix(c, first, rates, P(edge + 1, y), W, 1. - ratio)?;
+        if let Some(second) = tracks.get(1) {
+            mix(c, second, rates, second_mix, E, 1.)?;
+        }
+        weave::opposed_feed(&mut c.cell.board, x, y, &windows, n)?
+    } else {
+        let second = &tracks[1];
+        let initial = [0, if counter { weave::DORMANT } else { weave::LEAD }];
+        let path =
+            weave::schedule_access(x, edge, &windows, initial, counter.then_some(1), |col| {
+                let b = &c.cell.board;
+                (b.get(P(col, y)).is_none(), b.get(P(col, y + 1)).is_none())
+            })?;
+        if counter {
+            for (t, col, dir) in [(first, x, E), (second, edge, W)] {
+                if t.items.len() == 1 {
+                    let k = t.items[0];
+                    c.inlet(k, rates[k], Pin::new(P(col, y), dir), t.full);
+                } else {
+                    mix(c, t, rates, P(col, y).step(dir, -1), dir, 1.)?;
+                }
+            }
         } else {
-            run.first()
-        }?;
-        let after = P(*end, y).step(dirs[i], 1);
-        if !b.occ.contains_key(&after) {
-            b.reserved.insert(after);
+            mix(c, second, rates, second_mix, E, 1.)?;
+            mix(c, first, rates, P(x - 1, y), E, 1.)?;
+        }
+        weave::materialize(&mut c.cell.board, x, y, &path, initial, dirs).ok()?
+    };
+    let b = &mut c.cell.board;
+    for (i, run) in exposed.iter().enumerate().take(tracks.len()) {
+        if i != 0 || g.split.is_none() {
+            let end = if dirs[i] == E {
+                run.last()
+            } else {
+                run.first()
+            }?;
+            let after = P(*end, y).step(dirs[i], 1);
+            if !b.occ.contains_key(&after) {
+                b.reserved.insert(after);
+            }
         }
         for &x in run {
             for k in &tracks[i].items {
@@ -383,6 +409,10 @@ impl Order<'_> {
     }
 
     fn select(&self) -> Option<Block> {
+        self.with_feeds(None)
+    }
+
+    fn with_feeds(&self, partition: Option<[usize; 2]>) -> Option<Block> {
         let op = &self.plan.processes[self.step];
         let ctrl = self.policy;
         let size = data().machines[&op.machine].size;
@@ -395,7 +425,8 @@ impl Order<'_> {
             .map(|(k, q)| (k.clone(), self.runs * q))
             .collect::<Rates>();
         let mut choices = vec![Vec::<&str>::new()];
-        if ctrl.direct
+        if partition.is_none()
+            && ctrl.direct
             && nmin == 1
             && size <= 5
             && base.len() == op.inputs.len()
@@ -430,7 +461,7 @@ impl Order<'_> {
                 .filter(|(k, _)| !chain.contains(&k.as_str()))
                 .map(|(k, v)| (k.clone(), *v))
                 .collect::<Rates>();
-            for tracks in tracks(self.plan, &feed, ctrl.lane) {
+            for tracks in tracks(self.plan, &feed, ctrl.lane, partition) {
                 let pitch = self.pitch(size, &tracks);
                 let high = if chain.is_empty() {
                     (nmin * 3 + 3).max(5)
@@ -443,9 +474,15 @@ impl Order<'_> {
                     -6
                 };
                 let top = i32::from(!chain.is_empty() && size == 3);
-                'machine: for count in nmin..=high {
+                let counts = if let Some([a, b]) = partition {
+                    let n = i32::try_from(a + b).ok()?;
+                    nmin.max(n)..=n
+                } else {
+                    nmin..=high
+                };
+                'machine: for count in counts {
                     for phase in 0..if tracks.len() > 1 { 4 } else { 1 } {
-                        let counter = ctrl.counter && tracks.len() > 1;
+                        let counter = partition.is_none() && ctrl.counter && tracks.len() > 1;
                         let fronts = self.fronts(&tracks, count, pitch)?;
                         let Some(b) = fronts.into_iter().find_map(|front| {
                             let g = Geometry {
@@ -454,6 +491,7 @@ impl Order<'_> {
                                 top,
                                 left,
                                 phase,
+                                split: partition.map(|[a, _]| a),
                                 front,
                             };
                             self.build(&g, &feed, &tracks, &chain, counter).or_else(|| {
@@ -497,7 +535,7 @@ impl Order<'_> {
     }
 }
 
-fn taps(board: &Board) -> usize {
+pub(super) fn taps(board: &Board) -> usize {
     board
         .faces
         .iter()
@@ -525,8 +563,7 @@ pub(super) fn paired_face(
     }) {
         return Ok(None);
     }
-    let mut paired = policy.clone();
-    paired.variant = 1;
+    let paired = paired_policy(policy);
     let Some(row) = select(plan, &paired, cell.step, item, rate) else {
         return Ok(None);
     };
@@ -609,7 +646,7 @@ pub(super) fn compact_fronts(
         .filter(|(k, _)| !data().is_fluid(k))
         .map(|(k, q)| (k.clone(), q * order.runs))
         .collect::<Rates>();
-    let tracks = tracks(plan, &feed, policy.lane).into_iter().next()?;
+    let tracks = tracks(plan, &feed, policy.lane, None).into_iter().next()?;
     let count = order.select()?.details["count"].as_i64()? as i32;
     let fronts = order.fronts(&tracks, count, order.pitch(size, &tracks))?;
     let mut seen = BTreeSet::new();
@@ -661,6 +698,38 @@ pub(super) fn compact_fronts(
     let mut ordered = candidates.into_values().collect::<Vec<_>>();
     ordered.sort_unstable();
     Some(ordered.into_iter().map(|(_, _, _, _, seed)| seed).collect())
+}
+
+fn paired_policy(policy: &Policy) -> Policy {
+    // Front::variants ranks the most connected pose after the uniform row.
+    Policy {
+        variant: 1,
+        ..policy.clone()
+    }
+}
+
+pub(super) fn through(
+    plan: &Plan,
+    policy: &Policy,
+    step: usize,
+    item: &str,
+    rate: f64,
+    parts: [usize; 2],
+) -> Option<Block> {
+    let paired = paired_policy(policy);
+    let runs = needs(plan, step, item, rate);
+    if parts.contains(&0) || runs <= 0. || !runs.is_finite() {
+        return None;
+    }
+    let order = Order {
+        plan,
+        policy: &paired,
+        step,
+        item,
+        rate,
+        runs,
+    };
+    order.select().or_else(|| order.with_feeds(Some(parts)))
 }
 
 pub(super) fn select(

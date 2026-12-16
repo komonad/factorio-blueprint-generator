@@ -598,7 +598,10 @@ impl Supply<'_> {
             })
     }
 
-    fn combine(&self, groups: &VecDeque<Group>) -> Option<Block> {
+    fn combine(&mut self, groups: &VecDeque<Group>) -> Option<Block> {
+        if let Some(row) = self.through_row(groups) {
+            return Some(row);
+        }
         if !self.policy.direct
             || !self.policy.grouped
             || self.policy.towers < 7

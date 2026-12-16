@@ -186,6 +186,76 @@ impl Supply<'_> {
         Ok(leftover)
     }
 
+    /// Output lanes constrain the discharge cut, not the length of a fluid
+    /// circuit. Feed both parts as one row and keep the two withdrawals.
+    pub(super) fn through_row(&mut self, groups: &VecDeque<Group>) -> Option<Block> {
+        let policy = self.policy;
+        if self.trial == 0
+            || groups.len() < 2
+            || !policy.grouped
+            || !policy.shared
+            || policy.opposed == 0
+            || self.plan.outputs_s.contains_key(self.item)
+        {
+            return None;
+        }
+        let op = &self.plan.processes[self.step];
+        if !data().recipes[&op.recipe]
+            .shared_sockets
+            .contains_key(&op.machine)
+        {
+            return None;
+        }
+        let rates = [groups[0].rate, groups[1].rate];
+        let mut parts = [0; 2];
+        let mut hands = 0;
+        let mut taps = 0;
+        for (i, rate) in rates.into_iter().enumerate() {
+            let part = self.row(rate)?;
+            if part.kind != "row" || part.cell.services.len() != 1 {
+                return None;
+            }
+            parts[i] = part.cell.count;
+            hands += arms(part);
+            taps += rows::taps(&part.cell.board);
+        }
+        let row = rows::through(
+            self.plan,
+            policy,
+            self.step,
+            self.item,
+            rates.iter().sum(),
+            parts,
+        )?;
+        if row.cell.count > parts.iter().sum::<usize>()
+            || arms(&row) > hands
+            || rows::taps(&row.cell.board) >= taps
+        {
+            return None;
+        }
+        let split = branches::distribute(self.plan, &row, &rates, 1)?;
+        let [left, right] = split.cell.services.as_slice() else {
+            return None;
+        };
+        // The row sizes every pickup for its mean station load. The cut
+        // must preserve that bound independently on both sides.
+        let unit = row.cell.required / row.cell.count as f64;
+        if [left, right]
+            .iter()
+            .any(|s| s.required > unit * s.centers.len() as f64 + EPS)
+        {
+            return None;
+        }
+        crate::geometry::circuits(&split.cell.board.entities)
+            .ok()?
+            .iter()
+            .any(|c| {
+                c.machines.iter().any(|p| left.centers.contains(p))
+                    && c.machines.iter().any(|p| right.centers.contains(p))
+            })
+            .then_some(split)
+    }
+
     /// Equal withdrawals from a row of mixed inputs can share a single
     /// discharge belt. Cutting that row in two gives the first pickups on an input
     /// lane priority over the other output until the first belt backs up.

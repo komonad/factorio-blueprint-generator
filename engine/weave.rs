@@ -13,6 +13,8 @@ pub(crate) use access::{collect, feed, pads};
 pub(crate) use row::Front;
 
 pub(crate) const DORMANT: i32 = -1;
+/// Distance from the second belt's first underground mouth to the first pickup window.
+pub(crate) const LEAD: i32 = 3;
 const ENDED: i32 = -2;
 const GAP: u8 = 0;
 const BELT: u8 = 1;
@@ -62,6 +64,18 @@ pub(crate) fn schedule_access(
     windows: &[(i32, i32, usize, usize)],
     initial: [i32; 2],
     through: Option<usize>,
+    access: impl FnMut(i32) -> (bool, bool),
+) -> Option<Vec<u8>> {
+    schedule(left, right, windows, initial, through, None, access)
+}
+
+fn schedule(
+    left: i32,
+    right: i32,
+    windows: &[(i32, i32, usize, usize)],
+    initial: [i32; 2],
+    through: Option<usize>,
+    cut: Option<i32>,
     mut access: impl FnMut(i32) -> (bool, bool),
 ) -> Option<Vec<u8>> {
     if left > right
@@ -91,6 +105,11 @@ pub(crate) fn schedule_access(
         for ((a, b, n, m), (pairs, surface, path)) in states {
             let [n, m] = start.map_or([n, m], |w| [w.2, w.3]);
             for (i, u) in moves(a, db.belts["turbo"].reach) {
+                // The last tile before an opposed feed must be exposed.
+                // A tunnel across this boundary would join the two inlets.
+                if cut == Some(x + 1) && u != 0 {
+                    continue;
+                }
                 for (j, v) in moves(b, db.belts["express"].reach) {
                     if (i != GAP && j != GAP) || (!surface_free && (i != GAP || j != GAP)) {
                         continue;
@@ -154,13 +173,55 @@ pub(crate) fn materialize(
     initial: [i32; 2],
     directions: [u8; 2],
 ) -> Answer<[Vec<i32>; 2]> {
+    draw(b, left, y, path, initial, |_| directions)
+}
+
+/// The first belt serves disjoint pickup windows from each end. The
+/// second may tunnel straight across the meeting point of the first.
+pub(crate) fn opposed_feed(
+    b: &mut Board,
+    left: i32,
+    y: i32,
+    windows: &[(i32, i32, usize, usize)],
+    split: usize,
+) -> Option<[Vec<i32>; 2]> {
+    if split == 0 {
+        return None;
+    }
+    let cut = windows.get(split)?.0;
+    let right = windows.last()?.1;
+    let initial = [
+        0,
+        if windows.iter().any(|w| w.3 > 0) {
+            LEAD
+        } else {
+            ENDED
+        },
+    ];
+    let path = schedule(left, right, windows, initial, Some(0), Some(cut), |x| {
+        (b.get(P(x, y)).is_none(), b.get(P(x, y + 1)).is_none())
+    })?;
+    draw(b, left, y, &path, initial, |x| {
+        [if x < cut { E } else { crate::board::W }, E]
+    })
+    .ok()
+}
+
+fn draw(
+    b: &mut Board,
+    left: i32,
+    y: i32,
+    path: &[u8],
+    initial: [i32; 2],
+    directions: impl Fn(i32) -> [u8; 2],
+) -> Answer<[Vec<i32>; 2]> {
     let mut exposed = [Vec::new(), Vec::new()];
     let mut starts = initial.map(|age| (age > 0).then_some(left - age));
     for (x, &code) in path.iter().enumerate() {
         let x = left + x as i32;
         for (i, kind) in [code % 4, code / 4].into_iter().enumerate() {
             let p = P(x, y);
-            let d = directions[i];
+            let d = directions(x)[i];
             if kind != GAP {
                 exposed[i].push(x);
             }
@@ -191,6 +252,43 @@ pub(crate) fn materialize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opposing_inlets_terminate_on_their_own_side_of_the_cut() {
+        use crate::board::W;
+        let front = Front::uniform(0, 4, 6);
+        for second in [0, 1] {
+            let mut board = Board::default();
+            let windows = front.windows(4, [1, second]);
+            let [first, other] = opposed_feed(&mut board, 0, -2, &windows, 3).unwrap();
+            assert!(first.contains(&11) && first.contains(&12));
+            for x in first {
+                assert_eq!(board.get(P(x, -2)).unwrap().d, if x < 12 { E } else { W });
+            }
+            assert_eq!(other.is_empty(), second == 0);
+            assert!(other.iter().all(|&x| board.get(P(x, -2)).unwrap().d == E));
+            let spans = |layer| {
+                board
+                    .tunnels
+                    .iter()
+                    .any(|t| t.layer == layer && t.a.0.min(t.b.0) < 12 && t.a.0.max(t.b.0) >= 12)
+            };
+            assert!(!spans(1));
+            assert_eq!(spans(7), second == 1);
+        }
+    }
+
+    #[test]
+    fn both_pickup_groups_need_a_reachable_boundary() {
+        let windows = Front::uniform(0, 4, 6).windows(4, [1, 1]);
+        let mut b = Board::default();
+        assert!(opposed_feed(&mut b, 0, -2, &windows, 0).is_none());
+        assert!(opposed_feed(&mut b, 0, -2, &windows, windows.len()).is_none());
+        b.pipe(P(11, -2), "water").unwrap();
+        assert!(opposed_feed(&mut b, 0, -2, &windows, 3).is_none());
+        assert_eq!(b.entities.len(), 1);
+    }
+
     #[test]
     fn buried_belt_skips_obstacles_and_reserves_reachable_hands() {
         let path = schedule_access(
