@@ -41,6 +41,8 @@ mod weave;
 pub use catalog::recipes;
 pub use plan::{network, payload};
 use plan::{Answer, Job};
+#[cfg(not(target_arch = "wasm32"))]
+pub use salvage::study::recovery_study;
 
 pub fn catalog() -> String {
     catalog::data().display().to_string()

@@ -21,6 +21,10 @@ path = "engine/site.rs"
 name = "paper-figures"
 path = "tools/paper/figures.rs"
 
+[[example]]
+name = "recovery-study"
+path = "tools/recovery.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
