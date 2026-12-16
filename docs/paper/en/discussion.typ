@@ -10,6 +10,8 @@ This decomposition limits how the search can save space. Suppose two rows leave 
 
 The distinction between occupied and vacant area matters here. On some tasks, the reduction in vacant area relative to the other generator’s block layout outweighed an increase in equipment footprint. In the six-product factory, the remaining space is scattered across many small gaps. Shortening a belt can reduce cost while leaving the enclosing rectangle unchanged whenever the equipment that sets its outer edge stays in place.
 
+In #section(<sec:paired>), route length identifies a boundary where two rows exchange a single intermediate. With suitable pickup and drop sites, direct insertion can eliminate an entire route. The six-product case also couples beacon sharing, mixed lanes, pipe connections and fluid isolation. The paired experiment does not test joint changes across those boundaries. A small number of pipe ends can hide long underground spans, so we report both entity counts and route lengths.
+
 == Routing cost of high-volume inputs <sec:identification>
 
 The coal routes in #section(<sec:narrow>) show how exchanging two groups of machines along the length of a factory can change the distance traveled by several belts at once. The equipment bound in #formula(<eq:area-bound>) is insensitive to this change. A score that rewards occupancy alone can even favor a detour.

@@ -32,5 +32,8 @@
   "utilization": 0.87,
   "seed": 12,
   "keep": 1,
-  "attempts": 128
+  "attempts": 128,
+  "period": 1,
+  "warmup": 600,
+  "seconds": 600
 }

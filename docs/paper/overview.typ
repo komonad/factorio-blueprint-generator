@@ -5,7 +5,7 @@
   let separator = [#h(0.65em)#text(fill: luma(140))[·]#h(0.65em)]
   link("https://github.com/komonad")[komonad]
   separator
-  if zh { [2026 年 12 月 15 日] } else { [15 December 2026] }
+  if zh { [2026 年 12 月 16 日] } else { [16 December 2026] }
   if zh { h(1fr) } else { separator }
   link("https://" + project, text(fill: rgb("#22536c"), project))
 })
@@ -30,7 +30,7 @@
   [#figure(
     kind: image, placement: none, gap: 6.5pt,
     block(width: 100%, {
-      image("../figures/paper-narrow-59.svg", width: 100%, alt: alt)
+      image("../figures/paper-release-59.svg", width: 100%, alt: alt)
       v(6pt)
       for (i, entry) in key.enumerate() {
         let (fill, edge, cn, en) = entry
@@ -43,9 +43,9 @@
       }
     }),
     caption: if zh {
-      [六色科技包工厂。主体占地 275 × 59 格，右侧六个出口每分钟各交付 14,400 件。]
+      [增产科技 10 级、使用传说变电站的六色科技包工厂。主体占地 255 × 59 格，六个出口每分钟各交付 14,400 件。]
     } else {
-      [A 275 × 59 factory. Each of the six outlets on the right delivers 14,400 science packs per minute.]
+      [A 255 × 59 factory with level 10 productivity research and legendary substations. Each of its six outlets delivers 14,400 science packs per minute.]
     },
   ) <fig:overview>]
 }

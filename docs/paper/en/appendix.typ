@@ -10,6 +10,12 @@ The PDF attachment `compact.txt` and its #link("https://gist.github.com/komonad/
 
 The three designs in #ref(<tab:narrow>) are `science-narrow.txt`, `science-61.txt` and `science-compact.txt`. Including ports, their dimensions are $237 times 70$, $284 times 61$ and $277 times 59$. `paper-narrow-plan.csv` lists effective yields and crafts per second. `paper-narrow.csv` gives area and entity counts. In `paper-narrow-series.csv` seconds 1–960 cover warm-up. Fields prefixed `open` count arrivals under continuous drainage. For rate-limited runs, `inbound` counts arrivals, `taken` counts withdrawals and `stock` gives closing inventory.
 
+== Fixed budgets and feedback <sec:reproduce>
+
+`paper-search-jobs.json` contains the inputs to #section(<sec:release>), keyed by task. Save one object as the job file for `fbg generate` in #link("https://github.com/komonad/factorio-blueprint-generator/tree/d329ca25cbc1effb7aa11b37a1d48d40b9ec0bdc")[version 0.2.0-beta.2]. Compare the SHA-256 digest of the trimmed exchange string with `paper-search.csv`. The winning trial index starts at zero. The `science-75` job specifies 39,560 annealing iterations, edge settings and the bend penalty. The outlet records in `paper-search-ports.csv` distinguish arrivals from withdrawals.
+
+In `paper-feedback.csv`, `independent` disables feedback between trials, `matched` adds independent builds and `feedback` uses the default feedback mechanism. The field `builds` counts candidate builds during search. Join these rows with `paper-feedback-delivery.csv` by exchange string digest. Seeds that produce the same blueprint share a delivery observation.
+
 == Whole-factory tasks and independent trials <sec:tasks-data>
 
 `paper-generator-discharge.csv` records the initial Q03 layout and five controls. Hand sizes and warm-up distinguish the runs. Cable and circuit shortage totals in machine-ticks repeat across the three outlet rows.

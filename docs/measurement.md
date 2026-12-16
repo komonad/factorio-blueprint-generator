@@ -2,39 +2,33 @@
 
 [入门](../README.md) · [参数](configuration.md) · [求解流程](architecture.md)
 
-## 六色窄版复测
+## 六色工厂的求解与取货
 
-[任务文件](../examples/science-narrow.json)将每种科技包的需求设为每分钟 14,400 个，接口边上限为 70 格。运行下面三条命令，会对同一份交换串分别测量无限制出口和定速取货时的交付。计时单位为游戏秒。
+以下结果来自生成器 0.2.0-beta.2 和 Factorio 2.1.25。六种科技包每分钟各需 14,400 件。先用固定种子和轮数从[公开任务](../examples/science-75.json)重新求解，再对生成的布局按每口每秒 240 件取货。时间单位为游戏秒。
 
 ```sh
-fbg generate examples/science-narrow.json -o output/narrow
-fbg validate output/narrow --native --warmup 960 --seconds 120 --strict --job narrow-open -o output/narrow-open
-fbg validate output/narrow --native --warmup 960 --seconds 120 --period 1 --job narrow-paced -o output/narrow-paced
+fbg generate examples/science-75.json -o output/science-75
+fbg validate output/science-75 --native --warmup 1800 --seconds 600 --period 1 --copies 1 --job science-75 -o output/science-75-test
 ```
 
-在 2.1.25 中，两次单厂实测均从空场启动。预热结束后，六个出口各交付 28,800 个科技包，两次试验各有 720 个逐秒读数，最低值均为 240。原料包括每秒约 707.49 个煤和 1,933.33 个石头。对应的生产力科技等级为钢材 6、处理器 1、轻质结构 1、塑料 0。配置与[蓝图串](figures/science-narrow.txt)配套，入口 3 条煤带、9 条石头带和 4 个流体口。
+基准研究等级为钢材 6、处理器 1、轻质结构 1、塑料 0，使用普通变电站。10 级组把四项增产科技都设为 10 级，使用传说变电站。两组各用 3 条煤带、9 条石矿带和 4 个流体入口。尺寸不含两侧永续接口。带长和管线长计入地下跨越的格子，管类实体只计地面管道与地下端点。
 
-把上述命令中的任务换成 [61 格版本](../examples/science-61.json)或 [59 格版本](../examples/science-compact.json)，使用独立的输出目录和任务名。两种条件下的预热与观察时长相同。
+| 任务 | 增产 | 进深 × 接口边长 | 面积 | 地面利用率 | 带长 | 管线长 | 管类实体 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [science-compact](../examples/science-compact.json) | 基准 | 272 × 59 | 16,048 | 77.24% | 7,960 | 1,626 | 684 |
+| [science-61](../examples/science-61.json) | 基准 | 282 × 61 | 17,202 | 77.42% | 9,488 | 2,061 | 834 |
+| [science-narrow](../examples/science-narrow.json) | 基准 | 249 × 69 | 17,181 | 72.72% | 7,910 | 1,481 | 631 |
+| [science-75](../examples/science-75.json) | 基准 | 216 × 75 | 16,200 | 75.40% | 7,246 | 1,792 | 730 |
+| [science-legendary](../examples/science-legendary.json) | 10 级 | 255 × 59 | 15,045 | 78.06% | 7,637 | 1,571 | 653 |
+| [science-75-legendary](../examples/science-75-legendary.json) | 10 级 | 222 × 71 | 15,762 | 77.24% | 7,465 | 1,609 | 663 |
 
-| 接口边长 | 不限速时每路总数 | 限速时每路总数 | 两次测量的逐秒最小值 | 不限速启动后最后一次缺口 |
-| ---: | ---: | ---: | ---: | ---: |
-| 70 格 | 28,800 | 28,800 | 240 | 第 272 秒 |
-| 61 格 | 28,800 | 28,800 | 240 | 第 608 秒 |
-| 59 格 | 28,800 | 28,800 | 240 | 第 338 秒 |
+表中前三项预热 960 秒，后三项预热 1,800 秒。每张图单厂测量 600 秒，六口各取足 144,000 件，逐刻无欠货。更换任务文件时按其中的 `warmup`、`seconds` 和 `period` 设置测量条件。见[配置存档](figures/paper-search-jobs.json)、[布局与交换串摘要](figures/paper-search.csv)和[逐口取货记录](figures/paper-search-ports.csv)。
 
-最后一列从建造完成开始计时，取六路中最晚的一次缺口。三份蓝图都在第 960 秒结束预热。在 61 格版中，黑瓶带在启动后曾连续一段时间满载，之后又有短缺。只观察第一次满带的时刻会低估预热时间。复测时可以从 `outputs[].series` 检查整个启动过程。
+### 不同预热时间的影响
 
-### 六色布局对比
+论文的接口边长实验使用三份独立存档，主体分别为 [235 × 70](figures/science-narrow.txt)、[282 × 61](figures/science-61.txt) 与 [275 × 59](figures/science-compact.txt)。即使尺寸相同，设备和路线也可能不同。请按[实验清单](figures/paper-narrow.csv)核对蓝图文件名和实体数量。
 
-| 布局 | 进深 × 接口边长 | 本体面积 | 地面利用率 | 带类实体 | 管类实体 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [59 格](../examples/science-compact.json) | 275 × 59 | 16,225 | 78.1% | 4,175 | 745 |
-| [61 格](../examples/science-61.json) | 282 × 61 | 17,202 | 78.3% | 4,913 | 884 |
-| [70 格](../examples/science-narrow.json) | 235 × 70 | 16,450 | 77.3% | 4,306 | 781 |
-| 不限长宽比 | 152 × 105 | 15,960 | 76.6% | 3,687 | 774 |
-| Undertow 的人工设计 | 199 × 75 | 14,925 | 86.6% | 2,510 | 885 |
-
-面积按厂内实体的矩形包围盒计算，排除装饰地板和永续接口。地面利用率是实体占用格数占本体面积的比例。61 格版比 59 格版的利用率略高，但输送设施更多，总面积也更大。[逐图数据](figures/paper-narrow.csv)
+三份归档图都在预热 960 秒后测量 120 秒，分别进行持续排空试验和定速取货试验，每口均交付 28,800 件。在 61 格存档图的排空试验中，军备科技包曾连续 84 秒满带，第 608 秒又降至 232 件。首次满带低估了该布局的预热时间。[启动与测量序列](figures/paper-narrow-series.csv)含到货、实取和期末库存。
 
 ## 钢炉带宽实测
 
@@ -70,7 +64,7 @@ fbg validate output/iron --native --warmup 10800 --seconds 3600 --period 1 --cop
 
 1. 从空场地建造，按方案设置科技。预热期间允许管网、料带和缓存填充。
 2. 在预热边界记录末段带上已经存在的堆叠。之后按堆叠标识的变化计数，防止同一叠在多个 tick 内重复计算。
-3. 满带的每秒计数必须等于该物品的带宽。绿带每秒有 60 个堆叠位置，每叠最多放 4 件，还受物品本身的堆叠上限限制。科技包满带为 240/s，钷素星块只有 60/s。单份验收还核对两个半带各自的总量。任一份、任一出口出现一秒缺口，就需要排查。默认用目标速率取货，按完整周期核对各出口。`--period 1` 取一秒为周期，`--strict` 在出口不限速时逐秒检查。`--mean` 允许未饱和的出口按窗口均值验收。
+3. 默认按目标速率取货，按完整周期核对各出口。`--period 1` 取一秒为周期。检查 `outputs[].delivery.withdrawn` 和 `outputs[].demand.late_ticks`，同时记录到货量与库存。库存可以吸收到货波动。以[电路板对照](figures/paper-feedback-delivery.csv)为例，43 张图中有 42 张曾发生单秒到货不足，每张仍按时取到 6,000 块。`--strict` 在不限速排空时逐秒检查到货量，`--mean` 允许未饱和出口按窗口均值验收。
 4. 同时核对设备、插件、输入分组、物品品质、生产计数器及切配方下游的缺料记录。蓝图串的 SHA-256 与报告绑定。
 
 单份复测可以改预热和采样时长。下面从同一份已测结果出发，比较两个预热边界。
@@ -149,15 +143,15 @@ fbg verify output/ice --native --copies 32 --warmup 210 --seconds 240 --out outp
 
 ```shell
 fbg generate examples/fulgora-scrap.json -o output/fulgora
-fbg validate output/fulgora --native --warmup 740 --seconds 480 --period 1 --job fulgora-start -o output/fulgora-start
-fbg validate output/fulgora --native --warmup 3600 --seconds 480 --period 1 --job fulgora-late -o output/fulgora-late
+fbg validate output/fulgora --native --warmup 1800 --seconds 600 --period 1 --job fulgora-start -o output/fulgora-start
+fbg validate output/fulgora --native --warmup 3600 --seconds 600 --period 1 --job fulgora-late -o output/fulgora-late
 ```
 
-在《异星工厂》2.1.25 和 Editor Extensions 2.6.1 中，本体为 184 × 108 格，含 48 台废料回收机、16 台固定处理其他物品的回收机和 246 台随进料切换配方的回收机。两次采样中每个出口都交付了 115,200 个科技包，合计每分钟 28,800 个。每条出口带的两侧各送出 57,600 个。
+在《异星工厂》2.1.25 和 Editor Extensions 2.6.1 中，本体为 165 × 134 格，含 70 台固定配方回收机和 256 台随进料切换配方的回收机。两次采样中每个出口都实取 144,000 个科技包，合计每分钟 28,800 个。每条出口带的两侧各送出 72,000 个。
 
 `measurement.json` 中的 `cases[0].outputs` 记录各出口的交付量，`cases[0].recovery` 记录废料消耗、固定配方与混合回收的加工次数以及窗口两端的库存。其中 `fixed_buffers` 的 `opening` 和 `closing` 是固定配方回收机的出口和相连箱子在采样开始与结束时的库存总和。`machines[].recovery` 保存单台机器的记录，可按配方定位积压。
 
-满带供料时实测废料消耗约为每秒 4,320 份。它高于[物料平衡](production.md#从废料到电磁科技包)给出的每秒 4,217.94 份，因为回收区还在处理超出生产需求的来料。
+两次实测每秒分别消耗 4,257.84 和 4,257.37 份废料。两者都高于[物料平衡](production.md#从废料到电磁科技包)给出的每秒 4,217.94 份，回收区还要处理超出生产需求的来料。
 
 ### 轨道选择
 

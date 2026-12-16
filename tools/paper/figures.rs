@@ -107,7 +107,8 @@ fn box_color(e: &Value) -> (&'static str, &'static str, &'static str) {
         ),
         "biochamber" if rec == "carbon-fiber" => ("#e2efcd", "#4e7528", "B"),
         "assembling-machine-3" if rec == "tungsten-carbide" => (PEACH, RUST, "C"),
-        "assembling-machine-3" => (
+        "assembling-machine-2" if rec == "copper-cable" => (PEACH, RUST, "铜缆"),
+        "assembling-machine-1" | "assembling-machine-2" | "assembling-machine-3" => (
             GREEN,
             TEAL,
             match rec {

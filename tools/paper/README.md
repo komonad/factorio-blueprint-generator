@@ -56,6 +56,25 @@ cargo run --release --bin fbg -- generate examples/aquilo.json -o output/aquilo
 
 论文中的布局来自多次搜索。种子、时限或求解器版本不同，搜索可能选择不同的候选。复测同一设计时，先将去掉首尾空白的交换串与归档记录比较，确保布局和测点均相同。
 
+## 复现固定预算搜索与逐口取货
+
+论文的发布版实验以 `0.2.0-beta.2` 的求解器、[19 份配置](../../docs/figures/paper-search-jobs.json)和游戏 2.1.25 为基准。使用同一版本的生成器和[网页构建产物](../../docs/web.md)，在仓库根目录执行以下命令。原生测量需要本地游戏，`--jobs` 控制并行测量数。
+
+```sh
+cargo test --release --locked --lib search::study::paired_circuit_search -- --ignored --exact
+python tools/paper/search.py feedback --fbg target/release/fbg --jobs 3
+node tools/check-search.mjs
+python tools/paper/search.py examples --fbg target/release/fbg --jobs 3
+```
+
+第一项实验用 64 个种子分别运行独立搜索、等构建次数的独立搜索和带反馈的搜索，按蓝图串 SHA-256 对结果去重。第二项实验从公开配置重跑网页求解器，再按每份配置的预热时间、取货周期和窗口核对各出口。省略 `--fbg` 可复用 `target/paper/measurements/<SHA-256>/` 中的测量结果。表格写入 `target/paper/`，可与 `docs/figures/` 中的同名文件比较。
+
+```sh
+cargo run --release --locked --example paper-figures -- target/paper/circuits-independent.txt target/paper/paper-independent.svg --overview
+cargo run --release --locked --example paper-figures -- target/paper/circuits-feedback.txt target/paper/paper-feedback.svg --overview
+cargo run --release --locked --example paper-figures -- docs/examples/science-legendary.txt target/paper/paper-release-59.svg --overview
+```
+
 ## 从归档数据绘图
 
 直接使用已归档的观测时，运行下列命令即可核对示例时间偏移并从交换串和观测表生成中英文矢量图。

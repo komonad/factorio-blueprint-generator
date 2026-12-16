@@ -12,6 +12,12 @@
 
 #ref(<tab:narrow>)的三份蓝图依次为 `science-narrow.txt`、`science-61.txt` 和 `science-compact.txt`。含接口尺寸依次为 $237 times 70$、$284 times 61$、$277 times 59$ 格。`paper-narrow-plan.csv` 列出单次用料、产出与运行频率，`paper-narrow.csv` 给出实体清单和面积。`paper-narrow-series.csv` 的秒序号从 1 开始，前 960 秒为预热。`open` 为排空时的到货量，`inbound`、`taken`、`stock` 分别为按需运行时的到货量、取货量和期末收货库存。两种条件分别运行。
 
+== 固定轮数任务与布线反馈 <sec:reproduce>
+
+`paper-search-jobs.json` 按任务名保存#section(<sec:release>)的完整输入。取出一个对象作为任务文件，使用#link("https://github.com/komonad/factorio-blueprint-generator/tree/d329ca25cbc1effb7aa11b37a1d48d40b9ec0bdc")[版本 0.2.0-beta.2 的生成器]执行 `fbg generate`。交换串去除首尾空白后计算 SHA-256。`paper-search.csv` 中的 `trial` 从零计数。`paper-search-ports.csv` 按出口记录测量时长、到货和实取。`science-75` 的分排搜索使用 39,560 次退火迭代，保留的边界与转弯代价参数均在任务文件中。
+
+`paper-feedback.csv` 给出#section(<sec:paired>)的逐种子结果。`independent` 关闭轮间反馈，`matched` 追加独立构造，`feedback` 使用默认反馈。`builds` 计搜索阶段的候选构造次数。按交换串摘要连接 `paper-feedback-delivery.csv`，同一蓝图的不同种子共用一份交付观测。
+
 == 整厂任务与独立试验 <sec:tasks-data>
 
 `paper-generator-discharge.csv` 保留 Q03 首轮布局及五项对照。用两列抓取上限和预热秒数区分试验。缺铜缆和电路板的机器刻在三个出口行中各重复一次。

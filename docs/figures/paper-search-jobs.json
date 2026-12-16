@@ -1,0 +1,730 @@
+{
+  "circuit-bus": {
+    "surface": "nauvis",
+    "per_min": {
+      "electronic-circuit": 4800,
+      "advanced-circuit": 1200,
+      "processing-unit": 600
+    },
+    "raw": [
+      "iron-plate",
+      "copper-plate",
+      "plastic-bar",
+      "sulfuric-acid"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "beacons": true,
+    "machine_modules": true,
+    "inserters": [
+      "inserter",
+      "long-handed-inserter",
+      "fast-inserter",
+      "bulk-inserter",
+      "stack-inserter",
+      "burner-inserter"
+    ],
+    "power": {
+      "pole": "substation",
+      "quality": "normal"
+    },
+    "belts": {
+      "input": {
+        "stacked": true
+      },
+      "output": {
+        "stacked": true
+      }
+    },
+    "levels": {
+      "steel-plate": 0,
+      "low-density-structure": 0,
+      "processing-unit": 0,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "area",
+    "optimize": [
+      {
+        "area": 0.035
+      },
+      "beacon_irregularity",
+      "turns"
+    ],
+    "seed": 49,
+    "keep": 1,
+    "attempts": 3,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  },
+  "circuits-normal": {
+    "per_min": {
+      "advanced-circuit": 1440,
+      "processing-unit": 720
+    },
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "constraints": {
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "seed": 49,
+    "attempts": 11,
+    "keep": 1,
+    "period": 1,
+    "warmup": 960,
+    "seconds": 600
+  },
+  "cryogenic": {
+    "surface": "aquilo",
+    "per_min": {
+      "cryogenic-science-pack": 28800
+    },
+    "raw": [
+      "holmium-plate",
+      "ammoniacal-solution",
+      "fluorine",
+      "lithium-brine",
+      "crude-oil"
+    ],
+    "recycle": [
+      "solid-fuel"
+    ],
+    "planner": "auto",
+    "objective": "inputs",
+    "seed": 0,
+    "attempts": 3,
+    "period": 1,
+    "warmup": 1800,
+    "seconds": 600,
+    "quality": {
+      "burner_inserters": "normal"
+    },
+    "constraints": {
+      "max_interface_width": 70,
+      "construction": "connected",
+      "heat_network": "stackable"
+    },
+    "productivity_modules": {
+      "solid-fuel-from-ammonia": 0
+    }
+  },
+  "fulgora-scrap": {
+    "surface": "fulgora",
+    "per_min": {
+      "electromagnetic-science-pack": 28800
+    },
+    "raw": [
+      "scrap",
+      "heavy-oil"
+    ],
+    "planner": "auto",
+    "objective": "inputs",
+    "levels": {
+      "scrap-recycling": 10
+    },
+    "expected": true,
+    "byproducts": true,
+    "recycle_overflow": true,
+    "constraints": {
+      "construction": "connected"
+    },
+    "seed": 7,
+    "attempts": 1,
+    "keep": 1,
+    "period": 1,
+    "warmup": 1800,
+    "seconds": 600
+  },
+  "green-circuits": {
+    "surface": "nauvis",
+    "per_min": {
+      "electronic-circuit": 600
+    },
+    "raw": [
+      "iron-plate",
+      "copper-plate"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "buildings": {
+      "electronic-circuit": "assembling-machine-2",
+      "copper-cable": "assembling-machine-2"
+    },
+    "beacons": false,
+    "machine_modules": true,
+    "modules": {
+      "productivity": {
+        "tier": 1
+      },
+      "speed": {
+        "tier": 1
+      },
+      "beacon": {
+        "tier": 1
+      }
+    },
+    "inserters": [
+      "inserter",
+      "long-handed-inserter",
+      "fast-inserter"
+    ],
+    "power": {
+      "pole": "medium-electric-pole"
+    },
+    "belts": {
+      "allowed": [
+        "fast"
+      ],
+      "input": {
+        "stacked": false
+      },
+      "output": {
+        "stacked": false
+      }
+    },
+    "levels": {
+      "steel-plate": 0,
+      "low-density-structure": 0,
+      "processing-unit": 0,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "balanced",
+    "seed": 49,
+    "keep": 1,
+    "attempts": 11,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  },
+  "iron-smelting": {
+    "surface": "nauvis",
+    "per_min": {
+      "iron-plate": 3600
+    },
+    "raw": [
+      "iron-ore",
+      "coal"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "equipment": {
+      "iron-plate": {
+        "steel-furnace": [
+          0
+        ]
+      }
+    },
+    "beacons": false,
+    "machine_modules": false,
+    "inserters": [
+      "inserter",
+      "fast-inserter",
+      "bulk-inserter",
+      "long-handed-inserter",
+      "burner-inserter"
+    ],
+    "power": {
+      "pole": "medium-electric-pole"
+    },
+    "belts": {
+      "input": {
+        "stacked": false
+      },
+      "output": {
+        "stacked": false
+      }
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "area",
+    "utilization": 0.87,
+    "seed": 12,
+    "keep": 1,
+    "attempts": 128,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  },
+  "iron-smelting-stacked": {
+    "surface": "nauvis",
+    "per_min": {
+      "iron-plate": 3600
+    },
+    "raw": [
+      "iron-ore",
+      "coal"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "equipment": {
+      "iron-plate": {
+        "steel-furnace": [
+          0
+        ]
+      }
+    },
+    "beacons": false,
+    "machine_modules": false,
+    "inserters": [
+      "inserter",
+      "fast-inserter",
+      "bulk-inserter",
+      "long-handed-inserter",
+      "burner-inserter"
+    ],
+    "power": {
+      "pole": "medium-electric-pole"
+    },
+    "belts": {
+      "input": {
+        "stacked": true
+      },
+      "output": {
+        "stacked": false
+      }
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "area",
+    "utilization": 0.87,
+    "seed": 12,
+    "keep": 1,
+    "attempts": 128,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  },
+  "metallurgy": {
+    "surface": "vulcanus",
+    "per_min": {
+      "metallurgic-science-pack": 600
+    },
+    "raw": [
+      "tungsten-ore",
+      "coal",
+      "sulfuric-acid",
+      "molten-iron",
+      "molten-copper"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "beacons": true,
+    "machine_modules": true,
+    "inserters": [
+      "inserter",
+      "long-handed-inserter",
+      "fast-inserter",
+      "bulk-inserter",
+      "stack-inserter",
+      "burner-inserter"
+    ],
+    "power": {
+      "pole": "substation",
+      "quality": "normal"
+    },
+    "belts": {
+      "input": {
+        "stacked": true
+      },
+      "output": {
+        "stacked": true
+      }
+    },
+    "levels": {
+      "steel-plate": 0,
+      "low-density-structure": 0,
+      "processing-unit": 0,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "area",
+    "optimize": [
+      {
+        "area": 0.035
+      },
+      "beacon_irregularity",
+      "turns"
+    ],
+    "seed": 49,
+    "keep": 1,
+    "attempts": 11,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  },
+  "planet-vulcanus": {
+    "surface": "vulcanus",
+    "per_min": {
+      "metallurgic-science-pack": 28800
+    },
+    "raw": [
+      "tungsten-ore",
+      "coal",
+      "sulfuric-acid",
+      "molten-iron",
+      "molten-copper"
+    ],
+    "seed": 5,
+    "power": {
+      "pole": "substation",
+      "quality": "legendary"
+    },
+    "utilization": 0.83,
+    "objective": "area",
+    "constraints": {
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "attempts": 2,
+    "keep": 1,
+    "period": 1,
+    "warmup": 960,
+    "seconds": 600
+  },
+  "rocket-supplies": {
+    "surface": "nauvis",
+    "per_min": {
+      "processing-unit": 14400,
+      "low-density-structure": 14400,
+      "rocket-fuel": 14400
+    },
+    "constraints": {
+      "construction": "connected",
+      "minimum_input_belts": true,
+      "max_interface_width": 62
+    },
+    "objective": "area",
+    "keep": 1,
+    "seed": 22,
+    "attempts": 1,
+    "period": 1,
+    "warmup": 960,
+    "seconds": 600
+  },
+  "science-61": {
+    "spm": 14400,
+    "levels": {
+      "steel-plate": 6,
+      "processing-unit": 1,
+      "low-density-structure": 1,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "max_interface_width": 61,
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "seed": 21,
+    "attempts": 1,
+    "keep": 1,
+    "warmup": 960,
+    "seconds": 600,
+    "period": 1
+  },
+  "science-75": {
+    "spm": 14400,
+    "constraints": {
+      "max_interface_width": 75,
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "optimize": [
+      "area",
+      "cost",
+      "wiring"
+    ],
+    "seed": 49,
+    "attempts": 1,
+    "layout_search": {
+      "anneal": 39560,
+      "border": 5,
+      "trim": 23,
+      "crop": [
+        0,
+        0,
+        4,
+        0
+      ],
+      "bend_price": 60
+    },
+    "keep": 1,
+    "warmup": 1800,
+    "seconds": 600,
+    "levels": {
+      "steel-plate": 6,
+      "processing-unit": 1,
+      "low-density-structure": 1,
+      "plastic-bar": 0
+    },
+    "period": 1
+  },
+  "science-75-legendary": {
+    "spm": 14400,
+    "constraints": {
+      "max_interface_width": 75,
+      "max_depth": 222,
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "optimize": [
+      "area",
+      "cost",
+      "wiring"
+    ],
+    "seed": 38,
+    "attempts": 1,
+    "keep": 1,
+    "warmup": 1800,
+    "seconds": 600,
+    "power": {
+      "pole": "substation",
+      "quality": "legendary"
+    },
+    "period": 1
+  },
+  "science-compact": {
+    "spm": 14400,
+    "levels": {
+      "steel-plate": 6,
+      "processing-unit": 1,
+      "low-density-structure": 1,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "max_interface_width": 59,
+      "max_area": 16384,
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "seed": 49,
+    "attempts": 3,
+    "keep": 1,
+    "warmup": 960,
+    "seconds": 600,
+    "period": 1
+  },
+  "science-legendary": {
+    "spm": 14400,
+    "power": {
+      "pole": "substation",
+      "quality": "legendary"
+    },
+    "constraints": {
+      "max_interface_width": 59,
+      "max_depth": 255,
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "optimize": [
+      "area",
+      "cost",
+      "wiring"
+    ],
+    "seed": 49,
+    "attempts": 1,
+    "keep": 1,
+    "warmup": 1800,
+    "seconds": 600,
+    "period": 1
+  },
+  "science-narrow": {
+    "spm": 14400,
+    "levels": {
+      "steel-plate": 6,
+      "processing-unit": 1,
+      "low-density-structure": 1,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "max_interface_width": 70,
+      "minimum_input_belts": true,
+      "construction": "connected"
+    },
+    "objective": "area",
+    "seed": 24,
+    "attempts": 1,
+    "keep": 1,
+    "period": 1,
+    "warmup": 960,
+    "seconds": 600
+  },
+  "science-normal": {
+    "spm": 1440,
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "constraints": {
+      "minimum_input_belts": true,
+      "construction": "connected",
+      "max_interface_width": 113
+    },
+    "objective": "area",
+    "seed": 12,
+    "attempts": 1,
+    "keep": 1,
+    "warmup": 960,
+    "seconds": 600,
+    "period": 1,
+    "utilization": 0.87
+  },
+  "science-pair": {
+    "surface": "nauvis",
+    "per_min": {
+      "automation-science-pack": 2400,
+      "logistic-science-pack": 2400
+    },
+    "raw": [
+      "iron-plate",
+      "copper-plate"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "beacons": true,
+    "machine_modules": true,
+    "inserters": [
+      "inserter",
+      "long-handed-inserter",
+      "fast-inserter",
+      "bulk-inserter",
+      "stack-inserter",
+      "burner-inserter"
+    ],
+    "power": {
+      "pole": "substation",
+      "quality": "normal"
+    },
+    "belts": {
+      "input": {
+        "stacked": true
+      },
+      "output": {
+        "stacked": true
+      }
+    },
+    "levels": {
+      "steel-plate": 0,
+      "low-density-structure": 0,
+      "processing-unit": 0,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "area",
+    "optimize": [
+      {
+        "area": 0.035
+      },
+      "beacon_irregularity",
+      "turns"
+    ],
+    "seed": 49,
+    "keep": 1,
+    "attempts": 1,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  },
+  "stone-smelting": {
+    "surface": "nauvis",
+    "per_min": {
+      "iron-plate": 900
+    },
+    "raw": [
+      "iron-ore",
+      "coal"
+    ],
+    "quality": {
+      "machines": "normal",
+      "beacons": "normal",
+      "modules": "normal",
+      "inserters": "normal"
+    },
+    "buildings": {
+      "iron-plate": "stone-furnace"
+    },
+    "beacons": false,
+    "machine_modules": false,
+    "inserters": [
+      "inserter"
+    ],
+    "power": {
+      "pole": "small-electric-pole"
+    },
+    "belts": {
+      "allowed": [
+        "basic"
+      ],
+      "input": {
+        "stacked": false
+      },
+      "output": {
+        "stacked": false
+      }
+    },
+    "levels": {
+      "steel-plate": 0,
+      "low-density-structure": 0,
+      "processing-unit": 0,
+      "plastic-bar": 0
+    },
+    "constraints": {
+      "minimum_input_belts": true
+    },
+    "objective": "underground",
+    "seed": 12,
+    "keep": 1,
+    "attempts": 1,
+    "period": 1,
+    "warmup": 600,
+    "seconds": 600
+  }
+}

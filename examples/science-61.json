@@ -11,5 +11,6 @@
   "attempts": 1,
   "keep": 1,
   "warmup": 960,
-  "seconds": 120
+  "seconds": 600,
+  "period": 1
 }

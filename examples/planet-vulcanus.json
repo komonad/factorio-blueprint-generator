@@ -19,5 +19,5 @@
   "keep": 1,
   "period": 1,
   "warmup": 960,
-  "seconds": 240
+  "seconds": 600
 }

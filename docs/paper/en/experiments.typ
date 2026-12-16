@@ -22,6 +22,8 @@
     [Discharge], [Hybrid], [120/s each, two row ends varied], [Stack intervals, stock and shortfalls],
     [Switching and metering], [Rust], [Alternating recipes and a cable split], [Stock, shortages, branch and outlet flows],
     [Heat and interface limits], [Rust], [Two heat networks, three width limits], [Thaw time, fuel and routing area],
+    [Routing feedback], [Rust, 64 paired seeds], [Circuit line, matched build counts], [Area, belt length, turns, transfers, withdrawals],
+    [Reproduction], [Rust and WebAssembly], [19 fixed budgets, 63 outlets], [Blueprint digests, withdrawals, late ticks],
     [Steel routes], [Material planning], [20/s, research level 6], [Molten iron and equipment cost],
     [Single steps], [Hybrid, then Rust], [Matched recipe, surface and target rates], [Means, minima and machine states],
   ),
@@ -259,6 +261,7 @@ $ P_"observed" = frac(756.31 times 30 - 3","982.33,180) approx 103.93 thin "MW" 
 Individual connections give 105.34 MW by the same calculation. The respective equipment inventories predict 103.911 and 105.351 MW. The difference in stored heat accounts for most of the difference in tower fuel consumption.
 
 #include "narrow.typ"
+#include "release.typ"
 
 == Process trade-offs and transfer across surfaces <sec:route-coverage>
 

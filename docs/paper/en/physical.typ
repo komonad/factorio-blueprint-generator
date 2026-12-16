@@ -127,6 +127,8 @@ The weights $omega_e$ and $lambda_i$ apply to solid links and fluid spans. The o
 
 Before full routing, the outer search screens a batch of drafts by boundary columns, dimensions, beacon bounds, port directions and short routing trials. It ranks survivors by area, estimated belt and pipe lengths, counts of splitters, inserters and direct transfers, congestion and the number of machine groups with little spare capacity. It removes duplicates by parameters or summary features.
 
+*Revisiting cell choices after routing.* For eligible small factories with several processes, the router sums the length of surface belts, splitters and underground spans carrying each intermediate. A mixed belt contributes to the priority of each material it carries and counts once in the factory total. The search considers direct insertion on the three longest dependencies when the equipment and recipes permit it. Other moves reverse the feed face, split a row or repack the cells. Each change requires a fresh allocation and routing pass. The resulting layout competes with the independent proposal for that trial under the same objective. This feedback requires a routed candidate. A connection that could not be routed provides no such length measurement.
+
 == Shared beacons and connected capacity <sec:beacons>
 
 Once machine positions are fixed, beacon placement is a discrete covering problem with conflicts. Let $z_b$ be a binary variable for a possible beacon position $b$ with footprint $F_b$. Let $a_(j b)$ indicate that machine $j$ lies within range, and let $k_j^0$ be its fixed beacon count. Set $u_t=1$ if a power facility or reserved access path occupies tile $t$, and zero otherwise. We impose

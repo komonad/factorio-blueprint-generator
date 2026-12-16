@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 mod effort;
 mod parallel;
 mod schedule;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod study;
 pub(crate) use schedule::branch_index;
 mod telemetry;
 #[cfg(target_arch = "wasm32")]
