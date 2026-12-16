@@ -50,6 +50,7 @@ const DESIGN: &[&str] = &[
     "feed_mode",
 ];
 const FLOOR: &[&str] = &[
+    "row_counts",
     "regions",
     "variant",
     "rows",
@@ -765,6 +766,15 @@ impl Job {
             .is_some_and(|v| v.as_u64().is_none_or(|n| n > u32::MAX as u64))
         {
             return Err("floor.variant 需要非负 32 位整数".into());
+        }
+        if let Some(counts) = self.floor.get("row_counts") {
+            if counts.as_array().is_none_or(|v| {
+                v.is_empty() || v.len() > 2 || v.iter().any(|q| !matches!(q.as_u64(), Some(1..=64)))
+            }) {
+                return Err(
+                    "floor.row_counts 仅适用于一至两排共用传送带的设备，每排 1 至 64 台".into(),
+                );
+            }
         }
         if let Some(inlets) = self.floor.get("inlets") {
             let requested = inlets.as_object().ok_or("入口限制需要物品数量表")?;

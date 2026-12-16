@@ -786,6 +786,33 @@ fn lower(
     Err(format!("{} · {fail}", label(&op.recipe)))
 }
 
+/// Resize a straight row while keeping its throughput and equipment fixed.
+/// The new load per machine determines the hands on both faces.
+pub(crate) fn resize(plan: &Plan, cell: &Cell, count: usize) -> Answer<Cell> {
+    let op = &plan.processes[cell.step];
+    let (_, yield_each) = op.solid_output().ok_or("生产行缺少固体产品")?;
+    let runs = cell.outputs[0].rate / yield_each;
+    let capacity = op.capacity(0) * count as f64;
+    if count == 0 || count > 64 || capacity + EPS < runs {
+        return Err("生产行产能不足".into());
+    }
+    let row = Row {
+        op,
+        index: cell.step,
+        runs,
+        cold: false,
+        phase: 0,
+        margin: (capacity / runs).min(cell.required / runs),
+        perimeter: false,
+    };
+    let front = row
+        .fronts(count)?
+        .into_iter()
+        .next()
+        .ok_or("生产行缺少上下料面")?;
+    row.build(count, 0, front)
+}
+
 pub fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Vec<Cell>> {
     let mut cells = Vec::new();
     let mut order: Vec<_> = (0..plan.processes.len()).collect();

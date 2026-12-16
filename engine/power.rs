@@ -36,6 +36,74 @@ pub(crate) fn supply_radius(name: &str, quality: &str) -> Option<f64> {
     Some(grids().get(name)?.get(quality)?.supply)
 }
 
+/// The validation source is a 2×2 consumer of pole coverage. A site outside
+/// the blueprint must intersect the installed grid without adding a new pole.
+fn outlet((lo, hi): (P, P), p: P, spec: &Spec) -> Option<P> {
+    let size = hi - lo;
+    if size.0 < 2 || size.1 < 2 {
+        return None;
+    }
+    let x = p.0.clamp(lo.0 + 1, hi.0 - 1);
+    let y = p.1.clamp(lo.1 + 1, hi.1 - 1);
+    let start = p - P(spec.supply as i32, spec.supply as i32);
+    let side = (2. * spec.supply) as i32;
+    [
+        P(x, lo.1 - 1),
+        P(x, hi.1 + 1),
+        P(lo.0 - 1, y),
+        P(hi.0 + 1, y),
+    ]
+    .into_iter()
+    .filter(|&q| square(q, 2).any(|tile| (tile - start).inside(P(side, side))))
+    .min_by_key(|&q| (q.square(p), q))
+}
+
+pub(crate) fn external_source(b: &Board) -> Option<P> {
+    let bounds = b.bounds();
+    b.entities
+        .iter()
+        .filter_map(|e| {
+            let quality = e.attrs["quality"].as_str().unwrap_or("normal");
+            let spec = grids().get(&e.name)?.get(quality)?;
+            outlet(bounds, e.pos, spec)
+        })
+        .min()
+}
+
+fn extend_to_edge(b: &mut Board, size: P, grid: &Grid) -> Answer<()> {
+    let bounds = b.bounds();
+    let mut degree = vec![0; b.entities.len()];
+    for &[a, kind, z, _] in &b.wires {
+        if kind == 5 {
+            degree[a - 1] += 1;
+            degree[z - 1] += 1;
+        }
+    }
+    let mut best = None;
+    for (id, e) in b.entities.iter().enumerate() {
+        if e.name != grid.name || degree[id] >= 5 {
+            continue;
+        }
+        let reach = grid.spec.reach as i32;
+        for p in square(e.pos, 2 * reach + 1) {
+            if !grid.linked(p, e.pos)
+                || !free(b, size, p, grid.spec.size)
+                || outlet(bounds, p, grid.spec).is_none()
+            {
+                continue;
+            }
+            let score = (p.0 != e.pos.0 && p.1 != e.pos.1, p.square(e.pos), p, id);
+            if best.is_none_or(|old| score < old) {
+                best = Some(score);
+            }
+        }
+    }
+    let (_, _, p, id) = best.ok_or("缺少供电接口的安装位置")?;
+    let next = grid.add_pole(b, p)?;
+    b.wire(id, next, 5);
+    Ok(())
+}
+
 pub(crate) fn strict(job: &Job) -> bool {
     !job.platform()
         && job
@@ -92,14 +160,16 @@ impl<'a> Grid<'a> {
         rect(lo, hi)
     }
     fn put(&self, b: &mut Board, nodes: &mut Vec<(P, usize)>, p: P) -> Answer<()> {
+        nodes.push((p, self.add_pole(b, p)?));
+        Ok(())
+    }
+    fn add_pole(&self, b: &mut Board, p: P) -> Answer<usize> {
         let attrs = if self.quality == "normal" {
             json!({})
         } else {
             json!({"quality":self.quality})
         };
-        let id = b.add(self.name, p, N, attrs)?;
-        nodes.push((p, id));
-        Ok(())
+        b.add(self.name, p, N, attrs)
     }
     fn linked(&self, a: P, z: P) -> bool {
         (self.align != "strict" || a.0 == z.0 || a.1 == z.1)
@@ -622,13 +692,14 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
         .flat_map(|(p, _)| grid.serve(*p))
         .filter(|p| p.inside(size) && p.0 > 0 && p.0 < size.0 - 1)
         .collect::<BTreeSet<_>>();
-    let p = served
+    let socket = served
         .iter()
         .copied()
         .filter(|&p| free(b, size, p, 2))
-        .min_by_key(|p| p.square(P(size.0 / 2, size.1 / 2)))
-        .ok_or("缺少供电接口的安装位置")?;
-    b.add(POWER, p, N, json!({}))?;
+        .min_by_key(|p| p.square(P(size.0 / 2, size.1 / 2)));
+    if let Some(p) = socket {
+        b.add(POWER, p, N, json!({}))?;
+    }
     if let Some(&r) = data().lightning.get(surface) {
         if let Err(first) = rods(b, &served, r) {
             if grid.align == "strict" {
@@ -661,6 +732,9 @@ pub fn install(b: &mut Board, size: P, job: &Job, surface: &str) -> Answer<()> {
             &grid,
             data().lightning.get(surface).copied(),
         );
+    }
+    if socket.is_none() && external_source(b).is_none() {
+        extend_to_edge(b, size, &grid)?;
     }
     Ok(())
 }

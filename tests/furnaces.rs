@@ -211,3 +211,90 @@ fn mixed_smelt_delivers_each_request_without_recipe_changes() {
         ["copper-plate", "iron-plate", "stone-brick"].into()
     );
 }
+
+fn line() -> Value {
+    serde_json::from_str(include_str!("../examples/iron-smelting.json")).unwrap()
+}
+
+#[test]
+fn opposing_rows_share_both_lanes_and_replay_their_machine_counts() {
+    let mut cfg = line();
+    cfg["attempts"] = json!(1);
+    let first = generate(&cfg);
+    cfg["attempts"] = json!(8);
+    let result = generate(&cfg);
+    let m = &result["metrics"];
+    assert!(m["area"].as_u64().unwrap() < first["metrics"]["area"].as_u64().unwrap());
+    assert!(m["area"].as_u64().unwrap() <= 1200);
+    assert!(m["height"].as_u64().unwrap() <= 11);
+    assert!(m["largest_void"].as_u64().unwrap() <= 10);
+    assert!(m["belt_turns"].as_u64().unwrap() <= 10);
+    assert_eq!(m["unpaired_arms"], 0);
+    assert_eq!(m["arm_pairs"], m["machines"]);
+    assert_eq!(m["input_belts"], 2);
+    assert_eq!(result["ports"].as_array().unwrap().len(), 3);
+    let doc = fbg_core::exchange::decode(result["blueprint"].as_str().unwrap()).unwrap();
+    let entities = doc["blueprint"]["entities"].as_array().unwrap();
+    let mut drops = [0usize; 2];
+    let mut outlet = None;
+    for e in entities {
+        let y = e["position"]["y"].as_f64().unwrap();
+        if e["name"] == "ee-infinity-loader" {
+            if e["type"] == "input" {
+                outlet = Some(y);
+            } else {
+                assert_eq!(e["belt_stack_size_override"], 1);
+            }
+        }
+    }
+    let outlet = outlet.unwrap();
+    for e in entities
+        .iter()
+        .filter(|e| e["name"].as_str().unwrap().ends_with("inserter"))
+    {
+        let dy = e["position"]["y"].as_f64().unwrap() - outlet;
+        if dy.abs() == 1. {
+            assert_eq!(
+                e["direction"].as_u64().unwrap_or(0),
+                if dy > 0. { 8 } else { 0 }
+            );
+            drops[usize::from(dy > 0.)] += 1;
+        }
+    }
+    assert_eq!(drops, [50, 50]);
+    cfg.as_object_mut()
+        .unwrap()
+        .extend(result["search"]["replay"].as_object().unwrap().clone());
+    assert!(generate(&cfg)["blueprint"] == result["blueprint"]);
+    cfg["floor"]["row_counts"] = json!([40, 40]);
+    assert!(fbg_core::generate(&cfg.to_string()).is_err());
+}
+
+#[test]
+fn row_sharing_applies_to_other_smelting_recipes() {
+    let mut cfg = line();
+    cfg["raw"] = json!(["copper-ore", "coal"]);
+    cfg["equipment"] = json!({"copper-plate":{"steel-furnace":[0]}});
+    cfg["per_min"] = json!({"copper-plate":3600});
+    cfg["attempts"] = json!(4);
+    let result = generate(&cfg);
+    assert_eq!(result["metrics"]["unpaired_arms"], 0);
+    assert!(result["metrics"]["area"].as_u64().unwrap() <= 1200);
+    assert_eq!(result["outputs_s"]["copper-plate"], 60.);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires a local Factorio installation and Editor Extensions"]
+fn full_single_layer_belt_delivers_every_second() {
+    let result = fbg_core::validation::validate(
+        &generate(&line()),
+        &json!({
+            "job":format!("smelting-line-{}",std::process::id()),"native":true,
+            "warmup":600,"seconds":600,"period":1
+        }),
+    )
+    .unwrap();
+    assert_eq!(result["cases"][0]["delivery"]["passed"], true);
+    assert_eq!(result["cases"][0]["delivery"]["cycles"], 600);
+}

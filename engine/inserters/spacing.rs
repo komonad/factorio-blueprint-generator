@@ -307,6 +307,15 @@ fn options(b: &Board, limits: &Limits, arm: &Entity) -> Vec<Pad> {
 /// Keep reach, machine, belt tier, insertion side and contact order invariant.
 /// A private belt endpoint can move with its only consumer or producer.
 pub(crate) fn space(b: &mut Board, platform: bool) {
+    arrange(b, platform);
+}
+
+/// Set contacts on an isolated row before its power pads are allocated.
+pub(crate) fn before_power(b: &mut Board) {
+    arrange(b, true);
+}
+
+fn arrange(b: &mut Board, unrestricted: bool) {
     let mut rows = BTreeMap::<(u8, i32), Vec<usize>>::new();
     for (id, e) in b.entities.iter().enumerate() {
         if e.name.ends_with("inserter") {
@@ -314,7 +323,7 @@ pub(crate) fn space(b: &mut Board, platform: bool) {
             rows.entry((e.d, line)).or_default().push(id);
         }
     }
-    let mut limits = Limits::new(b, platform);
+    let mut limits = Limits::new(b, unrestricted);
     let mut removed = BTreeSet::new();
     for ids in rows.values_mut() {
         ids.sort_by_key(|&id| b.entities[id].pos);

@@ -122,9 +122,10 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     static LIQUIDS: OnceLock<String> = OnceLock::new();
     static GRADED: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
     static MODULES: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
-    static EXTENSIONS: [[[OnceLock<String>; 3]; 3]; 5] =
-        [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 5];
+    static EXTENSIONS: [[[[OnceLock<String>; 3]; 3]; 5]; 2] =
+        [const { [const { [const { [const { OnceLock::new() }; 3] }; 3] }; 5] }; 2];
     let mut platform = false;
+    let mut ground_supply = false;
     let mut recovery = false;
     let mut reclaim = false;
     let mut fuel = false;
@@ -133,6 +134,7 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     let mut modules = false;
     for s in raw {
         platform |= s["power"]["external"].is_object();
+        ground_supply |= s["power"]["external"].is_object() && s["surface"] != "space-platform";
         recovery |= s["recovery"].is_object();
         reclaim |= s["recovery"]["machines"]
             .as_array()
@@ -166,12 +168,16 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
     if mask == 0 {
         return script;
     }
-    EXTENSIONS[mask - 1][kind][grade].get_or_init(|| {
+    EXTENSIONS[ground_supply as usize][mask - 1][kind][grade].get_or_init(|| {
         let mut src = script.to_owned();
         if platform {
+            let mut supply=include_str!("lua/platform.lua").to_owned();
+            if ground_supply {
+                supply=supply.replace("assert(surface.platform,", "assert(spec.surface~=\"space-platform\" or surface.platform,");
+            }
             src = apply(src, [
                 (r#"  if c.counts["ee-infinity-accumulator-primary-output"]~=1 then fail(c,"power source count") end"#,
-                    include_str!("lua/platform.lua").to_owned()),
+                    supply),
                 ("  local network=nil\n  local installed=0", "  local network=c.external and c.external.electric_network_id\n  local installed=0".to_owned()),
             ]);
         }

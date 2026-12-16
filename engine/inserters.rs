@@ -9,7 +9,7 @@ mod allowed;
 mod commission;
 mod long;
 mod spacing;
-pub(crate) use spacing::space;
+pub(crate) use spacing::{before_power, space};
 mod supply;
 pub(crate) use allowed::{allowed, Allowed};
 pub(crate) use commission::fit;

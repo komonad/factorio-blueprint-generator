@@ -414,12 +414,15 @@ impl Spec {
             }
         }
         let mut power = power(&b)?;
-        let external = site == "space-platform" && !b.entities.iter().any(|e| e.name == POWER);
-        if external {
+        let external = !b.entities.iter().any(|e| e.name == POWER);
+        if external && site == "space-platform" {
             if !b.entities.iter().any(|e| power["pole"] == e.name) {
                 power = json!({});
             }
             power["external"] = json!({"name":POWER, "position":{"x":lo.0-2,"y":lo.1+1}});
+        } else if external {
+            let p = crate::power::external_source(&b).ok_or("厂外测试电源未接入电网")?;
+            power["external"] = json!({"name":POWER,"position":{"x":p.0,"y":p.1}});
         }
         let mut quality: crate::quality::Quality =
             serde_json::from_value(layout.get("quality").cloned().unwrap_or_else(|| json!({})))
@@ -539,7 +542,7 @@ impl Spec {
                 raw[key] = value.clone();
             }
         }
-        if external {
+        if external && site == "space-platform" {
             raw["native"] = json!(true);
         }
         let checksum = digest(encoded.as_bytes());

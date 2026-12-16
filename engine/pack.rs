@@ -7,6 +7,7 @@ use crate::cell::Cell;
 use crate::plan::{Answer, Job, Plan, EPS};
 
 mod partition;
+pub(crate) mod tracks;
 
 pub fn cores(cells: &[Cell]) -> Vec<Cell> {
     cells

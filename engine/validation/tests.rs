@@ -72,6 +72,28 @@ fn each_native_planet_has_private_production_counters() {
 }
 
 #[test]
+fn ground_supply_can_share_the_edge_of_the_measured_power_grid() -> Result<()> {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/iron-smelting.json")).unwrap();
+    config["attempts"] = json!(2);
+    let mut layout: Value = serde_json::from_str(&crate::generate(&config.to_string())?).unwrap();
+    layout["native"] = json!(true);
+    let spec = Spec::build(&layout, "smelting")?;
+    let external = &spec.raw["power"]["external"];
+    assert_eq!(external["name"], crate::board::POWER);
+    assert!(spec.counts.get(crate::board::POWER).is_none());
+    assert!(spec.counts.get("medium-electric-pole").is_some());
+    let mut case = json!({"properties":spec.raw["properties"],"environment":{
+        "kind":"planet","name":"nauvis","external_power":external}});
+    checks::environment(&spec.raw, &case)?;
+    case["environment"]["external_power"]["position"]["x"] = json!(99);
+    assert!(checks::environment(&spec.raw, &case).is_err());
+    case["environment"]["external_power"] = Value::Null;
+    assert!(checks::environment(&spec.raw, &case).is_err());
+    Ok(())
+}
+
+#[test]
 fn platform_power_is_outside_the_measured_blueprint() -> Result<()> {
     let mut config: Value =
         serde_json::from_str(include_str!("../../examples/platform.json")).unwrap();

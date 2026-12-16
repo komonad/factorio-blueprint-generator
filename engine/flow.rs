@@ -70,8 +70,13 @@ impl Bus {
             .flatten()
             .map(|t| t.pin.p.1)
             .collect::<Vec<_>>();
-        ys.sort();
-        ys.get(ys.len() / 2).copied().unwrap_or(h / 2)
+        ys.sort_unstable();
+        if ys.is_empty() {
+            return h / 2;
+        }
+        // Every row in the median interval minimizes total vertical travel.
+        // Its midpoint balances the two central branches.
+        (ys[(ys.len() - 1) / 2] + ys[ys.len() / 2]) / 2
     }
 }
 
@@ -623,6 +628,18 @@ mod tests {
                 assert!(assigned.iter().any(|s| s.a == i && s.z == id));
             }
         }
+    }
+
+    #[test]
+    fn even_terminal_groups_center_the_two_inner_branches() {
+        let mut bus = Bus::default();
+        for y in [19, 2, 8, 14] {
+            bus.add(Flow::new("iron-plate", 15., P(4, y), E), P(0, 0), true);
+        }
+        assert_eq!(bus.median("iron-plate", true, 20), 11);
+        bus.add(Flow::new("iron-plate", 15., P(4, 9), E), P(0, 0), true);
+        assert_eq!(bus.median("iron-plate", true, 20), 9);
+        assert_eq!(bus.median("iron-plate", false, 20), 10);
     }
 
     #[test]

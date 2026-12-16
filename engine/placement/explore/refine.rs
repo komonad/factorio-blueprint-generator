@@ -9,6 +9,9 @@ use serde_json::json;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Refinement {
+    Rows {
+        counts: Vec<usize>,
+    },
     Contract {
         gap: u64,
         trim: u64,
@@ -125,7 +128,7 @@ pub(super) fn repack(plan: &Plan, graph: &Graph, draft: &Draft, trial: usize) ->
 
 impl Refinement {
     pub(crate) fn enabled(base: &Job, plan: &Plan) -> bool {
-        large(base, plan)
+        (large(base, plan) || crate::pack::tracks::eligible(base, plan))
             && ["area", "interface_width", "occupancy", "used_fraction"]
                 .iter()
                 .any(|k| prefers(base, k))
@@ -143,6 +146,11 @@ impl Refinement {
         }
         let replay = &candidate.replay;
         let floor = &replay["floor"];
+        if crate::pack::tracks::eligible(base, plan) && floor["row_counts"].is_array() {
+            let counts = serde_json::from_value::<Vec<usize>>(floor["row_counts"].clone()).ok()?;
+            return crate::pack::tracks::next_counts(plan, &counts)
+                .map(|counts| Self::Rows { counts });
+        }
         let gap = floor["gap"].as_u64()?;
         let trim = floor["trim"].as_u64()?;
         // Changing the pitch of horizontal rows cannot remove an overhanging strip.
@@ -221,6 +229,10 @@ impl Refinement {
 
     pub(crate) fn apply(&self, proposal: &mut Job) {
         let (trim, price) = match self {
+            Self::Rows { counts } => {
+                proposal.floor.insert("row_counts".into(), json!(counts));
+                return;
+            }
             Self::Contract { gap, trim, price } => {
                 proposal.floor.insert("gap".into(), json!(gap));
                 (trim, price)

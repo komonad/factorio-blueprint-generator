@@ -83,7 +83,12 @@ fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     independent(job, plan, trial)
 }
 
-fn choose(job: &Job, plan: &Plan, a: Answer<Candidate>, b: Answer<Candidate>) -> Answer<Candidate> {
+pub(crate) fn choose(
+    job: &Job,
+    plan: &Plan,
+    a: Answer<Candidate>,
+    b: Answer<Candidate>,
+) -> Answer<Candidate> {
     match (a, b) {
         (Ok(x), Ok(y)) => {
             let eligible = (x.check(job, plan).is_ok(), y.check(job, plan).is_ok());
@@ -102,8 +107,17 @@ fn choose(job: &Job, plan: &Plan, a: Answer<Candidate>, b: Answer<Candidate>) ->
 fn independent(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     let mut cells = cell::build(job, plan, trial)?;
     crate::switching::coalesce(job, plan, &mut cells, trial)?;
-    let draft = floor::place(job, plan, &cells, trial)?;
-    finish(job, plan, trial, cells, draft, false)
+    let fused = crate::pack::tracks::explore(job, plan, &cells, trial);
+    if job.floor.contains_key("row_counts") {
+        return fused.ok_or_else(|| "指定的生产排未能接通带道和电网".to_owned());
+    }
+    let ordinary = floor::place(job, plan, &cells, trial)
+        .and_then(|draft| finish(job, plan, trial, cells, draft, false));
+    if let Some(candidate) = fused {
+        choose(job, plan, ordinary, Ok(candidate))
+    } else {
+        ordinary
+    }
 }
 
 /// A row may have spare craft capacity while its input lane or its supplier
@@ -220,9 +234,14 @@ fn complete(
     };
     // A replay starts from the resolved topology and floor proposal. Keeping the
     // geometry variant separate lets it run without the other search trials.
+    candidate.replay = replay_settings(job, plan, trial, true)?;
+    Ok(candidate)
+}
+
+pub(crate) fn replay_settings(job: &Job, plan: &Plan, trial: usize, shared: bool) -> Answer<Value> {
     let mut replay = json!({"design":job.design,"floor":job.floor,"allocation":job.allocation,"attempts":1,"keep":1});
     replay["floor"]["variant"] = json!(trial);
-    replay["design"]["shared"] = json!(true);
+    replay["design"]["shared"] = json!(shared);
     if !job.equipment.is_empty() {
         let mut equipment = serde_json::to_value(&job.equipment).map_err(|e| e.to_string())?;
         for op in &plan.processes {
@@ -232,8 +251,7 @@ fn complete(
         }
         replay["equipment"] = equipment;
     }
-    candidate.replay = replay;
-    Ok(candidate)
+    Ok(replay)
 }
 
 pub(crate) fn finish(

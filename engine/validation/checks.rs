@@ -12,17 +12,17 @@ pub(super) fn environment(spec: &Value, case: &Value) -> Result<()> {
     if !equivalent(&case["properties"], &spec["properties"]) {
         return Err("实测地表属性与计划不一致".into());
     }
+    let env = &case["environment"];
+    if !equivalent(&spec["power"]["external"], &env["external_power"]) {
+        return Err("外部测试电源与测量配置不符".into());
+    }
     if !native(spec) {
         return Ok(());
     }
-    let env = &case["environment"];
     if spec["surface"] == "space-platform" {
         let orbit = spec["orbit"].as_str().unwrap_or("nauvis");
         if env["kind"] != "platform" || env["orbit"] != orbit {
             return Err("未在指定轨道测量".into());
-        }
-        if !equivalent(&spec["power"]["external"], &env["external_power"]) {
-            return Err("平台外部测试电源与测量配置不符".into());
         }
         if spec["clear_asteroids"] == true {
             integer(&env["clearance"]["removed"])?;
