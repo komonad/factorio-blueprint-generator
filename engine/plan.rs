@@ -85,6 +85,10 @@ pub struct Plan {
     pub inputs_s: Rates,
     #[serde(skip_serializing_if = "Rates::is_empty")]
     pub recycle_s: Rates,
+    #[serde(skip_serializing_if = "Rates::is_empty")]
+    pub fluid_void_s: Rates,
+    #[serde(skip)]
+    pub(crate) melt_threshold: u8,
     pub processes: Vec<Process>,
     pub objective: f64,
     pub levels: Map<u32>,
@@ -106,7 +110,34 @@ fn solve_at(job: &Job, site: &str, layout: bool) -> Answer<(Plan, f64)> {
 
 fn solve_scope(mut scope: Scope<'_>, site: &str, layout: bool) -> Answer<(Plan, f64)> {
     let job = scope.job;
+    let lava = site == "vulcanus" && scope.raw.contains("lava") && !job.recycle_overflow;
+    if lava
+        && !scope.raw.contains("heavy-oil")
+        && scope.choices.contains_key("simple-coal-liquefaction")
+        && !job.recipes.values().any(|r| r == "coal-liquefaction")
+    {
+        scope.choices.remove("coal-liquefaction");
+    }
     let result = match scope.solve() {
+        Err(original)
+            if lava
+                && !job.byproducts
+                && job.recycle.is_empty()
+                && job.overflow_threshold() != 0
+                && !scope.raw.contains("molten-copper")
+                && !job.per_min.contains_key("molten-copper") =>
+        {
+            let relaxed = scope.melt_balance().map_err(|_| original.clone())?;
+            if relaxed.ledger.disposed.is_empty()
+                || !relaxed
+                    .ledger
+                    .operations
+                    .contains_key("molten-copper-from-lava")
+            {
+                return Err(original);
+            }
+            relaxed
+        }
         Err(_) if layout && job.raw.is_none() => {
             scope.infer_inputs();
             scope.solve()?
@@ -184,6 +215,8 @@ fn solve_scope(mut scope: Scope<'_>, site: &str, layout: bool) -> Answer<(Plan, 
         surface: site.to_owned(),
         outputs_s,
         recycle_s,
+        fluid_void_s: floats(&ledger.disposed),
+        melt_threshold: job.overflow_threshold(),
         inputs_s: floats(&ledger.inputs),
         processes,
         objective,

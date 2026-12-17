@@ -82,6 +82,9 @@ fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     if job.floor.get("contacts").is_some_and(|v| v == true) {
         return crate::pack::tracks::contacts::solve(job, plan, trial);
     }
+    if !plan.fluid_void_s.is_empty() {
+        return compact(job, plan, trial);
+    }
     if !plan.recycle_s.is_empty() {
         return crate::circulation::synthesize(job, plan, trial);
     }
@@ -188,6 +191,7 @@ fn design_plan(job: &Job, plan: &Plan) -> Plan {
         .inputs_s
         .values_mut()
         .chain(result.outputs_s.values_mut())
+        .chain(result.fluid_void_s.values_mut())
     {
         *q *= scale;
     }

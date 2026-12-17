@@ -114,6 +114,12 @@ pub(super) fn usage(
     if let Some(stock) = stock {
         lines.push(format!("启动时向每台离心机放入 [item=uranium-235] 铀-235 × {}，共 {} 个。回流库存充足后自动出料。",stock["per_machine"],stock["total"]));
     }
+    if plan.fluid_void_s.contains_key("molten-copper") {
+        lines.push(format!(
+            "熔融铜管网读数超过 {} 时启泵。切配方铸造机用于清空余液，请勿送入固体原料。",
+            plan.melt_threshold
+        ));
+    }
     let tech = plan
         .processes
         .iter()

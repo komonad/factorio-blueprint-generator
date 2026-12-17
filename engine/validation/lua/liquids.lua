@@ -7,7 +7,7 @@ local function bind_liquids(c)
   c.liquid_refs,c.liquid_log={},{}
   for i,rule in ipairs(c.spec.liquid_controls) do
     local pump=assert(at("pump",rule.pump))
-    local tank=assert(at("storage-tank",rule.tank))
+    local tank=assert(at(rule.sensor or "storage-tank",rule.tank))
     local behavior=pump.get_control_behavior()
     local condition=behavior and behavior.circuit_condition
     local comparator=rule.mode=="overflow" and ">" or "<"

@@ -382,6 +382,9 @@ impl Candidate {
             result["recovery"] =
                 json!({"feed":feed,"fixed":fixed,"expected_surplus_s":p.recycle_s});
         }
+        if !p.fluid_void_s.is_empty() {
+            result["fluid_void_s"] = json!(p.fluid_void_s);
+        }
         result["layout"] = preview(b);
         result
     }

@@ -811,6 +811,11 @@ fn build(job: &Job, plan: &Plan, trial: usize, inputs: Inputs) -> Answer<Graph> 
     let probe = plane::probe(plan, trial);
     let mut b = Builder::default();
     b.targets(job, plan, &policy, trial)?;
+    if inputs == Inputs::External && !plan.fluid_void_s.is_empty() {
+        for block in casting::sinks(job, plan)? {
+            b.add(block, false);
+        }
+    }
     b.fluids(job, plan, &policy, &ops)?;
     for k in order {
         let policy = policy.for_item(job, &k)?;

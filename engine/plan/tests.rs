@@ -46,8 +46,69 @@ fn plan(spec: Value) -> Plan {
     solve(&Job::parse(&spec.to_string()).unwrap()).unwrap()
 }
 
+#[test]
+fn vulcanus_from_lava_accounts_for_every_unit_of_copper() {
+    let mut spec = json!({"surface":"vulcanus","per_min":{
+        "automation-science-pack":14400,"logistic-science-pack":14400,
+        "chemical-science-pack":14400,"production-science-pack":14400
+    }});
+    let automatic = plan(spec.clone());
+    spec["raw"] = json!(catalog::VULCANUS_RAW);
+    let explicit = plan(spec.clone());
+    assert_eq!(automatic.inputs_s, explicit.inputs_s);
+    assert!(explicit.layout_limitations.is_empty());
+    assert_eq!(explicit.outputs_s.len(), 4);
+    assert!(explicit.outputs_s.values().all(|v| *v == 240.));
+    assert!(explicit
+        .inputs_s
+        .keys()
+        .all(|k| catalog::VULCANUS_RAW.contains(&k.as_str())));
+    assert!(explicit
+        .processes
+        .iter()
+        .any(|p| p.recipe == "simple-coal-liquefaction"));
+    let copper: f64 = explicit
+        .processes
+        .iter()
+        .map(|op| {
+            (op.outputs.get("molten-copper").copied().unwrap_or(0.)
+                - op.inputs.get("molten-copper").copied().unwrap_or(0.))
+                * op.runs_s
+        })
+        .sum();
+    assert!(copper > 0. && (copper - explicit.fluid_void_s["molten-copper"]).abs() < EPS);
+    assert_eq!(automatic.fluid_void_s, explicit.fluid_void_s);
+    spec["molten_copper_overflow"] = json!(0);
+    assert!(solve(&Job::parse(&spec.to_string()).unwrap()).is_err());
+    spec["raw"].as_array_mut().unwrap().push(json!("stone"));
+    assert!(plan(spec.clone()).fluid_void_s.is_empty());
+    spec["molten_copper_overflow"] = json!(100);
+    assert!(Job::parse(&spec.to_string()).is_err());
+}
+
 fn net(spec: &str) -> Value {
     serde_json::from_str(&network(spec, false).unwrap()).unwrap()
+}
+
+#[test]
+fn planet_inputs_and_residuals_follow_the_surface() {
+    for (surface, recipe, source) in [
+        ("aquilo", "cryogenic-science-pack", "holmium-plate"),
+        ("fulgora", "electromagnetic-science-pack", "scrap"),
+    ] {
+        let mut cfg = json!({"surface":surface,"per_min":{(recipe):28800}});
+        let p = plan(cfg.clone());
+        assert!(p.inputs_s.contains_key(source));
+        assert!(!p.recycle_s.is_empty());
+        assert!(p.layout_limitations.is_empty());
+        cfg["raw"] = json!(catalog::local_inputs(surface).unwrap());
+        let explicit = plan(cfg.clone());
+        assert_eq!(p.inputs_s, explicit.inputs_s);
+        assert_eq!(p.recycle_s, explicit.recycle_s);
+        cfg["recycle_overflow"] = json!(false);
+        let job = Job::parse(&cfg.to_string()).unwrap();
+        assert!(!job.recycle_overflow && job.recycle.is_empty());
+    }
 }
 
 #[test]

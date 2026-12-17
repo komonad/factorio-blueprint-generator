@@ -797,6 +797,16 @@ h1 svg.icon {
   gap: 7px;
   min-height: 32px;
 }
+#materials .melt-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+#materials .melt-control input[type="number"] {
+  width: 66px;
+  padding: 4px;
+}
 #materials .chip {
   display: inline-flex;
   min-width: 0;

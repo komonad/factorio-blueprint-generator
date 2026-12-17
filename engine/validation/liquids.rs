@@ -155,8 +155,11 @@ pub(super) fn bind(
         };
         let t = b
             .get(near.step(flow, -1))
-            .filter(|e| e.name == "storage-tank" && sockets(e.pos, e.d).contains(&near))
-            .ok_or_else(|| format!("储罐与泵未对接 {p:?}"))?;
+            .filter(|e| {
+                e.name == "storage-tank" && sockets(e.pos, e.d).contains(&near)
+                    || (overflow && e.name == "pipe" && threshold < 100)
+            })
+            .ok_or_else(|| format!("液位信号源与泵未对接 {p:?}"))?;
         let z = b.occ[&t.pos] + 1;
         let mut wires = b
             .wires
@@ -202,6 +205,17 @@ pub(super) fn bind(
             return Err(format!("泵没有接到对应管道或机器 {p:?}"));
         }
         let mut contacts = 0;
+        if t.name == "pipe" {
+            if labels
+                .insert(t.pos, material.into())
+                .is_some_and(|old| old != material)
+            {
+                return Err("泵的管网信号与液体不符".into());
+            }
+            result.push(json!({"pump":pump.center(),"tank":t.center(),"sensor":"pipe","direction":d*4,
+                "fluid":material,"threshold":threshold,"mode":"overflow","pump_quality":pump.attrs["quality"].as_str().unwrap_or("normal")}));
+            continue;
+        }
         for q in sockets(t.pos, t.d) {
             let dir = match q - t.pos {
                 P(2, _) => E,
@@ -248,14 +262,23 @@ pub(super) fn verify(spec: &Value, measured: &Value, seconds: u64) -> Result<()>
         let quantity = num(&r["pumped"])?;
         let working = integer(&r["active_ticks"])?;
         let ticks = seconds * 60;
+        let multiplier = match rule["pump_quality"].as_str() {
+            Some(grade) => 1. + 0.3 * data().levels[grade],
+            None => 1.,
+        };
         if !super::equivalent(&r["rule"], rule)
             || r["ticks"] != ticks
             || working > ticks
             || low < 0.
             || low > high
-            || high > 25000.01
+            || high
+                > if rule["sensor"] == "pipe" {
+                    100.01
+                } else {
+                    25000.01
+                }
             || quantity < 0.
-            || quantity > 20. * working as f64 + 1e-3
+            || quantity > 20. * multiplier * working as f64 + 1e-3
             || (quantity > 0.) != (working > 0)
         {
             return Err(format!("液位、泵送量或采样时长与设备不符 {}", rule["pump"]));

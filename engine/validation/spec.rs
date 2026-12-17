@@ -478,7 +478,12 @@ impl Spec {
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             let machine = db.machines.contains_key(&e.name);
-            let expected = if let Some(grade) = quality.entity(&e.name, db) {
+            let expected = if e.name == "pump"
+                && e.attrs["quality"].is_string()
+                && e.attrs["control_behavior"]["circuit_enabled"] == true
+            {
+                quality.machines.name()
+            } else if let Some(grade) = quality.entity(&e.name, db) {
                 grade.name()
             } else if power["pole"] == e.name {
                 text(&power["quality"])?

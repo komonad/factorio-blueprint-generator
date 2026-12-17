@@ -234,6 +234,7 @@ pub(super) struct Ledger {
     pub targets: Amounts,
     pub inputs: Amounts,
     pub surplus: Amounts,
+    pub disposed: Amounts,
 }
 impl Ledger {
     pub fn check(&self) -> Answer<()> {
@@ -249,7 +250,12 @@ impl Ledger {
                 *balances.entry(k.clone()).or_default() += q * rate;
             }
         }
-        for (k, n) in self.targets.iter().chain(&self.surplus) {
+        for (k, n) in self
+            .targets
+            .iter()
+            .chain(&self.surplus)
+            .chain(&self.disposed)
+        {
             *balances.entry(k.clone()).or_default() -= n;
         }
         if let Some((k, v)) = balances.iter().find(|(_, v)| !v.is_zero()) {
@@ -426,7 +432,26 @@ impl Scope<'_> {
         false
     }
 
+    pub(super) fn melt_balance(&self) -> Answer<ResultPlan> {
+        self.optimize_with_sink(
+            &self.system(self.job.planner == "fixed")?,
+            self.job.planner == "milp",
+            self.job.planner == "auto",
+            Some("molten-copper"),
+        )
+    }
+
     fn optimize(&self, model: &System, integer: bool, automatic: bool) -> Answer<ResultPlan> {
+        self.optimize_with_sink(model, integer, automatic, None)
+    }
+
+    fn optimize_with_sink(
+        &self,
+        model: &System,
+        integer: bool,
+        automatic: bool,
+        sink: Option<&str>,
+    ) -> Answer<ResultPlan> {
         let optimized = integer || automatic || !self.job.equipment.is_empty();
         let objective = if optimized { self.job.goal() } else { "inputs" };
         let mut program = Program::default();
@@ -513,6 +538,7 @@ impl Scope<'_> {
             }
         }
         joint.extend(self.job.recycle.iter().cloned());
+        joint.extend(sink.map(str::to_owned));
         for k in joint {
             if let Some(row) = balances.get_mut(&k) {
                 let j = program.variable(1e-6, None, false);
@@ -540,6 +566,11 @@ impl Scope<'_> {
             targets: self.job.exact_rates.clone(),
             ..Default::default()
         };
+        if let Some(item) = sink {
+            if let Some(rate) = ledger.surplus.remove(item) {
+                ledger.disposed.insert(item.to_owned(), rate);
+            }
+        }
         let mut counts = Map::new();
         let variants = runs.len();
         for (op, j, n) in runs {

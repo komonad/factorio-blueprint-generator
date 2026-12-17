@@ -90,11 +90,12 @@ function singleConfig(current) {
   return config;
 }
 
-export function surplusLines({ summary, recycle_s = {} }, label) {
+export function surplusLines({ summary, recycle_s = {}, fluid_void_s = {} }, label) {
   const surplus = Object.entries(summary.surplus_s).filter(([k]) => !Object.hasOwn(recycle_s, k));
   const lines = [];
   for (const [title, entries] of [
     ["每分钟送往回收机", Object.entries(recycle_s)],
+    ["每分钟切配方销毁", Object.entries(fluid_void_s)],
     ["每分钟剩余", surplus],
   ]) {
     if (!entries.length) continue;

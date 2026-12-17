@@ -584,7 +584,15 @@ function directInputs() {
   return [...new Set(materials)].filter((k) => items.has(k) && !Object.hasOwn(draft.per_min, k));
 }
 
+function surfaceInputs() {
+  return (data.surface_raw?.[draft.surface] || []).filter(
+    (k) => items.has(k) && !Object.hasOwn(draft.per_min, k),
+  );
+}
+
 function recommendedInputs() {
+  const local = surfaceInputs();
+  if (local.length) return local;
   if (current() && result.value.inputs_s) return Object.keys(result.value.inputs_s);
   const direct = directInputs();
   return direct.length
@@ -599,7 +607,8 @@ function renderMaterials() {
   $("auto").setAttribute("aria-pressed", automatic);
   $("custom").setAttribute("aria-pressed", !automatic);
   const synced = current() && result.value.inputs_s;
-  const materials = draft.raw || (synced ? Object.keys(result.value.inputs_s) : []);
+  const local = surfaceInputs();
+  const materials = draft.raw || (synced ? Object.keys(result.value.inputs_s) : local);
   for (const name of materials) {
     const used = synced && Object.hasOwn(result.value.inputs_s, name);
     const chip = element("span", "chip");
@@ -630,6 +639,17 @@ function renderMaterials() {
     edit.className = "add-input";
     edit.onclick = () => pick(null, true);
     list.append(edit);
+    if (local.length && (local.length !== materials.length || local.some((k) => !materials.includes(k)))) {
+      const reset = button("用当地原料替换当前输入", "", "使用" + worlds[draft.surface] + "原料");
+      reset.className = "add-input";
+      reset.onclick = () => {
+        draft.raw = local;
+        renderTargets();
+        renderMaterials();
+        changed();
+      };
+      list.append(reset);
+    }
     const upstream = directInputs();
     if (upstream.length) {
       const direct = button("仅外供产物配方的上游原料", "", "取直接原料");
@@ -643,7 +663,42 @@ function renderMaterials() {
       list.append(direct);
     }
   } else if (!synced) {
-    list.append(element("small", "", "生成时按需选择外供物料。"));
+    list.append(element("small", "", local.length ? "从当地原料中按需取用。" : "生成时按需选择外供物料。"));
+  }
+  const preset = automatic || (materials.length === local.length && local.every((k) => materials.includes(k)));
+  const recovery = ["recycle", "recycle_overflow", "byproducts", "expected"].some((k) => k in draft);
+  if (draft.surface === "fulgora" && preset && !recovery)
+    list.append(element("small", "", "按废料的期望产量规划，回收混合余料。"));
+  if (draft.surface === "aquilo" && preset)
+    list.append(element("small", "", "钬板需要从外星运入。"));
+  if (draft.surface === "vulcanus" && materials.includes("lava") && !draft.recycle?.length &&
+      !draft.recycle_overflow && !draft.byproducts) {
+    const option = element("label", "melt-control");
+    const toggle = element("input");
+    toggle.type = "checkbox";
+    const level = element("input");
+    level.type = "number";
+    level.min = "1";
+    level.max = "99";
+    level.step = "1";
+    level.value = draft.molten_copper_overflow || 70;
+    level.setAttribute("aria-label", "熔融铜管网溢流阈值（%）");
+    toggle.checked = draft.molten_copper_overflow !== 0;
+    level.disabled = !toggle.checked;
+    toggle.onchange = () => {
+      level.disabled = !toggle.checked;
+      draft.molten_copper_overflow = toggle.checked ? level.valueAsNumber : 0;
+      changed();
+    };
+    level.onchange = () => {
+      level.value = Math.max(1, Math.min(99, Math.round(level.valueAsNumber || 70)));
+      draft.molten_copper_overflow = level.valueAsNumber;
+      changed();
+    };
+    option.append(toggle, "缺石时允许切配方销毁多余熔融铜");
+    const setting = element("div", "melt-control");
+    setting.append("管网液位超过", level, "% 时启泵");
+    list.append(option, setting);
   }
 }
 
@@ -1180,10 +1235,12 @@ function locate(key) {
   preview.trace($("material").value === key ? "" : key);
 }
 
-function renderFlows({ inputs_s, outputs_s, evidence, ports, initial_stock: stock }) {
+function renderFlows({ inputs_s, outputs_s, recycle_s, fluid_void_s, evidence, ports, initial_stock: stock }) {
   const lists = [
     [inputs_s, evidence ? "实测消耗" : "外部输入"],
     [outputs_s, evidence ? "实测输出" : "计划输出"],
+    [recycle_s && Object.keys(recycle_s).length ? recycle_s : null, "计划回收"],
+    [fluid_void_s, "切配方销毁"],
   ].filter(([rates]) => rates);
   document.querySelector('[aria-controls="flows"]').hidden = !lists.length;
   $("flows").replaceChildren(

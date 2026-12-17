@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 mod batch;
 mod branches;
+mod casting;
 mod clusters;
 mod contact;
 mod coupled;

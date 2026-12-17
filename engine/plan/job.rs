@@ -251,6 +251,7 @@ pub struct Job {
     pub attempts: Option<usize>,
     pub effort: Option<Effort>,
     pub byproducts: bool,
+    pub molten_copper_overflow: Option<u8>,
     pub recycle_overflow: bool,
     pub recycle: Vec<String>,
     pub expected: bool,
@@ -412,6 +413,7 @@ impl Job {
                 .collect();
             obj.insert("per_min".into(), json!(rates));
         }
+        let default_planner = !obj.contains_key("planner");
         for (k, v) in [
             ("game", json!("space-age")),
             ("surface", json!("nauvis")),
@@ -451,6 +453,51 @@ impl Job {
                 grades.entry("heating_towers").or_insert(machines);
             }
         }
+        if !site && obj["game"] == "space-age" {
+            let surface = obj["surface"].as_str().unwrap_or_default();
+            if let Some(inputs) = crate::catalog::local_inputs(surface) {
+                let preset = obj.get("raw").is_none_or(|v| {
+                    v.as_array().is_some_and(|a| {
+                        a.len() == inputs.len() && inputs.iter().all(|k| a.iter().any(|v| v == k))
+                    })
+                });
+                if preset
+                    && !["byproducts", "expected", "recycle_overflow", "recycle"]
+                        .iter()
+                        .any(|k| obj.contains_key(*k))
+                {
+                    match surface {
+                        "fulgora" => {
+                            obj.entry("raw").or_insert_with(|| json!(inputs));
+                            obj.insert("recycle_overflow".into(), json!(true));
+                            if default_planner {
+                                obj.insert("planner".into(), json!("auto"));
+                            }
+                        }
+                        "aquilo"
+                            if obj["per_min"].get("cryogenic-science-pack").is_some()
+                                && obj["per_min"].get("solid-fuel").is_none() =>
+                        {
+                            obj.insert("recycle".into(), json!(["solid-fuel"]));
+                            if obj
+                                .get("equipment")
+                                .and_then(|e| e.get("solid-fuel-from-ammonia"))
+                                .is_none()
+                            {
+                                if let Some(table) = obj
+                                    .entry("productivity_modules")
+                                    .or_insert_with(|| json!({}))
+                                    .as_object_mut()
+                                {
+                                    table.entry("solid-fuel-from-ammonia").or_insert(json!(0));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         let equipment = obj.remove("equipment");
         let modules = obj.remove("modules");
         let belts = obj.remove("belts");
@@ -480,11 +527,14 @@ impl Job {
     pub fn rules(&self) -> &'static Catalog {
         profile(&self.game).expect("validated game profile")
     }
+    pub(crate) fn overflow_threshold(&self) -> u8 {
+        self.molten_copper_overflow.unwrap_or(70)
+    }
     pub(super) fn external(&self) -> BTreeSet<String> {
-        let standard = if self.game == "base" {
+        let standard: &[&str] = if self.game == "base" {
             &BASE_RAW
         } else {
-            &BASE
+            crate::catalog::local_inputs(&self.surface).unwrap_or(&BASE)
         };
         self.raw.as_ref().map_or_else(
             || standard.iter().map(|k| k.to_string()).collect(),
@@ -540,6 +590,7 @@ impl Job {
     }
     pub(super) fn goal(&self) -> &str {
         match self.objective.as_str() {
+            "balanced" if self.recycle_overflow && self.surface == "fulgora" => "inputs",
             "underground" | "wiring" | "belts" | "pipes" | "entities" | "occupancy" => "area",
             other => other,
         }
@@ -587,6 +638,9 @@ impl Job {
     }
 
     fn validate(&mut self, site: bool) -> Answer<()> {
+        if self.overflow_threshold() > 99 {
+            return Err("熔融铜溢流阈值应为 1 到 99，填 0 可停用".into());
+        }
         let db = profile(&self.game)?;
         if let Some(fuel) = &self.furnace_fuel {
             if !db.furnace_fuels.contains_key(fuel) {

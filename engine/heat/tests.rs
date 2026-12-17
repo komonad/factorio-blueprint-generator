@@ -280,7 +280,7 @@ fn neighboring_cold_rows_share_their_common_beacon_strip() {
         ..Default::default()
     };
     quality.build(Default::default(), || {
-        let job = Job::parse(r#"{"surface":"aquilo","per_min":{"cryogenic-science-pack":28800}}"#)
+        let job = Job::parse(r#"{"surface":"aquilo","raw":["ice","lithium-plate","fluoroketone-cold"],"per_min":{"cryogenic-science-pack":28800}}"#)
             .unwrap();
         let plan = crate::plan::for_layout(&job).unwrap();
         let trial = (0..16).find(|&i| spacing(i) == Spacing::Shared).unwrap();

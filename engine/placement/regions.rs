@@ -65,6 +65,7 @@ fn supported(plan: &Plan) -> bool {
     !plan.inputs_s.is_empty()
         && !plan.outputs_s.is_empty()
         && plan.recycle_s.is_empty()
+        && plan.fluid_void_s.is_empty()
         && !db.heating.contains(&plan.surface)
         && !db.lightning.contains_key(&plan.surface)
         && !plan.outputs_s.keys().any(|k| db.is_fluid(k))

@@ -31,6 +31,24 @@ pub const BASE_RAW: [&str; 6] = [
     "water",
     "crude-oil",
 ];
+pub const VULCANUS_RAW: [&str; 5] = ["calcite", "lava", "sulfuric-acid", "coal", "tungsten-ore"];
+pub const FULGORA_RAW: [&str; 2] = ["scrap", "heavy-oil"];
+pub const AQUILO_RAW: [&str; 5] = [
+    "ammoniacal-solution",
+    "fluorine",
+    "lithium-brine",
+    "crude-oil",
+    "holmium-plate",
+];
+
+pub fn local_inputs(surface: &str) -> Option<&'static [&'static str]> {
+    match surface {
+        "vulcanus" => Some(&VULCANUS_RAW),
+        "fulgora" => Some(&FULGORA_RAW),
+        "aquilo" => Some(&AQUILO_RAW),
+        _ => None,
+    }
+}
 pub const BASE: [&str; 6] = [
     "stone",
     "coal",
@@ -346,7 +364,12 @@ impl Catalog {
         }).collect();
         let mut sites = self.surfaces.keys().collect::<Vec<_>>();
         sites.sort_by_key(|s| (*s != "nauvis", *s == "space-platform", *s));
-        json!({"version":self.version,"generator_version":crate::GENERATOR_VERSION,"surfaces":sites,"heating":self.heating,"items":items,"labels":labels(),"base_raw":BASE, "settings":crate::plan::defaults(self)})
+        let surface_raw = self
+            .surfaces
+            .keys()
+            .filter_map(|k| local_inputs(k).map(|items| (k, items)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        json!({"version":self.version,"generator_version":crate::GENERATOR_VERSION,"surfaces":sites,"heating":self.heating,"items":items,"labels":labels(),"base_raw":BASE, "surface_raw":surface_raw,"settings":crate::plan::defaults(self)})
     }
     pub fn materials(&self) -> BTreeSet<&str> {
         self.recipes

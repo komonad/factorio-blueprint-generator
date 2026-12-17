@@ -205,7 +205,21 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
     let mut b = Board::default();
     let frame = rows::Frame::new(&panel, trial, job, partitions)?;
     let packed = frame.extent()?;
-    let (size, rounds) = if partitions > 1 && job.max_interface.is_some_and(|h| h < packed.1 - 2) {
+    let packed_result = if partitions > 1 && job.max_interface.is_some_and(|h| h < packed.1 - 2) {
+        None
+    } else {
+        match supply::place(&mut b, &panel, &frame, job, plan, trial) {
+            Ok(rounds) => Some((packed, rounds)),
+            Err(e) if partitions == 1 => return Err(e),
+            Err(_) => {
+                b = Board::default();
+                None
+            }
+        }
+    };
+    let (size, rounds) = if let Some(result) = packed_result {
+        result
+    } else {
         // Keep the independent supply panels in the search when shared
         // banks need more local heat or electrical clearance.
         if let Some(result) = bundle::try_place(&mut b, &panel, &frame, plan, trial)? {
@@ -213,11 +227,6 @@ pub(crate) fn synthesize(job: &Job, plan: &Plan, trial: usize) -> Answer<Candida
         } else {
             strip::place(&mut b, &panel, &frame, job, plan, trial)?
         }
-    } else {
-        (
-            packed,
-            supply::place(&mut b, &panel, &frame, job, plan, trial)?,
-        )
     };
 
     // Routing reservations expire when the headers are complete. A construction

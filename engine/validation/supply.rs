@@ -89,6 +89,7 @@ fn with_quality(src: &str) -> String {
       local expected=special and "legendary" or "normal""#, r#"      local grades=spec.quality or {}
       local expected="normal"
       if is_machine(e) then expected=grades.machines or "legendary"
+      elseif e.type=="pump" and q~="normal" then expected=grades.machines or "legendary"
       elseif e.type=="beacon" then expected=grades.beacons or "legendary"
       elseif e.name=="heating-tower" then expected=grades.heating_towers or "normal"
       elseif e.name=="burner-inserter" and grades.burner_inserters then expected=grades.burner_inserters
@@ -146,7 +147,10 @@ pub(crate) fn control<'a>(raw: impl IntoIterator<Item = &'a Value>) -> &'static 
         liquids |= s["liquid_controls"].is_array();
         fuel |= s["heating"]["self_fueled"] == true;
         modules |= s["module_items"].is_object();
-        graded |= s["heating"].is_object()
+        graded |= s["liquid_controls"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["sensor"] == "pipe"))
+            || s["heating"].is_object()
             || s["quality"]
                 .as_object()
                 .is_some_and(|q| q.values().any(|v| v != "legendary"));
