@@ -749,3 +749,66 @@ test("bulk and stack inserters share the arm legend while long hands have their 
   }
   assert.notEqual(long.fill, bulk.fill);
 });
+
+test("pump endpoints follow the rotated footprint and ignore adjacent pipes on the sides", () => {
+  for (const [d, axis] of directions.entries()) {
+    const side = directions[(d + 1) % 4];
+    const pump = conduit([0, 0], "pump", d);
+    pump.mark[2] = d % 2 ? 2 : 1;
+    pump.mark[3] = d % 2 ? 1 : 2;
+    const rear = conduit(scale(axis, -1.5));
+    const front = conduit(scale(axis, 1.5), "pipe-to-ground", (d + 2) % 4);
+    const above = conduit(add(scale(axis, 0.5), side));
+    const plan = plumbing([pump, rear, front, above]);
+    const segments = plan.tracks[0].p.lines;
+    assert.equal(segments.length, 2);
+    for (const [a, b] of segments) {
+      near(Math.abs(dot(a, axis)), 0.5);
+      near(Math.abs(dot(b, axis)), 1);
+      near(dot(a, side), 0);
+      near(dot(b, side), 0);
+    }
+    assert.equal(plan.tracks[3].p.lines[0].length, 2);
+    const [a, b] = plan.tracks[3].p.lines[0];
+    near(Math.hypot(b[0] - a[0], b[1] - a[1]), 0.14);
+    front.mark[4] = d * 4;
+    assert.equal(plumbing([pump, front]).tracks[0].p.lines.length, 0);
+    assert.equal(plumbing([pump, conduit(scale(axis, 1.5), "pipe", 0, "crude-oil")]).tracks[0].p.lines.length, 0);
+  }
+});
+
+test("a machine socket connects only to the matching pump end and flow direction", () => {
+  for (const [d, axis] of directions.entries()) {
+    const pump = conduit([0, 0], "pump", d);
+    pump.mark[2] = d % 2 ? 2 : 1;
+    pump.mark[3] = d % 2 ? 1 : 2;
+    for (const inlet of [true, false]) {
+      const sign = inlet ? 1 : -1;
+      const machine = { family: "machine", mark: [...scale(axis, sign * 2.5), 3, 3, 0, "chemical-plant"] };
+      const port = [...scale(axis, sign * 0.5), ((d + (inlet ? 2 : 0)) % 4) * 4, "water", inlet];
+      const plan = plumbing([machine, pump], [port]);
+      assert.equal(plan.sockets.length, 1);
+      const { px, py } = plan.sockets[0];
+      near(dot([px, py], axis), sign);
+      assert.equal(plan.tracks[0].p.lines.length, 1);
+      const [[tip, a, b]] = socketArrows(plan);
+      assert.ok(dot(add(tip, scale(add(a, b), -0.5)), axis) > 0);
+      port[4] = !inlet;
+      assert.equal(plumbing([machine, pump], [port]).sockets.length, 0);
+    }
+  }
+});
+
+test("a pump joins a storage tank only at its rotated corner sockets", () => {
+  const tank = conduit([0, 0], "storage-tank");
+  tank.mark[2] = tank.mark[3] = 3;
+  for (const y of [-1, 0, 1]) {
+    const pump = conduit([2.5, y], "pump", 1);
+    pump.mark[2] = 2;
+    for (const d of [0, 1, 2, 3]) {
+      tank.mark[4] = 4 * d;
+      const path = plumbing([tank, pump]).tracks[0].p;
+      assert.equal(path.lines.length, Number(y === (d % 2 ? -1 : 1)));
+    }
+  }
+});

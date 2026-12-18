@@ -358,8 +358,40 @@ function equipmentLabels(g, e, z, ink) {
   return true;
 }
 
+function pump(g, e, z, selected, overview) {
+  // Layout dimensions already include rotation. Keep the caption upright.
+  const [x, y, w, h, d] = e.mark;
+  const [u, v] = directions[d / 4];
+  const edge = selected ? "#173f9e" : "#215f92";
+  const body = [x - w / 2 + 0.09 * w, y - h / 2 + 0.09 * h, w * 0.82, h * 0.82];
+  rect(g, ...body, selected ? "#aecaff" : overview ? "#469bd1" : "#c6e6fa");
+  g.strokeStyle = edge;
+  g.lineWidth = clamp(1.25 / z, 0.022, 0.13);
+  g.strokeRect(...body);
+  if (overview) return;
+  const detail = z >= 48;
+  const shift = detail ? 0.54 : 0;
+  const head = detail ? 0.14 : 0.23;
+  const px = x + shift * u, py = y + shift * v;
+  const pen = clamp(1.6 / z, 0.048, 0.14);
+  line(g, px - u * head * 1.4, py - v * head * 1.4, px + u * head * 0.6, py + v * head * 0.6, edge, pen);
+  arrow(g, px, py, u * head, v * head, edge, pen);
+  const { quality, grade } = e.upgrades;
+  if (detail) {
+    const cx = x - u * 0.19, cy = y - v * 0.19;
+    const width = (w === 1 ? 0.76 : 1.04) * z;
+    const font = clamp(Math.floor(z * 0.24), 11, 15);
+    lettering(g, e.name, cx, cy - 0.15, font, z, width, "#163654");
+    qualityDot(g, quality, cx - 14 / z, cy + 0.15, z);
+    lettering(g, grade, cx + 6 / z, cy + 0.15, 11, z, width - 12, "#163654");
+  } else if (z >= 22) {
+    qualityDot(g, quality, x - u * 0.53, y - v * 0.53, z);
+  }
+}
+
 function device(g, e, z, selected, overview) {
   const [x, y, w, h, d, name] = e.mark;
+  if (name === "pump") return pump(g, e, z, selected, overview);
   if (overview) {
     if (
       (e.family === "belt" && !name.endsWith("splitter")) ||

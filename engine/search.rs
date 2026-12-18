@@ -50,6 +50,22 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
             assemble(job, plan, trial)
         }
     })?;
+    if result.metrics["beacon_stagger"].as_u64().unwrap_or(0) > 0 {
+        // Routing and trimming can release sites that were blocked during placement.
+        let mut aligned = result.b.clone();
+        if !crate::normalize::align(&mut aligned, 2, job.platform()).is_empty() {
+            let metrics = report::estimate(&aligned, job, plan, &result.heating);
+            let before = &result.metrics;
+            if metrics["beacon_stagger"].as_u64() < before["beacon_stagger"].as_u64()
+                && metrics["beacon_irregularity"].as_i64() <= before["beacon_irregularity"].as_i64()
+                && metrics["beacon_joins"].as_u64() >= before["beacon_joins"].as_u64()
+                && metrics["across_rows"].as_u64() >= before["across_rows"].as_u64()
+            {
+                result.b = aligned;
+                result.metrics = metrics;
+            }
+        }
+    }
     if !job.beacon_passes.is_empty() {
         for &radius in &job.beacon_passes {
             crate::normalize::align(&mut result.b, radius, job.platform());

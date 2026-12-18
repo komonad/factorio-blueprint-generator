@@ -140,9 +140,24 @@ fn keeps_original_surface_obstruction() {
 }
 
 #[test]
-fn replay_applies_beacon_passes_before_scoring() {
+fn generated_rows_straighten_redundant_beacon_offsets() {
     let job = r#"{
         "per_min":{"automation-science-pack":14400},
+        "raw":["iron-gear-wheel","copper-plate"],
+        "design":{"shared":true},"attempts":1,"seed":0
+    }"#;
+    let result: Value = serde_json::from_str(&crate::generate(job).unwrap()).unwrap();
+    let m = &result["metrics"];
+    assert_eq!(m["beacon_stagger"], 0);
+    assert!(m["beacon_joins"].as_u64().unwrap() >= 18);
+    assert!(m["area"].as_u64().unwrap() <= 49 * 13);
+    assert!(m["beacons"].as_u64().unwrap() <= 24);
+}
+
+#[test]
+fn replay_applies_beacon_passes_before_scoring() {
+    let job = r#"{
+        "per_min":{"automation-science-pack":28800},
         "raw":["iron-gear-wheel","copper-plate"],
         "design":{"shared":true},"attempts":1,"seed":0
     }"#;
