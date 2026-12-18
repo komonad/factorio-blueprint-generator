@@ -4,6 +4,7 @@
 #[cfg(test)]
 use crate::board::Flow;
 use crate::board::{dimensions, modules, Board, Pin, BULK, P};
+use crate::board::{E, N, S, W};
 use crate::catalog::data;
 use crate::plan::{Answer, Job, EPS};
 use serde_json::{json, Value};
@@ -97,6 +98,25 @@ impl Conversion {
             size(second, first * p * (1. - p))?,
         ))
     }
+}
+
+/// Conservative net input after the expected returns of both recyclers.
+pub(crate) fn pair_capacity(item: &str, job: &Job) -> Answer<f64> {
+    let c = Conversion::read(item, job)?;
+    let mut lo = 0.;
+    let mut hi = 4. * crate::inserters::throughput(BULK, "direct");
+    for _ in 0..28 {
+        let q = (lo + hi) / 2.;
+        if c.loop_slots(q).is_ok() {
+            lo = q;
+        } else {
+            hi = q;
+        }
+    }
+    if lo <= EPS {
+        return Err(format!("回收机没有可用的余料消纳能力 · {item}"));
+    }
+    Ok(lo)
 }
 
 #[derive(Clone, Copy)]
@@ -291,6 +311,56 @@ pub(crate) fn direct(
             Ok(full)
         })
         .collect()
+}
+
+/// Repeated returns form a geometric series. Ejected items occupy one
+/// unstacked lane even when the fresh feed arrives in stacks.
+pub(crate) fn single_sink(item: &str, rate: f64, job: &Job) -> Option<Board> {
+    let c = Conversion::read(item, job).ok()?;
+    if c.product != item || c.yield_each >= 1. || !rate.is_finite() || rate <= 0. {
+        return None;
+    }
+    let gross = rate / (1. - c.yield_each);
+    let returns = gross - rate;
+    let slots = c
+        .slots((gross * 1.15).max(gross + 2. * returns.sqrt()))
+        .ok()?;
+    let side = crate::inserters::belt(item);
+    let batch = data().stack(item).min(12);
+    let feed = crate::inserters::belt_service(BULK, item, true, batch);
+    let loose = crate::inserters::throughput(BULK, "feed-running-single") * batch as f64 / 12.;
+    if returns > 0.45 * side.speed(data()) || returns > loose * 0.9 || rate > feed * 0.9 {
+        return None;
+    }
+    let shared = rate / feed + returns / loose <= 0.85;
+    let mut b = Board::default();
+    let (center, dir) = if shared { (P(2, -3), S) } else { (P(2, 3), E) };
+    let attrs = if slots == 0 {
+        json!({})
+    } else {
+        json!({"items":modules(0,slots,4)})
+    };
+    b.add(RECYCLER, center, dir, attrs).ok()?;
+    let output = ejection(center, dir);
+    b.belt(P(0, 0), E).ok()?;
+    if shared {
+        // Both side feeds terminate at the pickup with a lane each.
+        b.belt(output, S).ok()?;
+        b.belt(P(1, 0), N).ok()?;
+        b.belt(P(2, 0), W).ok()?;
+        b.add(BULK, P(1, -1), S, json!({})).ok()?;
+    } else {
+        b.belt(output, N).ok()?;
+        b.belt(P(4, 1), N).ok()?;
+        b.belt(P(4, 0), W).ok()?;
+        b.belt(P(3, 0), W).ok()?;
+        b.add(BULK, P(0, 1), N, json!({})).ok()?;
+        b.add(BULK, P(3, 1), N, json!({})).ok()?;
+    }
+    for e in &mut b.entities {
+        e.cargo.push(item.to_owned());
+    }
+    Some(b)
 }
 
 /// Start at the first free belt tile. Offset +1 extends to the right of

@@ -368,6 +368,21 @@ impl Builder {
         Ok(())
     }
 
+    fn merge_into(&mut self, sources: &[Endpoint], dest: Endpoint) -> Answer<()> {
+        if let [src] = sources {
+            self.g.edges.push((*src, dest));
+            return Ok(());
+        }
+        let (left, right) = sources.split_at(sources.len() / 2);
+        let rates = [left, right].map(|part| part.iter().map(|&src| self.g.source(src).rate).sum());
+        let block = junction(&self.g.sink(dest).name, &rates, false)?;
+        let owner = self.add(block, false);
+        self.g.edges.push((Endpoint { owner, port: 0 }, dest));
+        for (port, group) in [left, right].into_iter().enumerate() {
+            self.merge_into(group, Endpoint { owner, port })?;
+        }
+        Ok(())
+    }
     fn split_to(&mut self, src: Endpoint, targets: &[Endpoint]) -> Answer<()> {
         if targets.len() == 1 {
             self.g.edges.push((src, targets[0]));
@@ -811,6 +826,31 @@ fn build(job: &Job, plan: &Plan, trial: usize, inputs: Inputs) -> Answer<Graph> 
     let probe = plane::probe(plan, trial);
     let mut b = Builder::default();
     b.targets(job, plan, &policy, trial)?;
+    if inputs == Inputs::External && stone_loop(plan) {
+        let mut sinks = casting::stone_sinks(job, plan, trial)?;
+        if sinks.len() == 1 && policy.direct && trial % 3 != 2 {
+            if let Some(units) = casting::compact_landfill(job, plan, trial) {
+                let dest = b.add(sinks.pop().unwrap(), false);
+                let sources = units
+                    .into_iter()
+                    .map(|unit| Endpoint {
+                        owner: b.add(unit, true),
+                        port: 0,
+                    })
+                    .collect::<Vec<_>>();
+                b.merge_into(
+                    &sources,
+                    Endpoint {
+                        owner: dest,
+                        port: 0,
+                    },
+                )?;
+            }
+        }
+        for unit in sinks {
+            b.add(unit, true);
+        }
+    }
     if inputs == Inputs::External && !plan.fluid_void_s.is_empty() {
         for block in casting::sinks(job, plan)? {
             b.add(block, false);

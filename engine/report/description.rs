@@ -114,6 +114,18 @@ pub(super) fn usage(
     if let Some(stock) = stock {
         lines.push(format!("启动时向每台离心机放入 [item=uranium-235] 铀-235 × {}，共 {} 个。回流库存充足后自动出料。",stock["per_machine"],stock["total"]));
     }
+    if plan.surface == "vulcanus" && plan.recycle_s.contains_key("stone") {
+        lines.push(format!(
+            "副产石矿就地回收，预计每分钟 {} 块。",
+            per_minute(plan.recycle_s["stone"])
+        ));
+    }
+    if plan.surface == "vulcanus" && plan.recycle_s.contains_key("landfill") {
+        lines.push(format!(
+            "副产石矿制成填埋材料后就地回收，预计每分钟 {} 份。",
+            per_minute(plan.recycle_s["landfill"])
+        ));
+    }
     if plan.fluid_void_s.contains_key("molten-copper") {
         lines.push(format!(
             "熔融铜管网读数超过 {} 时启泵。切配方铸造机用于清空余液，请勿送入固体原料。",

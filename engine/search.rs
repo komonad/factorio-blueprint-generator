@@ -31,7 +31,9 @@ fn build(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
             return crate::catalyst::build(job, plan, variant(job, trial)?);
         }
         if !job.layout_search.is_empty() && !job.floor.contains_key("variant") {
-            if job.recycle_overflow || !plan.recycle_s.is_empty() {
+            if job.recycle_overflow
+                || (!plan.recycle_s.is_empty() && !crate::synthesis::stone_loop(plan))
+            {
                 return Err("回流网络独立布置生产排，请清空分排搜索参数".into());
             }
             let demand = design_plan(job, plan);
@@ -82,7 +84,7 @@ fn assemble(job: &Job, plan: &Plan, trial: usize) -> Answer<Candidate> {
     if job.floor.get("contacts").is_some_and(|v| v == true) {
         return crate::pack::tracks::contacts::solve(job, plan, trial);
     }
-    if !plan.fluid_void_s.is_empty() {
+    if !plan.fluid_void_s.is_empty() || crate::synthesis::stone_loop(plan) {
         return compact(job, plan, trial);
     }
     if !plan.recycle_s.is_empty() {
@@ -192,6 +194,7 @@ fn design_plan(job: &Job, plan: &Plan) -> Plan {
         .values_mut()
         .chain(result.outputs_s.values_mut())
         .chain(result.fluid_void_s.values_mut())
+        .chain(result.recycle_s.values_mut())
     {
         *q *= scale;
     }

@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 mod batch;
 mod branches;
 mod casting;
+pub(crate) use casting::stone_loop;
 mod clusters;
 mod contact;
 mod coupled;

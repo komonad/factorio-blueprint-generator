@@ -285,12 +285,16 @@ struct System {
 
 impl Scope<'_> {
     fn system(&self, fixed: bool) -> Answer<System> {
+        self.system_with_target(fixed, None)
+    }
+    fn system_with_target(&self, fixed: bool, extra: Option<&str>) -> Answer<System> {
         let targets = self
             .job
             .exact_rates
             .keys()
             .chain(&self.job.recycle)
             .cloned()
+            .chain(extra.map(str::to_owned))
             .collect();
         let terminals = self
             .raw
@@ -432,12 +436,15 @@ impl Scope<'_> {
         false
     }
 
-    pub(super) fn melt_balance(&self) -> Answer<ResultPlan> {
+    pub(super) fn melt_balance(&self, sink: &str) -> Answer<ResultPlan> {
         self.optimize_with_sink(
-            &self.system(self.job.planner == "fixed")?,
+            &self.system_with_target(
+                self.job.planner == "fixed",
+                (sink == "landfill").then_some(sink),
+            )?,
             self.job.planner == "milp",
             self.job.planner == "auto",
-            Some("molten-copper"),
+            Some(sink),
         )
     }
 

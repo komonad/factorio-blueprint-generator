@@ -671,6 +671,13 @@ function renderMaterials() {
     list.append(element("small", "", "按废料的期望产量规划，回收混合余料。"));
   if (draft.surface === "aquilo" && preset)
     list.append(element("small", "", "钬板需要从外星运入。"));
+  if (draft.surface === "vulcanus" && materials.includes("lava") && !draft.recycle_overflow &&
+      !draft.recycle?.length && !materials.includes("stone") && !Object.hasOwn(draft.per_min, "stone")) {
+    const note = draft.byproducts
+      ? "多余石矿从传送带输出，需要持续接走。"
+      : "多余石矿优先制成填埋材料后回收。勾选「允许剩余副产物」可改为输出。";
+    list.append(element("small", "", note));
+  }
   if (draft.surface === "vulcanus" && materials.includes("lava") && !draft.recycle?.length &&
       !draft.recycle_overflow && !draft.byproducts) {
     const option = element("label", "melt-control");

@@ -1,0 +1,8 @@
+{
+  "surface": "vulcanus",
+  "per_min": {"metallurgic-science-pack": 14400},
+  "attempts": 5,
+  "period": 1,
+  "warmup": 1800,
+  "seconds": 600
+}

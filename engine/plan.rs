@@ -119,24 +119,31 @@ fn solve_scope(mut scope: Scope<'_>, site: &str, layout: bool) -> Answer<(Plan, 
         scope.choices.remove("coal-liquefaction");
     }
     let result = match scope.solve() {
-        Err(original)
-            if lava
-                && !job.byproducts
-                && job.recycle.is_empty()
-                && job.overflow_threshold() != 0
-                && !scope.raw.contains("molten-copper")
-                && !job.per_min.contains_key("molten-copper") =>
-        {
-            let relaxed = scope.melt_balance().map_err(|_| original.clone())?;
-            if relaxed.ledger.disposed.is_empty()
-                || !relaxed
-                    .ledger
-                    .operations
-                    .contains_key("molten-copper-from-lava")
-            {
-                return Err(original);
-            }
-            relaxed
+        Err(original) if lava && !job.byproducts && job.recycle.is_empty() => {
+            // Each alternative relaxes one balance only. Disposing of both
+            // sides of a joint output would allow unproductive cycles.
+            let choices = [
+                (
+                    "landfill",
+                    !scope.raw.contains("stone") && !job.per_min.contains_key("stone"),
+                ),
+                ("stone", true),
+                ("molten-copper", job.overflow_threshold() != 0),
+            ];
+            choices
+                .into_iter()
+                .find_map(|(item, enabled)| {
+                    if !enabled || scope.raw.contains(item) || job.per_min.contains_key(item) {
+                        return None;
+                    }
+                    let candidate = scope.melt_balance(item).ok()?;
+                    let product = if item == "landfill" { "stone" } else { item };
+                    let produced = candidate.ledger.operations.values().any(|(op, _)| {
+                        op.inputs.contains_key("lava") && op.outputs.contains_key(product)
+                    });
+                    (produced && candidate.ledger.disposed.contains_key(item)).then_some(candidate)
+                })
+                .ok_or(original)?
         }
         Err(_) if layout && job.raw.is_none() => {
             scope.infer_inputs();
@@ -208,6 +215,18 @@ fn solve_scope(mut scope: Scope<'_>, site: &str, layout: bool) -> Answer<(Plan, 
             false
         });
     }
+    let mut fluid_void_s = floats(&ledger.disposed);
+    for item in ["stone", "landfill"] {
+        if let Some(rate) = fluid_void_s.remove(item) {
+            recycle_s.insert(item.to_owned(), rate);
+        }
+    }
+    if site == "vulcanus"
+        && (recycle_s.contains_key("stone") || recycle_s.contains_key("landfill"))
+        && !job.inserters.contains(crate::board::BULK)
+    {
+        issues.push("石矿回收需要集装机械臂，或开启允许剩余副产物并持续接走石矿".into());
+    }
     let plan = Plan {
         belts: job.effective_belts(),
         quality: job.quality,
@@ -215,7 +234,7 @@ fn solve_scope(mut scope: Scope<'_>, site: &str, layout: bool) -> Answer<(Plan, 
         surface: site.to_owned(),
         outputs_s,
         recycle_s,
-        fluid_void_s: floats(&ledger.disposed),
+        fluid_void_s,
         melt_threshold: job.overflow_threshold(),
         inputs_s: floats(&ledger.inputs),
         processes,

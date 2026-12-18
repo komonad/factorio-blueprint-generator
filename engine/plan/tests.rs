@@ -86,6 +86,42 @@ fn vulcanus_from_lava_accounts_for_every_unit_of_copper() {
     assert!(Job::parse(&spec.to_string()).is_err());
 }
 
+#[test]
+fn vulcanus_recycles_only_the_unconsumed_stone() {
+    let mut job = json!({"surface":"vulcanus","per_min":{"metallurgic-science-pack":14400}});
+    let base = plan(job.clone());
+    assert!(base.layout_limitations.is_empty());
+    assert_eq!(base.outputs_s.len(), 1);
+    assert_eq!(base.outputs_s["metallurgic-science-pack"], 240.);
+    assert_eq!(base.inputs_s.len(), 5);
+    let stone = base
+        .processes
+        .iter()
+        .filter_map(|op| op.outputs.get("stone").map(|q| q * op.runs_s))
+        .sum::<f64>();
+    let pack = base
+        .processes
+        .iter()
+        .find(|op| op.recipe == "landfill")
+        .unwrap();
+    assert!((stone - pack.inputs["stone"] * pack.runs_s).abs() < EPS);
+    assert!((base.recycle_s["landfill"] - stone / 50.).abs() < EPS);
+    assert!(base.fluid_void_s.is_empty());
+    job["raw"] = json!(catalog::VULCANUS_RAW);
+    job["recycle_overflow"] = json!(true);
+    assert_eq!(plan(job.clone()).recycle_s, base.recycle_s);
+    job["recycle_overflow"] = json!(false);
+    job["byproducts"] = json!(true);
+    let export = plan(job.clone());
+    assert!(export.recycle_s.is_empty());
+    assert!((export.outputs_s["stone"] - stone).abs() < EPS);
+    job["byproducts"] = json!(false);
+    job["recycle"] = json!(["stone"]);
+    let direct = plan(job);
+    assert!((direct.recycle_s["stone"] - stone).abs() < EPS);
+    assert!(!direct.processes.iter().any(|op| op.recipe == "landfill"));
+}
+
 fn net(spec: &str) -> Value {
     serde_json::from_str(&network(spec, false).unwrap()).unwrap()
 }

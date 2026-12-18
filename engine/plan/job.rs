@@ -717,6 +717,20 @@ impl Job {
                 return Err(format!("已禁用机内插件，{recipe} 的插件数量必须为 0"));
             }
         }
+        if !site
+            && self.recycle_overflow
+            && self.surface == "vulcanus"
+            && self.recycle.is_empty()
+            && self.external().contains("lava")
+            && self
+                .external()
+                .iter()
+                .all(|k| crate::catalog::VULCANUS_RAW.contains(&k.as_str()))
+        {
+            // Local foundry co-products have no scrap sorting stage.
+            self.recycle_overflow = false;
+            self.byproducts = false;
+        }
         if self.recycle_overflow {
             if !self.recycle.is_empty() {
                 return Err("混合余料回收与单独指定回收物料不能同时启用".into());
