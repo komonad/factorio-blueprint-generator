@@ -511,6 +511,177 @@ fn tile(plan: &Plan, panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> A
     })
 }
 
+
+fn manifold_branch(b: &mut Board, from: P, d: u8, len: i32, item: &str) -> Answer<()> {
+    for i in 0..len {
+        let p = from.step(d, i);
+        b.belt(p, d)?;
+        b.tag(p, item);
+    }
+    Ok(())
+}
+
+fn manifold_split(b: &mut Board, anchor: P, item: &str) -> Answer<()> {
+    b.add("turbo-splitter", anchor, E, json!({}))?;
+    b.tag(anchor, item);
+    Ok(())
+}
+
+fn manifold_tunnel(board: &mut Board, a: P, z: P, d: u8, item: &str) -> Answer<()> {
+    board.underground(a, z, d, 1)?;
+    board.tag(a, item);
+    board.tag(z, item);
+    Ok(())
+}
+
+/// Two independent 1→2→4→8 splitter trees for the eight-band early-depth
+/// tile: one for iron-ore (60/s = two lanes of 30/s), one for coal (2.16/s).
+///
+/// Lane model: one lane holds one item at 30/s (turbo). A splitter halves
+/// both lanes, so the ore tree gives 60 → 30 → 15 → 7.5 per leaf and the
+/// coal tree gives 2.16 → 1.08 → 0.54 → 0.27 per leaf. The two trees never
+/// share a belt: ore feeds the band's (0,2) tap (row 6*i+2), coal its (0,1)
+/// tap (row 6*i+1). The ore tree runs left of the bands in columns 1..6;
+/// the coal tree is the same shape shifted up one row and six columns right
+/// (columns 7..12, its taps at column 13). To clear the coal tree's columns,
+/// the ore leaf rows 6*i+2 are underground from column 6 to the tap at 13
+/// (the coal belts above them occupy the tunnel interior); row 44 is a
+/// plain belt because the coal tree has no cell there.
+fn manifold(plan: &Plan, _panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> Answer<Draft> {
+    if n != 8 || unit.size.1 != 6 {
+        return Err("manifold 只适用于 8 条 6 行带".into());
+    }
+    let taps = unit
+        .b
+        .ports
+        .iter()
+        .filter(|(_, _, out)| !*out)
+        .map(|(p, k, _)| (*p, k.clone()))
+        .collect::<Vec<_>>();
+    let coal = taps
+        .iter()
+        .find(|(p, _)| *p == P(0, 1))
+        .map(|(_, k)| k.clone())
+        .ok_or("manifold 需要 (0,1) 的 coal 进料口")?;
+    let ore = taps
+        .iter()
+        .find(|(p, _)| *p == P(0, 2))
+        .map(|(_, k)| k.clone())
+        .ok_or("manifold 需要 (0,2) 的 iron-ore 进料口")?;
+    if taps.len() != 2 || coal != "coal" || ore != "iron-ore" {
+        return Err("manifold 只支持 (0,1) coal + (0,2) iron-ore 的 8 带".into());
+    }
+    unit.b.ports.retain(|(_, _, out)| *out);
+    unit.b.remove_unwired(&taps.iter().map(|(p, _)| *p).collect());
+    let clearance = 13;
+    let size = P(unit.size.0 + clearance, unit.size.1 * n as i32);
+    crate::fabric::check_grid(size)?;
+    let mut b = Board::default();
+    let mut offsets = Vec::new();
+    for index in 0..n {
+        let offset = P(clearance, unit.size.1 * index as i32);
+        b.append(&unit.b, offset)?;
+        offsets.extend(unit.offsets.iter().map(|&p| p + offset));
+    }
+    let (ore, coal) = (ore.as_str(), coal.as_str());
+    let tap = clearance;
+    // ---- iron-ore tree (unshifted shape): taps at column 13, rows 6*i+2 ----
+    b.port(P(0, 22), ore, false)?;
+    manifold_split(&mut b, P(1, 23), ore)?;
+    manifold_branch(&mut b, P(2, 22), N, 11, ore)?;
+    b.belt(P(2, 11), E)?;
+    b.tag(P(2, 11), ore);
+    manifold_split(&mut b, P(3, 11), ore)?;
+    manifold_branch(&mut b, P(4, 10), N, 5, ore)?;
+    b.belt(P(4, 5), E)?;
+    b.tag(P(4, 5), ore);
+    manifold_split(&mut b, P(5, 5), ore)?;
+    manifold_branch(&mut b, P(6, 4), N, 2, ore)?;
+    manifold_tunnel(&mut b, P(6, 2), P(tap, 2), E, ore)?;
+    manifold_branch(&mut b, P(6, 5), S, 3, ore)?;
+    manifold_tunnel(&mut b, P(6, 8), P(tap, 8), E, ore)?;
+    manifold_branch(&mut b, P(4, 11), S, 6, ore)?;
+    b.belt(P(4, 17), E)?;
+    b.tag(P(4, 17), ore);
+    manifold_split(&mut b, P(5, 17), ore)?;
+    manifold_branch(&mut b, P(6, 16), N, 2, ore)?;
+    manifold_tunnel(&mut b, P(6, 14), P(tap, 14), E, ore)?;
+    manifold_branch(&mut b, P(6, 17), S, 3, ore)?;
+    manifold_tunnel(&mut b, P(6, 20), P(tap, 20), E, ore)?;
+    manifold_branch(&mut b, P(2, 23), S, 11, ore)?;
+    b.belt(P(2, 34), E)?;
+    b.tag(P(2, 34), ore);
+    manifold_split(&mut b, P(3, 35), ore)?;
+    manifold_branch(&mut b, P(4, 34), N, 4, ore)?;
+    b.belt(P(4, 30), E)?;
+    b.tag(P(4, 30), ore);
+    manifold_split(&mut b, P(5, 30), ore)?;
+    manifold_branch(&mut b, P(6, 29), N, 3, ore)?;
+    manifold_tunnel(&mut b, P(6, 26), P(tap, 26), E, ore)?;
+    manifold_branch(&mut b, P(6, 30), S, 2, ore)?;
+    manifold_tunnel(&mut b, P(6, 32), P(tap, 32), E, ore)?;
+    manifold_branch(&mut b, P(4, 35), S, 6, ore)?;
+    b.belt(P(4, 41), E)?;
+    b.tag(P(4, 41), ore);
+    manifold_split(&mut b, P(5, 42), ore)?;
+    manifold_branch(&mut b, P(6, 41), N, 3, ore)?;
+    manifold_tunnel(&mut b, P(6, 38), P(tap, 38), E, ore)?;
+    manifold_branch(&mut b, P(6, 42), S, 2, ore)?;
+    manifold_branch(&mut b, P(6, 44), E, tap - 5, ore)?;
+    // ---- coal tree: shifted one row up and six columns right ----
+    b.port(P(0, 21), coal, false)?;
+    manifold_tunnel(&mut b, P(1, 21), P(4, 21), E, coal)?;
+    manifold_branch(&mut b, P(5, 21), E, 2, coal)?;
+    manifold_split(&mut b, P(7, 22), coal)?;
+    manifold_branch(&mut b, P(8, 21), N, 11, coal)?;
+    b.belt(P(8, 10), E)?;
+    b.tag(P(8, 10), coal);
+    manifold_split(&mut b, P(9, 10), coal)?;
+    manifold_branch(&mut b, P(10, 9), N, 5, coal)?;
+    b.belt(P(10, 4), E)?;
+    b.tag(P(10, 4), coal);
+    manifold_split(&mut b, P(11, 4), coal)?;
+    manifold_branch(&mut b, P(12, 3), N, 2, coal)?;
+    manifold_branch(&mut b, P(12, 1), E, 2, coal)?;
+    manifold_branch(&mut b, P(12, 4), S, 3, coal)?;
+    manifold_branch(&mut b, P(12, 7), E, 2, coal)?;
+    manifold_branch(&mut b, P(10, 10), S, 6, coal)?;
+    b.belt(P(10, 16), E)?;
+    b.tag(P(10, 16), coal);
+    manifold_split(&mut b, P(11, 16), coal)?;
+    manifold_branch(&mut b, P(12, 15), N, 2, coal)?;
+    manifold_branch(&mut b, P(12, 13), E, 2, coal)?;
+    manifold_branch(&mut b, P(12, 16), S, 3, coal)?;
+    manifold_branch(&mut b, P(12, 19), E, 2, coal)?;
+    manifold_branch(&mut b, P(8, 22), S, 11, coal)?;
+    b.belt(P(8, 33), E)?;
+    b.tag(P(8, 33), coal);
+    manifold_split(&mut b, P(9, 34), coal)?;
+    manifold_branch(&mut b, P(10, 33), N, 4, coal)?;
+    b.belt(P(10, 29), E)?;
+    b.tag(P(10, 29), coal);
+    manifold_split(&mut b, P(11, 29), coal)?;
+    manifold_branch(&mut b, P(12, 28), N, 3, coal)?;
+    manifold_branch(&mut b, P(12, 25), E, 2, coal)?;
+    manifold_branch(&mut b, P(12, 29), S, 2, coal)?;
+    manifold_branch(&mut b, P(12, 31), E, 2, coal)?;
+    manifold_branch(&mut b, P(10, 34), S, 6, coal)?;
+    b.belt(P(10, 40), E)?;
+    b.tag(P(10, 40), coal);
+    manifold_split(&mut b, P(11, 41), coal)?;
+    manifold_branch(&mut b, P(12, 40), N, 3, coal)?;
+    manifold_branch(&mut b, P(12, 37), E, 2, coal)?;
+    manifold_branch(&mut b, P(12, 41), S, 2, coal)?;
+    manifold_branch(&mut b, P(12, 43), E, 2, coal)?;
+    Ok(Draft {
+        b,
+        size,
+        links: Vec::new(),
+        offsets,
+    })
+}
+
+
 /// Merge the separate right-edge outlets of a tiled early-depth layout into
 /// one boundary port, using the same vertical collector shape as `mount`.
 /// The prior tiling path left one outlet per tile, which broke the single
@@ -905,6 +1076,7 @@ fn explore_shape(
         return None;
     }
     let (limit, stride) = lower_bound(panel, cells.len())?;
+    let single_cell = cells.len() == 1;
     for (i, cell) in cells.iter_mut().enumerate() {
         Face::read(cell)?;
         let mut count = targets
@@ -918,8 +1090,23 @@ fn explore_shape(
         {
             count -= 1;
         }
+        if targets.is_none() && n == 8 && single_cell && eligible(job, plan) {
+            let exact = (panel.processes[0].runs_s / panel.processes[0].capacity(0)).ceil() as usize;
+            let want = exact + usize::from(std::env::var_os("LANE_COUNT13").is_some());
+            if want >= 2 && want <= 64 {
+                count = want;
+            }
+        }
         if count != cell.count {
-            *cell = crate::cell::resize(panel, cell, count).ok()?;
+            match crate::cell::resize(panel, cell, count) {
+                Ok(c) => *cell = c,
+                Err(e) => {
+                    if std::env::var_os("MANIFOLD_DEBUG").is_some() {
+                        eprintln!("RESIZE_FAIL n={n} count={count} err={e}");
+                    }
+                    return None;
+                }
+            }
         }
         crate::inserters::before_power(&mut cell.board);
     }
@@ -947,7 +1134,21 @@ fn explore_shape(
         }
         let h = top + 1;
         let candidate = mount(panel, &rows, h, trial)
-            .and_then(|d| tile(plan, panel, d, n, trial))
+            .and_then(|d| {
+                if n == 8 {
+                    match manifold(plan, panel, d.clone(), n, trial) {
+                        Ok(m) => Ok(m),
+                        Err(e) => {
+                            if std::env::var_os("MANIFOLD_DEBUG").is_some() {
+                                eprintln!("MANIFOLD_ERR trial={trial} n={n}: {e}");
+                            }
+                            tile(plan, panel, d, n, trial)
+                        }
+                    }
+                } else {
+                    tile(plan, panel, d, n, trial)
+                }
+            })
             .and_then(merge_tile_outputs)
             .and_then(|d| {
                 crate::search::finish(
