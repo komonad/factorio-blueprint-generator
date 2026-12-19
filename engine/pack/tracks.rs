@@ -568,19 +568,6 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
-        // The 2- and 3-tile forms above need the shared flow pattern to pass
-        // matching; larger multi-tile stacks bypass that limit and let a row
-        // with two non-shared feeds still fit under a tight depth cap.
-        for k in 4..=16usize {
-            if let Some(winner) = prefer(
-                job,
-                plan,
-                &mut best,
-                explore_groups(job, plan, cells, trial, k),
-            ) {
-                return Some(winner);
-            }
-        }
         for rows in start..=max_rows {
             if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial, rows))
             {
