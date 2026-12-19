@@ -489,7 +489,7 @@ fn tile(plan: &Plan, panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> A
     let mut bus = crate::flow::Bus::default();
     let mut b = Board::default();
     let mut offsets = Vec::new();
-    let clearance = 2 + ((trial + n.saturating_sub(2) * 3) % (2 * n + 1)) as i32;
+    let clearance = 2 + (trial % (2 * n + 1)) as i32;
     let size = P(unit.size.0 + clearance, unit.size.1 * n as i32);
     crate::fabric::check_grid(size)?;
     for index in 0..n {
@@ -539,7 +539,7 @@ fn merge_tile_outputs(mut d: Draft) -> Answer<Draft> {
     if hi - lo < 2 {
         return Err("多 tile 出口无法共享同一出口".into());
     }
-    let mid = (lo + hi) / 2;
+    let mid = lo + (hi - lo + 2) / 2;
     let removed: std::collections::BTreeSet<P> = outs.iter().map(|(p, _)| *p).collect();
     d.b.remove_unwired(&removed);
     d.b.ports
@@ -620,7 +620,7 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
-        for k in 4..=32usize {
+        for k in 4..=64usize {
             if let Some(winner) = prefer(
                 job,
                 plan,
