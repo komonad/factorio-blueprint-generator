@@ -19,6 +19,7 @@ pub(crate) mod explore;
 mod feeds;
 mod jitter;
 mod junction;
+mod lane_contract;
 mod manifold;
 mod orientation;
 mod ports;
