@@ -158,6 +158,9 @@ fn mount(plan: &Plan, rows: &[Row], h: i32, variant: usize) -> Answer<Draft> {
             .entry(row.face.product.clone())
             .or_default() += row.face.rate;
     }
+    if feeds.len() > 2 {
+        return mount_bus(plan, rows, h, variant, &feeds, &outputs);
+    }
     let left = inlet::connect(&mut b, &feeds, h, variant)?;
     let min = rows
         .iter()
@@ -199,9 +202,11 @@ fn mount(plan: &Plan, rows: &[Row], h: i32, variant: usize) -> Answer<Draft> {
         outlets.push(y);
     }
     let item = &rows[0].face.product;
-    let port = match *outlets.as_slice() {
-        [y] => P(right + 1, y),
-        [a, z] if z - a >= 2 => {
+    let port = match (outlets.first(), outlets.last()) {
+        (Some(&y), _) if outlets.len() == 1 => P(right + 1, y),
+        (Some(&a), Some(&z)) if z - a >= 2 => {
+            // One vertical collector merges any number of outlet rows: both
+            // sides feed toward the middle, where a single port exits.
             let x = right + 1;
             let mid = (a + z) / 2;
             for y in a..=z {
@@ -242,6 +247,127 @@ fn mount(plan: &Plan, rows: &[Row], h: i32, variant: usize) -> Answer<Draft> {
         links: Vec::new(),
         offsets: vec![offset; rows.len()],
     })
+}
+
+/// Route the feed rows with the generic bank router. `inlet::connect` only
+/// solves one or two feed rows; the deeper k-row splits need up to four.
+fn mount_bus(
+    plan: &Plan,
+    rows: &[Row],
+    h: i32,
+    variant: usize,
+    feeds: &std::collections::BTreeMap<i32, Rates>,
+    outputs: &std::collections::BTreeMap<i32, Rates>,
+) -> Answer<Draft> {
+    let min = rows
+        .iter()
+        .map(|r| r.cell.board.bounds().0 .0)
+        .min()
+        .unwrap();
+    let max = rows
+        .iter()
+        .map(|r| r.cell.board.bounds().1 .0)
+        .max()
+        .unwrap();
+    let mut last = "进料总线没有可用走线".to_string();
+    for shift in 0..9 {
+        let left = 4 + ((variant + shift * 2) % 9) as i32;
+        let mut b = Board::default();
+        let offset = P(left + 1 - min, 0);
+        for r in rows {
+            b.append(&r.cell.board, offset)?;
+        }
+        for (&y, items) in feeds {
+            let last_pickup = rows
+                .iter()
+                .filter(|r| r.input == y)
+                .map(|r| r.face.pickups.1)
+                .max()
+                .unwrap();
+            link(&mut b, P(left + 1, y), offset.0 + last_pickup, items)?;
+        }
+        let mut right = offset.0 + max - 1;
+        if outputs.len() > 1 && feeds.keys().any(|&y| b.get(P(right, y)).is_some()) {
+            right += 1;
+        }
+        let mut outlets = Vec::new();
+        for (&y, items) in outputs {
+            let first = rows
+                .iter()
+                .filter(|r| r.output == y)
+                .map(|r| r.face.drops.0)
+                .min()
+                .unwrap();
+            link(&mut b, P(offset.0 + first, y), right, items)?;
+            outlets.push(y);
+        }
+        let item = &rows[0].face.product;
+        let port = match (outlets.first(), outlets.last()) {
+            (Some(&y), _) if outlets.len() == 1 => P(right + 1, y),
+            (Some(&a), Some(&z)) if z - a >= 2 => {
+                let x = right + 1;
+                let mid = (a + z) / 2;
+                for y in a..=z {
+                    let p = P(x, y);
+                    b.belt(
+                        p,
+                        if y < mid {
+                            S
+                        } else if y > mid {
+                            N
+                        } else {
+                            E
+                        },
+                    )?;
+                    b.tag(p, item);
+                }
+                P(x + 1, mid)
+            }
+            _ => return Err("出料带无法共用同一出口".into()),
+        };
+        b.port(port, item, true)?;
+        let size = P(port.0 + 1, h);
+        crate::fabric::check_grid(size)?;
+        let mut bus = crate::flow::Bus::default();
+        for (&y, items) in feeds {
+            // Two items share a feed row: flow::connect requires their sink
+            // guards to differ, so step the pins one column apart.
+            let mut sorted: Vec<_> = items.iter().collect();
+            sorted.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
+            for (i, (k, q)) in sorted.into_iter().enumerate() {
+                bus.add(
+                    Flow::new(k, *q, P(left + 1 - i as i32, y), E),
+                    P(0, 0),
+                    false,
+                );
+            }
+        }
+        let attempted = crate::floor::banks(plan, &mut b, size, &mut bus, false, false)
+            .and_then(|()| crate::flow::connect(bus, &mut b, size));
+        match attempted {
+            Ok(links) => {
+                for (p, k, out) in b.ports.clone() {
+                    if !out {
+                        let id = b.occ[&p];
+                        crate::cell::limit_inventory(&mut b, id, &k, plan.inputs_s[&k], &[]);
+                        if !crate::inserters::allowed(STACK)
+                            && plan.inputs_s[&k] <= plan.belts.input.speed(data()) + EPS
+                        {
+                            b.entities[id].attrs["belt_stack_size_override"] = json!(1);
+                        }
+                    }
+                }
+                return Ok(Draft {
+                    b,
+                    size,
+                    links,
+                    offsets: vec![offset; rows.len()],
+                });
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 fn matching(rows: &[Face], plan: &Plan, share_output: bool) -> bool {
@@ -409,14 +535,25 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         return None;
     }
     let single = explore_groups(job, plan, cells, trial, n);
-    // A single belt group leaves one long row when the depth cap asks for a
-    // squarer factory. Try a two-tile split first (the depth-40 shape), then
-    // two full-rate half rows and a three-tile split; return the first
-    // candidate that passes every constraint.
+    // A single belt group leaves one long row when a size cap asks for a
+    // squarer factory. Split the flow over progressively more tiles or rows;
+    // return the first candidate that passes every constraint.
     if n == 1
-        && job.max_depth.is_some()
+        && (job.max_depth.is_some() || job.max_interface.is_some())
         && single.as_ref().is_none_or(|c| c.check(job, plan).is_err())
     {
+        let cap = job.max_depth.or(job.max_interface).unwrap_or(1).max(1) as f64;
+        let width = single
+            .as_ref()
+            .and_then(|c| c.metrics["width"].as_f64())
+            .unwrap_or(0.);
+        // The cap picks where the split search starts: a 54-wide row under a
+        // 15-wide cap asks for at least ceil(54 / 15) = 4 rows, then grows
+        // until one fits. It stops only when a row would hold under one
+        // furnace (runs_s / capacity).
+        let start = ((width / cap).ceil() as usize).max(3);
+        let op = &plan.processes[0];
+        let max_rows = ((op.runs_s / op.capacity(0)).floor() as usize).clamp(3, 32);
         let mut best = single;
         if let Some(winner) = prefer(
             job,
@@ -426,7 +563,7 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
-        if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial)) {
+        if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial, 2)) {
             return Some(winner);
         }
         if let Some(winner) = prefer(
@@ -437,9 +574,44 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
+        for rows in start..=max_rows {
+            if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial, rows))
+            {
+                return Some(winner);
+            }
+        }
+        // An interface-width cap is the transposed depth cap: read the same
+        // split in the other axis by rotating the best failing shape.
+        let rotated = best.as_ref().and_then(|c| transpose(job, plan, c));
+        if let Some(rotated) = rotated {
+            if rotated.check(job, plan).is_ok() {
+                return Some(rotated);
+            }
+            best = Some(match best {
+                Some(other) => crate::search::choose(job, plan, Ok(other), Ok(rotated)).ok()?,
+                None => rotated,
+            });
+        }
         return best;
     }
     single
+}
+
+/// Rotate a finished candidate 90 degrees and recompute its metrics. The same
+/// k-row split then serves an interface-width cap instead of a depth cap.
+fn transpose(job: &Job, plan: &Plan, candidate: &Candidate) -> Option<Candidate> {
+    let mut b = candidate.b.clone();
+    b.rotate_cw();
+    let metrics = crate::report::estimate(&b, job, plan, &candidate.heating);
+    Some(Candidate {
+        b,
+        metrics,
+        heating: candidate.heating.clone(),
+        trial: candidate.trial,
+        rounds: candidate.rounds,
+        loads: candidate.loads.clone(),
+        replay: candidate.replay.clone(),
+    })
 }
 
 /// Keep the smallest failing split while returning the first candidate that
@@ -480,20 +652,96 @@ fn explore_groups(
     } else {
         crate::cell::build(job, panel, trial).ok()?
     };
+    if cells.is_empty() || cells.len() > 2 {
+        return None;
+    }
     explore_shape(job, plan, panel, cells, trial, n)
 }
 
-/// Two full-rate rows of half size: build one half-rate panel cell, then put
-/// two copies through the ordinary multi-row mount. Keeps the machine count
-/// exact when a three-way division would round it up.
-fn explore_rows(job: &Job, plan: &Plan, trial: usize) -> Option<Candidate> {
-    let panel = crate::placement::regions::divide(plan, 2);
+/// k full-rate rows of equal size: build one 1/k panel cell, then put k copies
+/// through the ordinary multi-row mount. The rows keep the exact machine count
+/// and need no tile clearance column, so the depth is just the row width.
+fn explore_rows(job: &Job, plan: &Plan, trial: usize, k: usize) -> Option<Candidate> {
+    let panel = crate::placement::regions::divide(plan, k as i32);
     let mut cells = crate::cell::build(job, &panel, trial).ok()?;
     if cells.len() != 1 {
         return None;
     }
     let row = cells.pop()?;
-    explore_shape(job, plan, plan, vec![row.clone(), row], trial, 1)
+    explore_shape(job, plan, plan, vec![row; k], trial, 1)
+}
+
+/// Reflection masks for k stacked rows, top to bottom (true mirrors a row).
+/// A mask is usable only when its feed lines never land on an outlet row and
+/// the inlet can route them: one or two feed rows use `inlet::connect`, more
+/// rows need the generic bank router (`mount_bus`).
+fn row_patterns(k: usize, step: i32) -> Vec<Vec<bool>> {
+    let all: Vec<Vec<bool>> = if k <= 6 {
+        (0u32..(1 << k))
+            .map(|bits| (0..k).map(|i| bits & (1 << i) != 0).collect())
+            .collect()
+    } else {
+        // Above six rows the exhaustive list explodes; only the alternating
+        // splits can minimize the number of feed rows anyway.
+        vec![
+            (0..k).map(|i| i % 2 == 1).collect(),
+            (0..k).map(|i| i % 2 == 0).collect(),
+        ]
+    };
+    let mut chosen: Vec<(usize, Vec<bool>)> = Vec::new();
+    if k <= 4 {
+        for mask in all {
+            let mut feeds = std::collections::BTreeSet::new();
+            let mut outlets = std::collections::BTreeSet::new();
+            for (i, &mirror) in mask.iter().enumerate() {
+                let top = step * i as i32;
+                let (input, output) = if mirror {
+                    (top + step, top)
+                } else {
+                    (top, top + step)
+                };
+                feeds.insert(input);
+                outlets.insert(output);
+            }
+            let mut groups = std::collections::BTreeMap::<i32, usize>::new();
+            for &y in &outlets {
+                *groups.entry(y).or_default() += 1;
+            }
+            let equal = groups.values().all(|n| Some(n) == groups.values().next());
+            if feeds.len() <= 2 && (feeds.is_disjoint(&outlets) || k > 2 && equal) {
+                chosen.push((outlets.len(), mask));
+            }
+        }
+    } else {
+        // More feed rows need the bank router. Keep the masks that ask for
+        // the fewest feed rows so its channel stays routable.
+        let mut options: Vec<(usize, usize, Vec<bool>)> = Vec::new();
+        for mask in all {
+            let mut feeds = std::collections::BTreeSet::new();
+            let mut outlets = std::collections::BTreeSet::new();
+            for (i, &mirror) in mask.iter().enumerate() {
+                let top = step * i as i32;
+                let (input, output) = if mirror {
+                    (top + step, top)
+                } else {
+                    (top, top + step)
+                };
+                feeds.insert(input);
+                outlets.insert(output);
+            }
+            if feeds.is_disjoint(&outlets) {
+                options.push((feeds.len(), outlets.len(), mask));
+            }
+        }
+        let least = options.iter().map(|o| o.0).min().unwrap_or(usize::MAX);
+        for (feed_count, outlet_count, mask) in options {
+            if feed_count == least {
+                chosen.push((outlet_count, mask));
+            }
+        }
+    }
+    chosen.sort_by_key(|(outlets, _)| *outlets);
+    chosen.into_iter().map(|(_, mask)| mask).collect()
 }
 
 fn explore_shape(
@@ -504,7 +752,7 @@ fn explore_shape(
     trial: usize,
     n: usize,
 ) -> Option<Candidate> {
-    if cells.is_empty() || cells.len() > 2 {
+    if cells.is_empty() || cells.len() > 32 {
         return None;
     }
     let targets = job.floor.get("row_counts").and_then(|v| v.as_array());
@@ -531,19 +779,25 @@ fn explore_shape(
         crate::inserters::before_power(&mut cell.board);
     }
     let faces = cells.iter().map(Face::read).collect::<Option<Vec<_>>>()?;
+    let step = faces[0].height - 1;
     let mut best = None;
-    for &outer in if cells.len() == 1 {
-        &[true][..]
-    } else {
-        &[true, false][..]
-    } {
-        if !matching(&faces, panel, outer) {
+    for mask in row_patterns(cells.len(), step) {
+        let mut outlets = std::collections::BTreeSet::new();
+        for (i, &mirror) in mask.iter().enumerate() {
+            outlets.insert(if mirror {
+                step * i as i32
+            } else {
+                step * (i as i32 + 1)
+            });
+        }
+        let share_output = outlets.len() == 1;
+        if !matching(&faces, panel, share_output) {
             continue;
         }
         let mut top = 0;
         let mut rows = Vec::new();
         for (i, (cell, face)) in cells.iter().zip(&faces).enumerate() {
-            rows.push(Row::place(cell, face, top, (i == 1) == outer).ok()?);
+            rows.push(Row::place(cell, face, top, mask[i]).ok()?);
             top += face.height - 1;
         }
         let h = top + 1;

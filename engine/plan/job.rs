@@ -870,10 +870,10 @@ impl Job {
                 return Err("floor.contacts 使用一个相同的每排设备数".into());
             }
             if counts.as_array().is_none_or(|v| {
-                v.is_empty() || v.len() > 2 || v.iter().any(|q| !matches!(q.as_u64(), Some(1..=64)))
+                v.is_empty() || v.len() > 4 || v.iter().any(|q| !matches!(q.as_u64(), Some(1..=64)))
             }) {
                 return Err(
-                    "floor.row_counts 仅适用于一至两排共用传送带的设备，每排 1 至 64 台".into(),
+                    "floor.row_counts 仅适用于一至四排共用传送带的设备，每排 1 至 64 台".into(),
                 );
             }
         }

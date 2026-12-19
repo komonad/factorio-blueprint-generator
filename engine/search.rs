@@ -1106,6 +1106,37 @@ mod tests {
         assert!(again["blueprint"] == result["blueprint"]);
     }
 
+    #[test]
+    fn depth_constrained_early_smelting_uses_four_rows() {
+        // max_depth 20: the four-row split (7 furnaces each, three outlet rows
+        // merged by one collector) fits at 19 wide with 28 furnaces.
+        let config = r#"{"surface":"nauvis","per_min":{"iron-plate":450},"raw":["iron-ore","coal"],"quality":{"machines":"normal","beacons":"normal","modules":"normal","inserters":"normal"},"buildings":{"iron-plate":"stone-furnace"},"beacons":false,"machine_modules":false,"inserters":["inserter"],"power":{"pole":"small-electric-pole"},"belts":{"allowed":["basic"],"input":{"stacked":false},"output":{"stacked":false}},"levels":{"steel-plate":0,"low-density-structure":0,"processing-unit":0,"plastic-bar":0},"constraints":{"minimum_input_belts":true,"max_depth":20},"objective":"underground","seed":12,"keep":1,"attempts":8}"#;
+        let result: Value = serde_json::from_str(&crate::generate(config).unwrap()).unwrap();
+        let metrics = &result["metrics"];
+        assert!(metrics["width"].as_u64().unwrap() <= 20);
+        assert_eq!(metrics["machines"], 28);
+        let replay = &result["search"]["replay"];
+        assert_eq!(replay["floor"]["row_counts"], json!([7, 7, 7, 7]));
+        let mut copy: Value = serde_json::from_str(config).unwrap();
+        copy.as_object_mut()
+            .unwrap()
+            .extend(replay.as_object().unwrap().clone());
+        let again: Value = serde_json::from_str(&crate::generate(&copy.to_string()).unwrap()).unwrap();
+        assert!(again["blueprint"] == result["blueprint"]);
+    }
+
+    #[test]
+    fn depth_cap_falls_back_to_the_rotated_split() {
+        // A cap tighter than 20 is met by reading the same split in the other
+        // axis: the rotated two-row layout is 11 wide and 28 tall.
+        let config = r#"{"surface":"nauvis","per_min":{"iron-plate":450},"raw":["iron-ore","coal"],"quality":{"machines":"normal","beacons":"normal","modules":"normal","inserters":"normal"},"buildings":{"iron-plate":"stone-furnace"},"beacons":false,"machine_modules":false,"inserters":["inserter"],"power":{"pole":"small-electric-pole"},"belts":{"allowed":["basic"],"input":{"stacked":false},"output":{"stacked":false}},"levels":{"steel-plate":0,"low-density-structure":0,"processing-unit":0,"plastic-bar":0},"constraints":{"minimum_input_belts":true,"max_depth":16},"objective":"underground","seed":12,"keep":1,"attempts":16}"#;
+        let result: Value = serde_json::from_str(&crate::generate(config).unwrap()).unwrap();
+        let metrics = &result["metrics"];
+        assert!(metrics["width"].as_u64().unwrap() <= 16);
+        assert_eq!(metrics["machines"], 26);
+        assert_eq!(metrics["height"], 28);
+    }
+
     fn alternatives(n: usize) -> String {
         json!({
           "per_min":{"electronic-circuit":3600},"raw":["iron-plate","copper-cable"],
