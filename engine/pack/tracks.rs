@@ -330,16 +330,8 @@ fn mount_bus(
         crate::fabric::check_grid(size)?;
         let mut bus = crate::flow::Bus::default();
         for (&y, items) in feeds {
-            // Two items share a feed row: flow::connect requires their sink
-            // guards to differ, so step the pins one column apart.
-            let mut sorted: Vec<_> = items.iter().collect();
-            sorted.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
-            for (i, (k, q)) in sorted.into_iter().enumerate() {
-                bus.add(
-                    Flow::new(k, *q, P(left + 1 - i as i32, y), E),
-                    P(0, 0),
-                    false,
-                );
+            for (k, q) in items {
+                bus.add(Flow::new(k, *q, P(left + 1, y), E), P(0, 0), false);
             }
         }
         let attempted = crate::floor::banks(plan, &mut b, size, &mut bus, false, false)
