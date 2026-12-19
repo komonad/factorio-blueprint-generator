@@ -555,7 +555,9 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
-        if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial, 2)) {
+        let rows2 = explore_rows(job, plan, trial, 2);
+        let core = rows2.clone();
+        if let Some(winner) = prefer(job, plan, &mut best, rows2) {
             return Some(winner);
         }
         if let Some(winner) = prefer(
@@ -572,9 +574,127 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
                 return Some(winner);
             }
         }
+        // A half-row (k=2) core that missed the cap can be read sideways:
+        // rotate it and rewire its interface back to left-in / right-out.
+        if let Some(core) = core.as_ref() {
+            if let Some(rewired) = rewire_transposed(job, plan, core) {
+                if rewired.check(job, plan).is_ok() {
+                    return Some(rewired);
+                }
+            }
+        }
         return best;
     }
     single
+}
+
+/// A half-row core that misses the depth cap can still fit when it is read
+/// sideways: rotate it a quarter turn, then rebuild the outside connection so
+/// the result is left-in and right-out again (the spec only accepts that).
+///
+/// The rotated core puts its two input loaders on the top edge, facing down
+/// into the first belt row, and its output loader on the bottom edge. The two
+/// spare top rows become a two-lane feeder: the leftmost target stays on the
+/// lower lane and runs straight down, the rightmost uses the top lane and
+/// drops at its column. The bottom collector is extended to the right edge.
+fn rewire_transposed(job: &Job, plan: &Plan, core: &Candidate) -> Option<Candidate> {
+    if plan.inputs_s.len() != 2 || plan.outputs_s.len() != 1 {
+        return None;
+    }
+    let mut rot = core.b.clone();
+    rot.rotate_cw();
+    let (lo, _) = rot.bounds();
+    // Normalize the rotated origin and make room for the new feeder columns.
+    let delta = P(2 - lo.0, 2 - lo.1);
+    let mut b = Board::default();
+    b.append(&rot, delta).ok()?;
+    b.power_reserve = rot.power_reserve.iter().map(|&p| p + delta).collect();
+    let (_, shi) = b.bounds();
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    for e in &b.entities {
+        if e.name != LOAD {
+            continue;
+        }
+        if crate::import::is_output(e) {
+            outputs.push(e.pos);
+        } else {
+            if e.d != S {
+                return None;
+            }
+            let name = e.attrs["filters"][0]["name"].as_str()?.to_string();
+            inputs.push((e.pos.step(S, 1), name));
+        }
+    }
+    if inputs.len() != 2 || outputs.len() != 1 {
+        return None;
+    }
+    inputs.sort_by_key(|(p, _)| p.0);
+    if inputs[0].0 .0 >= inputs[1].0 .0 {
+        return None;
+    }
+    let removed: std::collections::BTreeSet<P> = b
+        .entities
+        .iter()
+        .filter(|e| e.name == LOAD)
+        .map(|e| e.pos)
+        .collect();
+    b.remove_unwired(&removed);
+    b.ports.retain(|(p, _, _)| !removed.contains(p));
+    b.feeder_load.retain(|p, _| !removed.contains(p));
+
+    // The leftmost target takes the lower feeder lane (row 1); the rightmost
+    // takes the top lane (row 0), so their vertical drops never cross.
+    for (i, (target, name)) in inputs.iter().enumerate() {
+        let lane = 1 - i as i32;
+        if lane != 0 && lane != 1 {
+            return None;
+        }
+        for x in 1..target.0 {
+            b.belt(P(x, lane), E).ok()?;
+        }
+        for y in lane..target.1 {
+            b.belt(P(target.0, y), S).ok()?;
+        }
+        let id = b.port(P(0, lane), name, false).ok()?;
+        b.entities[id].attrs["belt_stack_size_override"] = json!(1);
+    }
+    let out = outputs[0];
+    for x in out.0..=shi.0 {
+        b.belt(P(x, out.1), E).ok()?;
+    }
+    let item = plan.outputs_s.keys().next()?;
+    b.port(P(shi.0 + 1, out.1), item, true).ok()?;
+
+    // Rotating moved every original pole at least two tiles from the edge;
+    // the validator needs an external supply outlet touching the grid again.
+    if crate::power::external_source(&b).is_none() {
+        let (i, pos) = b
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_pole())
+            .map(|(i, e)| (i, e.pos))
+            .min_by_key(|(_, p)| p.0 + p.1)?;
+        let np = P(pos.0 - 2, pos.1 - 1);
+        if b.get(np).is_some() {
+            return None;
+        }
+        let mut pe = b.entities[i].clone();
+        pe.pos = np;
+        let id = b.insert(pe).ok()?;
+        b.wire(id, i, 5);
+    }
+    let metrics = crate::report::estimate(&b, job, plan, &core.heating);
+    Some(Candidate {
+        b,
+        metrics,
+        heating: core.heating.clone(),
+        trial: core.trial,
+        rounds: core.rounds,
+        loads: core.loads.clone(),
+        replay: core.replay.clone(),
+    })
 }
 
 /// Keep the smallest failing split while returning the first candidate that

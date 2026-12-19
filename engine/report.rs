@@ -185,6 +185,7 @@ pub(crate) fn body(b: &Board, prices: &Rates, platform: bool) -> Value {
     m
 }
 
+#[derive(Clone)]
 pub struct Candidate {
     pub b: Board,
     pub metrics: Value,
