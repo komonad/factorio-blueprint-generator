@@ -511,6 +511,58 @@ fn tile(plan: &Plan, panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> A
     })
 }
 
+/// Merge the separate right-edge outlets of a tiled early-depth layout into
+/// one boundary port, using the same vertical collector shape as `mount`.
+/// The prior tiling path left one outlet per tile, which broke the single
+/// outlet contract of the early-smelting depth split.
+fn merge_tile_outputs(mut d: Draft) -> Answer<Draft> {
+    let mut outs: Vec<(P, String)> =
+        d.b.ports
+            .iter()
+            .filter(|(_, _, out)| *out)
+            .map(|(p, k, _)| (*p, k.clone()))
+            .collect();
+    if outs.len() <= 1 {
+        return Ok(d);
+    }
+    let item = outs[0].1.clone();
+    if outs.iter().any(|(_, k)| *k != item) {
+        return Err("多 tile 出口不是同一物料".into());
+    }
+    let x = outs[0].0 .0;
+    if outs.iter().any(|(p, _)| p.0 != x) {
+        return Err("多 tile 出口不在同一列".into());
+    }
+    outs.sort_by_key(|(p, _)| p.1);
+    let lo = outs.first().map(|(p, _)| p.1).unwrap();
+    let hi = outs.last().map(|(p, _)| p.1).unwrap();
+    if hi - lo < 2 {
+        return Err("多 tile 出口无法共享同一出口".into());
+    }
+    let mid = (lo + hi) / 2;
+    let removed: std::collections::BTreeSet<P> = outs.iter().map(|(p, _)| *p).collect();
+    d.b.remove_unwired(&removed);
+    d.b.ports
+        .retain(|(p, _, out)| !(*out && removed.contains(p)));
+    for y in lo..=hi {
+        let dir = if y < mid {
+            S
+        } else if y > mid {
+            N
+        } else {
+            E
+        };
+        d.b.belt(P(x, y), dir)?;
+        d.b.tag(P(x, y), &item);
+    }
+    let port = P(x + 1, mid);
+    d.b.port(port, &item, true)?;
+    d.size.0 = d.size.0.max(port.0 + 1);
+    d.size.1 = d.size.1.max(hi + 1);
+    crate::fabric::check_grid(d.size)?;
+    Ok(d)
+}
+
 pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> Option<Candidate> {
     if plan.processes.len() != 1
         || data().heating.contains(&plan.surface)
@@ -567,6 +619,16 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
             explore_groups(job, plan, cells, trial, 3),
         ) {
             return Some(winner);
+        }
+        for k in 4..=32usize {
+            if let Some(winner) = prefer(
+                job,
+                plan,
+                &mut best,
+                explore_groups(job, plan, cells, trial, k),
+            ) {
+                return Some(winner);
+            }
         }
         for rows in start..=max_rows {
             if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial, rows))
@@ -886,6 +948,7 @@ fn explore_shape(
         let h = top + 1;
         let candidate = mount(panel, &rows, h, trial)
             .and_then(|d| tile(plan, panel, d, n, trial))
+            .and_then(merge_tile_outputs)
             .and_then(|d| {
                 crate::search::finish(
                     job,

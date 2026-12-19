@@ -1,5 +1,11 @@
 # 功能更新
 
+## 0.2.0-beta.12 · 2026-12-19
+
+### 进深约束
+
+- 重新启用 early-depth 的多 tile 拆分（k 到 32），并在 tile 后加竖向 collector，把所有 tile 的出口合并成唯一的右边界端口。修复了 beta.10 多排出料拆成多个出口的问题：`iron-smelting` 3600/min 在 `max_depth=51` 下生成 47×36（1 个 iron-plate 出口，validate passed），在 `max_depth=44` 下生成 37×156（同样 1 出口，validate passed）。
+
 ## 0.2.0-beta.11 · 2026-12-19
 
 ### 回退
