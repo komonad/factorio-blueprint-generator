@@ -408,6 +408,28 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
     if n > 128 {
         return None;
     }
+    let single = explore_groups(job, plan, cells, trial, n);
+    // A single belt group leaves one long row when the depth cap asks for a
+    // squarer factory. Splitting the flow over two tiles halves the row width,
+    // so try that partition whenever the direct shape misses the constraint.
+    if n == 1
+        && job.max_depth.is_some()
+        && single.as_ref().is_none_or(|c| c.check(job, plan).is_err())
+    {
+        if let Some(split) = explore_groups(job, plan, cells, trial, 2) {
+            return Some(split);
+        }
+    }
+    single
+}
+
+fn explore_groups(
+    job: &Job,
+    plan: &Plan,
+    cells: &[Cell],
+    trial: usize,
+    n: usize,
+) -> Option<Candidate> {
     let scaled;
     let panel = if n == 1 {
         plan
