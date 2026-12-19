@@ -1,6 +1,6 @@
-[package]
+﻿[package]
 name = "factorithm"
-version = "0.2.0-beta.8"
+version = "0.2.0-beta.9"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -50,3 +50,4 @@ strip = "symbols"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ctrlc = "3.4"
+
