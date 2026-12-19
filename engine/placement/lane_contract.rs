@@ -9,7 +9,7 @@
 //! `tracks::tile`, the early-depth `manifold()` builder, `flow::wire` or
 //! `placement::manifold::ordered` without depending on a `Board`.
 
-use crate::plan::EPS;
+use crate::plan::{Plan, EPS};
 
 /// Rated throughput of the two lanes together.  `Side::rate` already folds
 /// stack layers into this number (`belts.rs:117`): for the d44 config
@@ -161,5 +161,149 @@ mod tests {
         assert!(!priority_pair_ok(120., 215., 105., 190., 240.));
         // An untouched fresh pair only funds 240/s total.
         assert!(!priority_pair_ok(120., 120., 190., 180., 240.));
+    }
+}
+
+
+/// One demand-derived leaf count for the shared splitter-tree manifold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeafPlan {
+    pub leaves: usize,
+    pub per_leaf: usize,
+    pub leaf_ore: f64,
+    pub leaf_coal: f64,
+    /// 2 * per_leaf + 5 + 13: the same width estimate the lane search uses.
+    pub est_width: i32,
+    pub fits: bool,
+}
+
+/// Enumerate the power-of-two leaf counts a shared splitter tree can use for
+/// this demand.  Nothing here is a constant 8: machines comes from
+/// runs_s / machine_capacity, leaves from machines being divisible, the leaf
+/// ledger from input_rates / leaves, and the fit from max_depth.
+/// (max_depth44 iron: 96 machines -> 8, 16, 32 fit; 8 is the first fan-out.)
+pub fn candidate_leaves(
+    machines: usize,
+    machine_rate: f64,
+    ore: f64,
+    coal: f64,
+    belt_total: f64,
+    max_depth: Option<i32>,
+) -> Vec<LeafPlan> {
+    let lane = lane_capacity(belt_total);
+    let mut out = Vec::new();
+    let mut leaves = 2usize;
+    while leaves <= machines {
+        if machines % leaves == 0 {
+            let per_leaf = machines / leaves;
+            let leaf_ore = ore / leaves as f64;
+            let leaf_coal = coal / leaves as f64;
+            let leaf_rate = per_leaf as f64 * machine_rate;
+            if (leaf_rate - leaf_ore).abs() <= EPS
+                && leaf_ore <= lane + EPS
+                && leaf_coal <= lane + EPS
+            {
+                let est_width = 2 * per_leaf as i32 + 5 + 13;
+                let fits = max_depth.is_none_or(|d| est_width <= d);
+                out.push(LeafPlan {
+                    leaves,
+                    per_leaf,
+                    leaf_ore,
+                    leaf_coal,
+                    est_width,
+                    fits,
+                });
+            }
+        }
+        leaves *= 2;
+    }
+    out.sort_by_key(|p| (!p.fits, p.leaves));
+    out
+}
+
+/// Derive the candidate leaf counts of an early-depth single-process panel
+/// from its demand (two solid inputs, one solid output).
+pub fn plan_leaves(plan: &Plan, max_depth: Option<i32>) -> Vec<LeafPlan> {
+    let [op] = plan.processes.as_slice() else {
+        return Vec::new();
+    };
+    if plan.inputs_s.len() != 2
+        || plan
+            .inputs_s
+            .keys()
+            .any(|k| crate::catalog::data().is_fluid(k))
+    {
+        return Vec::new();
+    }
+    let mut rates: Vec<f64> = plan.inputs_s.values().copied().collect();
+    rates.sort_by(|a, b| b.total_cmp(a));
+    let belt_total = plan
+        .inputs_s
+        .keys()
+        .map(|k| plan.belts.input.rate(crate::catalog::data(), k))
+        .fold(0.0_f64, f64::max);
+    let machines = (op.runs_s / op.capacity(0) - EPS).ceil() as usize;
+    candidate_leaves(
+        machines,
+        op.capacity(0),
+        rates[0],
+        rates[1],
+        belt_total,
+        max_depth,
+    )
+}
+
+/// The shared-tree manifold template only covers leaf counts the demand
+/// derives; callers use this instead of hard-coding n == 8.
+pub fn is_lane_leaf(plan: &Plan, max_depth: Option<i32>, n: usize) -> bool {
+    plan_leaves(plan, max_depth)
+        .first()
+        .is_some_and(|p| p.leaves == n)
+}
+
+/// Demand-derived search order for the lane fan-out: every derived leaf
+/// count first (fit-first order), then the remaining 4..=64 values. A plan
+/// with no demand-derived leaf plan keeps the legacy 8-first ordering.
+pub fn lane_order(plan: &Plan, max_depth: Option<i32>) -> Vec<usize> {
+    let leaves: Vec<usize> = plan_leaves(plan, max_depth)
+        .iter()
+        .map(|p| p.leaves)
+        .collect();
+    if std::env::var_os("LANE_PLAN_DEBUG").is_some() {
+        eprintln!("LANE_PLAN {:?}", plan_leaves(plan, max_depth));
+    }
+    let mut order: Vec<usize> = leaves;
+    if order.is_empty() {
+        order.push(8);
+    }
+    for k in 4..=64 {
+        if !order.contains(&k) {
+            order.push(k);
+        }
+    }
+    order
+}
+
+
+#[cfg(test)]
+mod leaf_plan_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_leaves_derive_8x12_from_demand_not_a_constant() {
+        let plans = candidate_leaves(96, 0.625, 60., 2.16, 60., Some(44));
+        let first = plans.first().expect("d44 derives a band plan");
+        assert_eq!(first.leaves, 8);
+        assert_eq!(first.per_leaf, 12);
+        assert!((first.leaf_ore - 7.5).abs() < 1e-9);
+        assert!((first.leaf_coal - 0.27).abs() < 1e-9);
+        assert!(first.fits);
+        assert!(plans.iter().any(|p| p.leaves == 16 && p.fits));
+        // A tighter depth cap derives a different first fan-out (16 leaves).
+        let tight = candidate_leaves(96, 0.625, 60., 2.16, 60., Some(30));
+        assert_eq!(tight.first().map(|p| p.leaves), Some(16));
+        // Doubling the demand derives 16 leaves as the first fan-out.
+        let big = candidate_leaves(192, 0.625, 120., 4.32, 60., Some(44));
+        assert_eq!(big.first().map(|p| p.leaves), Some(16));
     }
 }

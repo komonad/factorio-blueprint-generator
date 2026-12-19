@@ -547,8 +547,11 @@ fn manifold_tunnel(board: &mut Board, a: P, z: P, d: u8, item: &str) -> Answer<(
 /// (the coal belts above them occupy the tunnel interior); row 44 is a
 /// plain belt because the coal tree has no cell there.
 fn manifold(plan: &Plan, _panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> Answer<Draft> {
-    if n != 8 || unit.size.1 != 6 {
-        return Err("manifold 只适用于 8 条 6 行带".into());
+    // The caller (explore_shape) only routes demand-derived leaf counts here
+    // via lane_contract::is_lane_leaf (d44 iron: 96 machines -> leaves 8), so
+    // the template no longer tests n == 8 itself.
+    if unit.size.1 != 6 {
+        return Err("manifold 模板需要 6 行 band".into());
     }
     let taps = unit
         .b
@@ -796,12 +799,12 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
-        let mut order: Vec<usize> = (4..=64).collect();
-        // The lane-aware 8-band manifold must be tried before the mesh
-        // candidates: a k=7 mesh can fit the cap but mixes coal into the ore
-        // lanes and fails throughput in the game even though check() passes.
-        order.retain(|&k| k != 8);
-        order.insert(0, 8);
+        // Demand-derived lane fan-out first: the shared splitter-tree manifold
+        // needs a leaf count the demand allows (d44: 96 machines -> 8 first,
+        // then 16, 32; no hard-coded == 8).  A k=7 mesh can fit the cap but
+        // mixes coal into the ore lanes and fails throughput in the game even
+        // though check() passes.
+        let order = crate::placement::lane_contract::lane_order(plan, job.max_depth);
         for k in order {
             if let Some(winner) = prefer(
                 job,
@@ -1101,7 +1104,11 @@ fn explore_shape(
         {
             count -= 1;
         }
-        if targets.is_none() && n == 8 && single_cell && eligible(job, plan) {
+        if targets.is_none()
+            && crate::placement::lane_contract::is_lane_leaf(plan, job.max_depth, n)
+            && single_cell
+            && eligible(job, plan)
+        {
             let exact =
                 (panel.processes[0].runs_s / panel.processes[0].capacity(0)).ceil() as usize;
             let want = exact + usize::from(std::env::var_os("LANE_COUNT13").is_some());
@@ -1147,7 +1154,7 @@ fn explore_shape(
         let h = top + 1;
         let candidate = mount(panel, &rows, h, trial)
             .and_then(|d| {
-                if n == 8 {
+                if crate::placement::lane_contract::is_lane_leaf(plan, job.max_depth, n) {
                     match manifold(plan, panel, d.clone(), n, trial) {
                         Ok(m) => Ok(m),
                         Err(e) => {
