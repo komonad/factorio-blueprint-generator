@@ -1087,6 +1087,25 @@ mod tests {
         assert!(again["blueprint"] == result["blueprint"]);
     }
 
+    #[test]
+    fn depth_constrained_early_smelting_uses_two_half_rows() {
+        // At max_depth 30 the two-tile split is still 33 wide; two full-rate
+        // half rows keep 26 furnaces and come out 28 wide.
+        let config = r#"{"surface":"nauvis","per_min":{"iron-plate":450},"raw":["iron-ore","coal"],"quality":{"machines":"normal","beacons":"normal","modules":"normal","inserters":"normal"},"buildings":{"iron-plate":"stone-furnace"},"beacons":false,"machine_modules":false,"inserters":["inserter"],"power":{"pole":"small-electric-pole"},"belts":{"allowed":["basic"],"input":{"stacked":false},"output":{"stacked":false}},"levels":{"steel-plate":0,"low-density-structure":0,"processing-unit":0,"plastic-bar":0},"constraints":{"minimum_input_belts":true,"max_depth":30},"objective":"underground","seed":12,"keep":1,"attempts":8}"#;
+        let result: Value = serde_json::from_str(&crate::generate(config).unwrap()).unwrap();
+        let metrics = &result["metrics"];
+        assert!(metrics["width"].as_u64().unwrap() <= 30);
+        assert_eq!(metrics["machines"], 26);
+        let replay = &result["search"]["replay"];
+        assert_eq!(replay["floor"]["row_counts"], json!([13, 13]));
+        let mut copy: Value = serde_json::from_str(config).unwrap();
+        copy.as_object_mut()
+            .unwrap()
+            .extend(replay.as_object().unwrap().clone());
+        let again: Value = serde_json::from_str(&crate::generate(&copy.to_string()).unwrap()).unwrap();
+        assert!(again["blueprint"] == result["blueprint"]);
+    }
+
     fn alternatives(n: usize) -> String {
         json!({
           "per_min":{"electronic-circuit":3600},"raw":["iron-plate","copper-cable"],

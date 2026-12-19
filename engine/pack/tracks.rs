@@ -410,17 +410,55 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
     }
     let single = explore_groups(job, plan, cells, trial, n);
     // A single belt group leaves one long row when the depth cap asks for a
-    // squarer factory. Splitting the flow over two tiles halves the row width,
-    // so try that partition whenever the direct shape misses the constraint.
+    // squarer factory. Try a two-tile split first (the depth-40 shape), then
+    // two full-rate half rows and a three-tile split; return the first
+    // candidate that passes every constraint.
     if n == 1
         && job.max_depth.is_some()
         && single.as_ref().is_none_or(|c| c.check(job, plan).is_err())
     {
-        if let Some(split) = explore_groups(job, plan, cells, trial, 2) {
-            return Some(split);
+        let mut best = single;
+        if let Some(winner) = prefer(
+            job,
+            plan,
+            &mut best,
+            explore_groups(job, plan, cells, trial, 2),
+        ) {
+            return Some(winner);
         }
+        if let Some(winner) = prefer(job, plan, &mut best, explore_rows(job, plan, trial)) {
+            return Some(winner);
+        }
+        if let Some(winner) = prefer(
+            job,
+            plan,
+            &mut best,
+            explore_groups(job, plan, cells, trial, 3),
+        ) {
+            return Some(winner);
+        }
+        return best;
     }
     single
+}
+
+/// Keep the smallest failing split while returning the first candidate that
+/// satisfies every constraint.
+fn prefer(
+    job: &Job,
+    plan: &Plan,
+    best: &mut Option<Candidate>,
+    candidate: Option<Candidate>,
+) -> Option<Candidate> {
+    let candidate = candidate?;
+    if candidate.check(job, plan).is_ok() {
+        return Some(candidate);
+    }
+    *best = Some(match best.take() {
+        Some(other) => crate::search::choose(job, plan, Ok(other), Ok(candidate)).ok()?,
+        None => candidate,
+    });
+    None
 }
 
 fn explore_groups(
@@ -437,11 +475,35 @@ fn explore_groups(
         scaled = crate::placement::regions::divide(plan, n as i32);
         &scaled
     };
-    let mut cells = if n == 1 {
+    let cells = if n == 1 {
         cells.to_vec()
     } else {
         crate::cell::build(job, panel, trial).ok()?
     };
+    explore_shape(job, plan, panel, cells, trial, n)
+}
+
+/// Two full-rate rows of half size: build one half-rate panel cell, then put
+/// two copies through the ordinary multi-row mount. Keeps the machine count
+/// exact when a three-way division would round it up.
+fn explore_rows(job: &Job, plan: &Plan, trial: usize) -> Option<Candidate> {
+    let panel = crate::placement::regions::divide(plan, 2);
+    let mut cells = crate::cell::build(job, &panel, trial).ok()?;
+    if cells.len() != 1 {
+        return None;
+    }
+    let row = cells.pop()?;
+    explore_shape(job, plan, plan, vec![row.clone(), row], trial, 1)
+}
+
+fn explore_shape(
+    job: &Job,
+    plan: &Plan,
+    panel: &Plan,
+    mut cells: Vec<Cell>,
+    trial: usize,
+    n: usize,
+) -> Option<Candidate> {
     if cells.is_empty() || cells.len() > 2 {
         return None;
     }
