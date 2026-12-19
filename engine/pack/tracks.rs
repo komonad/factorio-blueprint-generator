@@ -511,7 +511,6 @@ fn tile(plan: &Plan, panel: &Plan, mut unit: Draft, n: usize, trial: usize) -> A
     })
 }
 
-
 fn manifold_branch(b: &mut Board, from: P, d: u8, len: i32, item: &str) -> Answer<()> {
     for i in 0..len {
         let p = from.step(d, i);
@@ -572,7 +571,8 @@ fn manifold(plan: &Plan, _panel: &Plan, mut unit: Draft, n: usize, trial: usize)
         return Err("manifold 只支持 (0,1) coal + (0,2) iron-ore 的 8 带".into());
     }
     unit.b.ports.retain(|(_, _, out)| *out);
-    unit.b.remove_unwired(&taps.iter().map(|(p, _)| *p).collect());
+    unit.b
+        .remove_unwired(&taps.iter().map(|(p, _)| *p).collect());
     let clearance = 13;
     let size = P(unit.size.0 + clearance, unit.size.1 * n as i32);
     crate::fabric::check_grid(size)?;
@@ -687,7 +687,6 @@ fn manifold(plan: &Plan, _panel: &Plan, mut unit: Draft, n: usize, trial: usize)
     })
 }
 
-
 /// Merge the separate right-edge outlets of a tiled early-depth layout into
 /// one boundary port, using the same vertical collector shape as `mount`.
 /// The prior tiling path left one outlet per tile, which broke the single
@@ -797,7 +796,13 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
         ) {
             return Some(winner);
         }
-        for k in 4..=64usize {
+        let mut order: Vec<usize> = (4..=64).collect();
+        // The lane-aware 8-band manifold must be tried before the mesh
+        // candidates: a k=7 mesh can fit the cap but mixes coal into the ore
+        // lanes and fails throughput in the game even though check() passes.
+        order.retain(|&k| k != 8);
+        order.insert(0, 8);
+        for k in order {
             if let Some(winner) = prefer(
                 job,
                 plan,
@@ -1097,7 +1102,8 @@ fn explore_shape(
             count -= 1;
         }
         if targets.is_none() && n == 8 && single_cell && eligible(job, plan) {
-            let exact = (panel.processes[0].runs_s / panel.processes[0].capacity(0)).ceil() as usize;
+            let exact =
+                (panel.processes[0].runs_s / panel.processes[0].capacity(0)).ceil() as usize;
             let want = exact + usize::from(std::env::var_os("LANE_COUNT13").is_some());
             if want >= 2 && want <= 64 {
                 count = want;

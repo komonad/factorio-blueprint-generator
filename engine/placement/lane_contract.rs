@@ -39,7 +39,9 @@ pub fn lane_ok(total: f64, belt_total: f64, lanes: usize) -> bool {
 pub fn mixed_ok(item_rates: &[f64], belt_total: f64) -> bool {
     !item_rates.is_empty()
         && item_rates.len() <= 2
-        && item_rates.iter().all(|&q| q <= lane_capacity(belt_total) + EPS)
+        && item_rates
+            .iter()
+            .all(|&q| q <= lane_capacity(belt_total) + EPS)
         && item_rates.iter().sum::<f64>() <= lane_capacity(belt_total) + EPS
 }
 
@@ -76,8 +78,7 @@ pub fn priority_pair_ok(weak: f64, strong: f64, a: f64, b: f64, belt_total: f64)
     // Weak/strong are the residual per-lane supplies propagated by
     // `Supply::next`; they can exceed LANE after one tap, so do not clamp.
     let lane = lane_capacity(belt_total);
-    a + b <= weak + strong + EPS
-        && a.max(b) <= lane + weak - a.min(b).min(weak / 2.) + EPS
+    a + b <= weak + strong + EPS && a.max(b) <= lane + weak - a.min(b).min(weak / 2.) + EPS
 }
 
 /// L7 - a mixed stream may pass a plain splitter only if both lanes carry
