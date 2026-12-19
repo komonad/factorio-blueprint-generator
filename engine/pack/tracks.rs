@@ -572,38 +572,9 @@ pub(crate) fn explore(job: &Job, plan: &Plan, cells: &[Cell], trial: usize) -> O
                 return Some(winner);
             }
         }
-        // An interface-width cap is the transposed depth cap: read the same
-        // split in the other axis by rotating the best failing shape.
-        let rotated = best.as_ref().and_then(|c| transpose(job, plan, c));
-        if let Some(rotated) = rotated {
-            if rotated.check(job, plan).is_ok() {
-                return Some(rotated);
-            }
-            best = Some(match best {
-                Some(other) => crate::search::choose(job, plan, Ok(other), Ok(rotated)).ok()?,
-                None => rotated,
-            });
-        }
         return best;
     }
     single
-}
-
-/// Rotate a finished candidate 90 degrees and recompute its metrics. The same
-/// k-row split then serves an interface-width cap instead of a depth cap.
-fn transpose(job: &Job, plan: &Plan, candidate: &Candidate) -> Option<Candidate> {
-    let mut b = candidate.b.clone();
-    b.rotate_cw();
-    let metrics = crate::report::estimate(&b, job, plan, &candidate.heating);
-    Some(Candidate {
-        b,
-        metrics,
-        heating: candidate.heating.clone(),
-        trial: candidate.trial,
-        rounds: candidate.rounds,
-        loads: candidate.loads.clone(),
-        replay: candidate.replay.clone(),
-    })
 }
 
 /// Keep the smallest failing split while returning the first candidate that
