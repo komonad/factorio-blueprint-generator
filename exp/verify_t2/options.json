@@ -1,0 +1,8 @@
+{
+  "native": true,
+  "warmup": 1800,
+  "seconds": 600,
+  "period": 1,
+  "copies": 1,
+  "job": "verify_lane_t2"
+}
