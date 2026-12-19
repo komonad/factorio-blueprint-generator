@@ -141,6 +141,10 @@ impl P {
             self.step(W, 1),
         ]
     }
+    /// Exact 90-degree clockwise rotation of tile `[x, x+1] x [y, y+1]`.
+    pub fn rotate_cw(self) -> Self {
+        P(-self.1 - 1, self.0)
+    }
 }
 
 pub fn rect(start: P, end: P) -> impl Iterator<Item = P> {
@@ -176,6 +180,14 @@ impl Pin {
     }
     pub fn before(self) -> P {
         self.p.step(self.d, -1)
+    }
+    pub fn rotate_cw(self) -> Self {
+        let a = self.arrivals & 0xF;
+        Self {
+            p: self.p.rotate_cw(),
+            d: (self.d + 1) % 4,
+            arrivals: ((a << 1) | (a >> 3)) & 0xF,
+        }
     }
 }
 #[derive(Clone, Debug)]
@@ -398,6 +410,65 @@ pub struct Board {
 }
 
 impl Board {
+    /// Rotate every entity, reservation, fluid port, tunnel, hand pool, and discharge tail 90 degrees clockwise around the origin.
+    pub fn rotate_cw(&mut self) {
+        self.occ.clear();
+        for (id, e) in self.entities.iter_mut().enumerate() {
+            let old_h = e.size.1;
+            e.pos = P(-e.pos.1 - (old_h % 2), e.pos.0);
+            e.d = (e.d + 1) % 4;
+            e.size = P(old_h, e.size.0);
+            for p in e.tiles() {
+                self.occ.insert(p, id);
+            }
+        }
+        self.reserved = self.reserved.iter().map(|p| p.rotate_cw()).collect();
+        for p in &mut self.power_reserve {
+            *p = p.rotate_cw();
+        }
+        for (anchors, slots) in &mut self.hands {
+            for p in anchors.iter_mut().chain(slots) {
+                *p = p.rotate_cw();
+            }
+        }
+        self.heat_clearance = self.heat_clearance.iter().map(|p| p.rotate_cw()).collect();
+        for ps in self.pipes.values_mut() {
+            for p in ps {
+                *p = p.rotate_cw();
+            }
+        }
+        for ps in self.terminals.values_mut() {
+            for p in ps {
+                *p = p.rotate_cw();
+            }
+        }
+        self.openings = std::mem::take(&mut self.openings)
+            .into_iter()
+            .map(|(p, k)| (p.rotate_cw(), k))
+            .collect();
+        for (p, d, _) in &mut self.faces {
+            *p = p.rotate_cw();
+            *d = (*d + 1) % 4;
+        }
+        for t in &mut self.tunnels {
+            t.a = t.a.rotate_cw();
+            t.b = t.b.rotate_cw();
+            t.d = (t.d + 1) % 4;
+        }
+        for t in &mut self.tails {
+            t.drop = t.drop.rotate_cw();
+            t.forward = (t.forward + 1) % 4;
+            t.toward = (t.toward + 1) % 4;
+        }
+        for (p, _, _) in &mut self.ports {
+            *p = p.rotate_cw();
+        }
+        self.feeder_load = std::mem::take(&mut self.feeder_load)
+            .into_iter()
+            .map(|(p, q)| (p.rotate_cw(), q))
+            .collect();
+    }
+
     /// Delete unwired anchors. Occupancy is zero-based and wire endpoints are one-based.
     pub(crate) fn remove_unwired(&mut self, removed: &BTreeSet<P>) {
         if removed.is_empty() {
